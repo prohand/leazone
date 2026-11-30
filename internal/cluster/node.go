@@ -165,8 +165,10 @@ type Node struct {
 	// their commit (BeginWrite); losing the primary role takes it
 	// exclusively before journaling stops, so no write in progress on the
 	// primary ends up unjournaled.
-	writeMu      sync.RWMutex
-	stateMu      sync.Mutex
+	writeMu sync.RWMutex
+	// shipSem serializes lease shipping (one slot); acquired with a
+	// deadline so the DHCPACK path never waits for a slow shipment.
+	shipSem      chan struct{}
 	appliedNotif chan struct{}
 	// heardRound: a first heartbeat round has completed, so the node knows
 	// whether its peers are up (and which ones still need a full exchange).
@@ -206,7 +208,7 @@ func New(d Deps) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{d: d, ca: ca, cert: cert, kek: keys.KEK(), started: time.Now(), role: proto.RoleJoining, peers: map[string]*peer{},
-		appliedNotif: make(chan struct{}, 1)}
+		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1)}
 	def := DefaultSettings()
 	n.settings.Store(&def)
 	n.client = &http.Client{Transport: &http.Transport{TLSClientConfig: ca.ClientConfig(cert, pki.AnyNode), Proxy: nil,

@@ -531,7 +531,8 @@ func (n *Node) alivePeers() []*peer {
 }
 
 // syncLeasesNow sends pending lease changes and waits for the peer (500 ms
-// max). Called before each DHCPACK.
+// max, including the wait for a shipment in progress: the lease then goes
+// with the next one). Called before each DHCPACK.
 func (n *Node) syncLeasesNow(ctx context.Context) {
 	cctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
@@ -539,8 +540,12 @@ func (n *Node) syncLeasesNow(ctx context.Context) {
 }
 
 func (n *Node) shipLeases(ctx context.Context) {
-	n.stateMu.Lock()
-	defer n.stateMu.Unlock()
+	select {
+	case n.shipSem <- struct{}{}:
+		defer func() { <-n.shipSem }()
+	case <-ctx.Done():
+		return
+	}
 	peers := n.alivePeers()
 	if len(peers) == 0 {
 		// Peer down: keep the outbox (capped by the engine); the full

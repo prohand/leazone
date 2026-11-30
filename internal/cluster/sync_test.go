@@ -119,3 +119,16 @@ func TestFrozenFollowerPaces(t *testing.T) {
 		t.Fatal("frozen state not shown")
 	}
 }
+
+// The DHCPACK path waits 500 ms at most, even while the background
+// shipment holds the outbox for a slow peer.
+func TestSyncLeasesNowBounded(t *testing.T) {
+	n := idleNode(t, nil)
+	n.shipSem <- struct{}{} // a 3 s shipment in progress
+	defer func() { <-n.shipSem }()
+	start := time.Now()
+	n.syncLeasesNow(context.Background())
+	if d := time.Since(start); d > 700*time.Millisecond {
+		t.Fatalf("DHCPACK delayed %v", d)
+	}
+}
