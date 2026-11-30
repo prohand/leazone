@@ -179,7 +179,14 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		}
 	}
 	loadLogSettings(ctx)
-	go qlog.Run(ctx)
+	// On the way out (stop or start failure), the log writes what is
+	// queued before Run returns.
+	logCtx, stopLog := context.WithCancel(ctx)
+	qlog.Start(logCtx)
+	defer func() {
+		stopLog()
+		qlog.Wait()
+	}()
 	engine.SetObserver(func(qi *dnssrv.QueryInfo) {
 		failed := qi.Rcode == dns.RcodeServerFailure || qi.Source == dnssrv.SourceError
 		client := qi.Client.String()

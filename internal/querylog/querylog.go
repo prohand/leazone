@@ -200,6 +200,19 @@ func (l *Log) AddDHCP(e DHCPEntry) {
 	}
 }
 
+// Start runs Run in the background; Wait returns once it has written what
+// was queued and closed the database.
+func (l *Log) Start(ctx context.Context) {
+	l.wg.Add(1)
+	go func() {
+		defer l.wg.Done()
+		l.Run(ctx)
+	}()
+}
+
+// Wait waits for the end of the Run started by Start (ctx done).
+func (l *Log) Wait() { l.wg.Wait() }
+
 // Run writes queued entries in batches and applies the retention until
 // ctx is done.
 func (l *Log) Run(ctx context.Context) {
