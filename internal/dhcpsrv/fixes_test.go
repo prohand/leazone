@@ -131,3 +131,23 @@ func TestNoClientIdentity(t *testing.T) {
 		t.Fatal("two empty identities are the same client")
 	}
 }
+
+// OFFER and ACK go to ciaddr only when it is the client's address.
+func TestReplyNotSentToArbitraryCiaddr(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ctx := context.Background()
+	ci := dhcpv4.WithClientIP(net.IPv4(8, 8, 8, 8))
+	off := e.Handle(ctx, Packet{Msg: discover(mac(1), ci), IfIndex: 10})
+	if off == nil || off.To.IsValid() || !off.Broadcast {
+		t.Fatalf("OFFER: %+v", off)
+	}
+	ip := ipOf(off.Msg.YourIPAddr)
+	ack := e.Handle(ctx, Packet{Msg: request(mac(1), ip, ipOf(off.Msg.ServerIdentifier()), ci), IfIndex: 10})
+	if ack == nil || ack.Msg.MessageType() != dhcpv4.MessageTypeAck || ack.To.IsValid() || !ack.Broadcast {
+		t.Fatalf("ACK: %+v", ack)
+	}
+	// A renewal is answered by unicast.
+	if r := e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10}); r == nil || r.To != ip || r.Broadcast {
+		t.Fatalf("renewal: %+v", r)
+	}
+}

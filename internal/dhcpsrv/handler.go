@@ -691,7 +691,10 @@ func (e *Engine) reply(p Packet, s *scopeRT, src netip.Addr, mt dhcpv4.MessageTy
 		}
 	case mt == dhcpv4.MessageTypeNak:
 		r.Broadcast = true
-	case ci.IsValid() && !ci.IsUnspecified():
+	case ci.IsValid() && !ci.IsUnspecified() && (ci == yiaddr || (mt == dhcpv4.MessageTypeAck && !yiaddr.IsValid())):
+		// Unicast to ciaddr only when it is the client's address: renewal
+		// (RENEWING / REBINDING) or INFORM (checked by the caller), never
+		// any host the sender names.
 		r.To = ci
 	default:
 		// No IP yet: broadcast on the receiving interface (works with every
