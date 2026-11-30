@@ -89,6 +89,8 @@ type client struct {
 	base  string
 	token string
 	hc    *http.Client
+	// session: the token comes from a login (closed at the end).
+	session bool
 }
 
 // envelope is the common Technitium response wrapper.
@@ -216,7 +218,7 @@ func (im *Importer) connect(ctx context.Context, o Options) (*client, error) {
 		if login.Token == "" {
 			return nil, RemoteError{"connexion à Technitium refusée"}
 		}
-		c.token = login.Token
+		c.token, c.session = login.Token, true
 	}
 	return c, nil
 }
@@ -226,6 +228,14 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 	c, err := im.connect(ctx, o)
 	if err != nil {
 		return nil, err
+	}
+	if c.session {
+		// Close the session opened by the login (an API token stays).
+		defer func() {
+			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			_ = c.get(lctx, "/api/user/logout", nil, nil)
+		}()
 	}
 	rep := &Report{DryRun: on(o.DryRun), Items: []Item{}}
 	var settings struct {
@@ -653,7 +663,22 @@ type tScope struct {
 		StartingAddress string `json:"startingAddress"`
 		EndingAddress   string `json:"endingAddress"`
 	} `json:"exclusions"`
-	ReservedLeases []struct {
+	DomainSearchList []string `json:"domainSearchList"`
+	StaticRoutes     []struct {
+		Destination string `json:"destination"`
+		SubnetMask  string `json:"subnetMask"`
+		Router      string `json:"router"`
+	} `json:"staticRoutes"`
+	VendorInfo []struct {
+		Identifier  string `json:"identifier"`
+		Information string `json:"information"`
+	} `json:"vendorInfo"`
+	ServerAddress           string   `json:"serverAddress"`
+	ServerHostName          string   `json:"serverHostName"`
+	BootFileName            string   `json:"bootFileName"`
+	TFTPServerAddresses     []string `json:"tftpServerAddresses"`
+	AllowOnlyReservedLeases bool     `json:"allowOnlyReservedLeases"`
+	ReservedLeases          []struct {
 		HostName        *string `json:"hostName"`
 		HardwareAddress string  `json:"hardwareAddress"`
 		Address         string  `json:"address"`
@@ -704,9 +729,22 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 	for _, o := range t.GenericOptions {
 		in.Options = append(in.Options, dhcpconf.Option{Code: o.Code, Type: "hex", Value: o.Value})
 	}
+	notes := []string{}
+	extra, lost := extraOptions(t)
+	for _, o := range extra {
+		dup := false
+		for _, e := range in.Options {
+			dup = dup || e.Code == o.Code
+		}
+		if !dup {
+			in.Options = append(in.Options, o)
+		}
+	}
+	if len(lost) > 0 {
+		notes = append(notes, "non importé (non géré par Leazone) : "+strings.Join(lost, ", "))
+	}
 	// Technitium serves a scope on the interface holding an address of the
 	// network, otherwise through relays: do the same.
-	notes := []string{}
 	if im.Ifaces != nil {
 		for _, it := range im.Ifaces() {
 			for _, a := range it.IPv4() {
@@ -744,7 +782,12 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 	detail := prefix.String() + ", " + strings.Join(notes, ", ")
 	if rep.DryRun {
 		rep.add("scope", t.Name, "create", detail)
+		seen := map[string]bool{}
 		for _, r := range t.ReservedLeases {
+			if why := previewReservation(prefix, t.RouterAddress, r.HardwareAddress, r.Address, seen); why != "" {
+				rep.add("reservation", r.Address, "error", why)
+				continue
+			}
 			rep.add("reservation", r.Address, "create", "étendue "+t.Name+", MAC "+r.HardwareAddress)
 		}
 		return
@@ -768,6 +811,131 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		}
 		rep.add("reservation", r.Address, "create", "étendue "+t.Name+", MAC "+r.HardwareAddress)
 	}
+}
+
+// previewReservation checks a reservation of a scope not created yet (the
+// checks of dhcpconf that do not need the scope in the database).
+func previewReservation(prefix netip.Prefix, gateway, mac, ip string, seen map[string]bool) string {
+	m, err := dhcpconf.NormalizeMAC(mac)
+	if err != nil {
+		return "mac : " + err.Error()
+	}
+	a, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil || !a.Is4() {
+		return "ip : adresse IPv4 attendue"
+	}
+	if !prefix.Contains(a) || a == prefix.Masked().Addr() || a == dhcpconf.Broadcast(prefix) {
+		return "ip : l'adresse doit être dans le réseau " + prefix.String()
+	}
+	if a.String() == gateway {
+		return "ip : c'est l'adresse de la passerelle"
+	}
+	if seen["ip "+a.String()] {
+		return "l'adresse " + a.String() + " est déjà réservée"
+	}
+	if seen["mac "+m] {
+		return "cette adresse MAC a déjà une réservation"
+	}
+	seen["ip "+a.String()], seen["mac "+m] = true, true
+	return ""
+}
+
+// extraOptions converts the scope settings of Technitium that Leazone has
+// as custom options (search list 119, classless routes 121, PXE 66/67,
+// TFTP servers 150), and names those it cannot represent.
+func extraOptions(t tScope) (opts []dhcpconf.Option, lost []string) {
+	if len(t.DomainSearchList) > 0 {
+		if h, err := searchListHex(t.DomainSearchList); err == nil {
+			opts = append(opts, dhcpconf.Option{Code: 119, Type: "hex", Value: h})
+		} else {
+			lost = append(lost, "liste de recherche DNS ("+err.Error()+")")
+		}
+	}
+	if len(t.StaticRoutes) > 0 {
+		var b []byte
+		ok := true
+		for _, r := range t.StaticRoutes {
+			dst, err1 := netip.ParseAddr(r.Destination)
+			gw, err2 := netip.ParseAddr(r.Router)
+			mask := net.ParseIP(r.SubnetMask).To4()
+			if err1 != nil || err2 != nil || mask == nil || !dst.Is4() || !gw.Is4() {
+				ok = false
+				break
+			}
+			ones, bits := net.IPMask(mask).Size()
+			if bits != 32 {
+				ok = false
+				break
+			}
+			d := netip.PrefixFrom(dst, ones).Masked().Addr().As4()
+			g := gw.As4()
+			b = append(b, byte(ones))
+			b = append(b, d[:(ones+7)/8]...)
+			b = append(b, g[:]...)
+		}
+		if ok && len(b) <= 255 {
+			opts = append(opts, dhcpconf.Option{Code: 121, Type: "hex", Value: hexBytes(b)})
+		} else {
+			lost = append(lost, "routes statiques (illisibles ou trop nombreuses)")
+		}
+	}
+	if t.ServerAddress != "" || t.ServerHostName != "" {
+		// Leazone does not set the "next server" (siaddr) field: option 66
+		// (TFTP server name) is what most PXE clients also read.
+		name := t.ServerHostName
+		if name == "" {
+			name = t.ServerAddress
+		}
+		opts = append(opts, dhcpconf.Option{Code: 66, Type: "string", Value: name})
+		if t.ServerAddress != "" {
+			lost = append(lost, "adresse du serveur de démarrage dans le champ siaddr (donnée en option 66)")
+		}
+	}
+	if t.BootFileName != "" {
+		opts = append(opts, dhcpconf.Option{Code: 67, Type: "string", Value: t.BootFileName})
+	}
+	if len(t.TFTPServerAddresses) > 0 {
+		opts = append(opts, dhcpconf.Option{Code: 150, Type: "ips", Value: strings.Join(t.TFTPServerAddresses, ",")})
+	}
+	if len(t.VendorInfo) > 0 {
+		lost = append(lost, "informations constructeur (option 43 par classe de fournisseur)")
+	}
+	if t.AllowOnlyReservedLeases {
+		lost = append(lost, "« réservations uniquement » (l'étendue servira aussi les clients inconnus)")
+	}
+	return opts, lost
+}
+
+// searchListHex encodes a domain search list (option 119, RFC 3397,
+// without compression).
+func searchListHex(names []string) (string, error) {
+	var b []byte
+	for _, n := range names {
+		n = strings.TrimSuffix(strings.TrimSpace(n), ".")
+		if n == "" {
+			continue
+		}
+		for _, l := range strings.Split(n, ".") {
+			if l == "" || len(l) > 63 {
+				return "", fmt.Errorf("nom %q invalide", n)
+			}
+			b = append(b, byte(len(l)))
+			b = append(b, l...)
+		}
+		b = append(b, 0)
+	}
+	if len(b) == 0 || len(b) > 255 {
+		return "", errors.New("liste vide ou trop longue")
+	}
+	return hexBytes(b), nil
+}
+
+func hexBytes(b []byte) string {
+	parts := make([]string, len(b))
+	for i, c := range b {
+		parts[i] = fmt.Sprintf("%02x", c)
+	}
+	return strings.Join(parts, ":")
 }
 
 func humanErr(err error) string {
