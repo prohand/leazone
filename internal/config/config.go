@@ -199,6 +199,18 @@ func splitList(v string) []string {
 }
 
 func (c *Config) validate() error {
+	// The YAML file is not bounded by Load (the environment variables are).
+	if c.DNSPort < 1 || c.DNSPort > 65535 {
+		return fmt.Errorf("dns_port / LEAZONE_DNS_PORT: invalid port %d (1 to 65535)", c.DNSPort)
+	}
+	if c.DHCPPort < 1 || c.DHCPPort > 65534 {
+		return fmt.Errorf("dhcp_port / LEAZONE_DHCP_PORT: invalid port %d (1 to 65534: clients are answered on the next port)", c.DHCPPort)
+	}
+	switch strings.ToLower(c.LogLevel) {
+	case "debug", "info", "warn", "warning", "error", "":
+	default:
+		return fmt.Errorf("LEAZONE_LOG_LEVEL must be debug, info, warn or error (got %q)", c.LogLevel)
+	}
 	if c.PublicURL != "" {
 		u, err := url.Parse(c.PublicURL)
 		if err != nil || u.Scheme != "https" || u.Host == "" {
@@ -243,12 +255,19 @@ func (c *Config) validate() error {
 			return fmt.Errorf("LEAZONE_CLUSTER_ADDR is required in HA mode (e.g. https://192.168.1.2:7443)")
 		}
 		for _, u := range append([]string{c.ClusterAddr}, c.Peers...) {
-			if pu, err := url.Parse(u); err != nil || pu.Scheme != "https" || pu.Host == "" {
-				return fmt.Errorf("cluster address %q must look like https://192.168.1.2:7443", u)
+			// "https://:7443" (an empty variable, e.g. NODE2_IP missing
+			// from .env) has a port but no host.
+			if pu, err := url.Parse(u); err != nil || pu.Scheme != "https" || pu.Hostname() == "" {
+				return fmt.Errorf("cluster address %q must look like https://192.168.1.2:7443 (host missing? check the variables of the address, e.g. in .env)", u)
 			}
 		}
 		if c.Witness != "" && !strings.HasPrefix(c.Witness, "ping:") && !strings.HasPrefix(c.Witness, "https://") {
 			return fmt.Errorf("LEAZONE_WITNESS must be https://ip:7443 (witness container) or ping:IP")
+		}
+		if strings.HasPrefix(c.Witness, "https://") {
+			if wu, err := url.Parse(c.Witness); err != nil || wu.Hostname() == "" {
+				return fmt.Errorf("LEAZONE_WITNESS %q must look like https://192.168.1.3:7443 (host missing?)", c.Witness)
+			}
 		}
 		if strings.HasPrefix(c.Witness, "ping:") {
 			if _, err := netip.ParseAddr(strings.TrimPrefix(c.Witness, "ping:")); err != nil {

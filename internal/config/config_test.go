@@ -67,3 +67,42 @@ func TestClusterURLsAndKey(t *testing.T) {
 		t.Fatalf("control socket %q", c.ControlSocket)
 	}
 }
+
+// Values of the YAML file are checked like the environment variables:
+// ports in range, known log level, cluster addresses with a host.
+func TestValidateBounds(t *testing.T) {
+	for _, tc := range []struct{ yaml, want string }{
+		{"dns_port: 70000\n", "dns_port"},
+		{"dns_port: -1\n", "dns_port"},
+		{"dhcp_port: 65535\n", "dhcp_port"},
+		{"log_level: verbose\n", "LOG_LEVEL"},
+	} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "leazone.yaml"), []byte(tc.yaml), 0o600)
+		if _, err := Load(env(map[string]string{"LEAZONE_CONFIG_DIR": dir})); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: %v", tc.yaml, err)
+		}
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "key"), []byte("k"), 0o600)
+	base := map[string]string{"LEAZONE_CONFIG_DIR": dir, "LEAZONE_CLUSTER_KEY_FILE": filepath.Join(dir, "key"),
+		"LEAZONE_CLUSTER_ADDR": "https://10.0.0.1:7443", "LEAZONE_CLUSTER_PEERS": "https://10.0.0.2:7443"}
+	if _, err := Load(env(base)); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{"LEAZONE_CLUSTER_PEERS": "https://:7443", "LEAZONE_CLUSTER_ADDR": "https://:7443",
+		"LEAZONE_WITNESS": "https://:7443"} {
+		m := map[string]string{}
+		for a, b := range base {
+			m[a] = b
+		}
+		m[k] = v
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%s=%s accepted", k, v)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "leazone.yaml"), []byte("log_level: debug\ndns_port: 5353\ndhcp_port: 6767\n"), 0o600)
+	if _, err := Load(env(map[string]string{"LEAZONE_CONFIG_DIR": dir})); err != nil {
+		t.Fatal(err)
+	}
+}
