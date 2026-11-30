@@ -65,3 +65,30 @@ func TestDNSSECCNAMEAskedFor(t *testing.T) {
 		}
 	}
 }
+
+// The CNAME synthesized from a signed DNAME is not signed itself (RFC 6672
+// §5.3.1): the DNAME vouches for it, and for nothing else.
+func TestDNSSECDNAMESynthesizedCNAME(t *testing.T) {
+	for _, c := range []struct {
+		target string
+		ok     bool
+	}{{"www.maison.lan.", true}, {"web.maison.lan.", false}} {
+		auth, _, ksk := signedPair(t, dns.ED25519, "nsec")
+		h := &forger{auth: auth, target: "www.old.maison.lan.", edit: func(resp *dns.Msg) {
+			dname, _ := dns.NewRR("old.maison.lan. 300 IN DNAME maison.lan.")
+			cname, _ := dns.NewRR("www.old.maison.lan. 300 IN CNAME " + c.target)
+			resp.Answer = []dns.RR{dname, signWith(t, ksk, dname), cname}
+			resp.Answer = append(resp.Answer, askDO(auth, "www.maison.lan", dns.TypeA).Answer...)
+			resp.Ns, resp.Extra = nil, nil
+			resp.Rcode = dns.RcodeSuccess
+		}}
+		val := validatingEngine(t, h, ksk, dnsconf.DefaultSettings())
+		m := askDO(val, "www.old.maison.lan", dns.TypeA)
+		if c.ok && (m.Rcode != dns.RcodeSuccess || !m.AuthenticatedData || !hasRR(m.Answer, dns.TypeA)) {
+			t.Fatalf("synthesized CNAME refused: %v", m)
+		}
+		if !c.ok && m.Rcode != dns.RcodeServerFailure {
+			t.Fatalf("CNAME not matching the DNAME accepted: %v", m)
+		}
+	}
+}

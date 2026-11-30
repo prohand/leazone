@@ -604,13 +604,35 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 	result := vSecure
 	cur := strings.ToLower(dns.Fqdn(qname))
 	answered := false
-	for _, s := range group(m.Answer) {
+	sets := group(m.Answer)
+	var dnames []*dns.DNAME // validated DNAMEs of the answer
+	for _, s := range sets {
+		if s.t != dns.TypeDNAME {
+			continue
+		}
+		if st, why := v.checkSet(ctx, s, m.Ns); st == vBogus {
+			return vBogus, why
+		} else if st == vSecure {
+			for _, rr := range s.rrs {
+				dnames = append(dnames, rr.(*dns.DNAME))
+			}
+		}
+	}
+	for _, s := range sets {
 		// The asked type first: a CNAME asked for (or with ANY) is the
 		// answer, not a link to follow.
 		if s.owner == cur && (s.t == qtype || qtype == dns.TypeANY) {
 			answered = true
 		} else if s.t == dns.TypeCNAME && s.owner == cur && len(s.rrs) > 0 {
 			cur = strings.ToLower(s.rrs[0].(*dns.CNAME).Target)
+		}
+		if s.t == dns.TypeDNAME {
+			continue // checked above
+		}
+		if s.t == dns.TypeCNAME && len(s.rrs) == 1 && synthesized(s.rrs[0].(*dns.CNAME), dnames) {
+			// The CNAME synthesized from a DNAME is not signed: the
+			// validated DNAME vouches for it (RFC 6672 §5.3.1).
+			continue
 		}
 		st, why := v.checkSet(ctx, s, m.Ns)
 		switch st {
@@ -649,6 +671,30 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 		return vInsecure, ""
 	}
 	return vSecure, ""
+}
+
+// synthesized tells whether c is exactly the CNAME that one of the DNAMEs
+// synthesizes for its owner (RFC 6672 §2.2).
+func synthesized(c *dns.CNAME, dnames []*dns.DNAME) bool {
+	owner, target := strings.ToLower(c.Hdr.Name), strings.ToLower(c.Target)
+	for _, d := range dnames {
+		do := strings.ToLower(d.Hdr.Name)
+		if owner == do || !dns.IsSubDomain(do, owner) {
+			continue
+		}
+		prefix := owner // with its trailing dot
+		if do != "." {
+			prefix = owner[:len(owner)-len(do)]
+		}
+		want := prefix + strings.ToLower(d.Target)
+		if d.Target == "." {
+			want = prefix
+		}
+		if target == want {
+			return true
+		}
+	}
+	return false
 }
 
 // checkSet validates one RRset of the answer section.
