@@ -300,7 +300,9 @@ func (e *Engine) ApplyRemote(ctx context.Context, list []Lease) {
 		// records: it counts as bound, or nobody would ever remove them.
 		wasBound := c.old.State == StateBound
 		isBound := c.new.State == StateBound && c.new.Active(now)
-		same := c.old.sameClient(c.new.MAC, c.new.ClientID)
+		// A new owner key (client identifier added or dropped) moves the DNS
+		// records: the old key's are ended, the new key registers.
+		same := c.old.sameClient(c.new.MAC, c.new.ClientID) && c.old.Key() == c.new.Key()
 		switch {
 		case wasBound && (!isBound || !same):
 			// The same client's lease still bound but past its end: Sweep

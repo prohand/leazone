@@ -427,9 +427,9 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 		}
 		e.leaseFields(p, l)
 		if keep {
-			// The lease stays as registered in DNS: the REQUEST that follows
-			// sees the new name and updates the records.
-			l.Hostname = cur.Hostname
+			// The lease stays as registered in DNS (name, owner key): the
+			// REQUEST that follows sees the change and updates the records.
+			l.Hostname, l.MAC, l.ClientID = cur.Hostname, cur.MAC, cur.ClientID
 		}
 		e.store(ctx, l)
 		e.mu.Unlock()
@@ -548,6 +548,9 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 	// the new lease so the peer applies them in this order, and not reported
 	// to Hooks.Ended (that would drop the DNS records of the new address):
 	// Hooks.Bound below replaces the client's records.
+	// The DNS owner is the lease key: when the client identifier appears or
+	// disappears (same MAC), the records of the old key are ended too.
+	var ended []Lease
 	moved := false
 	for _, o := range e.leases[s.ID] {
 		if o.IP != want && o.sameClient(mac, cid) && (o.State == StateOffered || o.State == StateBound) {
@@ -555,19 +558,25 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 			ol.State, ol.Ends, ol.DNSName = StateReleased, now, ""
 			e.store(ctx, &ol)
 			moved = moved || o.State == StateBound
+			if o.Key() != l.Key() {
+				ended = append(ended, *o)
+			}
 		}
 	}
 	// A bound lease of another client, past its end but not swept yet: its
 	// DNS records must not point to the new holder.
-	var replaced Lease
-	if cur != nil && !cur.sameClient(mac, cid) {
-		replaced = *cur
+	keyChanged := false
+	if cur != nil && (!cur.sameClient(mac, cid) || cur.Key() != l.Key()) {
+		ended = append(ended, *cur)
+		keyChanged = cur.sameClient(mac, cid) && cur.State == StateBound
 	}
 	e.store(ctx, l)
 	e.mu.Unlock()
 
-	e.endReplaced(ctx, s, replaced)
-	if e.Hooks != nil && (!wasBound || nameChanged || moved || l.DNSName == "") {
+	for _, o := range ended {
+		e.endReplaced(ctx, s, o)
+	}
+	if e.Hooks != nil && (!wasBound || nameChanged || moved || keyChanged || l.DNSName == "") {
 		if name := e.Hooks.Bound(ctx, s.Scope, *l); name != l.DNSName {
 			e.mu.Lock()
 			if cur := e.leaseAt(s.ID, u); cur != nil && cur.sameClient(mac, cid) {

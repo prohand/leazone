@@ -2,6 +2,7 @@ package dhcpsrv
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"testing"
 	"time"
@@ -77,5 +78,33 @@ func TestExpiredBoundLeaseTakenEndsFormerHolder(t *testing.T) {
 		if h.ended != 1 {
 			t.Fatalf("ended twice: %q", h.log)
 		}
+	}
+}
+
+// The same MAC adding or dropping a client identifier (option 61): the DNS
+// owner key changes, the records follow it.
+func TestClientIDChangeMovesDNSOwner(t *testing.T) {
+	e, h, _ := newEngine(t)
+	ctx := context.Background()
+	cid := dhcpv4.WithOption(dhcpv4.OptClientIdentifier([]byte{1, 2, 3}))
+	ip, _ := dora(t, e, mac(1), 10, dhcpv4.WithOption(dhcpv4.OptHostName("pc")))
+	if ip2, _ := dora(t, e, mac(1), 10, cid); ip2 != ip {
+		t.Fatalf("got %v then %v", ip, ip2)
+	}
+	// Renewal without option 61 again.
+	if r := e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10}); r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck {
+		t.Fatalf("renew: %v", r)
+	}
+	m, k := "mac:"+mac(1).String()+" "+ip.String(), "id:01:02:03 "+ip.String()
+	want := []string{"Bound " + m, "Ended " + m, "Bound " + k, "Ended " + k, "Bound " + m}
+	if fmt.Sprint(h.log) != fmt.Sprint(want) {
+		t.Fatalf("hooks: %q", h.log)
+	}
+	// The peer sees the change the other way round.
+	l := *leaseOf(e, ip)
+	l.ClientID, l.Owner, l.HLC = "01:02:03", "b", l.HLC+1
+	e.ApplyRemote(ctx, []Lease{l})
+	if got := h.log[len(h.log)-2:]; fmt.Sprint(got) != fmt.Sprint([]string{"Ended " + m, "Bound " + k}) {
+		t.Fatalf("ApplyRemote hooks: %q", h.log)
 	}
 }
