@@ -46,6 +46,7 @@ type Manager struct {
 	soonMu   sync.Mutex
 	soon     *time.Timer
 	lastSoon time.Time // start of the last reload run by ReloadSoon
+	fails    int       // failed ReloadSoon reloads in a row
 
 	warned sync.Map // extra listen addresses already reported as ignored
 }
@@ -57,7 +58,16 @@ type Manager struct {
 const (
 	reloadDelay  = 200 * time.Millisecond
 	reloadMinGap = 2 * time.Second
+	// A failed reload (a passing SQLite error) is tried again after
+	// reloadRetryMin, doubled at each failure up to reloadRetryMax.
+	reloadRetryMin = time.Second
+	reloadRetryMax = time.Minute
 )
+
+// retryDelay is the wait before trying again after fails failed reloads.
+func retryDelay(fails int) time.Duration {
+	return min(reloadRetryMin<<min(fails-1, 6), reloadRetryMax)
+}
 
 // soonDelay is the wait before the next ReloadSoon reload.
 func soonDelay(now, last time.Time) time.Duration {
@@ -71,15 +81,29 @@ func (m *Manager) ReloadSoon() {
 	if m.soon != nil {
 		return
 	}
-	m.soon = time.AfterFunc(soonDelay(time.Now(), m.lastSoon), func() {
-		m.soonMu.Lock()
-		m.soon = nil
-		m.lastSoon = time.Now()
-		m.soonMu.Unlock()
-		if err := m.Reload(context.Background()); err != nil {
-			m.log.Error("DNS reload", "err", err)
-		}
-	})
+	m.soon = time.AfterFunc(soonDelay(time.Now(), m.lastSoon), m.reloadSoonRun)
+}
+
+// reloadSoonRun is the reload of ReloadSoon. A failed one is tried again
+// later, unless a new change already scheduled a reload.
+func (m *Manager) reloadSoonRun() {
+	m.soonMu.Lock()
+	m.soon = nil
+	m.lastSoon = time.Now()
+	m.soonMu.Unlock()
+	err := m.Reload(context.Background())
+	m.soonMu.Lock()
+	defer m.soonMu.Unlock()
+	if err == nil {
+		m.fails = 0
+		return
+	}
+	m.fails++
+	d := retryDelay(m.fails)
+	m.log.Error("DNS reload", "err", err, "retry_in", d)
+	if m.soon == nil {
+		m.soon = time.AfterFunc(d, m.reloadSoonRun)
+	}
 }
 
 // New builds a manager.
