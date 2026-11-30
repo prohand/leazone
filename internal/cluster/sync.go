@@ -455,9 +455,42 @@ func (n *Node) hLeases(r *http.Request) (any, int) {
 			list = append(list, l)
 		}
 	}
+	list, unknown := n.knownScopes(list)
 	n.d.DHCP.ApplyRemote(r.Context(), list)
+	if len(unknown) > 0 {
+		// Our configuration is behind (scope not received or not loaded
+		// yet): the sender keeps the leases and sends them again.
+		return map[string]any{"error": "étendue inconnue sur ce nœud (configuration pas encore à jour)", "unknownScopes": unknown},
+			http.StatusConflict
+	}
 	return map[string]bool{"ok": true}, http.StatusOK
 }
+
+// knownScopes splits leases between those of scopes loaded in the DHCP
+// engine and the IDs of the others (which ApplyRemote would ignore).
+func (n *Node) knownScopes(list []dhcpsrv.Lease) ([]dhcpsrv.Lease, []string) {
+	known := list[:0:0]
+	seen := map[string]bool{}
+	var unknown []string
+	for _, l := range list {
+		if n.d.DHCP.Scope(l.ScopeID) != nil {
+			known = append(known, l)
+		} else if !seen[l.ScopeID] {
+			seen[l.ScopeID] = true
+			unknown = append(unknown, l.ScopeID)
+		}
+	}
+	return known, unknown
+}
+
+// errUnknownScopes: the peer has leases of scopes this node does not know
+// yet (its configuration is behind): the exchange is done again later.
+var errUnknownScopes = errors.New("baux d'étendues inconnues ici (configuration pas encore à jour)")
+
+// unknownScopesMax bounds how long a full exchange waits for the
+// configuration of scopes the peer has: after that the leases of scopes
+// still unknown are dropped (the configurations differ for good).
+const unknownScopesMax = time.Minute
 
 func (n *Node) hAllLeases(*http.Request) (any, int) {
 	all := n.d.DHCP.Leases()
@@ -498,7 +531,9 @@ func (n *Node) shipLeases(ctx context.Context) {
 		// exchange at its return also covers what was dropped.
 		return
 	}
-	list := n.d.DHCP.TakeOutbox()
+	// Leases of a scope deleted here meanwhile are dropped: the peer would
+	// refuse them until it deletes the scope too.
+	list, _ := n.knownScopes(n.d.DHCP.TakeOutbox())
 	if len(list) == 0 {
 		return
 	}
@@ -562,6 +597,7 @@ func (n *Node) fullExchange(ctx context.Context, p *peer) error {
 			list = append(list, l)
 		}
 	}
+	list, unknown := n.knownScopes(list)
 	n.d.DHCP.ApplyRemote(cctx, list)
 	var rows []proto.StateRow
 	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/state", nil, &rows); err != nil {
@@ -569,6 +605,10 @@ func (n *Node) fullExchange(ctx context.Context, p *peer) error {
 	}
 	if err := n.d.Repl.ApplyState(cctx, rows); err != nil {
 		return fmt.Errorf("état : %w", err)
+	}
+	if len(unknown) > 0 {
+		// Not done until the configuration (new scope) is applied here.
+		return fmt.Errorf("%w : %v", errUnknownScopes, unknown)
 	}
 	return nil
 }

@@ -115,6 +115,9 @@ type peer struct {
 	needExchange  bool
 	exchanging    bool
 	exchangeAfter time.Time
+	// unknownSince: first exchange of the current round that found leases
+	// of scopes unknown here (configuration behind).
+	unknownSince time.Time
 }
 
 type compatibility struct {
@@ -491,8 +494,17 @@ func (n *Node) transitions(ctx context.Context) {
 			err := n.fullExchange(context.WithoutCancel(ctx), p)
 			n.mu.Lock()
 			p.exchanging = false
+			if errors.Is(err, errUnknownScopes) {
+				// Wait (a bounded time) for the configuration to arrive.
+				if p.unknownSince.IsZero() {
+					p.unknownSince = time.Now()
+				} else if time.Since(p.unknownSince) > unknownScopesMax {
+					n.log().Warn("leases of scopes unknown on this node ignored", "err", err)
+					err = nil
+				}
+			}
 			if err == nil {
-				p.needExchange = false
+				p.needExchange, p.unknownSince = false, time.Time{}
 			} else {
 				p.exchangeAfter = time.Now().Add(exchangeRetry)
 			}
