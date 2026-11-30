@@ -246,3 +246,28 @@ func TestInHistory(t *testing.T) {
 		}
 	}
 }
+
+// Deleting a state row whose key is a BLOB (webauthn_usage) must work and
+// be replicated: JSON cannot hold BLOB values, the key travels in hex.
+func TestStateDeleteBlobKey(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	for _, db := range []*store.DB{adb, bdb} {
+		exec(t, db, `INSERT INTO webauthn_usage(credential_id, sign_count, last_used_at) VALUES (X'00FF10', 3, 1)`)
+	}
+	a.ClearOutbox(ctx)
+	exec(t, adb, `DELETE FROM webauthn_usage WHERE credential_id = X'00FF10'`)
+	_, rows, _ := a.Outbox(ctx, 100)
+	if len(rows) != 1 || rows[0].Op != "delete" {
+		t.Fatalf("outbox: %+v", rows)
+	}
+	if err := b.ApplyState(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	bdb.QueryRow(`SELECT COUNT(*) FROM webauthn_usage`).Scan(&n)
+	if n != 0 {
+		t.Fatal("blob-keyed delete not applied on the peer")
+	}
+}

@@ -124,6 +124,34 @@ func (t *table) rowJSON(prefix string) string {
 	return "json_object(" + strings.Join(parts, ", ") + ")"
 }
 
+// pkBlob reports whether the primary key column is a BLOB.
+func (t *table) pkBlob() bool {
+	for _, c := range t.cols {
+		if c.name == t.pk {
+			return c.blob
+		}
+	}
+	return false
+}
+
+// pkExpr is the primary key of the row as a JSON-safe value (blobs in hex,
+// as in rowJSON: JSON cannot hold BLOB values).
+func (t *table) pkExpr(prefix string) string {
+	if t.pkBlob() {
+		return "hex(" + prefix + "." + t.pk + ")"
+	}
+	return prefix + "." + t.pk
+}
+
+// pkArg converts a primary key received in a row JSON back to the column
+// type (blobs travel in hex).
+func (t *table) pkArg(v any) (any, error) {
+	if s, ok := v.(string); ok && t.pkBlob() {
+		return hex.DecodeString(s)
+	}
+	return fmt.Sprint(v), nil
+}
+
 const nowMs = `CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`
 
 func (s *Store) installTriggers(ctx context.Context) error {
@@ -152,7 +180,7 @@ func (s *Store) installTriggers(ctx context.Context) error {
 	for _, t := range s.state {
 		guard := `(SELECT applying = 0 FROM repl_state WHERE id = 1)`
 		put := fmt.Sprintf(`INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'upsert', %s)`, t.name, t.rowJSON("NEW"))
-		del := fmt.Sprintf(`INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'delete', json_object('%s', OLD.%s))`, t.name, t.pk, t.pk)
+		del := fmt.Sprintf(`INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'delete', json_object('%s', %s))`, t.name, t.pk, t.pkExpr("OLD"))
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put),
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put),
@@ -815,7 +843,11 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				return err
 			}
 			if r.Op == "delete" {
-				if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), fmt.Sprint(row[t.pk])); err != nil {
+				pk, err := t.pkArg(row[t.pk])
+				if err != nil {
+					return fmt.Errorf("state %s: %w", t.name, err)
+				}
+				if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), pk); err != nil {
 					return err
 				}
 				continue
