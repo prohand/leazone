@@ -564,6 +564,7 @@ func (n *Node) decide(ctx context.Context) {
 
 func (n *Node) asFollower(ctx context.Context) {
 	lastEpoch, mySeq := n.position(ctx)
+	known, _ := n.d.Repl.MaxEpoch(ctx)
 	n.mu.Lock()
 	if n.handingOff {
 		n.mu.Unlock()
@@ -603,7 +604,7 @@ func (n *Node) asFollower(ctx context.Context) {
 	if peerUp != nil {
 		peerSeq, peerEpoch = peerUp.status.Seq, peerUp.status.Epoch
 	}
-	myEpoch := n.epoch
+	myEpoch := max(n.epoch, known)
 	n.mu.Unlock()
 
 	if time.Since(since) < wait {
@@ -933,6 +934,9 @@ func (n *Node) Promote(ctx context.Context) error {
 		epoch = max(epoch, p.status.Epoch)
 	}
 	n.mu.Unlock()
+	if known, err := n.d.Repl.MaxEpoch(ctx); err == nil {
+		epoch = max(epoch, known)
+	}
 	lastEpoch, seq := n.position(ctx)
 	if n.witnessM == "container" {
 		resp, err := n.witnessCall(ctx, "acquire", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,

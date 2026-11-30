@@ -854,19 +854,62 @@ func (s *Store) Epochs(ctx context.Context) ([]proto.EpochStart, error) {
 	return out, rows.Err()
 }
 
+// ErrStaleEpoch is returned by BeginEpoch for an epoch that is not above
+// every epoch this node knows.
+var ErrStaleEpoch = errors.New("replication: epoch not above the current one")
+
+// MaxEpoch returns the highest epoch this node knows: in the epoch history,
+// the journal, the snapshot base or the journaling switch.
+func (s *Store) MaxEpoch(ctx context.Context) (uint64, error) {
+	return maxEpoch(ctx, s.db)
+}
+
+func maxEpoch(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (uint64, error) {
+	var e int64
+	err := q.QueryRowContext(ctx, `SELECT max(
+		COALESCE((SELECT MAX(epoch) FROM epochs), 0),
+		COALESCE((SELECT MAX(epoch) FROM changelog), 0),
+		COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'repl_base_epoch'), 0),
+		COALESCE((SELECT epoch FROM repl_state WHERE id = 1), 0))`).Scan(&e)
+	return uint64(e), err
+}
+
 // BeginEpoch makes this node the journal writer for epoch: the epoch row is
-// the first journaled change of the new term.
+// the first journaled change of the new term. The epoch must be above every
+// epoch known here (ErrStaleEpoch): entries of a lower epoch written after
+// those of a higher one would break the ordering of histories. Journaling
+// is turned on in the same transaction as the epoch row.
 func (s *Store) BeginEpoch(ctx context.Context, epoch uint64, nodeID, name, reason string) error {
-	if err := s.SetRecording(ctx, true, epoch); err != nil {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		cur, err := maxEpoch(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if epoch <= cur {
+			return fmt.Errorf("%w (%d <= %d)", ErrStaleEpoch, epoch, cur)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET record = 1, epoch = ? WHERE id = 1`, epoch); err != nil {
+			return err
+		}
+		var seq uint64
+		var q sql.NullInt64
+		err = tx.QueryRowContext(ctx, `SELECT seq FROM changelog ORDER BY seq DESC LIMIT 1`).Scan(&q)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			var bs string
+			_ = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'repl_base_seq'`).Scan(&bs)
+			fmt.Sscan(bs, &seq)
+		case err != nil:
+			return err
+		default:
+			seq = uint64(q.Int64)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO epochs(epoch, start_seq, node_id, name, at, reason) VALUES (?, ?, ?, ?, ?, ?)`,
+			epoch, seq+1, nodeID, name, time.Now().UnixMilli(), reason)
 		return err
-	}
-	_, seq, err := s.Position(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO epochs(epoch, start_seq, node_id, name, at, reason) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(epoch) DO NOTHING`, epoch, seq+1, nodeID, name, time.Now().UnixMilli(), reason)
-	return err
+	})
 }
 
 // Trim keeps the journal below keep entries.

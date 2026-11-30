@@ -137,6 +137,18 @@ func (st *persisted) behind(lastEpoch *uint64, seq uint64) bool {
 	return lastEpoch != nil && *lastEpoch < st.CommittedEpoch
 }
 
+// newEpoch is the epoch of a new primary term: above every epoch the
+// witness or the node has seen. A witness that lost its state file starts
+// again from 0: granting a lower epoch than the node's would make its new
+// changes look older than its previous ones (and than the peer's).
+func (st *persisted) newEpoch(r proto.LeaseRequest) uint64 {
+	e := max(st.Epoch, st.CommittedEpoch, r.Epoch)
+	if r.LastEpoch != nil {
+		e = max(e, *r.LastEpoch)
+	}
+	return e + 1
+}
+
 // Renew extends the lease of the current primary and records its last
 // committed change.
 func (w *Witness) Renew(r proto.LeaseRequest) proto.LeaseResponse {
@@ -166,7 +178,7 @@ func (w *Witness) Acquire(r proto.LeaseRequest) proto.LeaseResponse {
 		return w.resp(false, "ce nœud n'a pas toutes les modifications validées : il ne peut pas devenir primaire")
 	}
 	next := w.st
-	next.Epoch++
+	next.Epoch = next.newEpoch(r)
 	next.PrimaryID, next.PrimaryName = r.NodeID, r.Name
 	next.raise(r.LastEpoch, r.Seq)
 	if err := w.commit(next, now.Add(leaseOf(r.LeaseMs))); err != nil {
@@ -188,7 +200,7 @@ func (w *Witness) Transfer(r proto.LeaseRequest) proto.LeaseResponse {
 		return w.resp(false, "le nœud cible n'est pas à jour")
 	}
 	next := w.st
-	next.Epoch++
+	next.Epoch = next.newEpoch(r)
 	next.PrimaryID, next.PrimaryName = r.To, r.ToName
 	next.raise(r.LastEpoch, r.Seq)
 	if err := w.commit(next, w.now().Add(leaseOf(r.LeaseMs))); err != nil {

@@ -2,6 +2,7 @@ package repl
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -378,5 +379,32 @@ func TestRestoreUniqueMoved(t *testing.T) {
 	bad["dhcp_reservations"][0]["scope_id"] = "nope"
 	if err := s.CheckRestore(ctx, bad, nil); err == nil {
 		t.Fatal("dry run accepted an orphan reservation")
+	}
+}
+
+// A new term never starts with an epoch at or below one already known: its
+// entries would look older than the previous ones.
+func TestBeginEpochRefusesStaleEpoch(t *testing.T) {
+	ctx := context.Background()
+	db, s := node(t)
+	if err := s.BeginEpoch(ctx, 7, "A", "node1", "x"); err != nil {
+		t.Fatal(err)
+	}
+	seed(t, db)
+	for _, e := range []uint64{1, 7} {
+		if err := s.BeginEpoch(ctx, e, "A", "node1", "x"); !errors.Is(err, ErrStaleEpoch) {
+			t.Fatalf("epoch %d: %v", e, err)
+		}
+	}
+	if e, _, _ := s.Position(ctx); e != 7 {
+		t.Fatalf("journaling epoch changed by a refused term: %d", e)
+	}
+	var rec, ep int
+	db.QueryRow(`SELECT record, epoch FROM repl_state`).Scan(&rec, &ep)
+	if ep != 7 {
+		t.Fatalf("repl_state epoch %d", ep)
+	}
+	if err := s.BeginEpoch(ctx, 8, "A", "node1", "x"); err != nil {
+		t.Fatal(err)
 	}
 }

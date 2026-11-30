@@ -131,3 +131,36 @@ func TestSaveFailureKeepsState(t *testing.T) {
 		t.Fatalf("state changed by a failed acquire: %+v", st)
 	}
 }
+
+// A witness that lost its state file grants an epoch above the node's own,
+// so the changes of the new term stay ordered after the previous ones and
+// the committed position keeps moving.
+func TestLostStateEpochAboveNode(t *testing.T) {
+	w, err := New(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	w.now = func() time.Time { return now }
+	w.expires = now
+	r := w.Acquire(proto.LeaseRequest{NodeID: "a", Name: "node1", Epoch: 7, LastEpoch: u64(7), Seq: 100, LeaseMs: 6000})
+	if !r.Granted || r.Epoch != 8 {
+		t.Fatalf("acquire: %+v", r)
+	}
+	r = w.Renew(proto.LeaseRequest{NodeID: "a", Name: "node1", Epoch: 8, LastEpoch: u64(8), Seq: 101, LeaseMs: 6000})
+	if !r.Granted || r.Committed != 101 || r.CommittedEpoch != 8 {
+		t.Fatalf("renew: %+v", r)
+	}
+	now = now.Add(7 * time.Second)
+	// The peer stuck at (7, 100) misses a committed change.
+	if r := w.Acquire(proto.LeaseRequest{NodeID: "b", Name: "node2", Epoch: 7, LastEpoch: u64(7), Seq: 100, LeaseMs: 6000}); r.Granted {
+		t.Fatal("node behind elected")
+	}
+	if r := w.Acquire(proto.LeaseRequest{NodeID: "b", Name: "node2", Epoch: 8, LastEpoch: u64(8), Seq: 101, LeaseMs: 6000}); !r.Granted || r.Epoch != 9 {
+		t.Fatalf("up-to-date node refused: %+v", r)
+	}
+	// A transfer also moves above the epochs seen.
+	if r := w.Transfer(proto.LeaseRequest{NodeID: "b", Name: "node2", Epoch: 9, LastEpoch: u64(8), Seq: 101, To: "a", ToName: "node1", ToSeq: 101, LeaseMs: 6000}); !r.Granted || r.Epoch != 10 {
+		t.Fatalf("transfer: %+v", r)
+	}
+}
