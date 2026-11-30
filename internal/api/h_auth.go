@@ -489,12 +489,17 @@ func (s *Server) stepUpTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := current(r)
+	m, err := s.auth.MFA(r.Context(), p.User.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	verify := s.auth.VerifyTOTP
-	if p.Session.Level == auth.LevelMFASetup {
-		// Forced setup under a passkey-only policy: the TOTP no longer logs
-		// in, but proves the identity before a passkey replaces it. The
-		// elevation only opens the passkey enrollment (other step-up routes
-		// need a full session).
+	if p.Session.Level == auth.LevelMFASetup || !s.auth.CanStepUp(m) {
+		// Passkey-only policy and no passkey: the TOTP no longer logs in,
+		// but proves the identity (rather than the password) before a
+		// passkey replaces it. In the forced setup the elevation only opens
+		// the passkey enrollment (other step-up routes need a full session).
 		verify = s.auth.VerifyTOTPProof
 	}
 	if !s.codeCheck(w, r, "auth.stepup.failure", func(c string) error { return verify(r.Context(), p.User.ID, c) }) {
@@ -508,9 +513,10 @@ func (s *Server) stepUpTOTP(w http.ResponseWriter, r *http.Request) {
 	s.writeState(w, r, p.User, p.Session)
 }
 
-// stepUpPassword re-verifies an account that has no usable second factor
-// with its password (before it adds a factor or a token from a session
-// that is no longer fresh). Accounts with a factor must use it.
+// stepUpPassword re-verifies an account that has no second factor with its
+// password (before it adds a factor or a token from a session that is no
+// longer fresh). Accounts with a factor must use it, even a TOTP that the
+// policy no longer accepts (proof before a passkey replaces it).
 func (s *Server) stepUpPassword(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r) {
 		return
@@ -530,6 +536,10 @@ func (s *Server) stepUpPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.auth.CanStepUp(m) {
 		problem(w, http.StatusForbidden, TForbidden, "Confirmez votre identité avec votre passkey ou un code TOTP.")
+		return
+	}
+	if m.Enabled() {
+		problem(w, http.StatusForbidden, TForbidden, "Confirmez votre identité avec un code de votre application TOTP.")
 		return
 	}
 	if _, err := s.auth.Authenticate(r.Context(), p.User.Username, in.Password, client(r).IP.String()); err != nil {

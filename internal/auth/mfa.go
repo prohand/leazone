@@ -207,12 +207,16 @@ func (s *Service) EnsureRecoveryCodes(ctx context.Context, userID string) ([]str
 }
 
 // LoginLevel decides the session level after a successful password check.
+// A user who enrolled a second factor always gives it, even when the policy
+// does not require MFA for the role: when the policy no longer accepts that
+// factor (a TOTP under "passkey only"), the forced setup asks to enroll an
+// accepted one, after a proof of the old one (see the API's enrollStepUp).
 func (s *Service) LoginLevel(u *User, m MFAStatus) Level {
 	sec := s.Security()
 	switch {
 	case sec.FactorUsable(m):
 		return LevelMFAPending
-	case sec.MFARequired(u.Role):
+	case sec.MFARequired(u.Role), m.Enabled():
 		return LevelMFASetup
 	default:
 		return LevelFull

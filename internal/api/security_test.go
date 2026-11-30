@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"github.com/prohand/leazone/internal/auth"
 	"testing"
 	"time"
 )
@@ -63,4 +64,47 @@ func TestMFACounterSurvivesPasswordLogin(t *testing.T) {
 	c.login("admin", adminPass)
 	c.expect("POST", "/api/v1/auth/mfa/totp", map[string]string{"code": "000000"}, 429, TRateLimited)
 	c.expect("POST", "/api/v1/auth/mfa/recovery", map[string]string{"code": "AAAAA-BBBBB"}, 429, TRateLimited)
+}
+
+// A user who enrolled a TOTP always gives a second factor, even when the
+// policy does not require MFA for the role. Once the policy accepts
+// passkeys only, the password alone must not open a full session: the
+// forced setup asks for a proof of the TOTP before a passkey replaces it.
+func TestEnrolledFactorAlwaysRequired(t *testing.T) {
+	h := newHarness(t, nil)
+	adminClient(t, h) // policy: MFA for admins only
+	if _, err := h.auth.CreateUser(context.Background(), "op", auth.RoleOperator, "operator password 1"); err != nil {
+		t.Fatal(err)
+	}
+	c := h.client()
+	if st := c.login("op", "operator password 1"); st.State != "authenticated" {
+		t.Fatalf("operator login: %s", st.State)
+	}
+	var setup struct{ Secret string }
+	c.do("POST", "/api/v1/me/totp/setup", nil, &setup)
+	if s := c.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": totpCode(t, setup.Secret, time.Now())}, nil); s != 200 {
+		t.Fatalf("TOTP enrollment: %d", s)
+	}
+	sec := h.auth.Security()
+	sec.MFAMethods = "passkey"
+	if _, err := h.auth.SetSecurity(context.Background(), sec); err != nil {
+		t.Fatal(err)
+	}
+	// The open session ends with the policy change.
+	c.expect("GET", "/api/v1/me/tokens", nil, 401, TUnauthenticated)
+
+	c = h.client()
+	if st := c.login("op", "operator password 1"); st.State != "mfa_setup_required" {
+		t.Fatalf("password only with a TOTP enrolled: %s", st.State)
+	}
+	c.expect("POST", "/api/v1/me/tokens", map[string]string{"name": "a", "scope": "read"}, 403, TMFARequired)
+	c.expect("DELETE", "/api/v1/me/totp", nil, 403, TMFARequired)
+	c.expect("POST", "/api/v1/me/passkeys/begin", nil, 403, TStepUp)
+	h.clock = 31 * time.Second
+	if s := c.do("POST", "/api/v1/auth/step-up/totp", map[string]string{"code": totpCode(t, setup.Secret, time.Now().Add(h.clock))}, nil); s != 200 {
+		t.Fatalf("TOTP proof: %d", s)
+	}
+	if s := c.do("POST", "/api/v1/me/passkeys/begin", nil, nil); s != 200 {
+		t.Fatalf("passkey begin after the proof: %d", s)
+	}
 }
