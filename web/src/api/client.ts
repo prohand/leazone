@@ -91,12 +91,12 @@ export function isApiError(err: unknown, type?: string): err is ApiError {
 const CREDENTIAL_REFUSED = /^(code invalide|passkey refusée|identifiants invalides)/i
 
 /** 401 for a refused credential (wrong code, password or passkey): the session is still valid. */
-export function isCredentialRefused(err: unknown): err is ApiError {
+export function isCredentialRefused(err: unknown): boolean {
   return isApiError(err, ProblemType.unauthenticated) && CREDENTIAL_REFUSED.test(err.detail ?? "")
 }
 
 /** 401 because the session is missing, expired or revoked (not a refused credential). */
-export function isSessionMissing(err: unknown): err is ApiError {
+export function isSessionMissing(err: unknown): boolean {
   return isApiError(err, ProblemType.unauthenticated) && !isCredentialRefused(err)
 }
 

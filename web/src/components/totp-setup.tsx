@@ -1,7 +1,7 @@
 import * as React from "react"
 import { useMutation } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
-import { api, isApiError } from "@/api/client"
+import { api, isApiError, isCredentialRefused, ProblemType } from "@/api/client"
 import type { MfaEnrollResult } from "@/api/types"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -29,7 +29,9 @@ export function TotpSetup({ onEnrolled, onCancel }: { onEnrolled: (r: MfaEnrollR
     onSuccess: (r) => onEnrolled(r),
     onError: (e) => {
       setCode("")
-      setError(isApiError(e) && (e.status === 401 || e.status === 422) ? "Code incorrect. Réessayez." : errorMessage(e))
+      setError(
+        isCredentialRefused(e) || isApiError(e, ProblemType.validation) ? "Code incorrect. Réessayez." : errorMessage(e),
+      )
     },
   })
 
