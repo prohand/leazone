@@ -380,7 +380,14 @@ func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now tim
 	if r := s.reservationFor(mac, cid); r != nil {
 		a, _ := netip.ParseAddr(r.IP)
 		if l := e.leaseAt(s.ID, dhcpconf.U32(a)); l != nil && l.Active(now) && !l.sameClient(mac, cid) {
-			e.log.Warn("reserved address in use by another client", "ip", a, "reservedFor", mac)
+			// The client gets no other address: it would have to move to its
+			// reservation later, and the conflict must be fixed anyway.
+			if l.State == StateDeclined {
+				e.log.Warn("DHCP: reserved address in conflict (declined or answering ping), not offered until the quarantine ends",
+					"ip", a, "reservedFor", mac, "scope", s.Name, "until", l.Ends)
+			} else {
+				e.log.Warn("DHCP: reserved address in use by another client", "ip", a, "reservedFor", mac, "heldBy", l.MAC, "scope", s.Name)
+			}
 			return netip.Addr{}, false
 		}
 		return a, true

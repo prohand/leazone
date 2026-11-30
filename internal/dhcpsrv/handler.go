@@ -432,8 +432,11 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 		now := e.Now()
 		ip, ok := e.pick(s, mac, cid, requested, now, skip)
 		if !ok {
+			reserved := s.reservationFor(mac, cid) != nil
 			e.mu.Unlock()
-			e.log.Warn("DHCP pool exhausted", "scope", s.Name, "mac", mac)
+			if !reserved { // else pick said why the reserved address is unavailable
+				e.log.Warn("DHCP pool exhausted", "scope", s.Name, "mac", mac)
+			}
 			return nil
 		}
 		u := dhcpconf.U32(ip)
@@ -568,7 +571,9 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 	case r != nil:
 		// Reserved for this client (maybe no lease yet, e.g. after a restart).
 		if cur != nil && cur.Active(now) && !cur.sameClient(mac, cid) {
+			st := cur.State
 			e.mu.Unlock()
+			e.log.Info("DHCP NAK: reserved address unavailable", "mac", mac, "ip", want, "scope", s.Name, "state", st)
 			return e.nak(p, s, src)
 		}
 	case mine && !cur.Active(now) && !e.Owns(s.ID, u):

@@ -1,14 +1,19 @@
 package dhcpsrv
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/insomniacslk/dhcp/dhcpv4"
+
+	"github.com/prohand/leazone/internal/dhcpconf"
 )
 
 // A lease still bound here but past its end, expired by the peer: its DNS
@@ -200,5 +205,26 @@ func TestOwnAddressNotAllocated(t *testing.T) {
 	}
 	if u := e.Usage()[id]; u.Size != 0 {
 		t.Fatalf("usage: %+v", u)
+	}
+}
+
+// A reserved address in quarantine (declined): the log says so, not "pool
+// exhausted".
+func TestReservedAddressInConflictLog(t *testing.T) {
+	e, _, _ := newEngine(t)
+	var buf bytes.Buffer
+	e.log = slog.New(slog.NewTextHandler(&buf, nil))
+	id := firstScope(e, "eth0.10")
+	setConfig(e, scopesOf(e), &dhcpconf.Reservation{ID: "r1", ScopeID: id, MAC: mac(42).String(), IP: "10.0.10.100"})
+	ip, _ := dora(t, e, mac(42), 10)
+	dec, _ := dhcpv4.New(dhcpv4.WithMessageType(dhcpv4.MessageTypeDecline), dhcpv4.WithHwAddr(mac(42)),
+		dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(net.IP(ip.AsSlice()))))
+	e.Handle(context.Background(), Packet{Msg: dec, IfIndex: 10})
+	buf.Reset()
+	if ip2, _ := dora(t, e, mac(42), 10); ip2.IsValid() {
+		t.Fatalf("declined reserved address given: %v", ip2)
+	}
+	if out := buf.String(); strings.Contains(out, "pool exhausted") || !strings.Contains(out, "reserved address in conflict") {
+		t.Fatalf("log: %s", out)
 	}
 }
