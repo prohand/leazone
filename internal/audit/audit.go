@@ -9,7 +9,13 @@
 //
 // Old entries are purged after a retention period. The hash of the last
 // purged entry of each node is kept (meta table) as the new start of its
-// chain, so the rest stays verifiable.
+// chain, so the rest stays verifiable. This anchor is signed with the chain
+// key: without the key, the oldest entries cannot be removed by moving it.
+//
+// Once a node has a key, a signed marker (meta table) records the hash of
+// the last entry written before signing started ("" for a log that never
+// had unsigned entries). An unsigned entry after it is refused: without the
+// key, the chain cannot be rewritten as a whole in version 1.
 package audit
 
 import (
@@ -63,6 +69,7 @@ const (
 	keyringPurpose = "audit-keyring"
 	keyringMeta    = "audit_keyring"
 	anchorMeta     = "audit_anchor:" // + node id
+	markerMeta     = "audit_keyed:"  // + node id
 	v2Prefix       = "v2:"
 	verifyEvery    = 24 * time.Hour
 )
@@ -203,6 +210,11 @@ func (l *Log) record(ctx context.Context, e Entry) error {
 		key = l.box.SubKey(chainPurpose)
 	}
 	return l.db.Tx(ctx, func(tx *sql.Tx) error {
+		if key != nil {
+			if err := l.ensureMarker(ctx, tx, e.NodeID, key, nil); err != nil {
+				return err
+			}
+		}
 		a, err := readAnchor(ctx, tx, e.NodeID)
 		if err != nil {
 			return err
@@ -342,26 +354,178 @@ type anchor struct {
 	Hash  string `json:"hash"`
 	TS    int64  `json:"ts"`
 	MaxTS int64  `json:"maxTs"` // newest purged entry: older copies are stale
+	// MAC signs the fields above with the chain key ("<key id>:<hmac>").
+	// Anchors written before version 1.1.1 have none (see ensureMarker).
+	MAC string `json:"mac,omitempty"`
+
+	present bool // a row exists in meta
+}
+
+func (a anchor) mac(key []byte, node string) string {
+	return metaMAC(key, "anchor", node, a.ID, a.Hash, strconv.FormatInt(a.TS, 10), strconv.FormatInt(a.MaxTS, 10))
+}
+
+// marker records where signing started on a node chain: the hash of the
+// last unsigned (version 1) entry, "" when there is none.
+type marker struct {
+	V1Head string `json:"v1Head"`
+	MAC    string `json:"mac"`
+
+	present bool
+}
+
+func (m marker) mac(key []byte, node string) string {
+	return metaMAC(key, "marker", node, m.V1Head)
+}
+
+// metaMAC signs a meta record of the audit log with the chain key.
+func metaMAC(key []byte, kind, node string, fields ...string) string {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte("leazone-audit-meta|" + kind + "|"))
+	for _, f := range append([]string{node}, fields...) {
+		fmt.Fprintf(m, "%d:%s|", len(f), f)
+	}
+	return keyID(key) + ":" + hex.EncodeToString(m.Sum(nil))
+}
+
+// macStatus tells whether mac was made by one of keys (macOK), by a key
+// this node does not have (macUnknownKey) or is wrong or missing (macBad).
+type macStatus int
+
+const (
+	macBad macStatus = iota
+	macOK
+	macUnknownKey
+)
+
+func checkMAC(keys map[string][]byte, mac string, compute func(key []byte) string) macStatus {
+	kid, _, ok := strings.Cut(mac, ":")
+	if !ok {
+		return macBad
+	}
+	k, ok := keys[kid]
+	if !ok {
+		return macUnknownKey
+	}
+	if hmac.Equal([]byte(compute(k)), []byte(mac)) {
+		return macOK
+	}
+	return macBad
+}
+
+func readMetaJSON(ctx context.Context, q querier, key string, v any) (bool, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_ = json.Unmarshal([]byte(raw), v) // unreadable: its signature fails
+	return true, nil
+}
+
+func writeMetaJSON(ctx context.Context, q querier, key string, v any) error {
+	raw, _ := json.Marshal(v)
+	_, err := q.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		key, string(raw))
+	return err
 }
 
 func readAnchor(ctx context.Context, q querier, node string) (anchor, error) {
 	var a anchor
-	var v string
-	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, anchorMeta+node).Scan(&v)
-	if errors.Is(err, sql.ErrNoRows) {
-		return a, nil
-	}
-	if err != nil {
-		return a, err
-	}
-	return a, json.Unmarshal([]byte(v), &a)
+	ok, err := readMetaJSON(ctx, q, anchorMeta+node, &a)
+	a.present = ok
+	return a, err
 }
 
-func writeAnchor(ctx context.Context, q querier, node string, a anchor) error {
-	v, _ := json.Marshal(a)
-	_, err := q.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		anchorMeta+node, string(v))
-	return err
+// writeAnchor stores the anchor, signed when key is not nil.
+func writeAnchor(ctx context.Context, q querier, node string, a anchor, key []byte) error {
+	a.MAC = ""
+	if key != nil {
+		a.MAC = a.mac(key, node)
+	}
+	return writeMetaJSON(ctx, q, anchorMeta+node, a)
+}
+
+func readMarker(ctx context.Context, q querier, node string) (marker, error) {
+	var m marker
+	ok, err := readMetaJSON(ctx, q, markerMeta+node, &m)
+	m.present = ok
+	return m, err
+}
+
+// ensureMarker writes the marker of a node chain when it has none, or, when
+// keys is not nil, when it is signed with none of keys (the marker of
+// another node's chain: meta is local to each node). It is a migration:
+// the place where signing started is taken from the chain as it is (the
+// link before its first signed entry, or its head when it has none), and
+// an unsigned anchor written by an older version is signed. Entries and
+// anchors are trusted at that moment only.
+func (l *Log) ensureMarker(ctx context.Context, q querier, node string, key []byte, keys map[string][]byte) error {
+	m, err := readMarker(ctx, q, node)
+	if err != nil {
+		return err
+	}
+	if m.present && (keys == nil || checkMAC(keys, m.MAC, func(k []byte) string { return m.mac(k, node) }) != macUnknownKey) {
+		return nil
+	}
+	a, err := readAnchor(ctx, q, node)
+	if err != nil {
+		return err
+	}
+	if a.present && a.MAC == "" {
+		if err := writeAnchor(ctx, q, node, a, key); err != nil {
+			return err
+		}
+		l.log.Info("audit purge anchor signed (migration)", "node", node)
+	}
+	rows, err := chainRows(ctx, q, node)
+	if err != nil {
+		return err
+	}
+	chain, _ := walk(rows, a.Hash)
+	head := a.Hash
+	for _, i := range chain {
+		if v, _ := parseHash(rows[i].hash); v == 2 {
+			break
+		}
+		head = rows[i].hash
+	}
+	nm := marker{V1Head: head}
+	nm.MAC = nm.mac(key, node)
+	if err := writeMetaJSON(ctx, q, markerMeta+node, nm); err != nil {
+		return err
+	}
+	l.log.Info("audit chain signing marker written", "node", node, "lastUnsigned", head)
+	return nil
+}
+
+type rowsQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// chainRows returns the links of a node chain.
+func chainRows(ctx context.Context, q querier, node string) ([]row, error) {
+	rq, ok := q.(rowsQuerier)
+	if !ok {
+		return nil, errors.New("audit: querier cannot list rows")
+	}
+	rs, err := rq.QueryContext(ctx, `SELECT seq, id, ts, prev_hash, hash FROM audit_log WHERE node_id = ? ORDER BY seq`, node)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var rows []row
+	for rs.Next() {
+		var r row
+		if err := rs.Scan(&r.seq, &r.id, &r.ts, &r.prev, &r.hash); err != nil {
+			return nil, err
+		}
+		rows = append(rows, r)
+	}
+	return rows, rs.Err()
 }
 
 func keyringBox(dek []byte) *secrets.Box {
@@ -597,15 +761,64 @@ func (l *Log) Verify(ctx context.Context) (brokenID string, err error) {
 	return r.BrokenID, err
 }
 
+// migrate writes the signing marker of each node chain that has none (see
+// ensureMarker). The marker of another node signed with a key this node
+// does not have is replaced: markers are local to each node.
+func (l *Log) migrate(ctx context.Context) error {
+	keys, err := l.keys(ctx)
+	if err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.box == nil {
+		return nil
+	}
+	key := l.box.SubKey(chainPurpose)
+	rs, err := l.db.QueryContext(ctx, `SELECT DISTINCT node_id FROM audit_log`)
+	if err != nil {
+		return err
+	}
+	var nodes []string
+	for rs.Next() {
+		var n string
+		if err := rs.Scan(&n); err != nil {
+			rs.Close()
+			return err
+		}
+		nodes = append(nodes, n)
+	}
+	rs.Close()
+	if err := rs.Err(); err != nil {
+		return err
+	}
+	for _, node := range nodes {
+		other := keys
+		if node == l.nodeID {
+			other = nil
+		}
+		if err := l.ensureMarker(ctx, l.db, node, key, other); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // VerifyReport checks every entry and every chain link, and writes the
 // head of each chain to the application log: an outside copy of the
 // heads reveals entries deleted at the end of the log.
 func (l *Log) VerifyReport(ctx context.Context) (Report, error) {
 	rep := Report{Heads: map[string]Head{}}
+	if err := l.migrate(ctx); err != nil {
+		return rep, err
+	}
 	keys, err := l.keys(ctx)
 	if err != nil {
 		return rep, err
 	}
+	l.mu.Lock()
+	signing := l.box != nil
+	l.mu.Unlock()
 	rs, err := l.db.QueryContext(ctx, `SELECT seq, id, ts, node_id, actor, ip, action, target, result, details, prev_hash, hash
 		FROM audit_log ORDER BY seq`)
 	if err != nil {
@@ -659,6 +872,30 @@ func (l *Log) VerifyReport(ctx context.Context) (Report, error) {
 			return rep, err
 		}
 		chain, orphans := walk(rows, a.Hash)
+		first := rows[0]
+		if len(chain) > 0 {
+			first = rows[chain[0]]
+		}
+		// open: unsigned entries are still accepted (written before
+		// signing started on this chain).
+		open, v1Head := true, ""
+		if signing {
+			m, err := readMarker(ctx, l.db, node)
+			if err != nil {
+				return rep, err
+			}
+			// This node signs its own records with a key it has.
+			signedOK := func(st macStatus) bool { return st == macOK || (st == macUnknownKey && node != l.nodeID) }
+			if a.present && !signedOK(checkMAC(keys, a.MAC, func(k []byte) string { return a.mac(k, node) })) {
+				broken(first, "ancre de purge non signée ou modifiée")
+			}
+			if !m.present || !signedOK(checkMAC(keys, m.MAC, func(k []byte) string { return m.mac(k, node) })) {
+				broken(first, "repère de début de signature absent ou modifié")
+			}
+			v, _ := parseHash(a.Hash)
+			v1Head = m.V1Head
+			open = v1Head != "" && v1Head != a.Hash && v != 2
+		}
 		keyed := false
 		for _, i := range chain {
 			r := rows[i]
@@ -668,17 +905,30 @@ func (l *Log) VerifyReport(ctx context.Context) (Report, error) {
 			case stV1:
 				if keyed {
 					broken(r, "entrée non signée après des entrées signées")
+				} else if !open {
+					broken(r, "entrée non signée après l'activation de la signature")
 				}
-			case stV2:
-				keyed = true
-			case stUnknown:
-				// This node's own entries are always signed with a key it has.
-				if node == l.nodeID || keyed {
+			case stV2, stUnknown:
+				if open && signing {
+					// The first signed entry follows the last unsigned one.
+					broken(r, "début de chaîne non signé modifié")
+					open = false
+				}
+				if r.st == stV2 {
+					keyed = true
+				} else if node == l.nodeID || keyed {
+					// This node's own entries are always signed with a key it has.
 					broken(r, "signée avec une clé inconnue")
 				} else {
 					rep.Unverified++
 				}
 			}
+			if v1Head != "" && r.hash == v1Head {
+				open = false
+			}
+		}
+		if open && signing && len(chain) > 0 {
+			broken(first, "entrées non signées réécrites (fin de l'ancienne chaîne introuvable)")
 		}
 		for _, i := range orphans {
 			if r := rows[i]; r.ts > a.MaxTS {
@@ -759,7 +1009,16 @@ func (l *Log) Purge(ctx context.Context, retention time.Duration) (int, error) {
 
 func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, error) {
 	var n int
+	var key []byte
+	if l.box != nil {
+		key = l.box.SubKey(chainPurpose)
+	}
 	err := l.db.Tx(ctx, func(tx *sql.Tx) error {
+		if key != nil {
+			if err := l.ensureMarker(ctx, tx, node, key, nil); err != nil {
+				return err
+			}
+		}
 		a, err := readAnchor(ctx, tx, node)
 		if err != nil {
 			return err
@@ -825,7 +1084,7 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 		if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 0 WHERE id = 1`); err != nil {
 			return err
 		}
-		return writeAnchor(ctx, tx, node, na)
+		return writeAnchor(ctx, tx, node, na, key)
 	})
 	return n, err
 }

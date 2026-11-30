@@ -302,3 +302,122 @@ func TestRecordThrottled(t *testing.T) {
 		t.Fatalf("suppressed = %v", items[0].Details["suppressed"])
 	}
 }
+
+// rewriteV1 replaces the whole chain of node by unsigned (version 1)
+// entries with valid plain hashes, as someone without the key could.
+func rewriteV1(t *testing.T, db *store.DB, node string) {
+	t.Helper()
+	ctx := context.Background()
+	rs, err := db.QueryContext(ctx, `SELECT id, ts, node_id, actor, ip, action, target, result, details FROM audit_log
+		WHERE node_id = ? ORDER BY seq`, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type ent struct {
+		e       Entry
+		details string
+	}
+	var all []ent
+	for rs.Next() {
+		var x ent
+		var ts int64
+		if err := rs.Scan(&x.e.ID, &ts, &x.e.NodeID, &x.e.Actor, &x.e.IP, &x.e.Action, &x.e.Target, &x.e.Result, &x.details); err != nil {
+			t.Fatal(err)
+		}
+		x.e.TS = time.UnixMilli(ts)
+		all = append(all, x)
+	}
+	rs.Close()
+	var a anchor
+	if ok, _ := readMetaJSON(ctx, db, anchorMeta+node, &a); !ok {
+		a.Hash = ""
+	}
+	prev := a.Hash
+	for _, x := range all {
+		h := chainHash(nil, prev, x.e, x.details)
+		if _, err := db.ExecContext(ctx, `UPDATE audit_log SET prev_hash = ?, hash = ? WHERE id = ?`, prev, h, x.e.ID); err != nil {
+			t.Fatal(err)
+		}
+		prev = h
+	}
+}
+
+// Once a node signs its entries, rewriting its whole chain as unsigned
+// entries (no key needed) is detected; real version 1 entries written
+// before signing started stay valid.
+func TestUnsignedRewriteAfterSigningRefused(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	box, _ := secrets.NewBox(secrets.NewDEK())
+	l, _ := keyedLog(t, db, "n1", box)
+	for _, a := range []string{"a", "b", "c"} {
+		l.Record(ctx, Entry{Action: a})
+	}
+	mustVerify(t, l)
+	rewriteV1(t, db, "n1")
+	mustBreak(t, l)
+
+	// An old chain (version 1) upgraded: its unsigned prefix stays valid,
+	// rewriting it as a whole is still refused.
+	db = testDB(t)
+	old, _ := keyedLog(t, db, "n1", nil)
+	old.Record(ctx, Entry{Action: "v1-a"})
+	old.Record(ctx, Entry{Action: "v1-b"})
+	l, _ = keyedLog(t, db, "n1", box)
+	l.Record(ctx, Entry{Action: "v2-a"})
+	mustVerify(t, l)
+	rewriteV1(t, db, "n1")
+	mustBreak(t, l)
+}
+
+// The purge anchor is signed: deleting the oldest entries and writing an
+// anchor that points past them needs the key. An anchor written by an older
+// version (unsigned) is signed once, by the migration.
+func TestPurgeAnchorIsSigned(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	if _, err := repl.Open(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	box, _ := secrets.NewBox(secrets.NewDEK())
+	l, _ := keyedLog(t, db, "n1", box)
+	for _, a := range []string{"a", "b", "c", "d"} {
+		l.Record(ctx, Entry{Action: a})
+	}
+	mustVerify(t, l)
+	var id, h string
+	var ts int64
+	_ = db.QueryRowContext(ctx, `SELECT id, ts, hash FROM audit_log WHERE action = 'b'`).Scan(&id, &ts, &h)
+	if _, err := db.ExecContext(ctx, `DELETE FROM audit_log WHERE action IN ('a', 'b')`); err != nil {
+		t.Fatal(err)
+	}
+	forged := anchor{ID: id, Hash: h, TS: ts, MaxTS: ts}
+	if err := writeAnchor(ctx, db, "n1", forged, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustBreak(t, l)
+	if err := writeAnchor(ctx, db, "n1", forged, secrets.NewDEK()); err != nil {
+		t.Fatal(err)
+	}
+	mustBreak(t, l)
+
+	// Migration: an unsigned anchor of version 1.1.0, without a marker.
+	if _, err := db.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, markerMeta+"n1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAnchor(ctx, db, "n1", forged, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustVerify(t, l)
+	var a anchor
+	readMetaJSON(ctx, db, anchorMeta+"n1", &a)
+	if a.MAC == "" {
+		t.Fatal("old anchor not signed by the migration")
+	}
+	l.Record(ctx, Entry{Action: "e"})
+	l.Now = func() time.Time { return time.Now().Add(time.Hour) }
+	if n, err := l.Purge(ctx, time.Minute); err != nil || n != 3 {
+		t.Fatalf("purge: %d %v", n, err)
+	}
+	mustVerify(t, l)
+}
