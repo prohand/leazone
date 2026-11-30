@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -54,6 +55,9 @@ type table struct {
 	pk     string
 	cols   []column
 	filter string
+	// uniques lists the UNIQUE constraints other than the primary key
+	// (column names of each).
+	uniques [][]string
 }
 
 // Store manages replication tables and triggers.
@@ -105,10 +109,53 @@ func (s *Store) inspect(ctx context.Context, name string) (*table, error) {
 			t.pk = n
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
 	if len(t.cols) == 0 || t.pk == "" {
 		return nil, fmt.Errorf("replication: table %s missing or without single-column primary key", name)
 	}
-	return t, rows.Err()
+	idx, err := s.db.QueryContext(ctx, `SELECT name FROM pragma_index_list(?) WHERE "unique" = 1 AND origin <> 'pk' AND partial = 0`, name)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for idx.Next() {
+		var n string
+		if err := idx.Scan(&n); err != nil {
+			idx.Close()
+			return nil, err
+		}
+		names = append(names, n)
+	}
+	idx.Close()
+	if err := idx.Err(); err != nil {
+		return nil, err
+	}
+	for _, in := range names {
+		ic, err := s.db.QueryContext(ctx, `SELECT name FROM pragma_index_info(?) ORDER BY seqno`, in)
+		if err != nil {
+			return nil, err
+		}
+		var cols []string
+		for ic.Next() {
+			var c sql.NullString
+			if err := ic.Scan(&c); err != nil {
+				ic.Close()
+				return nil, err
+			}
+			cols = append(cols, c.String)
+		}
+		ic.Close()
+		if err := ic.Err(); err != nil {
+			return nil, err
+		}
+		if len(cols) > 0 && !slices.Contains(cols, "") {
+			t.uniques = append(t.uniques, cols)
+		}
+	}
+	return t, nil
 }
 
 // rowJSON is a json_object() expression of the row (blobs in hex).
@@ -281,6 +328,13 @@ func (s *Store) ChangesAfter(ctx context.Context, seq uint64, limit int) ([]prot
 // withApplying runs fn in a transaction on a dedicated connection with the
 // triggers' "applying" switch on, optionally without foreign key checks.
 func (s *Store) withApplying(ctx context.Context, noFK bool, fn func(*sql.Tx) error) error {
+	return s.withConnTx(ctx, noFK, true, fn)
+}
+
+// withConnTx runs fn in a transaction on a dedicated connection, optionally
+// without foreign key checks (see cleanOrphans) and with the triggers'
+// "applying" switch on (changes received from the peer are not journaled).
+func (s *Store) withConnTx(ctx context.Context, noFK, applying bool, fn func(*sql.Tx) error) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -297,16 +351,81 @@ func (s *Store) withApplying(ctx context.Context, noFK bool, fn func(*sql.Tx) er
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 1 WHERE id = 1`); err != nil {
-		return err
+	if applying {
+		if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 1 WHERE id = 1`); err != nil {
+			return err
+		}
 	}
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 0 WHERE id = 1`); err != nil {
-		return err
+	if applying {
+		if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 0 WHERE id = 1`); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+// cleanOrphans finishes a transaction run without foreign key checks: the
+// rows whose parent is gone are deleted, as ON DELETE CASCADE (the only
+// action of the schema) would have done, except config rows: an orphan
+// config row is an error (as a failed foreign key check was).
+func (s *Store) cleanOrphans(ctx context.Context, tx *sql.Tx) error {
+	for range 16 { // cascades are a few levels deep at most
+		rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+		if err != nil {
+			return err
+		}
+		type orphan struct {
+			table  string
+			rowid  sql.NullInt64
+			parent string
+		}
+		var list []orphan
+		for rows.Next() {
+			var o orphan
+			var fkid int
+			if err := rows.Scan(&o.table, &o.rowid, &o.parent, &fkid); err != nil {
+				rows.Close()
+				return err
+			}
+			list = append(list, o)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			return nil
+		}
+		for _, o := range list {
+			if !o.rowid.Valid {
+				return fmt.Errorf("FOREIGN KEY constraint failed: %s -> %s", o.table, o.parent)
+			}
+			if t := s.byName[o.table]; t != nil && s.isConfig(t) {
+				q := fmt.Sprintf(`SELECT COUNT(*) FROM %s AS NEW WHERE rowid = ?`, t.name)
+				if t.filter != "" {
+					q += " AND NEW." + t.filter
+				}
+				var n int
+				if err := tx.QueryRowContext(ctx, q, o.rowid.Int64).Scan(&n); err != nil {
+					return err
+				}
+				if n > 0 {
+					return fmt.Errorf("FOREIGN KEY constraint failed: %s -> %s", o.table, o.parent)
+				}
+			}
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, o.table), o.rowid.Int64); err != nil {
+				return err
+			}
+		}
+	}
+	return errors.New("FOREIGN KEY constraint failed: cascade too deep")
+}
+
+func (s *Store) isConfig(t *table) bool {
+	return slices.Contains(s.config, t)
 }
 
 // decodeRow parses a row JSON keeping integers exact.
@@ -364,12 +483,14 @@ func (s *Store) upsert(ctx context.Context, tx *sql.Tx, t *table, row map[string
 }
 
 // Apply applies journal entries received from the primary, in order, and
-// records them in the local journal with the same numbers.
+// records them in the local journal with the same numbers. Foreign keys are
+// checked at the end of the batch (cleanOrphans): a row deleted then
+// re-created (restore of a backup) keeps its children, as on the primary.
 func (s *Store) Apply(ctx context.Context, changes []proto.Change) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	return s.withApplying(ctx, false, func(tx *sql.Tx) error {
+	return s.withApplying(ctx, true, func(tx *sql.Tx) error {
 		for _, c := range changes {
 			t := s.byName[c.Table]
 			if t == nil {
@@ -398,7 +519,7 @@ func (s *Store) Apply(ctx context.Context, changes []proto.Change) error {
 				return err
 			}
 		}
-		return nil
+		return s.cleanOrphans(ctx, tx)
 	})
 }
 
@@ -980,8 +1101,27 @@ func (s *Store) ConfigTableNames() []string {
 // transaction. Changes are journaled like any local write, so a secondary
 // follows. Unknown columns are ignored, missing ones keep their default.
 // extra runs inside the same transaction (to store the data key).
+//
+// A row kept in place may hold a UNIQUE value (address of a reservation,
+// user name...) that the backup gives to another row: it is deleted first
+// and re-created from the backup with its own values. Foreign keys are not
+// checked during the swap, so such a row keeps its children (leases of a
+// scope...); rows whose parent is really gone are deleted at the end, as
+// the cascade would have done.
 func (s *Store) Restore(ctx context.Context, tables map[string][]map[string]any, extra func(*sql.Tx) error) error {
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+	return s.restore(ctx, tables, extra, true)
+}
+
+// CheckRestore runs Restore and rolls it back: the dry run of a restore
+// fails exactly when the restore would.
+func (s *Store) CheckRestore(ctx context.Context, tables map[string][]map[string]any, extra func(*sql.Tx) error) error {
+	return s.restore(ctx, tables, extra, false)
+}
+
+var errRollback = errors.New("rollback")
+
+func (s *Store) restore(ctx context.Context, tables map[string][]map[string]any, extra func(*sql.Tx) error, commit bool) error {
+	err := s.withConnTx(ctx, true, false, func(tx *sql.Tx) error {
 		for i := len(s.config) - 1; i >= 0; i-- {
 			t := s.config[i]
 			if t.name == "epochs" {
@@ -1021,15 +1161,106 @@ func (s *Store) Restore(ctx context.Context, tables map[string][]map[string]any,
 			if t.name == "epochs" {
 				continue
 			}
+			done := map[string]bool{}
 			for _, r := range tables[t.name] {
+				if err := s.freeUnique(ctx, tx, t, r, done); err != nil {
+					return fmt.Errorf("%s: %w", t.name, err)
+				}
 				if err := s.upsert(ctx, tx, t, r); err != nil {
 					return fmt.Errorf("%s: %w", t.name, err)
 				}
+				done[fmt.Sprint(r[t.pk])] = true
 			}
 		}
 		if extra != nil {
-			return extra(tx)
+			if err := extra(tx); err != nil {
+				return err
+			}
+		}
+		if err := s.cleanOrphans(ctx, tx); err != nil {
+			return err
+		}
+		if !commit {
+			return errRollback
 		}
 		return nil
 	})
+	if errors.Is(err, errRollback) {
+		return nil
+	}
+	return err
+}
+
+// freeUnique deletes the rows of t, other than r, that hold one of r's
+// UNIQUE values. A deleted row that the backup also has is re-created when
+// its turn comes; one already restored means the backup itself has a
+// duplicate.
+func (s *Store) freeUnique(ctx context.Context, tx *sql.Tx, t *table, r map[string]any, done map[string]bool) error {
+	pk := fmt.Sprint(r[t.pk])
+	for _, cols := range t.uniques {
+		var conds []string
+		var args []any
+		for _, c := range cols {
+			v, ok := r[c]
+			if !ok || v == nil {
+				conds = nil
+				break
+			}
+			v, err := t.colArg(c, v)
+			if err != nil {
+				return err
+			}
+			conds = append(conds, c+" = ?")
+			args = append(args, v)
+		}
+		if conds == nil {
+			continue // NULLs never conflict; unknown column keeps its default
+		}
+		where := strings.Join(conds, " AND ") + fmt.Sprintf(" AND CAST(%s AS TEXT) <> ?", t.pk)
+		args = append(args, pk)
+		rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT CAST(%s AS TEXT) FROM %s WHERE %s`, t.pk, t.name, where), args...)
+		if err != nil {
+			return err
+		}
+		var other []string
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				rows.Close()
+				return err
+			}
+			other = append(other, k)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, k := range other {
+			if done[k] {
+				return fmt.Errorf("UNIQUE constraint failed: %s.%s (rows %s and %s of the backup)", t.name, strings.Join(cols, ", "), k, pk)
+			}
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE CAST(%s AS TEXT) = ?`, t.name, t.pk), k); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// colArg converts a value of a row JSON to the type of column c.
+func (t *table) colArg(c string, v any) (any, error) {
+	switch x := v.(type) {
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return i, nil
+		}
+		return x.Float64()
+	case string:
+		for _, col := range t.cols {
+			if col.name == c && col.blob {
+				return hex.DecodeString(x)
+			}
+		}
+	}
+	return v, nil
 }

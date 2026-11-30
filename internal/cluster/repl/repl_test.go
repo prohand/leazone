@@ -271,3 +271,112 @@ func TestStateDeleteBlobKey(t *testing.T) {
 		t.Fatal("blob-keyed delete not applied on the peer")
 	}
 }
+
+func scope(t *testing.T, db *store.DB, id, name string) {
+	exec(t, db, `INSERT INTO dhcp_scopes(id, name, network, range_start, range_end, lease_time, created_at, updated_at)
+		VALUES (?, ?, '10.0.0.0/24', '10.0.0.100', '10.0.0.200', 3600, 1, 1)`, id, name)
+}
+
+func lease(t *testing.T, db *store.DB, scopeID, ip string) {
+	exec(t, db, `INSERT INTO dhcp_leases(scope_id, ip, state, starts, ends) VALUES (?, ?, 'bound', 1, 9999999999999)`, scopeID, ip)
+}
+
+func count(db *store.DB, q string, args ...any) int {
+	var n int
+	db.QueryRow(q, args...).Scan(&n)
+	return n
+}
+
+// A UNIQUE value that moved to another row since the backup (reservation
+// addresses, scope names swapped) does not make the restore fail, and the
+// dry run fails exactly when the restore would.
+func TestRestoreUniqueMoved(t *testing.T) {
+	ctx := context.Background()
+	db, s := node(t)
+	if err := s.BeginEpoch(ctx, 1, "A", "node1", "bootstrap"); err != nil {
+		t.Fatal(err)
+	}
+	seed(t, db)
+	scope(t, db, "s1", "lan")
+	scope(t, db, "s2", "iot")
+	lease(t, db, "s1", "10.0.0.150")
+	lease(t, db, "s2", "10.0.0.151")
+	exec(t, db, `INSERT INTO dhcp_reservations(id, scope_id, ip, created_at, updated_at) VALUES ('a', 's1', '10.0.0.10', 1, 1), ('b', 's1', '10.0.0.30', 1, 1)`)
+	backup, err := s.Export(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, db, `UPDATE dhcp_reservations SET ip = '10.0.0.20' WHERE id = 'a'`)
+	exec(t, db, `UPDATE dhcp_reservations SET ip = '10.0.0.10' WHERE id = 'b'`)
+	exec(t, db, `UPDATE dhcp_scopes SET name = 'tmp' WHERE id = 's1'`)
+	exec(t, db, `UPDATE dhcp_scopes SET name = 'lan' WHERE id = 's2'`)
+	exec(t, db, `UPDATE dhcp_scopes SET name = 'iot' WHERE id = 's1'`)
+	exec(t, db, `UPDATE users SET username = 'old' WHERE id = 'u1'`)
+	exec(t, db, `INSERT INTO users(id, username, role, password_hash, webauthn_handle, disabled, created_at, updated_at, password_changed_at)
+		VALUES ('u2', 'admin', 'admin', 'h', X'02', 0, 1, 1, 1)`)
+	// A follower in sync before the restore, with the same leases.
+	fdb, f := node(t)
+	f.SetRecording(ctx, false, 0)
+	ch, _ := s.ChangesAfter(ctx, 0, 10000)
+	if err := f.Apply(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	_, before, _ := s.Position(ctx)
+	lease(t, fdb, "s1", "10.0.0.150")
+	lease(t, fdb, "s2", "10.0.0.151")
+	if err := s.CheckRestore(ctx, backup, nil); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if got := count(db, `SELECT COUNT(*) FROM dhcp_reservations WHERE id = 'a' AND ip = '10.0.0.20'`); got != 1 {
+		t.Fatal("dry run changed the data")
+	}
+	if err := s.Restore(ctx, backup, nil); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if count(db, `SELECT COUNT(*) FROM dhcp_reservations WHERE (id = 'a' AND ip = '10.0.0.10') OR (id = 'b' AND ip = '10.0.0.30')`) != 2 ||
+		count(db, `SELECT COUNT(*) FROM dhcp_scopes WHERE (id = 's1' AND name = 'lan') OR (id = 's2' AND name = 'iot')`) != 2 ||
+		count(db, `SELECT COUNT(*) FROM users WHERE id = 'u1' AND username = 'admin'`) != 1 ||
+		count(db, `SELECT COUNT(*) FROM users`) != 1 {
+		t.Fatal("configuration not restored")
+	}
+	// Leases of the scopes kept in place survive (no cascade on the swap).
+	if count(db, `SELECT COUNT(*) FROM dhcp_leases`) != 2 {
+		t.Fatal("leases of the restored scopes lost")
+	}
+	// The follower applying the journal ends with the same configuration,
+	// and keeps the leases too.
+	ch, _ = s.ChangesAfter(ctx, before, 10000)
+	if err := f.Apply(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	sameConfig(t, s, f)
+	if count(fdb, `SELECT COUNT(*) FROM dhcp_leases`) != 2 {
+		t.Fatal("follower lost the leases of the restored scopes")
+	}
+	// A scope removed by the restore takes its leases with it.
+	scope(t, db, "s3", "guest")
+	lease(t, db, "s3", "10.0.0.152")
+	if err := s.Restore(ctx, backup, nil); err != nil {
+		t.Fatal(err)
+	}
+	if count(db, `SELECT COUNT(*) FROM dhcp_leases WHERE scope_id = 's3'`) != 0 {
+		t.Fatal("orphan leases left")
+	}
+	// A backup holding the same address twice fails in the dry run too.
+	bad, _ := s.Export(ctx)
+	for _, r := range bad["dhcp_reservations"] {
+		r["ip"] = "10.0.0.99"
+	}
+	if err := s.CheckRestore(ctx, bad, nil); err == nil {
+		t.Fatal("dry run accepted a backup that cannot be restored")
+	}
+	if err := s.Restore(ctx, bad, nil); err == nil {
+		t.Fatal("restore of a duplicate accepted")
+	}
+	// A child whose parent is not in the backup is refused.
+	bad, _ = s.Export(ctx)
+	bad["dhcp_reservations"][0]["scope_id"] = "nope"
+	if err := s.CheckRestore(ctx, bad, nil); err == nil {
+		t.Fatal("dry run accepted an orphan reservation")
+	}
+}
