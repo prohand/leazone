@@ -396,7 +396,12 @@ func backupCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "fichier de sortie (défaut : sortie standard)")
 	pwFile := fs.String("password-file", "", "fichier contenant le mot de passe")
-	if err := fs.Parse(args); err != nil {
+	flags, pos := splitFlags(fs, args)
+	if err := fs.Parse(flags); err != nil {
+		return 2
+	}
+	if pos = append(pos, fs.Args()...); len(pos) > 0 {
+		fmt.Fprintln(stderr, "argument inattendu : "+strings.Join(pos, " ")+" (fichier de sortie : -o fichier)")
 		return 2
 	}
 	cfg, ok := loadConfig(stderr)
@@ -430,28 +435,57 @@ func backupCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// splitFlags separates the flags of fs (with their values, "--flag value"
+// included) from the positional arguments, wherever they are on the command
+// line. After "--" everything is positional.
+func splitFlags(fs *flag.FlagSet, args []string) (flags, pos []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return flags, append(pos, args[i+1:]...)
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			pos = append(pos, a)
+			continue
+		}
+		flags = append(flags, a)
+		name := strings.TrimLeft(a, "-")
+		if strings.Contains(name, "=") {
+			continue
+		}
+		f := fs.Lookup(name)
+		if f == nil {
+			continue // fs.Parse reports it
+		}
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			continue
+		}
+		if i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
+		}
+	}
+	return flags, pos
+}
+
 func restoreCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dry := fs.Bool("dry-run", false, "vérifie le fichier et le mot de passe sans rien écrire")
 	pwFile := fs.String("password-file", "", "fichier contenant le mot de passe")
 	// Accept flags before or after the file name.
-	var file string
-	var rest []string
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") || a == "-" {
-			if file == "" {
-				file = a
-				continue
-			}
-		}
-		rest = append(rest, a)
-	}
-	if err := fs.Parse(rest); err != nil {
+	flags, pos := splitFlags(fs, args)
+	if err := fs.Parse(flags); err != nil {
 		return 2
 	}
-	if file == "" && fs.NArg() > 0 {
-		file = fs.Arg(0)
+	pos = append(pos, fs.Args()...)
+	if len(pos) > 1 {
+		fmt.Fprintln(stderr, "un seul fichier à restaurer : "+strings.Join(pos, " "))
+		return 2
+	}
+	var file string
+	if len(pos) == 1 {
+		file = pos[0]
 	}
 	if file == "" {
 		fmt.Fprintln(stderr, "usage : leazone restore <fichier|-> [--dry-run] [--password-file f]")
