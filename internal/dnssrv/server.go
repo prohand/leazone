@@ -732,12 +732,19 @@ func serve(log *slog.Logger, s *dns.Server) {
 	}
 }
 
+// stop releases the sockets. Shutdown fails ("server not started") while
+// the serving goroutine has not reached ActivateAndServe yet: the socket is
+// then closed here, and that goroutine stops on the closed socket.
 func (l *listener) stop() {
 	if l.udp != nil {
-		_ = l.udp.Shutdown()
+		if err := l.udp.Shutdown(); err != nil {
+			_ = l.udp.PacketConn.Close()
+		}
 	}
 	if l.tcp != nil {
-		_ = l.tcp.Shutdown()
+		if err := l.tcp.Shutdown(); err != nil {
+			_ = l.tcp.Listener.Close()
+		}
 	}
 }
 

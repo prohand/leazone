@@ -98,3 +98,24 @@ func TestLocalCNAMEOutsideTarget(t *testing.T) {
 		t.Fatalf("resolved target: %v", m)
 	}
 }
+
+// Listeners stopped right after they were started release their sockets.
+func TestListenerStopRightAfterStart(t *testing.T) {
+	port := freePort(t)
+	hp := "127.0.0.1:" + strconv.Itoa(port)
+	for i := 0; i < 20; i++ {
+		e := New(quiet, port)
+		e.SetListeners([]ListenAddr{{IP: netip.MustParseAddr("127.0.0.1")}})
+		e.Close()
+		pc, err := net.ListenPacket("udp", hp)
+		if err != nil {
+			t.Fatalf("try %d: udp socket still bound: %v", i, err)
+		}
+		pc.Close()
+		ln, err := net.Listen("tcp", hp)
+		if err != nil {
+			t.Fatalf("try %d: tcp socket still bound: %v", i, err)
+		}
+		ln.Close()
+	}
+}
