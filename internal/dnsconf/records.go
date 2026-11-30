@@ -162,15 +162,65 @@ func ToRR(name, zone, typ string, ttl uint32, d RecordData) (dns.RR, error) {
 	return nil, fmt.Errorf("unsupported type %s", typ)
 }
 
-// splitTXT cuts a long text into 255-byte character-strings.
+// splitTXT cuts a long text into 255-byte character-strings. The text is
+// stored as typed (raw bytes); dns.TXT holds the presentation form, where
+// backslash and quote are escaped: the cut is made on the raw bytes, then
+// each part is escaped.
 func splitTXT(s string) []string {
 	var out []string
 	for len(s) > 255 {
-		out = append(out, s[:255])
+		out = append(out, escapeTXT(s[:255]))
 		s = s[255:]
 	}
-	return append(out, s)
+	return append(out, escapeTXT(s))
 }
+
+// escapeTXT renders raw bytes as a TXT character-string in presentation
+// format: backslash and quote escaped, control characters as \DDD.
+func escapeTXT(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\' || c == '"':
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		case c < 0x20 || c == 0x7f:
+			fmt.Fprintf(&b, "\\%03d", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// unescapeTXT is the reverse of escapeTXT: it reads a character-string in
+// presentation format (\X and \DDD) back into raw bytes.
+func unescapeTXT(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '\\' || i+1 >= len(s) {
+			b.WriteByte(c)
+			continue
+		}
+		if i+3 < len(s) && isDigit(s[i+1]) && isDigit(s[i+2]) && isDigit(s[i+3]) {
+			if v := int(s[i+1]-'0')*100 + int(s[i+2]-'0')*10 + int(s[i+3]-'0'); v <= 255 {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i+1])
+		i++
+	}
+	return b.String()
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // RRValue renders the data part of a record in presentation format.
 func RRValue(rr dns.RR) string {
@@ -517,7 +567,11 @@ func fromRR(rr dns.RR, z *Zone) (RecordInput, bool) {
 	case *dns.MX:
 		in.Type, in.Data.Preference, in.Data.Exchange = "MX", v.Preference, v.Mx
 	case *dns.TXT:
-		in.Type, in.Data.Text = "TXT", strings.Join(v.Txt, "")
+		var parts []string
+		for _, t := range v.Txt {
+			parts = append(parts, unescapeTXT(t)) // the stored text is raw
+		}
+		in.Type, in.Data.Text = "TXT", strings.Join(parts, "")
 	case *dns.SRV:
 		in.Type = "SRV"
 		in.Data.Priority, in.Data.Weight, in.Data.Port, in.Data.Target = v.Priority, v.Weight, v.Port, v.Target
