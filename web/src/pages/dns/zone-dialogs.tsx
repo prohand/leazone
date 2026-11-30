@@ -386,6 +386,20 @@ export function ZoneSettingsDialog({
 
 type ImportResult = { imported?: number; skipped?: number; errors?: string[] }
 
+// The server reads at most 1 Mio of JSON body (internal/api/respond.go,
+// maxBody): keep a margin, and count the encoded body (escapes, UTF-8).
+const MAX_IMPORT_BODY = 1000 * 1000
+
+function importBodySize(content: string) {
+  return new TextEncoder().encode(JSON.stringify({ content, replace: true })).length
+}
+
+function importTooBig(content: string): string | null {
+  const size = importBodySize(content)
+  if (size <= MAX_IMPORT_BODY) return null
+  return `Fichier de zone trop gros (${Math.ceil(size / 1000).toLocaleString("fr-FR")} Ko une fois envoyé, ${(MAX_IMPORT_BODY / 1000).toLocaleString("fr-FR")} Ko au plus). Découpez-le en plusieurs imports.`
+}
+
 export function ZoneImportDialog({
   zone,
   open,
@@ -426,9 +440,18 @@ export function ZoneImportDialog({
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]
     if (!f) return
-    if (f.size > 2 * 1024 * 1024) return void toast.error("Fichier trop gros (2 Mo au plus).")
-    setContent(await f.text())
     e.target.value = ""
+    const limit = `${(MAX_IMPORT_BODY / 1000).toLocaleString("fr-FR")} Ko au plus`
+    // Quick check before reading a huge file, then the exact encoded size.
+    if (f.size > MAX_IMPORT_BODY) {
+      return void toast.error(
+        `Fichier de zone trop gros (${Math.ceil(f.size / 1000).toLocaleString("fr-FR")} Ko, ${limit}). Découpez-le en plusieurs imports.`,
+      )
+    }
+    const text = await f.text()
+    const tooBig = importTooBig(text)
+    if (tooBig) return void toast.error(tooBig)
+    setContent(text)
   }
 
   return (
@@ -471,7 +494,10 @@ export function ZoneImportDialog({
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault()
-              if (content.trim()) run.mutate()
+              if (!content.trim()) return
+              const tooBig = importTooBig(content)
+              if (tooBig) return void toast.error(tooBig)
+              run.mutate()
             }}
           >
             <div className="space-y-2">
