@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -183,6 +184,7 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 	q := r.URL.Query()
 	after, _ := strconv.ParseUint(q.Get("after"), 10, 64)
 	fepoch, _ := strconv.ParseUint(q.Get("epoch"), 10, 64)
+	fopener := q.Get("opener") // node that opened fepoch on the follower ("" from older nodes)
 	from := q.Get("node")
 	if !callerIs(r, from) {
 		return errIdentity, http.StatusForbidden
@@ -200,7 +202,7 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 	// The follower's position counts as acknowledged (failback, AfterWrite)
 	// only when its history is ours up to that point: a divergent follower
 	// with a high seq has not got our changes.
-	if p != nil && after <= seq && n.d.Repl.Has(ctx, after, fepoch) {
+	if p != nil && after <= seq && n.d.Repl.HasFrom(ctx, after, fepoch, fopener) {
 		n.mu.Lock()
 		p.acked, p.ackedAt = after, time.Now()
 		n.mu.Unlock()
@@ -212,7 +214,7 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 		resp.Snapshot, resp.Reason = true, "nouveau nœud"
 		return resp, http.StatusOK
 	}
-	if after > seq || !n.d.Repl.Has(ctx, after, fepoch) {
+	if after > seq || !n.d.Repl.HasFrom(ctx, after, fepoch, fopener) {
 		resp.Snapshot, resp.Reason = true, "historique différent"
 		// Tell the follower where our history diverged from its epoch.
 		if eps, err := n.d.Repl.Epochs(ctx); err == nil {
@@ -301,8 +303,9 @@ func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
 	var resp proto.ChangesResponse
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	url := fmt.Sprintf("%s/cluster/v1/changes?after=%d&epoch=%d&node=%s", p.addr, seq, epoch, n.d.NodeID)
-	if err := n.do(cctx, http.MethodGet, url, nil, &resp); err != nil {
+	u := fmt.Sprintf("%s/cluster/v1/changes?after=%d&epoch=%d&node=%s&opener=%s", p.addr, seq, epoch, n.d.NodeID,
+		url.QueryEscape(n.d.Repl.EpochNode(ctx, epoch)))
+	if err := n.do(cctx, http.MethodGet, u, nil, &resp); err != nil {
 		return err
 	}
 	n.mu.Lock()

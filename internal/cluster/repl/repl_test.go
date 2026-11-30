@@ -440,3 +440,48 @@ func TestAuditDeleteNotReplicated(t *testing.T) {
 		t.Fatalf("audit entries on the peer: %d", n)
 	}
 }
+
+// Without a witness, two nodes cut from each other may both open epoch 5:
+// their entries (seq, 5) differ although the numbers match. The opener of
+// the epoch tells them apart, and the follower's entries become conflicts.
+func TestSameEpochOtherNode(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	a.BeginEpoch(ctx, 4, "A", "node1", "bootstrap")
+	seed(t, adb)
+	snap, _ := a.Snapshot(ctx)
+	b.SetRecording(ctx, false, 0)
+	if err := b.ApplySnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	// Split: both promote to epoch 5 and write one change each.
+	if err := a.BeginEpoch(ctx, 5, "A", "node1", "split"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.BeginEpoch(ctx, 5, "B", "node2", "split"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, adb, `INSERT INTO forwarders(id, domain, position, protocol, address, port, created_at, updated_at) VALUES ('fa', '', 0, 'udp', '1.1.1.1', 53, 1, 1)`)
+	exec(t, bdb, `INSERT INTO forwarders(id, domain, position, protocol, address, port, created_at, updated_at) VALUES ('fb', '', 0, 'udp', '9.9.9.9', 53, 1, 1)`)
+	eb, sb, _ := b.Position(ctx)
+	if !a.Has(ctx, sb, eb) {
+		t.Fatal("test setup: same (seq, epoch) expected on both nodes")
+	}
+	if a.HasFrom(ctx, sb, eb, b.EpochNode(ctx, eb)) {
+		t.Fatal("divergent entry of the same epoch number reported as known")
+	}
+	if !a.HasFrom(ctx, sb, eb, "A") || !a.HasFrom(ctx, sb, eb, "") {
+		t.Fatal("own entry not recognised")
+	}
+	// b gives in: its change is kept as a conflict before the snapshot.
+	ep, _ := a.Epochs(ctx)
+	_, sa, _ := a.Position(ctx)
+	if n, err := b.SaveConflicts(ctx, ep, sa); err != nil || n != 1 {
+		t.Fatalf("conflicts: %d %v", n, err)
+	}
+	cs, _ := b.Conflicts(ctx)
+	if len(cs) != 1 || cs[0].PK != "fb" {
+		t.Fatalf("conflicts: %+v", cs)
+	}
+}

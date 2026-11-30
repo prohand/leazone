@@ -302,6 +302,29 @@ func (s *Store) Has(ctx context.Context, seq, epoch uint64) bool {
 	return be == fmt.Sprint(epoch) && bs == fmt.Sprint(seq)
 }
 
+// EpochNode returns the node that opened epoch ("" when unknown, or for
+// the single-node history, epoch 0).
+func (s *Store) EpochNode(ctx context.Context, epoch uint64) string {
+	var n string
+	_ = s.db.QueryRowContext(ctx, `SELECT node_id FROM epochs WHERE epoch = ?`, epoch).Scan(&n)
+	return n
+}
+
+// HasFrom is Has for an entry of an epoch opened by node: without a witness
+// two nodes cut from each other may both open the same epoch number, and
+// their entries (seq, epoch) then look alike although they differ. node ""
+// (an older node, or unknown) compares the numbers only.
+func (s *Store) HasFrom(ctx context.Context, seq, epoch uint64, node string) bool {
+	if !s.Has(ctx, seq, epoch) {
+		return false
+	}
+	if seq == 0 || node == "" {
+		return true
+	}
+	mine := s.EpochNode(ctx, epoch)
+	return mine == "" || mine == node
+}
+
 // Oldest returns the first seq still in the journal (0 when empty).
 func (s *Store) Oldest(ctx context.Context) uint64 {
 	var v sql.NullInt64
@@ -681,6 +704,24 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot) error {
 // snapshot attempt that fails afterwards can be retried. It returns the
 // number of new conflicts.
 func (s *Store) SaveConflicts(ctx context.Context, primaryEpochs []proto.EpochStart, primarySeq uint64) (int, error) {
+	// The same epoch number opened by another node (no witness, split) is
+	// another history.
+	theirs := map[uint64]string{}
+	for _, e := range primaryEpochs {
+		theirs[e.Epoch] = e.NodeID
+	}
+	local, err := s.Epochs(ctx)
+	if err != nil {
+		return 0, err
+	}
+	mine := map[uint64]string{}
+	for _, e := range local {
+		mine[e.Epoch] = e.NodeID
+	}
+	sameOpener := func(epoch uint64) bool {
+		a, b := theirs[epoch], mine[epoch]
+		return a == "" || b == "" || a == b
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT seq, epoch, tbl, pk, op, COALESCE(row, '') FROM changelog ORDER BY seq`)
 	if err != nil {
 		return 0, err
@@ -692,7 +733,7 @@ func (s *Store) SaveConflicts(ctx context.Context, primaryEpochs []proto.EpochSt
 			rows.Close()
 			return 0, err
 		}
-		if c.Table != "epochs" && !InHistory(primaryEpochs, primarySeq, c.Seq, c.Epoch) {
+		if c.Table != "epochs" && (!InHistory(primaryEpochs, primarySeq, c.Seq, c.Epoch) || !sameOpener(c.Epoch)) {
 			list = append(list, c)
 		}
 	}
