@@ -205,6 +205,12 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		dhcpEngine.Pinger, hm.PingAvailable = p, true
 	}
 	dhcpEngine.Hooks = &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, Reload: dm, Log: log, Active: activeOwner(dhcpEngine)}
+	if cfg.Clustered() {
+		// The DHCP sockets open below, before the cluster node has started
+		// and set the HA policy (cluster.New derives keys, which takes a
+		// while): until then, hand out no new address.
+		holdDHCP(dhcpEngine)
+	}
 	if err := hm.Reload(ctx); err != nil {
 		return fmt.Errorf("DHCP: %w", err)
 	}
@@ -296,6 +302,14 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	err = srv.ListenAndServe(ctx, ln)
 	log.Info("stopped")
 	return err
+}
+
+// holdDHCP sets the DHCP policy of a cluster node that has not started its
+// cluster yet: no new address and no client served on its own initiative,
+// like a passive node; existing leases are still renewed. The cluster node
+// replaces it as soon as it starts.
+func holdDHCP(e *dhcpsrv.Engine) {
+	e.SetPolicy(func(string, uint32) bool { return false }, func(byte) bool { return false })
 }
 
 func (n *Node) openStore(ctx context.Context) error {
