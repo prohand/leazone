@@ -77,3 +77,44 @@ func TestDisabledObjects(t *testing.T) {
 		t.Fatalf("missing forwarders %v", want)
 	}
 }
+
+// A disabled TXT record with a quote, a backslash or a control character is
+// recognized in the zone export (presentation format) from the raw text the
+// API gives.
+func TestDisabledTXTEscaped(t *testing.T) {
+	export := "$ORIGIN example.org.\n$TTL 3600\n" +
+		`a IN TXT "say \"hi\" c:\\dir\009tab"` + "\n" +
+		`b IN TXT "keep \"me\""` + "\n"
+	im, url := newImporter(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.URL.Path {
+		case "/api/settings/get":
+			w.Write([]byte(`{"status":"ok","response":{"version":"13.0"}}`))
+		case "/api/zones/list":
+			w.Write([]byte(`{"status":"ok","response":{"zones":[{"name":"example.org","type":"Primary"}]}}`))
+		case "/api/zones/export":
+			w.Write([]byte(export))
+		case "/api/zones/records/get":
+			w.Write([]byte(`{"status":"ok","response":{"records":[
+				{"name":"a.example.org","type":"TXT","disabled":true,"rData":{"text":"say \"hi\" c:\\dir\ttab"}},
+				{"name":"b.example.org","type":"TXT","disabled":false,"rData":{"text":"keep \"me\""}}]}}`))
+		default:
+			w.Write([]byte(`{"status":"ok","response":{}}`))
+		}
+	})
+	ctx := context.Background()
+	if _, err := im.Run(ctx, Options{URL: url, Token: "t", DryRun: no(), DHCP: no(), Forwarders: no()}); err != nil {
+		t.Fatal(err)
+	}
+	z, err := im.DNS.ZoneByName(ctx, "example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, _ := im.DNS.Records(ctx, z.ID)
+	if len(recs) != 1 || recs[0].Name != "b" {
+		for _, r := range recs {
+			t.Logf("%+v", r)
+		}
+		t.Fatalf("records: %d", len(recs))
+	}
+}

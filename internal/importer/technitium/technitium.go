@@ -368,12 +368,46 @@ func rrKey(rr dns.RR) string {
 	case *dns.MX:
 		return recordKey(name, "MX", fmt.Sprintf("%d %s", v.Preference, v.Mx))
 	case *dns.TXT:
-		return recordKey(name, "TXT", strings.Join(v.Txt, ""))
+		// The export is in presentation format (\" \\ \DDD), the API gives
+		// the raw text: compare raw texts.
+		raw := make([]string, len(v.Txt))
+		for i, t := range v.Txt {
+			raw[i] = unescapeTXT(t)
+		}
+		return recordKey(name, "TXT", strings.Join(raw, ""))
 	case *dns.SRV:
 		return recordKey(name, "SRV", fmt.Sprintf("%d %d %d %s", v.Priority, v.Weight, v.Port, v.Target))
 	}
 	return ""
 }
+
+// unescapeTXT reads a TXT character-string in presentation format (\X and
+// \DDD) back into raw bytes.
+func unescapeTXT(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '\\' || i+1 >= len(s) {
+			b.WriteByte(c)
+			continue
+		}
+		if i+3 < len(s) && isDigit(s[i+1]) && isDigit(s[i+2]) && isDigit(s[i+3]) {
+			if v := int(s[i+1]-'0')*100 + int(s[i+2]-'0')*10 + int(s[i+3]-'0'); v <= 255 {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i+1])
+		i++
+	}
+	return b.String()
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z tZone) {
 	if _, err := im.DNS.ZoneByName(ctx, z.Name); err == nil {
