@@ -321,6 +321,29 @@ func (sz *signedZone) nsec3For(name string) (*dns.NSEC3, bool) {
 	return sz.n3[sz.n3hashes[i-1]], false
 }
 
+// records answers a query of type NSEC or RRSIG at name (an owner of the
+// zone): its NSEC record, or every signature it owns.
+func (sz *signedZone) records(name string, qtype uint16) []dns.RR {
+	switch qtype {
+	case dns.TypeNSEC:
+		if n := sz.nsec[name]; n != nil {
+			return []dns.RR{dns.Copy(n)}
+		}
+	case dns.TypeRRSIG:
+		types := make([]uint16, 0, len(sz.sigs[name]))
+		for t := range sz.sigs[name] {
+			types = append(types, t)
+		}
+		slices.Sort(types)
+		var out []dns.RR
+		for _, t := range types {
+			out = append(out, copyRRs(sz.sigs[name][t], "")...)
+		}
+		return out
+	}
+	return nil
+}
+
 // closestEncloser returns the longest existing ancestor of name and the
 // "next closer" name (one label longer, towards name).
 func (z *zoneData) closestEncloser(name string) (ce, next string) {
@@ -446,8 +469,8 @@ func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 		if h.Rrtype == dns.TypeCNAME && k.owner == cur {
 			cur = strings.ToLower(rr.(*dns.CNAME).Target)
 		}
-		if done[k] {
-			continue
+		if done[k] || k.t == dns.TypeRRSIG {
+			continue // the signatures asked for are not signed
 		}
 		done[k] = true
 		p := get(k.owner, k.t)

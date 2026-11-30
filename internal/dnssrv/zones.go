@@ -202,6 +202,13 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 			}
 			return authResult{msg: m, authorized: true}
 		}
+		if _, exact := z.rrs[name]; exact && z.sec != nil {
+			// The DNSSEC records of a signed zone are asked for too.
+			if s := z.sec.records(name, qtype); len(s) > 0 {
+				m.Answer = append(m.Answer, s...)
+				return authResult{msg: m, authorized: true}
+			}
+		}
 		if s := sets[qtype]; len(s) > 0 {
 			m.Answer = append(m.Answer, copyRRs(s, owner)...)
 			return authResult{msg: m, authorized: true}

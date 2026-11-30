@@ -139,3 +139,21 @@ func TestDSAtChildApexFromParent(t *testing.T) {
 		})
 	}
 }
+
+// A query of type NSEC (or RRSIG) in a signed zone gets the record, not a
+// NODATA whose proof lists the type.
+func TestDNSSECQueryNSECAndRRSIG(t *testing.T) {
+	auth, val, _ := signedPair(t, dns.ED25519, "nsec")
+	if m := askDO(val, "www.maison.lan", dns.TypeNSEC); m.Rcode != dns.RcodeSuccess || !m.AuthenticatedData || !hasRR(m.Answer, dns.TypeNSEC) {
+		t.Fatalf("NSEC query: %v", m)
+	}
+	m := askDO(auth, "www.maison.lan", dns.TypeRRSIG)
+	if m.Rcode != dns.RcodeSuccess || countRR(m.Answer, dns.TypeRRSIG) < 3 { // A, AAAA, NSEC
+		t.Fatalf("RRSIG query: %v", m)
+	}
+	for _, rr := range m.Answer {
+		if rr.Header().Rrtype != dns.TypeRRSIG || rr.Header().Name != "www.maison.lan." {
+			t.Fatalf("RRSIG answer: %v", m)
+		}
+	}
+}
