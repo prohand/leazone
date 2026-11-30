@@ -54,3 +54,43 @@ func TestUpDown(t *testing.T) {
 		t.Fatalf("stale VIP not removed: %v", err)
 	}
 }
+
+// A long interface name ("<if>:lz" over 15 characters) and a /32 VIP (a
+// primary address): the VIP is still recognized as ours after a crash.
+func TestLongInterfaceNameLabel(t *testing.T) {
+	m, _ := New("10.77.0.10/32", "enp0s31f6.100", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if l := m.label(); len(l) > 15 || l == m.Interface {
+		t.Fatalf("label %q", l)
+	}
+	if !m.leazoneAddr(&netlink.Addr{Label: m.label()}) {
+		t.Fatal("our VIP not recognized")
+	}
+	if m.leazoneAddr(&netlink.Addr{Label: m.Interface}) {
+		t.Fatal("host primary address taken for the VIP")
+	}
+	short, _ := New("10.77.0.10/32", "eno1", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if short.label() != "eno1:lz" || !short.leazoneAddr(&netlink.Addr{Label: "eno1:lz"}) {
+		t.Fatalf("short label %q", short.label())
+	}
+	if os.Geteuid() != 0 {
+		return
+	}
+	l := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: "lzvipveth0.100"}, PeerName: "lzvip3"}
+	if err := netlink.LinkAdd(l); err != nil {
+		t.Skip(err)
+	}
+	defer netlink.LinkDel(l)
+	netlink.LinkSetUp(l)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m, _ = New("10.77.0.11/32", "lzvipveth0.100", log)
+	if err := m.Up(); err != nil {
+		t.Fatal(err)
+	}
+	m2, _ := New("10.77.0.11/32", "lzvipveth0.100", log) // after a crash
+	if err := m2.Down(); err != nil {
+		t.Fatalf("stale VIP not removed: %v", err)
+	}
+	if err := m2.Up(); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+}
