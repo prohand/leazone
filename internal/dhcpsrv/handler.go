@@ -405,14 +405,21 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 			continue
 		}
 		l := &Lease{ScopeID: s.ID, IP: ip, MAC: mac, ClientID: cid, State: StateOffered, Starts: now, Ends: now.Add(offerHold)}
+		keep := false
 		if cur != nil && cur.sameClient(mac, cid) {
 			l.Hostname, l.DNSName = cur.Hostname, cur.DNSName
 			if cur.State == StateBound && cur.Active(now) {
 				// A bound client re-discovering keeps its lease bound.
 				l.State, l.Starts, l.Ends = StateBound, cur.Starts, cur.Ends
+				keep = true
 			}
 		}
 		e.leaseFields(p, l)
+		if keep {
+			// The lease stays as registered in DNS: the REQUEST that follows
+			// sees the new name and updates the records.
+			l.Hostname = cur.Hostname
+		}
 		e.store(ctx, l)
 		e.mu.Unlock()
 		return e.reply(p, s, src, dhcpv4.MessageTypeOffer, ip, time.Duration(s.LeaseTime)*time.Second)
