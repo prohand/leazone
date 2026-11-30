@@ -485,3 +485,51 @@ func TestSameEpochOtherNode(t *testing.T) {
 		t.Fatalf("conflicts: %+v", cs)
 	}
 }
+
+// Using an API token marks it (last_used_at) on the node that served the
+// request: not a config change (no journal entry, same config hash, so a
+// secondary stays "in sync"), but shipped to the peer as state.
+func TestTokenUseIsNotConfig(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	a.BeginEpoch(ctx, 1, "A", "node1", "bootstrap")
+	seed(t, adb)
+	exec(t, adb, `INSERT INTO api_tokens(id, user_id, name, prefix, secret_hash, scope, created_at) VALUES ('t1', 'u1', 't', 'p', 'h', 'read', 1)`)
+	b.SetRecording(ctx, false, 0)
+	ch, _ := a.ChangesAfter(ctx, 0, 1000)
+	if err := b.Apply(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	sameConfig(t, a, b)
+	_, before, _ := a.Position(ctx)
+	a.ClearOutbox(ctx)
+	exec(t, adb, `UPDATE api_tokens SET last_used_at = 500 WHERE id = 't1'`)
+	exec(t, bdb, `UPDATE api_tokens SET last_used_at = 400 WHERE id = 't1'`)
+	if _, after, _ := a.Position(ctx); after != before {
+		t.Fatal("token use journaled as a config change")
+	}
+	sameConfig(t, a, b)
+	_, rows, _ := a.Outbox(ctx, 100)
+	if len(rows) != 1 || rows[0].Op != "touch" {
+		t.Fatalf("outbox: %+v", rows)
+	}
+	if err := b.ApplyState(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(bdb, `SELECT last_used_at FROM api_tokens WHERE id = 't1'`); n != 500 {
+		t.Fatalf("last use on the peer: %d", n)
+	}
+	// Older value: the latest use is kept.
+	if err := b.ApplyState(ctx, []proto.StateRow{{Table: "api_tokens", Op: "touch", Row: `{"id":"t1","last_used_at":100}`}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(bdb, `SELECT last_used_at FROM api_tokens WHERE id = 't1'`); n != 500 {
+		t.Fatalf("last use went back: %d", n)
+	}
+	// Other changes of the token are still config.
+	exec(t, adb, `UPDATE api_tokens SET revoked_at = 9 WHERE id = 't1'`)
+	if _, after, _ := a.Position(ctx); after != before+1 {
+		t.Fatal("token revocation not journaled")
+	}
+}

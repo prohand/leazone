@@ -42,6 +42,14 @@ var ConfigTables = []struct {
 	{"block_lists", ""}, {"block_rules", ""}, {"block_policies", ""}, {"dnssec_keys", ""},
 }
 
+// localColumns are columns of config tables that each node writes for
+// itself (usage marks): they are left out of the journal, the snapshots,
+// the backups and the config hash, and shipped as state instead (op
+// "touch", the larger value wins). Writing them on a secondary does not
+// make its configuration differ, and on the primary does not journal a
+// config change outside BeginWrite.
+var localColumns = map[string][]string{"api_tokens": {"last_used_at"}}
+
 // StateTables are merged between nodes (no single source of truth).
 var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery_usage", "login_guard", "audit_log", "user_activity"}
 
@@ -58,6 +66,8 @@ type table struct {
 	// uniques lists the UNIQUE constraints other than the primary key
 	// (column names of each).
 	uniques [][]string
+	// local: columns not replicated as config (localColumns).
+	local map[string]bool
 }
 
 // Store manages replication tables and triggers.
@@ -77,6 +87,14 @@ func Open(ctx context.Context, db *store.DB) (*Store, error) {
 			return nil, err
 		}
 		t.filter = ct.Filter
+		for _, c := range localColumns[t.name] {
+			if t.has(c) {
+				if t.local == nil {
+					t.local = map[string]bool{}
+				}
+				t.local[c] = true
+			}
+		}
 		s.config = append(s.config, t)
 		s.byName[t.name] = t
 	}
@@ -158,10 +176,23 @@ func (s *Store) inspect(ctx context.Context, name string) (*table, error) {
 	return t, nil
 }
 
-// rowJSON is a json_object() expression of the row (blobs in hex).
+func (t *table) has(col string) bool {
+	for _, c := range t.cols {
+		if c.name == col {
+			return true
+		}
+	}
+	return false
+}
+
+// rowJSON is a json_object() expression of the row (blobs in hex), without
+// the local columns.
 func (t *table) rowJSON(prefix string) string {
 	parts := make([]string, 0, len(t.cols))
 	for _, c := range t.cols {
+		if t.local[c.name] {
+			continue
+		}
 		v := prefix + "." + c.name
 		if c.blob {
 			v = "hex(" + v + ")"
@@ -219,9 +250,34 @@ func (s *Store) installTriggers(ctx context.Context) error {
 			return fmt.Sprintf(`INSERT INTO changelog(epoch, tbl, pk, op, row, ts) VALUES ((SELECT epoch FROM repl_state WHERE id = 1), '%s', %s.%s, '%s', %s, %s)`,
 				t.name, p, t.pk, op, row, nowMs)
 		}
+		upd := ""
+		if len(t.local) > 0 {
+			// Not when only local columns are set.
+			var cols []string
+			for _, c := range t.cols {
+				if !t.local[c.name] {
+					cols = append(cols, c.name)
+				}
+			}
+			upd = " OF " + strings.Join(cols, ", ")
+			var parts []string
+			for _, c := range t.cols {
+				if t.local[c.name] {
+					parts = append(parts, fmt.Sprintf("'%s', NEW.%s", c.name, c.name))
+				}
+			}
+			var local []string
+			for c := range t.local {
+				local = append(local, c)
+			}
+			sort.Strings(local)
+			stmts = append(stmts, fmt.Sprintf(`CREATE TRIGGER repl_%s_l AFTER UPDATE OF %s ON %s WHEN (SELECT applying = 0 FROM repl_state WHERE id = 1)
+				BEGIN INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'touch', json_object('%s', %s, %s)); END`,
+				t.name, strings.Join(local, ", "), t.name, t.name, t.pk, t.pkExpr("NEW"), strings.Join(parts, ", ")))
+		}
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; END`, t.name, t.name, cond("NEW"), ins("upsert", "NEW")),
-			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, cond("NEW"), ins("upsert", "NEW")),
+			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE%s ON %s WHEN %s BEGIN %s; END`, t.name, upd, t.name, cond("NEW"), ins("upsert", "NEW")),
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, cond("OLD"), ins("delete", "OLD")))
 	}
 	for _, t := range s.state {
@@ -1049,6 +1105,12 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 	}
 	return s.withApplying(ctx, true, func(tx *sql.Tx) error {
 		for _, r := range rows {
+			if r.Op == "touch" {
+				if err := s.touch(ctx, tx, r); err != nil {
+					return err
+				}
+				continue
+			}
 			t := s.state[r.Table]
 			if t == nil {
 				continue
@@ -1089,6 +1151,38 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 		}
 		return nil
 	})
+}
+
+// touch merges the local columns of a config row (the larger value wins;
+// a row unknown here is ignored).
+func (s *Store) touch(ctx context.Context, tx *sql.Tx, r proto.StateRow) error {
+	t := s.byName[r.Table]
+	if t == nil || len(t.local) == 0 {
+		return nil
+	}
+	row, err := decodeRow(r.Row)
+	if err != nil {
+		return err
+	}
+	pk, err := t.pkArg(row[t.pk])
+	if err != nil {
+		return err
+	}
+	for c := range t.local {
+		v, ok := row[c]
+		if !ok || v == nil {
+			continue
+		}
+		v, err := t.colArg(c, v)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET %s = CASE WHEN %s IS NULL OR %s < ? THEN ? ELSE %s END WHERE %s = ?`,
+			t.name, c, c, c, c, t.pk), v, v, pk); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) insertNoPK(ctx context.Context, tx *sql.Tx, t *table, row map[string]any) error {
