@@ -296,10 +296,18 @@ func (e *Engine) ApplyRemote(ctx context.Context, list []Lease) {
 		return
 	}
 	for _, c := range changes {
-		wasBound := c.old.State == StateBound && c.old.Active(now)
+		// A bound lease past its end but not swept yet still has its DNS
+		// records: it counts as bound, or nobody would ever remove them.
+		wasBound := c.old.State == StateBound
 		isBound := c.new.State == StateBound && c.new.Active(now)
+		same := c.old.sameClient(c.new.MAC, c.new.ClientID)
 		switch {
-		case wasBound && (!isBound || !c.old.sameClient(c.new.MAC, c.new.ClientID)):
+		case wasBound && (!isBound || !same):
+			// The same client's lease still bound but past its end: Sweep
+			// expires it and calls Hooks.Ended (only once).
+			if !isBound && same && c.new.State == StateBound {
+				break
+			}
 			e.Hooks.Ended(ctx, c.sc, c.old)
 			if isBound {
 				e.setDNSName(ctx, c.new, e.Hooks.Bound(ctx, c.sc, c.new))
