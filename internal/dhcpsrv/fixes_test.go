@@ -3,6 +3,7 @@ package dhcpsrv
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -106,5 +107,27 @@ func TestClientIDChangeMovesDNSOwner(t *testing.T) {
 	e.ApplyRemote(ctx, []Lease{l})
 	if got := h.log[len(h.log)-2:]; fmt.Sprint(got) != fmt.Sprint([]string{"Ended " + m, "Bound " + k}) {
 		t.Fatalf("ApplyRemote hooks: %q", h.log)
+	}
+}
+
+// A request without client identity (hlen 0, no option 61) is ignored: it
+// would match a declined address (no identity either) or another such client.
+func TestNoClientIdentity(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ctx := context.Background()
+	ip, _ := dora(t, e, mac(1), 10)
+	decline, _ := dhcpv4.New(dhcpv4.WithMessageType(dhcpv4.MessageTypeDecline), dhcpv4.WithHwAddr(mac(1)),
+		dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(net.IP(ip.AsSlice()))))
+	e.Handle(ctx, Packet{Msg: decline, IfIndex: 10})
+	noID := func(d *dhcpv4.DHCPv4) { d.ClientHWAddr = nil; d.HWType = 0 }
+	if r := e.Handle(ctx, Packet{Msg: request(mac(1), ip, netip.Addr{}, noID), IfIndex: 10}); r != nil && r.Msg.MessageType() == dhcpv4.MessageTypeAck {
+		t.Fatal("declined address acknowledged to a client without identity")
+	}
+	if r := e.Handle(ctx, Packet{Msg: discover(mac(1), noID), IfIndex: 10}); r != nil {
+		t.Fatalf("client without identity answered: %v", r.Msg.MessageType())
+	}
+	l := Lease{State: StateDeclined}
+	if l.sameClient("", "") {
+		t.Fatal("two empty identities are the same client")
 	}
 }

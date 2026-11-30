@@ -254,6 +254,12 @@ func (e *Engine) handle(ctx context.Context, p Packet) *Reply {
 	mt := m.MessageType()
 	mac := m.ClientHWAddr.String()
 	cid := clientIDOf(m)
+	if mac == "" && cid == "" {
+		// No client identity (hlen 0, no option 61): it could not be told
+		// apart from other such clients or from a declined address.
+		e.log.Debug("DHCP request ignored: no client identity", "type", mt, "giaddr", m.GatewayIPAddr, "ifindex", p.IfIndex)
+		return nil
+	}
 
 	e.mu.Lock()
 	s, src := e.selectScope(p)
