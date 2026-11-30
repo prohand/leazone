@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/miekg/dns"
+
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/netif"
@@ -290,9 +292,97 @@ func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fw
 	return nil
 }
 
+// tRecord is a record as /api/zones/records/get lists it.
+type tRecord struct {
+	Name     string                     `json:"name"`
+	Type     string                     `json:"type"`
+	Disabled bool                       `json:"disabled"`
+	RData    map[string]json.RawMessage `json:"rData"`
+}
+
+func (r tRecord) str(field string) string {
+	var v any
+	_ = json.Unmarshal(r.RData[field], &v)
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
+// key identifies a record by owner, type and value, to find the disabled
+// records of Technitium in its zone export ("" when the type is not one
+// Leazone imports).
+func (r tRecord) key() string {
+	var val string
+	switch r.Type {
+	case "A", "AAAA":
+		a, err := netip.ParseAddr(r.str("ipAddress"))
+		if err != nil {
+			return ""
+		}
+		val = a.String()
+	case "CNAME":
+		val = r.str("cname")
+	case "PTR":
+		val = r.str("ptrName")
+	case "NS":
+		val = r.str("nameServer")
+	case "MX":
+		val = r.str("preference") + " " + r.str("exchange")
+	case "TXT":
+		val = r.str("text")
+	case "SRV":
+		val = r.str("priority") + " " + r.str("weight") + " " + r.str("port") + " " + r.str("target")
+	default:
+		return ""
+	}
+	return recordKey(r.Name, r.Type, val)
+}
+
+func recordKey(name, typ, val string) string {
+	norm := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".")) }
+	if typ == "TXT" {
+		return norm(name) + "|" + typ + "|" + val
+	}
+	f := strings.Fields(val)
+	for i := range f {
+		f[i] = norm(f[i])
+	}
+	return norm(name) + "|" + typ + "|" + strings.Join(f, " ")
+}
+
+// rrKey is tRecord.key for a record of the zone export.
+func rrKey(rr dns.RR) string {
+	name := rr.Header().Name
+	switch v := rr.(type) {
+	case *dns.A:
+		return recordKey(name, "A", v.A.String())
+	case *dns.AAAA:
+		return recordKey(name, "AAAA", v.AAAA.String())
+	case *dns.CNAME:
+		return recordKey(name, "CNAME", v.Target)
+	case *dns.PTR:
+		return recordKey(name, "PTR", v.Ptr)
+	case *dns.NS:
+		return recordKey(name, "NS", v.Ns)
+	case *dns.MX:
+		return recordKey(name, "MX", fmt.Sprintf("%d %s", v.Preference, v.Mx))
+	case *dns.TXT:
+		return recordKey(name, "TXT", strings.Join(v.Txt, ""))
+	case *dns.SRV:
+		return recordKey(name, "SRV", fmt.Sprintf("%d %d %d %s", v.Priority, v.Weight, v.Port, v.Target))
+	}
+	return ""
+}
+
 func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z tZone) {
 	if _, err := im.DNS.ZoneByName(ctx, z.Name); err == nil {
 		rep.add("zone", z.Name, "skip", "la zone existe déjà dans Leazone")
+		return
+	}
+	// Leazone has no disabled zone: importing it would make it answer.
+	if z.Disabled {
+		rep.add("zone", z.Name, "skip", "zone désactivée dans Technitium : non importée (Leazone n'a pas de zone désactivée)")
 		return
 	}
 	text, _, err := c.raw(ctx, "/api/zones/export", url.Values{"zone": {z.Name}})
@@ -305,19 +395,42 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		rep.add("zone", z.Name, "error", "export de la zone illisible : "+perrs[0])
 		return
 	}
+	// Disabled records: Leazone has no disabled record, they are left out.
+	var recs struct {
+		Records []tRecord `json:"records"`
+	}
+	if err := c.get(ctx, "/api/zones/records/get", url.Values{"domain": {z.Name}, "zone": {z.Name}, "listZone": {"true"}}, &recs); err != nil {
+		rep.add("zone", z.Name, "error", "liste des enregistrements : "+err.Error())
+		return
+	}
+	off := map[string]bool{}
+	nOff := 0
+	for _, r := range recs.Records {
+		if r.Disabled {
+			nOff++
+			if k := r.key(); k != "" {
+				off[k] = true
+			}
+		}
+	}
+	var lines []string
 	n := 0
 	for _, rr := range rrs {
+		if k := rrKey(rr); k != "" && off[k] {
+			continue
+		}
+		lines = append(lines, rr.String())
 		switch rr.Header().Rrtype {
 		case 1, 28, 5, 15, 16, 33, 12, 2: // A AAAA CNAME MX TXT SRV PTR NS
 			n++
 		}
 	}
+	note := ""
+	if nOff > 0 {
+		note = fmt.Sprintf(", %d enregistrements désactivés dans Technitium non importés", nOff)
+	}
 	if rep.DryRun {
-		detail := fmt.Sprintf("%d enregistrements", n)
-		if z.Disabled {
-			detail += " (zone désactivée dans Technitium)"
-		}
-		rep.add("zone", z.Name, "create", detail)
+		rep.add("zone", z.Name, "create", fmt.Sprintf("%d enregistrements", n)+note)
 		return
 	}
 	created, err := im.DNS.CreateZone(ctx, dnsconf.ZoneInput{Name: z.Name})
@@ -325,7 +438,7 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		rep.add("zone", z.Name, "error", err.Error())
 		return
 	}
-	res, err := im.DNS.Import(ctx, created.ID, string(text), false)
+	res, err := im.DNS.Import(ctx, created.ID, strings.Join(lines, "\n")+"\n", false)
 	if err != nil {
 		// No empty zone left behind: it would answer with authority for
 		// the domain, and a new attempt would skip it as existing.
@@ -340,7 +453,7 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 	if res.Skipped+skipped > 1 { // the SOA is always skipped
 		detail += fmt.Sprintf(", %d ignorés (SOA, types non gérés)", res.Skipped)
 	}
-	rep.add("zone", z.Name, "create", detail)
+	rep.add("zone", z.Name, "create", detail+note)
 }
 
 // fwdTarget is a Technitium "name server address" converted to a forwarder.
@@ -401,10 +514,7 @@ func splitHostPort(s string) (string, int) {
 
 func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z tZone) {
 	var recs struct {
-		Records []struct {
-			Type  string                     `json:"type"`
-			RData map[string]json.RawMessage `json:"rData"`
-		} `json:"records"`
+		Records []tRecord `json:"records"`
 	}
 	if err := c.get(ctx, "/api/zones/records/get", url.Values{"domain": {z.Name}, "zone": {z.Name}, "listZone": {"true"}}, &recs); err != nil {
 		rep.add("forwarder", z.Name, "error", err.Error())
@@ -433,6 +543,12 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 			continue
 		}
 		in.Domain = z.Name
+		// A disabled zone or FWD record is imported disabled.
+		if z.Disabled || r.Disabled {
+			enabled := false
+			in.Enabled = &enabled
+			label += " (désactivé dans Technitium)"
+		}
 		im.createForwarder(ctx, rep, label, in)
 	}
 	if !found {
