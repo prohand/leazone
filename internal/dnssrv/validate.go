@@ -460,7 +460,19 @@ find:
 	return negResult{st: vBogus, why: "preuve de non-existence absente ou incomplète pour " + name}
 }
 
+// delegationBitmap tells whether a NSEC(3) bitmap is the one of a zone cut
+// (NS without SOA) or of a DNAME: such a record says nothing of the names
+// below its owner (RFC 6840 §4.1, RFC 5155 §8.3, RFC 6672 §5.3.4).
+func delegationBitmap(bitmap []uint16) bool {
+	return hasType(bitmap, dns.TypeNS) && !hasType(bitmap, dns.TypeSOA) || hasType(bitmap, dns.TypeDNAME)
+}
+
 func (v *validator) nsecProof(name string, qtype uint16, nx bool, nsecs []*dns.NSEC, res *negResult) bool {
+	for _, n := range nsecs {
+		if o := strings.ToLower(n.Hdr.Name); o != name && dns.IsSubDomain(o, name) && delegationBitmap(n.TypeBitMap) {
+			return false // name is below a delegation or a DNAME of the signer
+		}
+	}
 	var cover *dns.NSEC
 	for _, n := range nsecs {
 		if strings.EqualFold(n.Hdr.Name, name) {
@@ -557,6 +569,9 @@ func (v *validator) nsec3Proof(name string, qtype uint16, nx bool, ns []*dns.NSE
 	}
 	if ce == "" {
 		return false
+	}
+	if delegationBitmap(match(ce).TypeBitMap) {
+		return false // the names below a delegation or a DNAME are not in this zone
 	}
 	c := cover(next)
 	if c == nil {

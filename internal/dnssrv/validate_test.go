@@ -1,0 +1,55 @@
+package dnssrv
+
+import (
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+
+	"github.com/prohand/leazone/internal/dnsconf"
+	"github.com/prohand/leazone/internal/dnssec"
+)
+
+// signWith signs an RRset with a key of maison.lan (the KSK is a zone key:
+// its signatures are as valid as the ZSK's).
+func signWith(t *testing.T, k *dnssec.Key, set ...dns.RR) dns.RR {
+	t.Helper()
+	inc, exp := sigWindow(time.Now())
+	h := set[0].Header()
+	sig := &dns.RRSIG{Hdr: dns.RR_Header{Name: h.Name, Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: h.Ttl},
+		Algorithm: k.Algorithm, KeyTag: k.KeyTag, SignerName: "maison.lan.", Inception: inc, Expiration: exp}
+	if err := sig.Sign(k.Signer, set); err != nil {
+		t.Fatal(err)
+	}
+	return sig
+}
+
+// A NSEC(3) of a signed delegation (NS DS, no SOA) cannot deny a name
+// below it: the child zone owns those names (RFC 6840 §4.1, RFC 5155 §8.3).
+func TestDNSSECDelegationProofBelowCut(t *testing.T) {
+	for _, mode := range []string{"nsec", "nsec3"} {
+		t.Run(mode, func(t *testing.T) {
+			auth, _, ksk := signedPair(t, dns.ED25519, mode)
+			h := &forger{auth: auth, target: "x.sub.maison.lan.", edit: func(resp *dns.Msg) {
+				soa, _ := dns.NewRR("maison.lan. 300 IN SOA ns.maison.lan. admin.maison.lan. 2026010100 3600 600 604800 300")
+				var den dns.RR
+				if mode == "nsec" {
+					den = &dns.NSEC{Hdr: dns.RR_Header{Name: "sub.maison.lan.", Rrtype: dns.TypeNSEC, Class: dns.ClassINET, Ttl: 300},
+						NextDomain: "www.maison.lan.", TypeBitMap: []uint16{dns.TypeNS, dns.TypeDS, dns.TypeRRSIG, dns.TypeNSEC}}
+				} else {
+					hs := dns.HashName("sub.maison.lan.", dns.SHA1, 0, "")
+					den = &dns.NSEC3{Hdr: dns.RR_Header{Name: hs + ".maison.lan.", Rrtype: dns.TypeNSEC3, Class: dns.ClassINET, Ttl: 300},
+						Hash: dns.SHA1, HashLength: 20, NextDomain: hs, TypeBitMap: []uint16{dns.TypeNS, dns.TypeDS, dns.TypeRRSIG}}
+				}
+				resp.Answer, resp.Extra = nil, nil
+				resp.Rcode = dns.RcodeNameError
+				resp.Authoritative = true
+				resp.Ns = []dns.RR{soa, signWith(t, ksk, soa), den, signWith(t, ksk, den)}
+			}}
+			val := validatingEngine(t, h, ksk, dnsconf.DefaultSettings())
+			if m := askDO(val, "x.sub.maison.lan", dns.TypeA); m.Rcode != dns.RcodeServerFailure {
+				t.Fatalf("parent-side denial below a delegation accepted: %v", m)
+			}
+		})
+	}
+}
