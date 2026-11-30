@@ -419,8 +419,8 @@ func (p *proof) denial(name string, nxdomain bool) {
 // local zones (client asked with the DO bit).
 func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 	proofs := map[*zoneData]*proof{}
-	get := func(name string) *proof {
-		z := zs.find(name)
+	get := func(name string, t uint16) *proof {
+		z := zs.zoneFor(name, t)
 		if z == nil || z.sec == nil {
 			return nil
 		}
@@ -450,7 +450,7 @@ func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 			continue
 		}
 		done[k] = true
-		p := get(k.owner)
+		p := get(k.owner, k.t)
 		if p == nil {
 			continue
 		}
@@ -481,7 +481,7 @@ func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 				continue
 			}
 			d := strings.ToLower(rr.Header().Name)
-			p := get(d)
+			p := get(d, dns.TypeNS)
 			if p == nil {
 				break
 			}
@@ -512,7 +512,7 @@ func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 			}
 		}
 		if hasSOA && !answered {
-			if p := get(cur); p != nil {
+			if p := get(cur, qtype); p != nil {
 				p.ns = append(p.ns, copyRRs(p.z.sec.sigs[p.z.name][dns.TypeSOA], "")...)
 				p.denial(cur, m.Rcode == dns.RcodeNameError)
 			}

@@ -92,3 +92,50 @@ func TestDNSSECDNAMESynthesizedCNAME(t *testing.T) {
 		}
 	}
 }
+
+// The DS of a local child zone is answered by its local parent zone, with
+// the parent's signatures and denial (RFC 4035 §3.1.4.1).
+func TestDSAtChildApexFromParent(t *testing.T) {
+	for _, mode := range []string{"nsec", "nsec3"} {
+		t.Run(mode, func(t *testing.T) {
+			keys := map[string][]*dnssec.Key{}
+			for id, name := range map[string]string{"z1": "maison.lan", "z2": "sub.maison.lan"} {
+				for _, role := range []string{dnssec.KSK, dnssec.ZSK} {
+					k, err := dnssec.Generate(name, role, dns.ED25519)
+					if err != nil {
+						t.Fatal(err)
+					}
+					k.State = dnssec.StateActive
+					keys[id] = append(keys[id], k)
+				}
+			}
+			auth := New(quiet, 0)
+			auth.SetDNSSEC(DNSSECConfig{Keys: keys, NSECMode: map[string]string{"z1": mode, "z2": mode}})
+			z, r := testZones()
+			sub := &dnsconf.Zone{ID: "z2", Name: "sub.maison.lan", Kind: dnsconf.KindPrimary, TTL: 3600, Serial: 1, SOA: z[0].SOA}
+			r["z2"] = []*dnsconf.Record{{Name: "host", Type: "A", Data: dnsconf.RecordData{IP: "192.168.1.60"}}}
+			auth.Load(append(z, sub), r, nil, dnsconf.DefaultSettings())
+
+			m := askDO(auth, "sub.maison.lan", dns.TypeDS)
+			if m.Rcode != dns.RcodeSuccess || len(m.Answer) != 0 {
+				t.Fatalf("DS at the child apex: %v", m)
+			}
+			for _, rr := range m.Ns {
+				if s, ok := rr.(*dns.RRSIG); ok && s.SignerName != "maison.lan." {
+					t.Fatalf("DS denial signed by %s: %v", s.SignerName, m)
+				}
+				if rr.Header().Rrtype == dns.TypeSOA && rr.Header().Name != "maison.lan." {
+					t.Fatalf("SOA of the child: %v", m)
+				}
+			}
+			// Other types at the apex still come from the child.
+			if m := askDO(auth, "sub.maison.lan", dns.TypeSOA); len(m.Answer) == 0 || m.Answer[0].Header().Name != "sub.maison.lan." {
+				t.Fatalf("SOA of the child zone: %v", m)
+			}
+			val := validatingEngine(t, auth, keys["z1"][0], dnsconf.DefaultSettings())
+			if m := askDO(val, "sub.maison.lan", dns.TypeDS); m.Rcode != dns.RcodeSuccess || !m.AuthenticatedData {
+				t.Fatalf("validated DS denial: %v", m)
+			}
+		})
+	}
+}
