@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,5 +80,42 @@ func TestPushedLeaseOfUnknownScopeRefused(t *testing.T) {
 	}
 	if len(n.d.DHCP.Leases()) != 1 {
 		t.Fatal("lease not applied")
+	}
+}
+
+// With mixed versions (config frozen) the follower asks the primary once
+// per heartbeat interval, not in a tight loop, and is not shown as synced.
+func TestFrozenFollowerPaces(t *testing.T) {
+	n := idleNode(t, nil)
+	var mu sync.Mutex
+	calls := 0
+	n.client.Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return jsonResp(proto.ChangesResponse{Frozen: true}), nil
+	})
+	p := n.peers[testPeer]
+	n.mu.Lock()
+	n.role, n.primaryID = proto.RoleSecondary, "id-a"
+	p.lastIn, p.compat = time.Now().Add(time.Hour), compatibility{ok: true, message: "mise à jour en cours"}
+	p.status = proto.NodeStatus{NodeID: "id-a", Role: proto.RolePrimary}
+	n.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	n.follow(ctx)
+	mu.Lock()
+	got := calls
+	mu.Unlock()
+	if got > 3 {
+		t.Fatalf("%d requests in 1.5 s with a 1 s heartbeat", got)
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !n.lastApplied.IsZero() {
+		t.Fatal("frozen follower marked as synchronized")
+	}
+	if n.frozen == "" {
+		t.Fatal("frozen state not shown")
 	}
 }

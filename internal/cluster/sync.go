@@ -208,7 +208,13 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 		n.mu.Unlock()
 	}
 	if frozen {
-		return resp, http.StatusOK // mixed versions: no config sync until aligned
+		// Mixed versions: no config sync until aligned. Older followers ask
+		// again at once: hold the answer for a heartbeat interval.
+		select {
+		case <-ctx.Done():
+		case <-time.After(n.interval()):
+		}
+		return resp, http.StatusOK
 	}
 	if after == 0 && fepoch == 0 && seq > 0 {
 		resp.Snapshot, resp.Reason = true, "nouveau nœud"
@@ -315,6 +321,16 @@ func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
 		n.frozen = ""
 	}
 	n.mu.Unlock()
+	if resp.Frozen {
+		// Mixed versions: nothing is sent, nothing is applied (the node is
+		// not "synchronized"). Ask again after a heartbeat interval, the
+		// primary does not hold the request.
+		select {
+		case <-ctx.Done():
+		case <-time.After(n.interval()):
+		}
+		return nil
+	}
 	// Apply only if still following (the role may have changed meanwhile:
 	// a node that became primary must never take changes from the peer).
 	n.syncMu.Lock()
