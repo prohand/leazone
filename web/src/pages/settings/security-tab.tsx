@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Textarea } from "@/components/ui/textarea"
 import { errorMessage, fieldError, toastError } from "@/lib/errors"
+import { isIPOrCidr } from "@/lib/net"
 
 type Form = {
   mfaRequiredFor: NonNullable<SecuritySettings["mfaRequiredFor"]>
@@ -36,13 +37,6 @@ function toForm(s: SecuritySettings): Form {
     webauthnRpId: s.webauthnRpId ?? "",
     auditRetentionDays: String(s.auditRetentionDays || 365),
   }
-}
-
-function isCidr(v: string): boolean {
-  const m4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(v)
-  if (m4) return m4.slice(1, 5).every((o) => Number(o) <= 255) && Number(m4[5]) <= 32
-  const m6 = /^([0-9a-fA-F:]+)\/(\d{1,3})$/.exec(v)
-  return !!m6 && m6[1].includes(":") && Number(m6[2]) <= 128
 }
 
 function Choice({ value, id, label, help }: { value: string; id: string; label: string; help?: string }) {
@@ -73,6 +67,8 @@ export function SecurityTab() {
     onSuccess: (s) => {
       qc.setQueryData(qk.securitySettings, s)
       void qc.invalidateQueries({ queryKey: qk.systemInfo })
+      // The accepted MFA methods change what /me offers (totpAllowed).
+      void qc.invalidateQueries({ queryKey: qk.me, exact: true })
       toast.success("Paramètres de sécurité enregistrés.")
     },
     onError: (e) => {
@@ -106,8 +102,9 @@ export function SecurityTab() {
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean)
-    const bad = networks.filter((n) => !isCidr(n))
-    if (bad.length) errs.networks = `Réseau non valide : ${bad.join(", ")} (format attendu : 192.168.1.0/24).`
+    // Same rule as the server (ParsePrefixOrAddr): a network or a single address.
+    const bad = networks.filter((n) => !isIPOrCidr(n))
+    if (bad.length) errs.networks = `Réseau non valide : ${bad.join(", ")} (format attendu : 192.168.1.0/24 ou 192.168.1.10).`
     setErrors(errs)
     if (Object.keys(errs).length) return
     save.mutate({
