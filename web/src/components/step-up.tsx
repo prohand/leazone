@@ -1,7 +1,7 @@
 import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Fingerprint, KeyRound, Loader2, RefreshCw, ShieldCheck } from "lucide-react"
-import { api, isApiError, ProblemType, setStepUpHandler } from "@/api/client"
+import { api, isApiError, isSessionMissing, ProblemType, setStepUpHandler } from "@/api/client"
 import { meQuery, qk, sessionQuery, systemInfoQuery } from "@/api/queries"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -80,6 +80,14 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
   // No usable second factor at all: the server asks for the password.
   const usePassword = !setup && (me.data?.passkeyCount ?? 0) === 0 && !totpUsable
 
+  // Session expired or revoked: the API client already told the user and
+  // refreshes the session state (back to the login page). Close the dialog.
+  const sessionGone = (e: unknown) => {
+    if (!isSessionMissing(e)) return false
+    onDone(false)
+    return true
+  }
+
   const succeed = (s: unknown) => {
     if (s && typeof s === "object" && "state" in s) qc.setQueryData(qk.session, s)
     onDone(true)
@@ -93,6 +101,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
       const body = await authenticate(begin)
       succeed(await api.post("/auth/step-up/passkey/finish", { body }))
     } catch (e) {
+      if (sessionGone(e)) return
       setError(errorMessage(e))
     } finally {
       setBusy(null)
@@ -106,6 +115,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
     try {
       succeed(await api.post("/auth/step-up/totp", { body: { code: value } }))
     } catch (e) {
+      if (sessionGone(e)) return
       setCode("")
       setError(
         isApiError(e) && (e.status === 401 || e.is(ProblemType.validation)) ? "Code incorrect." : errorMessage(e),
@@ -122,6 +132,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
     try {
       succeed(await api.post("/auth/step-up/password", { body: { password } }))
     } catch (e) {
+      if (sessionGone(e)) return
       setPassword("")
       setError(isApiError(e) && e.is(ProblemType.validation) ? "Mot de passe incorrect." : errorMessage(e))
     } finally {

@@ -82,6 +82,24 @@ export function isApiError(err: unknown, type?: string): err is ApiError {
   return err instanceof ApiError && (type === undefined || err.type === type)
 }
 
+/*
+ * The server answers 401 urn:leazone:unauthenticated both when the session is
+ * missing or expired and when a credential is refused (bad password, bad
+ * TOTP or recovery code, refused passkey): the two cases share the problem
+ * type and only differ by the detail message (internal/auth errors).
+ */
+const CREDENTIAL_REFUSED = /^(code invalide|passkey refusée|identifiants invalides)/i
+
+/** 401 for a refused credential (wrong code, password or passkey): the session is still valid. */
+export function isCredentialRefused(err: unknown): err is ApiError {
+  return isApiError(err, ProblemType.unauthenticated) && CREDENTIAL_REFUSED.test(err.detail ?? "")
+}
+
+/** 401 because the session is missing, expired or revoked (not a refused credential). */
+export function isSessionMissing(err: unknown): err is ApiError {
+  return isApiError(err, ProblemType.unauthenticated) && !isCredentialRefused(err)
+}
+
 // ---- User activity (session idle timeout) ----
 
 /** A request counts as a user action only this long after the last input. */
@@ -250,8 +268,11 @@ async function parseError(res: Response): Promise<ApiError> {
 }
 
 // Paths that are part of the login / step-up flows: never trigger the
-// "auth lost" handler or a step-up for them.
+// "auth lost" handler or a step-up for them...
 const AUTH_FLOW = /^\/auth\//
+// ...except the second factor and step-up calls, which need a session: when it
+// is gone (the pending MFA session lasts 10 min), the user must log in again.
+const SESSION_AUTH_FLOW = /^\/auth\/(mfa|step-up)\//
 
 /** Sends the request; on error runs the global handlers (step-up + retry once, auth lost, read-only). */
 async function send<P extends Path, M extends Method>(
@@ -300,10 +321,10 @@ async function send<P extends Path, M extends Method>(
     // A refused origin (proxy or address mismatch) is not a lost session:
     // logging in again would not help, the message says what is wrong.
     const sessionLost =
-      err.is(ProblemType.unauthenticated) ||
+      isSessionMissing(err) ||
       err.is(ProblemType.mfaRequired) ||
       (err.is(ProblemType.csrf) && !isOriginRefused(err))
-    if (!inAuthFlow && sessionLost) {
+    if ((!inAuthFlow || SESSION_AUTH_FLOW.test(path)) && sessionLost) {
       authLostHandler?.(err)
     }
 
