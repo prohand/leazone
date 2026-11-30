@@ -230,8 +230,10 @@ func (s *Store) installTriggers(ctx context.Context) error {
 		del := fmt.Sprintf(`INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'delete', json_object('%s', %s))`, t.name, t.pk, t.pkExpr("OLD"))
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put),
-			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put),
-			fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, del))
+			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put))
+		if !localDeletes[t.name] {
+			stmts = append(stmts, fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, del))
+		}
 	}
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'repl\_%' ESCAPE '\'`)
@@ -991,6 +993,14 @@ var mergeRules = map[string]map[string]string{
 	"user_activity":  {"last_login_at": "max"},
 }
 
+// localDeletes are the state tables whose deletions are not replicated.
+// audit_log: each node numbers the entries itself (seq is local, the stable
+// identity is id) and purges by its own retention, moving the anchor of each
+// chain it verifies (see audit.purgeNode); a deletion copied from the peer
+// would remove entries out of that order, or another entry altogether when
+// it named a seq, and break the chain verification.
+var localDeletes = map[string]bool{"audit_log": true}
+
 // ApplyState merges state rows received from the peer.
 func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 	if len(rows) == 0 {
@@ -1007,6 +1017,9 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				return err
 			}
 			if r.Op == "delete" {
+				if localDeletes[t.name] {
+					continue // sent by an older node
+				}
 				pk, err := t.pkArg(row[t.pk])
 				if err != nil {
 					return fmt.Errorf("state %s: %w", t.name, err)

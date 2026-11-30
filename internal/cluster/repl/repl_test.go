@@ -408,3 +408,35 @@ func TestBeginEpochRefusesStaleEpoch(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func auditRow(t *testing.T, db *store.DB, id string) {
+	exec(t, db, `INSERT INTO audit_log(id, ts, node_id, actor, ip, action, target, result, details, prev_hash, hash)
+		VALUES (?, 1, 'n', 'a', '', 'x', '', 'ok', '{}', '', ?)`, id, "h"+id)
+}
+
+// Audit entries are numbered locally (seq): a deletion is never replicated
+// (each node purges by its own retention), and a deletion sent by an older
+// node, naming a seq, does not remove another entry.
+func TestAuditDeleteNotReplicated(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	auditRow(t, bdb, "local") // seq 1 on b
+	auditRow(t, adb, "e1")
+	auditRow(t, adb, "e2")
+	_, rows, _ := a.Outbox(ctx, 100)
+	if err := b.ApplyState(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	a.ClearOutbox(ctx)
+	exec(t, adb, `DELETE FROM audit_log WHERE id = 'e1'`) // seq 1 on a
+	if _, rows, _ := a.Outbox(ctx, 100); len(rows) != 0 {
+		t.Fatalf("audit deletion queued for the peer: %+v", rows)
+	}
+	if err := b.ApplyState(ctx, []proto.StateRow{{Table: "audit_log", Op: "delete", Row: `{"seq":1}`}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(bdb, `SELECT COUNT(*) FROM audit_log`); n != 3 {
+		t.Fatalf("audit entries on the peer: %d", n)
+	}
+}
