@@ -34,14 +34,21 @@ func Parse(r io.Reader, format string) (Parsed, error) {
 	var p Parsed
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	adblock := false // auto format: an AdBlock header was seen
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if line == "" || line[0] == '#' || line[0] == '!' || line[0] == '[' {
+		if line != "" && line[0] == '[' && strings.HasPrefix(strings.ToLower(line), "[adblock") {
+			adblock = true
+		}
+		if line == "" || line[0] == '#' || line[0] == '!' || line[0] == '[' || cosmetic(line) {
 			continue
 		}
 		f := format
 		if f == FormatAuto || f == "" {
 			f = detect(line)
+			if adblock {
+				f = FormatAdblock
+			}
 		}
 		switch f {
 		case FormatAdblock:
@@ -86,6 +93,28 @@ func Parse(r io.Reader, format string) (Parsed, error) {
 		}
 	}
 	return p, sc.Err()
+}
+
+// cosmetic tells whether line is an AdBlock cosmetic (element hiding,
+// scriptlet, CSS…) rule: "domain##sel", "domain#@#sel", "#?#", "#$#",
+// "#%#", "#@$?#"… These are browser rules: the domain they name must not
+// be blocked.
+func cosmetic(line string) bool {
+	for i := strings.IndexByte(line, '#'); i >= 0; {
+		j := i + 1
+		for j < len(line) && strings.IndexByte("@?$%", line[j]) >= 0 {
+			j++
+		}
+		if j < len(line) && line[j] == '#' {
+			return true
+		}
+		k := strings.IndexByte(line[j:], '#')
+		if k < 0 {
+			return false
+		}
+		i = j + k
+	}
+	return false
 }
 
 func detect(line string) string {
