@@ -165,6 +165,9 @@ type Node struct {
 	writeMu      sync.RWMutex
 	stateMu      sync.Mutex
 	appliedNotif chan struct{}
+	// heardRound: a first heartbeat round has completed, so the node knows
+	// whether its peers are up (and which ones still need a full exchange).
+	heardRound bool
 }
 
 type witnessState struct {
@@ -440,6 +443,9 @@ func (n *Node) heartbeats(ctx context.Context) {
 		}(p)
 	}
 	wg.Wait()
+	n.mu.Lock()
+	n.heardRound = true
+	n.mu.Unlock()
 	n.transitions(ctx)
 }
 
@@ -493,6 +499,8 @@ func (n *Node) transitions(ctx context.Context) {
 			n.mu.Unlock()
 			if err != nil {
 				n.log().Warn("full exchange with the peer failed, will retry", "err", err)
+			} else {
+				n.applyDHCPPolicy() // the peer's leases are known: new addresses again
 			}
 		}(p)
 	}
@@ -981,6 +989,7 @@ func (n *Node) dhcpPolicy() (owns func(string, uint32) bool, serves func(byte) b
 	for _, p := range n.peers {
 		nodes = append(nodes, p.nodeID)
 	}
+	pending := n.exchangePending()
 	n.mu.Unlock()
 	nodes = uniq(nodes)
 	all := func(string, uint32) bool { return true }
@@ -990,6 +999,15 @@ func (n *Node) dhcpPolicy() (owns func(string, uint32) bool, serves func(byte) b
 	switch {
 	case partnerDown && role == proto.RolePrimary:
 		return all, allC
+	case pending:
+		// The leases of a peer that is (back) online are not known yet: it
+		// may have given addresses of our share while serving the whole
+		// pool. No new address until the full exchange is done; leases
+		// already known here are renewed (own clients).
+		if mode == "active-passive" && role != proto.RolePrimary {
+			return none, noneC
+		}
+		return none, dhcpsrv.Buckets(nodes, n.d.NodeID)
 	case mode == "active-passive" && role == proto.RolePrimary:
 		return all, allC
 	case mode == "active-passive" && role == proto.RoleSecondary:
@@ -1004,6 +1022,50 @@ func (n *Node) dhcpPolicy() (owns func(string, uint32) bool, serves func(byte) b
 	default:
 		// Load balancing, or a degraded state: own clients and own addresses.
 		return dhcpsrv.AddressOwner(nodes, n.d.NodeID), dhcpsrv.Buckets(nodes, n.d.NodeID)
+	}
+}
+
+// exchangePending reports whether this node may not know all the leases
+// yet (n.mu held): before the first heartbeat round (peers unknown), or
+// while a live compatible peer waits for its full lease/state exchange.
+func (n *Node) exchangePending() bool {
+	if len(n.peers) > 0 && !n.heardRound {
+		return true
+	}
+	for _, p := range n.peers {
+		if p.alive(n.deadAfter()) && p.compat.ok && (p.needExchange || p.exchanging) {
+			return true
+		}
+	}
+	return false
+}
+
+// DHCPReady reports whether this node knows the leases of its peers: the
+// first heartbeat round is done and no live peer waits for its full
+// exchange. Until then the DHCP policy hands out no new address (renewals
+// only); a caller starting the DHCP server may wait for it (WaitDHCPReady).
+func (n *Node) DHCPReady() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return !n.exchangePending()
+}
+
+// WaitDHCPReady waits until DHCPReady (or ctx is done, or max elapsed) and
+// reports whether it is.
+func (n *Node) WaitDHCPReady(ctx context.Context, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for {
+		if n.DHCPReady() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 

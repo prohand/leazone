@@ -71,6 +71,7 @@ func TestPeerNodeIDReplaced(t *testing.T) {
 	n2.mu.Lock()
 	n2.role = proto.RoleSecondary
 	n2.peers[testPeer].lastIn = time.Now()
+	n2.heardRound, n2.peers[testPeer].needExchange = true, false // leases exchanged
 	n2.mu.Unlock()
 	n2.applyDHCPPolicy()
 	if !n2.d.DHCP.Owns("s", 10) || n2.d.DHCP.Owns("s", 11) {
@@ -112,9 +113,10 @@ func TestIsolatedNodeAllocatesNothing(t *testing.T) {
 	if served != 128 {
 		t.Fatalf("serves %d buckets", served)
 	}
-	// Peer visible again: back to its own half.
+	// Peer visible again (leases exchanged): back to its own half.
 	n.mu.Lock()
 	n.peers[testPeer].lastIn = time.Now()
+	n.heardRound, n.peers[testPeer].needExchange = true, false
 	n.mu.Unlock()
 	n.applyDHCPPolicy()
 	if !n.d.DHCP.Owns("s", 1) && !n.d.DHCP.Owns("s", 0) {
@@ -190,5 +192,60 @@ func TestStepDownWaitsForWrites(t *testing.T) {
 	}
 	if _, last, _ := n.d.Repl.Position(ctx); last != after {
 		t.Fatal("still journaling after the step-down")
+	}
+}
+
+// A node whose peer is back online but whose full exchange is not done
+// does not know the leases the peer gave meanwhile (possibly from our share,
+// in partner-down): no new address until the exchange, renewals only.
+func TestNoNewAddressBeforeExchange(t *testing.T) {
+	n := idleNode(t, nil)
+	owned := func() int {
+		k := 0
+		for ip := uint32(0); ip < 100; ip++ {
+			if n.d.DHCP.Owns("s", ip) {
+				k++
+			}
+		}
+		return k
+	}
+	p := n.peers[testPeer]
+	// Before the first heartbeat round, the peers are unknown.
+	n.applyDHCPPolicy()
+	if owned() != 0 || n.DHCPReady() {
+		t.Fatal("new addresses before the first heartbeat round")
+	}
+	n.mu.Lock()
+	n.heardRound = true
+	n.role = proto.RoleSecondary
+	p.nodeID, p.lastIn, p.compat = "id-a", time.Now(), compatibility{ok: true, config: true}
+	p.needExchange = true
+	n.mu.Unlock()
+	n.applyDHCPPolicy()
+	if k := owned(); k != 0 {
+		t.Fatalf("%d new addresses offered before the full exchange", k)
+	}
+	served := 0
+	for b := 0; b < 256; b++ {
+		if n.d.DHCP.Serves(byte(b)) {
+			served++
+		}
+	}
+	if served != 128 {
+		t.Fatalf("own clients not answered (renewals): %d buckets", served)
+	}
+	n.mu.Lock()
+	p.needExchange, p.exchanging = false, true // exchange in progress
+	n.mu.Unlock()
+	n.applyDHCPPolicy()
+	if owned() != 0 || n.DHCPReady() {
+		t.Fatal("new addresses during the exchange")
+	}
+	n.mu.Lock()
+	p.exchanging = false
+	n.mu.Unlock()
+	n.applyDHCPPolicy()
+	if owned() != 50 || !n.DHCPReady() {
+		t.Fatalf("own share not back after the exchange: %d", owned())
 	}
 }
