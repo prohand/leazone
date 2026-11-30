@@ -97,6 +97,26 @@ type envelope struct {
 	Token        string          `json:"token"`
 }
 
+// err converts a status other than "ok" into an error.
+func (env *envelope) err() error {
+	switch env.Status {
+	case "ok":
+		return nil
+	case "invalid-token":
+		return RemoteError{"jeton ou session refusé par Technitium"}
+	case "2fa-required":
+		return RemoteError{"le compte a l'authentification à deux facteurs : utilisez un jeton d'API Technitium"}
+	case "":
+		return RemoteError{"réponse sans statut de Technitium"}
+	default:
+		msg := env.ErrorMessage
+		if msg == "" {
+			msg = "erreur " + env.Status
+		}
+		return RemoteError{"Technitium : " + msg}
+	}
+}
+
 func (c *client) get(ctx context.Context, path string, params url.Values, out any) error {
 	raw, _, err := c.raw(ctx, path, params)
 	if err != nil {
@@ -106,14 +126,8 @@ func (c *client) get(ctx context.Context, path string, params url.Values, out an
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return RemoteError{fmt.Sprintf("réponse illisible de %s (est-ce bien Technitium ?)", path)}
 	}
-	switch env.Status {
-	case "ok":
-	case "invalid-token":
-		return RemoteError{"jeton ou session refusé par Technitium"}
-	case "2fa-required":
-		return RemoteError{"le compte a l'authentification à deux facteurs : utilisez un jeton d'API Technitium"}
-	default:
-		return RemoteError{"Technitium : " + env.ErrorMessage}
+	if err := env.err(); err != nil {
+		return err
 	}
 	if out == nil {
 		return nil
@@ -155,7 +169,16 @@ func (c *client) raw(ctx context.Context, path string, params url.Values) ([]byt
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", RemoteError{fmt.Sprintf("Technitium a répondu HTTP %d sur %s", resp.StatusCode, path)}
 	}
-	return body, resp.Header.Get("Content-Type"), nil
+	// Technitium reports its errors with HTTP 200 and a JSON body, also for
+	// the calls that otherwise answer plain text (zone export).
+	ctype := resp.Header.Get("Content-Type")
+	if t := strings.TrimSpace(string(body)); strings.HasPrefix(t, "{") || strings.Contains(ctype, "json") {
+		var env envelope
+		if json.Unmarshal(body, &env) == nil && env.Status != "" && env.Status != "ok" {
+			return nil, "", env.err()
+		}
+	}
+	return body, ctype, nil
 }
 
 // transportError describes a failed request without its URL (which could
@@ -277,7 +300,11 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		rep.add("zone", z.Name, "error", err.Error())
 		return
 	}
-	rrs, skipped, _ := dnsconf.ParseZoneLenient(string(text), z.Name, 3600)
+	rrs, skipped, perrs := dnsconf.ParseZoneLenient(string(text), z.Name, 3600)
+	if len(rrs) == 0 && len(perrs) > 0 {
+		rep.add("zone", z.Name, "error", "export de la zone illisible : "+perrs[0])
+		return
+	}
 	n := 0
 	for _, rr := range rrs {
 		switch rr.Header().Rrtype {
@@ -300,7 +327,13 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 	}
 	res, err := im.DNS.Import(ctx, created.ID, string(text), false)
 	if err != nil {
-		rep.add("zone", z.Name, "error", err.Error())
+		// No empty zone left behind: it would answer with authority for
+		// the domain, and a new attempt would skip it as existing.
+		if derr := im.DNS.DeleteZone(ctx, created.ID); derr != nil {
+			rep.add("zone", z.Name, "error", humanErr(err)+" (et la zone vide créée n'a pas pu être supprimée : "+derr.Error()+")")
+			return
+		}
+		rep.add("zone", z.Name, "error", humanErr(err))
 		return
 	}
 	detail := fmt.Sprintf("%d enregistrements importés", res.Imported)
