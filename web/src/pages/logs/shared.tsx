@@ -54,6 +54,7 @@ export function UrlTextFilter({
   label,
   className,
   mono,
+  validate,
 }: {
   name: string
   params: Params
@@ -62,6 +63,8 @@ export function UrlTextFilter({
   label: string
   className?: string
   mono?: boolean
+  /** Error message for a value the server would refuse (not sent, shown under the box). */
+  validate?: (value: string) => string | null
 }) {
   const urlValue = params.get(name) ?? ""
   const [value, setValue] = React.useState(urlValue)
@@ -77,37 +80,48 @@ export function UrlTextFilter({
     }
   }, [urlValue])
   const debounced = useDebounced(value.trim(), 300)
+  const invalid = debounced && validate ? validate(debounced) : null
   React.useEffect(() => {
-    if (typed.current && debounced !== pushed.current) {
+    if (typed.current && !invalid && debounced !== pushed.current) {
       pushed.current = debounced
       setParam({ [name]: debounced || undefined })
     }
-  }, [debounced, name, setParam])
+  }, [debounced, invalid, name, setParam])
   const change = (v: string) => {
     typed.current = true
     setValue(v)
   }
+  const errorId = `filter-${name}-error`
   return (
-    <div className={cn("relative", className)}>
-      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input
-        value={value}
-        onChange={(e) => change(e.target.value)}
-        placeholder={placeholder}
-        aria-label={label}
-        className={cn("pr-8 pl-8", mono && value && "font-mono text-xs")}
-        spellCheck={false}
-        autoCapitalize="off"
-      />
-      {value && (
-        <button
-          type="button"
-          onClick={() => change("")}
-          className="absolute top-1/2 right-2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-          aria-label={`Effacer : ${label}`}
-        >
-          <X className="size-3.5" />
-        </button>
+    <div className={className}>
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={value}
+          onChange={(e) => change(e.target.value)}
+          placeholder={placeholder}
+          aria-label={label}
+          aria-invalid={invalid ? true : undefined}
+          aria-describedby={invalid ? errorId : undefined}
+          className={cn("pr-8 pl-8", mono && value && "font-mono text-xs")}
+          spellCheck={false}
+          autoCapitalize="off"
+        />
+        {value && (
+          <button
+            type="button"
+            onClick={() => change("")}
+            className="absolute top-1/2 right-2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+            aria-label={`Effacer : ${label}`}
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
+      </div>
+      {invalid && (
+        <p id={errorId} className="mt-1 text-xs text-destructive">
+          {invalid}
+        </p>
       )}
     </div>
   )
