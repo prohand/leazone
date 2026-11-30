@@ -582,7 +582,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		// The configuration may have changed since the lease was given
 		// (exclusion, new range, reservation for another client).
 		// The lease ends now, so the address can go to its new holder.
-		if !s.allocatable(u, mac, cid) {
+		if !e.allocatable(s, u, mac, cid) {
 			was, nl := *cur, *cur
 			nl.State, nl.Ends, nl.DNSName = StateReleased, now, ""
 			e.store(ctx, &nl)

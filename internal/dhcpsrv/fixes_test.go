@@ -183,3 +183,22 @@ func TestRelayedClientRenewsByUnicast(t *testing.T) {
 		t.Fatalf("renewal from another address acknowledged: %+v", r)
 	}
 }
+
+// The server's own address is never handed out.
+func TestOwnAddressNotAllocated(t *testing.T) {
+	e, _, _ := newEngine(t)
+	scopes := scopesOf(e)
+	id := firstScope(e, "eth0.10")
+	scopes[id].RangeStart, scopes[id].RangeEnd = "10.0.10.2", "10.0.10.2" // 10.0.10.2 is eth0.10
+	setConfig(e, scopes)
+	if ip, r := dora(t, e, mac(1), 10); ip.IsValid() || r != nil {
+		t.Fatalf("got %v", ip)
+	}
+	r := e.Handle(context.Background(), Packet{Msg: request(mac(1), netip.MustParseAddr("10.0.10.2"), netip.Addr{}), IfIndex: 10})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeNak {
+		t.Fatalf("INIT-REBOOT for our address: %v", r)
+	}
+	if u := e.Usage()[id]; u.Size != 0 {
+		t.Fatalf("usage: %+v", u)
+	}
+}

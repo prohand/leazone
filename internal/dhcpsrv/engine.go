@@ -72,6 +72,7 @@ type Engine struct {
 	ordered []*scopeRT              // scopes sorted by ID (deterministic selection)
 	ifaces  map[int]netif.Interface // by index
 	dhcpOn  map[string]bool         // interface name -> DHCP enabled
+	own     map[netip.Addr]bool     // our interface addresses (never handed out)
 	leases  map[string]map[uint32]*Lease
 	pending map[string]map[uint32]bool // addresses being ping-checked
 }
@@ -144,11 +145,15 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 // SetInterfaces replaces the interface snapshot and the DHCP-enabled set.
 func (e *Engine) SetInterfaces(list []netif.Interface, enabled map[string]bool) {
 	m := map[int]netif.Interface{}
+	own := map[netip.Addr]bool{}
 	for _, it := range list {
 		m[it.Index] = it
+		for _, a := range it.Addresses {
+			own[a.Prefix.Addr()] = true
+		}
 	}
 	e.mu.Lock()
-	e.ifaces, e.dhcpOn = m, enabled
+	e.ifaces, e.dhcpOn, e.own = m, enabled, own
 	e.mu.Unlock()
 }
 
@@ -331,7 +336,7 @@ func (e *Engine) setDNSName(ctx context.Context, l Lease, name string) {
 
 // usable reports whether ip may be given to the client (e.mu held).
 func (e *Engine) usable(s *scopeRT, ip uint32, mac, cid string, now time.Time) bool {
-	if !s.allocatable(ip, mac, cid) {
+	if !e.allocatable(s, ip, mac, cid) {
 		return false
 	}
 	if e.pending[s.ID][ip] {
@@ -344,11 +349,11 @@ func (e *Engine) usable(s *scopeRT, ip uint32, mac, cid string, now time.Time) b
 }
 
 // allocatable reports whether the configuration lets the client have ip:
-// inside the range, not excluded, not the gateway, not reserved for another
-// client.
-func (s *scopeRT) allocatable(ip uint32, mac, cid string) bool {
+// inside the range, not excluded, not the gateway nor one of our own
+// addresses, not reserved for another client (e.mu held).
+func (e *Engine) allocatable(s *scopeRT, ip uint32, mac, cid string) bool {
 	a := dhcpconf.FromU32(ip)
-	if ip < s.start || ip > s.end || s.Excluded(a) || a == s.gateway {
+	if ip < s.start || ip > s.end || s.Excluded(a) || a == s.gateway || e.own[a] {
 		return false
 	}
 	r := s.reserved[ip]
@@ -433,7 +438,7 @@ func (e *Engine) Usage() map[string]Usage {
 		u := Usage{}
 		for ip := s.start; ip <= s.end; ip++ { // s.end is never 255.255.255.255 (broadcast excluded)
 			a := dhcpconf.FromU32(ip)
-			if s.Excluded(a) || a == s.gateway {
+			if s.Excluded(a) || a == s.gateway || e.own[a] {
 				continue
 			}
 			u.Size++
