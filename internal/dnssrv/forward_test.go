@@ -70,3 +70,31 @@ func TestForwardSharedCallSurvivesCancel(t *testing.T) {
 		t.Fatalf("cancellation counted as a forwarder failure: %+v", hl)
 	}
 }
+
+// A local CNAME to an outside name: the target's failure is a SERVFAIL,
+// its NXDOMAIN (with its SOA) is passed on.
+func TestLocalCNAMEOutsideTarget(t *testing.T) {
+	z, recs := testZones()
+	recs["z1"] = append(recs["z1"], &dnsconf.Record{Name: "gone", Type: "CNAME", Data: dnsconf.RecordData{Target: "missing.example."}})
+	q := func(e *Engine, name string) (*dns.Msg, string) {
+		m := new(dns.Msg)
+		m.SetQuestion(name, dns.TypeA)
+		return e.handle(context.Background(), m, netip.MustParseAddr("192.168.1.2"))
+	}
+
+	dead := New(quiet, 0)
+	dead.Load(z, recs, []*dnsconf.Forwarder{fwd("g", "", "tcp", "127.0.0.1", freePort(t))}, dnsconf.DefaultSettings())
+	if m, src := q(dead, "ext.maison.lan."); m.Rcode != dns.RcodeServerFailure || src != SourceError || dead.Stats().Failed != 1 {
+		t.Fatalf("unresolved target: %s %v", src, m)
+	}
+
+	e := New(quiet, 0)
+	e.Load(z, recs, []*dnsconf.Forwarder{fwd("g", "", "udp", "127.0.0.1", startUDPTCP(t, &upstreamHandler{ip: "10.0.0.1"}))}, dnsconf.DefaultSettings())
+	m, _ := q(e, "gone.maison.lan.")
+	if m.Rcode != dns.RcodeNameError || !hasRR(m.Answer, dns.TypeCNAME) || !hasRR(m.Ns, dns.TypeSOA) {
+		t.Fatalf("NXDOMAIN of the target: %v", m)
+	}
+	if m, _ := q(e, "ext.maison.lan."); m.Rcode != dns.RcodeSuccess || !hasRR(m.Answer, dns.TypeA) {
+		t.Fatalf("resolved target: %v", m)
+	}
+}

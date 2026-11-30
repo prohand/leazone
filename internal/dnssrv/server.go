@@ -355,14 +355,19 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		defer release()
 		up, _, src, x, err := e.recurse(ctx, st, m, q, target, r.CheckingDisabled, do, client, local, false)
 		ede = x
-		if err == nil && up == nil {
+		m.Authoritative = false
+		if err != nil {
+			// The target could not be resolved: the chain is incomplete.
+			e.failed.Add(1)
+			m.Rcode = dns.RcodeServerFailure
+			return finish(SourceError)
+		}
+		if up == nil {
 			return finish(src) // blocked or bogus
 		}
-		if err == nil {
-			m.Answer = append(m.Answer, up.Answer...)
-			m.Rcode = up.Rcode
-		}
-		m.Authoritative = false
+		m.Answer = append(m.Answer, up.Answer...)
+		m.Ns = append(m.Ns, up.Ns...) // the target's SOA (NXDOMAIN, NODATA) and proofs
+		m.Rcode = up.Rcode
 		return finish(SourceLocal)
 	}
 
