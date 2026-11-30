@@ -605,10 +605,12 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 	cur := strings.ToLower(dns.Fqdn(qname))
 	answered := false
 	for _, s := range group(m.Answer) {
-		if s.t == dns.TypeCNAME && s.owner == cur && len(s.rrs) > 0 {
-			cur = strings.ToLower(s.rrs[0].(*dns.CNAME).Target)
-		} else if s.owner == cur && (s.t == qtype || qtype == dns.TypeANY) {
+		// The asked type first: a CNAME asked for (or with ANY) is the
+		// answer, not a link to follow.
+		if s.owner == cur && (s.t == qtype || qtype == dns.TypeANY) {
 			answered = true
+		} else if s.t == dns.TypeCNAME && s.owner == cur && len(s.rrs) > 0 {
+			cur = strings.ToLower(s.rrs[0].(*dns.CNAME).Target)
 		}
 		st, why := v.checkSet(ctx, s, m.Ns)
 		switch st {

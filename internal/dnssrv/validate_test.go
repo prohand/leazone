@@ -53,3 +53,15 @@ func TestDNSSECDelegationProofBelowCut(t *testing.T) {
 		})
 	}
 }
+
+// A CNAME asked for (or within ANY) is a positive answer, not a link to
+// follow towards a negative answer.
+func TestDNSSECCNAMEAskedFor(t *testing.T) {
+	_, val, _ := signedPair(t, dns.ED25519, "nsec")
+	for _, qt := range []uint16{dns.TypeCNAME, dns.TypeANY} {
+		m := askDO(val, "web.maison.lan", qt)
+		if m.Rcode != dns.RcodeSuccess || !m.AuthenticatedData || !hasRR(m.Answer, dns.TypeCNAME) {
+			t.Fatalf("%s: %v", dns.TypeToString[qt], m)
+		}
+	}
+}
