@@ -151,3 +151,35 @@ func TestReplyNotSentToArbitraryCiaddr(t *testing.T) {
 		t.Fatalf("renewal: %+v", r)
 	}
 }
+
+// RENEWING (RFC 2131 §4.3.2): a relayed client renews by unicast, without
+// giaddr. The scope is the one of ciaddr, the reply goes to ciaddr.
+func TestRelayedClientRenewsByUnicast(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ctx := context.Background()
+	ip, _ := dora(t, e, mac(1), 1, dhcpv4.WithGatewayIP(net.IPv4(10, 0, 40, 1)))
+	if !netip.MustParsePrefix("10.0.40.0/24").Contains(ip) {
+		t.Fatalf("relayed lease: %v", ip)
+	}
+	us := netip.MustParseAddr("192.168.1.2") // reached through the uplink (DHCP off there)
+	r := e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 1, Dst: us, Src: ip})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck || r.To != ip || r.Broadcast || r.ToRelay || r.Src != us {
+		t.Fatalf("renewal: %+v", r)
+	}
+	// Received on a direct VLAN (the server answers ARP for all its addresses).
+	r = e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10, Dst: us, Src: ip})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck || r.To != ip || r.Broadcast {
+		t.Fatalf("renewal received on VLAN 10: %+v", r)
+	}
+	// A lease the client does not hold: NAK by unicast, never an ACK.
+	other := netip.MustParseAddr("10.0.40.140")
+	r = e.Handle(ctx, Packet{Msg: renew(mac(2), other), IfIndex: 10, Dst: us, Src: other})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeNak || r.To != other || r.Broadcast {
+		t.Fatalf("unknown lease: %+v", r)
+	}
+	// Source address other than ciaddr: not a renewal of that address.
+	r = e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10, Dst: us, Src: netip.MustParseAddr("10.0.10.77")})
+	if r != nil && r.Msg.MessageType() == dhcpv4.MessageTypeAck {
+		t.Fatalf("renewal from another address acknowledged: %+v", r)
+	}
+}

@@ -20,6 +20,8 @@ type Packet struct {
 	IfIndex int        // receiving interface
 	Dst     netip.Addr // destination address (broadcast or one of ours)
 	Src     netip.Addr // UDP source address (invalid when unknown)
+
+	renewing bool // unicast renewal of a relayed client: scope chosen by ciaddr
 }
 
 // Reply is what to send back.
@@ -122,6 +124,58 @@ func (e *Engine) selectScope(p Packet) (*scopeRT, netip.Addr) {
 		}
 	}
 	return found, src
+}
+
+// renewScope returns the relayed scope of a unicast renewal (RFC 2131
+// §4.3.2 RENEWING: giaddr 0, ciaddr set, sent to one of our addresses), or
+// nil. Such a client is on a relayed network: the receiving interface says
+// nothing about it, its address (ciaddr) does. Only relayed scopes: a
+// client of a direct network renews on its own interface, and one that
+// moved to another network must get a NAK there. To keep a client from
+// claiming an address of another network, the packet must come from ciaddr,
+// and request only renews a lease the client already holds.
+func (e *Engine) renewScope(p Packet) *scopeRT {
+	m := p.Msg
+	if m.MessageType() != dhcpv4.MessageTypeRequest {
+		return nil
+	}
+	if gi := ipOf(m.GatewayIPAddr); gi.IsValid() && !gi.IsUnspecified() {
+		return nil
+	}
+	ci := ipOf(m.ClientIPAddr)
+	if !ci.IsValid() || ci.IsUnspecified() || (p.Src.IsValid() && p.Src != ci) {
+		return nil
+	}
+	if sid := ipOf(m.ServerIdentifier()); sid.IsValid() && !sid.IsUnspecified() {
+		return nil // SELECTING
+	}
+	if req := ipOf(m.RequestedIPAddress()); req.IsValid() && !req.IsUnspecified() && req != ci {
+		return nil // INIT-REBOOT
+	}
+	if !e.isLocal(p.Dst) || e.servedDirectly(ci) {
+		return nil
+	}
+	for _, s := range e.ordered {
+		if s.Enabled && s.Relay && s.prefix.Contains(ci) {
+			return s
+		}
+	}
+	return nil
+}
+
+// isLocal reports whether a is one of our interface addresses.
+func (e *Engine) isLocal(a netip.Addr) bool {
+	if !a.IsValid() || !a.Is4() {
+		return false
+	}
+	for _, it := range e.ifaces {
+		for _, ad := range it.Addresses {
+			if ad.Prefix.Addr() == a {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // relayScope selects the scope of a relayed request (giaddr = gi), or nil.
@@ -262,7 +316,13 @@ func (e *Engine) handle(ctx context.Context, p Packet) *Reply {
 	}
 
 	e.mu.Lock()
-	s, src := e.selectScope(p)
+	var s *scopeRT
+	var src netip.Addr
+	if rs := e.renewScope(p); rs != nil {
+		s, src, p.renewing = rs, p.Dst, true
+	} else {
+		s, src = e.selectScope(p)
+	}
 	if s == nil {
 		e.mu.Unlock()
 		e.log.Debug("DHCP request ignored: no scope for this interface/relay", "type", mt, "mac", mac,
@@ -533,6 +593,12 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 			}
 			return e.nak(p, s, src)
 		}
+	case p.renewing:
+		// Scope chosen by ciaddr, outside the receiving network: only a
+		// lease the client already holds is renewed.
+		e.mu.Unlock()
+		e.log.Info("DHCP NAK: unknown lease renewed from a relayed network", "mac", mac, "ip", want, "scope", s.Name)
+		return e.nak(p, s, src)
 	default:
 		// INIT-REBOOT or renewal of a lease we do not know (lost database,
 		// other node...): accept only if the address is free and allocatable.
@@ -689,6 +755,10 @@ func (e *Engine) reply(p Packet, s *scopeRT, src netip.Addr, mt dhcpv4.MessageTy
 		if mt == dhcpv4.MessageTypeNak {
 			msg.SetBroadcast() // the relay must broadcast a NAK
 		}
+	case p.renewing:
+		// A relayed client renewing by unicast: a broadcast would reach
+		// another network.
+		r.To, r.IfIndex = ci, 0
 	case mt == dhcpv4.MessageTypeNak:
 		r.Broadcast = true
 	case ci.IsValid() && !ci.IsUnspecified() && (ci == yiaddr || (mt == dhcpv4.MessageTypeAck && !yiaddr.IsValid())):
