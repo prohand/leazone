@@ -144,9 +144,15 @@ func listenPrivate(path string) (net.Listener, error) {
 	return ln, nil
 }
 
+// requestTimeout bounds the reading of a request and the writing of the
+// answer. The command itself is not bounded here: a restore or a backup can
+// take minutes (the CLI waits up to 5 minutes), and the client gives up on
+// its own deadline.
+var requestTimeout = 30 * time.Second
+
 func handle(ctx context.Context, conn net.Conn, h Handler, dirOwner int) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(requestTimeout))
 	if uid, err := peerOf(conn); err != nil || !trustedPeer(uid, dirOwner) {
 		_ = json.NewEncoder(conn).Encode(Response{Message: "refusé : client d'un autre utilisateur"})
 		return
@@ -156,7 +162,10 @@ func handle(ctx context.Context, conn net.Conn, h Handler, dirOwner int) {
 		_ = json.NewEncoder(conn).Encode(Response{Message: "bad request"})
 		return
 	}
-	_ = json.NewEncoder(conn).Encode(h(ctx, req))
+	_ = conn.SetDeadline(time.Time{})
+	resp := h(ctx, req)
+	_ = conn.SetDeadline(time.Now().Add(requestTimeout))
+	_ = json.NewEncoder(conn).Encode(resp)
 }
 
 // Call sends one request and waits for the answer. It only talks to a

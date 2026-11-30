@@ -40,3 +40,26 @@ func TestServeSocketMode(t *testing.T) {
 	}
 	t.Fatal("socket not removed at shutdown")
 }
+
+// A command longer than the request deadline (restore, backup) still gets
+// its answer to the client, which waits for minutes.
+func TestLongCommandAnswered(t *testing.T) {
+	old := requestTimeout
+	requestTimeout = 100 * time.Millisecond
+	defer func() { requestTimeout = old }()
+	path := filepath.Join(t.TempDir(), "leazone.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	err := Serve(ctx, path, func(context.Context, Request) Response {
+		time.Sleep(400 * time.Millisecond)
+		return Response{OK: true, Message: "restored"}
+	}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := Call(path, Request{Cmd: "restore"}, 5*time.Second)
+	if err != nil || !resp.OK {
+		t.Fatalf("call: %+v %v", resp, err)
+	}
+}
