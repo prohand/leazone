@@ -498,24 +498,35 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 		return m, SourceCache, nil
 	}
 	key := cacheKey(q, do, cd)
-	v, err, _ := e.sf.Do(key, func() (any, error) {
+	// The shared call serves every merged caller: it must not stop when
+	// the first one goes away (an API request cancelled), so it runs on a
+	// context detached from the caller's cancellation (resolve bounds it
+	// with its own timeout). Each caller still stops waiting on its own.
+	sctx := context.WithoutCancel(ctx)
+	ch := e.sf.DoChan(key, func() (any, error) {
 		qm := new(dns.Msg)
 		qm.SetQuestion(q.Name, q.Qtype)
 		qm.Question[0].Qclass = q.Qclass
 		qm.RecursionDesired = true
 		qm.CheckingDisabled = cd
 		qm.SetEdns0(ednsSize, do)
-		r, _, err := st.fwd.resolve(ctx, qm)
+		r, _, err := st.fwd.resolve(sctx, qm)
 		if err != nil {
 			return nil, err
 		}
 		e.cache.set(q, do, cd, r)
 		return r, nil
 	})
-	if err != nil {
-		return nil, "", err
+	var res singleflight.Result
+	select {
+	case res = <-ch:
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
 	}
-	return v.(*dns.Msg).Copy(), SourceForwarder, nil
+	if res.Err != nil {
+		return nil, "", res.Err
+	}
+	return res.Val.(*dns.Msg).Copy(), SourceForwarder, nil
 }
 
 // LookupResult is returned by Lookup (UI test tool).
