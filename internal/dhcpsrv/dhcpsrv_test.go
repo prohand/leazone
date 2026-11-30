@@ -43,15 +43,22 @@ type hooks struct {
 	mu    sync.Mutex
 	bound map[string]string // mac -> ip
 	ended int
+	log   []string // "Bound <key> <ip>", "Ended <key> <ip>"
 }
 
 func (h *hooks) Bound(_ context.Context, _ *dhcpconf.Scope, l Lease) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.bound[l.MAC] = l.IP.String()
+	h.log = append(h.log, "Bound "+l.Key()+" "+l.IP.String())
 	return l.Hostname + ".lan."
 }
-func (h *hooks) Ended(context.Context, *dhcpconf.Scope, Lease) { h.mu.Lock(); h.ended++; h.mu.Unlock() }
+func (h *hooks) Ended(_ context.Context, _ *dhcpconf.Scope, l Lease) {
+	h.mu.Lock()
+	h.ended++
+	h.log = append(h.log, "Ended "+l.Key()+" "+l.IP.String())
+	h.mu.Unlock()
+}
 
 type fakePing map[string]bool
 

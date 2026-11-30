@@ -2,6 +2,7 @@ package dhcpsrv
 
 import (
 	"context"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -46,5 +47,35 @@ func TestRediscoverRenameUpdatesDNS(t *testing.T) {
 	}
 	if l := leaseOf(e, ip); l.Hostname != "new" || l.DNSName != "new.lan." {
 		t.Fatalf("host=%q dns=%q", l.Hostname, l.DNSName)
+	}
+}
+
+// A bound lease past its end, not swept yet, taken by another client: the
+// DNS records of the former holder are removed.
+func TestExpiredBoundLeaseTakenEndsFormerHolder(t *testing.T) {
+	for _, initReboot := range []bool{false, true} {
+		e, h, now := newEngine(t)
+		ctx := context.Background()
+		scopes := scopesOf(e)
+		id := firstScope(e, "eth0.10")
+		scopes[id].RangeEnd = "10.0.10.100" // a single address
+		setConfig(e, scopes)
+		ip, _ := dora(t, e, mac(1), 10)
+		*now = now.Add(3601 * time.Second)
+		if initReboot {
+			r := e.Handle(ctx, Packet{Msg: request(mac(2), ip, netip.Addr{}), IfIndex: 10})
+			if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck {
+				t.Fatalf("INIT-REBOOT: %v", r)
+			}
+		} else if ip2, _ := dora(t, e, mac(2), 10); ip2 != ip {
+			t.Fatalf("got %v", ip2)
+		}
+		if h.ended != 1 || h.log[1] != "Ended mac:"+mac(1).String()+" "+ip.String() {
+			t.Fatalf("initReboot=%v hooks: %q", initReboot, h.log)
+		}
+		e.Sweep(ctx)
+		if h.ended != 1 {
+			t.Fatalf("ended twice: %q", h.log)
+		}
 	}
 }

@@ -388,8 +388,14 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 			delete(e.pending[s.ID], u)
 			if inUse {
 				e.log.Warn("DHCP: address answers to ping, marked as in conflict", "ip", ip, "scope", s.Name)
+				prev := e.leaseAt(s.ID, u)
+				var was Lease
+				if prev != nil {
+					was = *prev
+				}
 				e.store(ctx, &Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(declineHold)})
 				e.mu.Unlock()
+				e.endReplaced(ctx, s, was)
 				skip[u] = true
 				continue
 			}
@@ -403,6 +409,11 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 			e.mu.Unlock()
 			skip[u] = true
 			continue
+		}
+		cur = e.leaseAt(s.ID, u) // may have changed during the ping
+		var was Lease
+		if cur != nil {
+			was = *cur
 		}
 		l := &Lease{ScopeID: s.ID, IP: ip, MAC: mac, ClientID: cid, State: StateOffered, Starts: now, Ends: now.Add(offerHold)}
 		keep := false
@@ -422,9 +433,22 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 		}
 		e.store(ctx, l)
 		e.mu.Unlock()
+		if !keep {
+			// A bound lease past its end, not swept yet (maybe another
+			// client's): its DNS records must not point to the new holder.
+			e.endReplaced(ctx, s, was)
+		}
 		return e.reply(p, s, src, dhcpv4.MessageTypeOffer, ip, time.Duration(s.LeaseTime)*time.Second)
 	}
 	return nil
+}
+
+// endReplaced ends the DNS records of a bound lease that was just replaced
+// by another lease of its address (call it without e.mu).
+func (e *Engine) endReplaced(ctx context.Context, s *scopeRT, was Lease) {
+	if was.State == StateBound && e.Hooks != nil {
+		e.Hooks.Ended(ctx, s.Scope, was)
+	}
 }
 
 func (e *Engine) nak(p Packet, s *scopeRT, src netip.Addr) *Reply {
@@ -533,9 +557,16 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 			moved = moved || o.State == StateBound
 		}
 	}
+	// A bound lease of another client, past its end but not swept yet: its
+	// DNS records must not point to the new holder.
+	var replaced Lease
+	if cur != nil && !cur.sameClient(mac, cid) {
+		replaced = *cur
+	}
 	e.store(ctx, l)
 	e.mu.Unlock()
 
+	e.endReplaced(ctx, s, replaced)
 	if e.Hooks != nil && (!wasBound || nameChanged || moved || l.DNSName == "") {
 		if name := e.Hooks.Bound(ctx, s.Scope, *l); name != l.DNSName {
 			e.mu.Lock()
