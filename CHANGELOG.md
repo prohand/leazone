@@ -1,5 +1,12 @@
 # Changements
 
+## Non publié
+
+### Nouveautés
+
+- **Baux : colonne « Nœud » en cluster.** Elle montre le nœud qui a donné ou renouvelé chaque bail, utile en
+  partage 50/50. On peut trier et chercher dessus. Champ `servedBy` dans `GET /dhcp/leases`.
+
 ## 1.3.1
 
 ### Corrections (haute disponibilité)

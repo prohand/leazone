@@ -421,6 +421,9 @@ type leaseResp struct {
 	GIAddr    string    `json:"giaddr"`
 	Reserved  bool      `json:"reserved"`
 	DNSName   *string   `json:"dnsName"`
+	// ServedBy: name of the node that last gave or renewed the lease
+	// (cluster only; empty on a single node).
+	ServedBy string `json:"servedBy,omitempty"`
 }
 
 func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
@@ -447,6 +450,10 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 	all := q.Get("all") == "true"
 	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	now := time.Now()
+	var nodeNames map[string]string
+	if s.cluster != nil {
+		nodeNames = s.cluster.NodeNames()
+	}
 	out := []leaseResp{}
 	for _, l := range s.dhcp.Engine.Leases() {
 		sc := byID[l.ScopeID]
@@ -474,7 +481,13 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 			n := l.DNSName
 			lr.DNSName = &n
 		}
-		if search != "" && !strings.Contains(strings.ToLower(lr.IP+" "+lr.MAC+" "+lr.Hostname+" "+lr.CircuitID+" "+lr.RemoteID), search) {
+		if nodeNames != nil && l.Owner != "" {
+			lr.ServedBy = nodeNames[l.Owner]
+			if lr.ServedBy == "" { // node gone from the cluster (reinstalled): short ID
+				lr.ServedBy = l.Owner[:min(8, len(l.Owner))]
+			}
+		}
+		if search != "" && !strings.Contains(strings.ToLower(lr.IP+" "+lr.MAC+" "+lr.Hostname+" "+lr.CircuitID+" "+lr.RemoteID+" "+lr.ServedBy), search) {
 			continue
 		}
 		out = append(out, lr)

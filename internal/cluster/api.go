@@ -456,3 +456,17 @@ func (n *Node) hReapply(r *http.Request) (any, int) {
 	n.d.ConfigApplied(r.Context())
 	return map[string]bool{"ok": true}, http.StatusOK
 }
+
+// NodeNames maps the node IDs of the cluster (this node and its peers, even
+// when down) to their names, to show which node wrote a lease.
+func (n *Node) NodeNames() map[string]string {
+	names := map[string]string{n.d.NodeID: n.d.Config.NodeName}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, p := range n.peers {
+		if id := p.status.NodeID; id != "" && p.status.Name != "" {
+			names[id] = p.status.Name
+		}
+	}
+	return names
+}

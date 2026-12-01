@@ -6073,6 +6073,8 @@ export interface components {
             reserved?: boolean;
             /** @description FQDN registered in DNS */
             dnsName?: string | null;
+            /** @description Cluster only: name of the node that last gave or renewed the lease */
+            servedBy?: string;
         };
         TechnitiumImportInput: {
             /** @example http://10.0.0.5:5380 */
