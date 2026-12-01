@@ -1,6 +1,6 @@
 # Changements
 
-## Non publié
+## 1.3.2
 
 ### Nouveautés
 
