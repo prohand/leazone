@@ -641,9 +641,11 @@ type ListenAddr struct {
 type listener struct {
 	addr     ListenAddr
 	udp, tcp *dns.Server
-	udpErr   string
-	tcpErr   string
-	lastTry  time.Time
+	// closed when the serving goroutine of udp / tcp has returned
+	udpDone, tcpDone chan struct{}
+	udpErr           string
+	tcpErr           string
+	lastTry          time.Time
 }
 
 // ListenerStatus is reported to the UI.
@@ -707,7 +709,8 @@ func (e *Engine) start(l *listener) {
 		} else {
 			l.udpErr = ""
 			l.udp = &dns.Server{PacketConn: pc, Handler: e, UDPSize: ednsSize}
-			go serve(e.log, l.udp)
+			l.udpDone = make(chan struct{})
+			go serve(e.log, l.udp, l.udpDone)
 		}
 	}
 	if l.tcp == nil {
@@ -718,7 +721,8 @@ func (e *Engine) start(l *listener) {
 		} else {
 			l.tcpErr = ""
 			l.tcp = &dns.Server{Listener: e.tcp.wrap(ln), Handler: e, ReadTimeout: 5 * time.Second, IdleTimeout: func() time.Duration { return 10 * time.Second }}
-			go serve(e.log, l.tcp)
+			l.tcpDone = make(chan struct{})
+			go serve(e.log, l.tcp, l.tcpDone)
 		}
 	}
 	if l.udp != nil && l.tcp != nil {
@@ -726,7 +730,8 @@ func (e *Engine) start(l *listener) {
 	}
 }
 
-func serve(log *slog.Logger, s *dns.Server) {
+func serve(log *slog.Logger, s *dns.Server, done chan struct{}) {
+	defer close(done)
 	if err := s.ActivateAndServe(); err != nil {
 		log.Debug("DNS server stopped", "err", err)
 	}
@@ -734,17 +739,34 @@ func serve(log *slog.Logger, s *dns.Server) {
 
 // stop releases the sockets. Shutdown fails ("server not started") while
 // the serving goroutine has not reached ActivateAndServe yet: the socket is
-// then closed here, and that goroutine stops on the closed socket.
+// then closed here, and that goroutine stops on the closed socket. Either
+// way stop waits for the serving goroutine: while it still uses the socket
+// (setting options, reading), the kernel closes it only after that use, and
+// the port would still be bound for a moment after stop returns.
 func (l *listener) stop() {
 	if l.udp != nil {
 		if err := l.udp.Shutdown(); err != nil {
 			_ = l.udp.PacketConn.Close()
 		}
+		waitServe(l.udpDone)
 	}
 	if l.tcp != nil {
 		if err := l.tcp.Shutdown(); err != nil {
 			_ = l.tcp.Listener.Close()
 		}
+		waitServe(l.tcpDone)
+	}
+}
+
+// waitServe waits for a serving goroutine to return, at most a few seconds
+// (a UDP read in progress ends at its 2 s read timeout).
+func waitServe(done chan struct{}) {
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
 	}
 }
 
