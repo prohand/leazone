@@ -208,6 +208,23 @@ func TestOwnAddressNotAllocated(t *testing.T) {
 	}
 }
 
+// The VIP and the peer's address are not on this node's interfaces but are
+// never handed out either.
+func TestHostAddressesNotAllocated(t *testing.T) {
+	e, _, _ := newEngine(t)
+	scopes := scopesOf(e)
+	id := firstScope(e, "eth0.10")
+	scopes[id].RangeStart, scopes[id].RangeEnd = "10.0.10.150", "10.0.10.151"
+	setConfig(e, scopes)
+	e.SetHostAddresses([]netip.Addr{netip.MustParseAddr("10.0.10.150"), netip.MustParseAddr("10.0.10.151")})
+	if ip, _ := dora(t, e, mac(1), 10); ip.IsValid() {
+		t.Fatalf("got %v", ip)
+	}
+	if u := e.Usage()[id]; u.Size != 0 {
+		t.Fatalf("usage: %+v", u)
+	}
+}
+
 // A reserved address in quarantine (declined): the log says so, not "pool
 // exhausted".
 func TestReservedAddressInConflictLog(t *testing.T) {

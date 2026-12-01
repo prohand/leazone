@@ -73,6 +73,7 @@ type Engine struct {
 	ifaces  map[int]netif.Interface // by index
 	dhcpOn  map[string]bool         // interface name -> DHCP enabled
 	own     map[netip.Addr]bool     // our interface addresses (never handed out)
+	fixed   map[netip.Addr]bool     // other host addresses never handed out (VIP, cluster nodes)
 	leases  map[string]map[uint32]*Lease
 	pending map[string]map[uint32]bool // addresses being ping-checked
 }
@@ -140,6 +141,22 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 		}
 	}
 	e.scopes, e.ordered = rt, ordered
+}
+
+// SetHostAddresses sets addresses that belong to the cluster and are never
+// handed out even when this node does not hold them: the virtual IP and the
+// addresses of every node (the peer's interface addresses are not in this
+// node's interface snapshot).
+func (e *Engine) SetHostAddresses(list []netip.Addr) {
+	m := map[netip.Addr]bool{}
+	for _, a := range list {
+		if a.IsValid() {
+			m[a.Unmap()] = true
+		}
+	}
+	e.mu.Lock()
+	e.fixed = m
+	e.mu.Unlock()
 }
 
 // SetInterfaces replaces the interface snapshot and the DHCP-enabled set.
@@ -353,7 +370,7 @@ func (e *Engine) usable(s *scopeRT, ip uint32, mac, cid string, now time.Time) b
 // addresses, not reserved for another client (e.mu held).
 func (e *Engine) allocatable(s *scopeRT, ip uint32, mac, cid string) bool {
 	a := dhcpconf.FromU32(ip)
-	if ip < s.start || ip > s.end || s.Excluded(a) || a == s.gateway || e.own[a] {
+	if ip < s.start || ip > s.end || s.Excluded(a) || a == s.gateway || e.own[a] || e.fixed[a] {
 		return false
 	}
 	r := s.reserved[ip]
@@ -445,7 +462,7 @@ func (e *Engine) Usage() map[string]Usage {
 		u := Usage{}
 		for ip := s.start; ip <= s.end; ip++ { // s.end is never 255.255.255.255 (broadcast excluded)
 			a := dhcpconf.FromU32(ip)
-			if s.Excluded(a) || a == s.gateway || e.own[a] {
+			if s.Excluded(a) || a == s.gateway || e.own[a] || e.fixed[a] {
 				continue
 			}
 			u.Size++
