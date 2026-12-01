@@ -373,6 +373,9 @@ func (n *Node) Reapply(ctx context.Context, id string) error {
 // Dismiss ignores a conflict.
 func (n *Node) Dismiss(ctx context.Context, id string) error { return n.d.Repl.Dismiss(ctx, id) }
 
+// DismissAll ignores every pending conflict of this node.
+func (n *Node) DismissAll(ctx context.Context) (int, error) { return n.d.Repl.DismissAll(ctx) }
+
 func (n *Node) hReapply(r *http.Request) (any, int) {
 	var c proto.Change
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&c); err != nil {

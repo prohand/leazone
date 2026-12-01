@@ -946,6 +946,16 @@ func (s *Store) Dismiss(ctx context.Context, id string) error {
 	return nil
 }
 
+// DismissAll marks every pending conflict as ignored and returns how many.
+func (s *Store) DismissAll(ctx context.Context) (int, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE conflicts SET status = 'dismissed' WHERE status = 'pending'`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
 // Epochs returns the epoch history (newest first).
 func (s *Store) Epochs(ctx context.Context) ([]proto.EpochStart, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT epoch, start_seq, node_id, name, at, reason FROM epochs ORDER BY epoch DESC`)

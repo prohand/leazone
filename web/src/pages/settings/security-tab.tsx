@@ -24,6 +24,7 @@ type Form = {
   sessionIdleMinutes: string
   networks: string
   webauthnRpId: string
+  webauthnOrigins: string
   auditRetentionDays: string
 }
 
@@ -35,6 +36,7 @@ function toForm(s: SecuritySettings): Form {
     sessionIdleMinutes: String(s.sessionIdleMinutes ?? 30),
     networks: (s.uiAllowedNetworks ?? []).join("\n"),
     webauthnRpId: s.webauthnRpId ?? "",
+    webauthnOrigins: (s.webauthnOrigins ?? []).join("\n"),
     auditRetentionDays: String(s.auditRetentionDays || 365),
   }
 }
@@ -77,6 +79,7 @@ export function SecurityTab() {
         sessionIdleMinutes: fieldError(e, "sessionIdleMinutes") ?? "",
         networks: fieldError(e, "uiAllowedNetworks") ?? "",
         webauthnRpId: fieldError(e, "webauthnRpId") ?? "",
+        webauthnOrigins: fieldError(e, "webauthnOrigins") ?? "",
         auditRetentionDays: fieldError(e, "auditRetentionDays") ?? "",
       })
       toastError(e)
@@ -114,6 +117,10 @@ export function SecurityTab() {
       sessionIdleMinutes: idle,
       uiAllowedNetworks: networks,
       webauthnRpId: form.webauthnRpId.trim(),
+      webauthnOrigins: form.webauthnOrigins
+        .split(/[\s,;]+/)
+        .map((l) => l.trim())
+        .filter(Boolean),
       auditRetentionDays: retention,
     })
   }
@@ -183,7 +190,7 @@ export function SecurityTab() {
           <Field
             label="RP ID WebAuthn"
             htmlFor="rpid"
-            help="Nom de domaine utilisé par les passkeys (ex. : leazone.mondomaine.lan). Vide = nom d'hôte de l'URL publique. Un domaine parent (ex. : mondomaine.lan) exige l'adresse publique (onglet Général). Le changer rend les passkeys existantes inutilisables."
+            help="Nom de domaine utilisé par les passkeys (ex. : leazone.mondomaine.lan). Vide = nom d'hôte de l'URL publique. Un domaine parent (ex. : mondomaine.lan) exige l'adresse publique (onglet Général) ou la liste d'adresses ci-dessous. Le changer rend les passkeys existantes inutilisables : gardez un code de secours ou une application TOTP pour vous reconnecter, puis recréez votre passkey."
             error={errors.webauthnRpId}
           >
             <Input
@@ -193,6 +200,28 @@ export function SecurityTab() {
               placeholder="leazone.mondomaine.lan"
               value={form.webauthnRpId}
               onChange={(e) => set("webauthnRpId", e.target.value)}
+            />
+          </Field>
+
+          <Field
+            label="Adresses des passkeys (haute disponibilité)"
+            htmlFor="rp-origins"
+            help={
+              errors.webauthnOrigins
+                ? undefined
+                : "Une adresse par ligne, toutes dans le domaine ci-dessus : chaque nœud et le nom de l'IP virtuelle (ex. : https://dns1.mondomaine.lan:8443). Une même passkey marche alors à chacune. L'adresse publique est ajoutée d'office. Vide = une seule adresse."
+            }
+            error={errors.webauthnOrigins}
+          >
+            <Textarea
+              id="rp-origins"
+              rows={3}
+              spellCheck={false}
+              autoCapitalize="none"
+              className="font-mono text-sm"
+              placeholder={"https://dns1.mondomaine.lan:8443\nhttps://dns2.mondomaine.lan:8443"}
+              value={form.webauthnOrigins}
+              onChange={(e) => set("webauthnOrigins", e.target.value)}
             />
           </Field>
 

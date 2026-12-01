@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"net/netip"
+	"net/url"
 	"strings"
 
 	"github.com/prohand/leazone/internal/config"
@@ -16,6 +17,10 @@ type SecuritySettings struct {
 	SessionIdleMinutes int      `json:"sessionIdleMinutes"`
 	UIAllowedNetworks  []string `json:"uiAllowedNetworks"`
 	WebAuthnRPID       string   `json:"webauthnRpId"`
+	// WebAuthnOrigins: other addresses where passkeys work (each node, the
+	// name of the virtual IP...), all under WebAuthnRPID. Empty: only the
+	// public URL, or the name typed in the browser.
+	WebAuthnOrigins []string `json:"webauthnOrigins"`
 	// AuditRetentionDays: audit entries older than this are deleted.
 	AuditRetentionDays int `json:"auditRetentionDays"`
 }
@@ -38,6 +43,7 @@ func DefaultSecurity() SecuritySettings {
 		SessionMaxHours:    12,
 		SessionIdleMinutes: 30,
 		UIAllowedNetworks:  []string{},
+		WebAuthnOrigins:    []string{},
 		AuditRetentionDays: DefaultAuditRetentionDays,
 	}
 }
@@ -85,7 +91,53 @@ func (s *SecuritySettings) Validate() map[string]string {
 			errs["webauthnRpId"] = "nom de domaine seul, sans https:// ni port"
 		}
 	}
+	origins := []string{}
+	seen := map[string]bool{}
+	for _, o := range s.WebAuthnOrigins {
+		if strings.TrimSpace(o) == "" {
+			continue
+		}
+		n, host, err := NormalizeOrigin(o)
+		switch {
+		case err != nil:
+			errs["webauthnOrigins"] = err.Error()
+		case s.WebAuthnRPID == "":
+			errs["webauthnRpId"] = "indiquez le domaine commun des passkeys (ex. : mondomaine.lan) pour utiliser plusieurs adresses"
+		case host != s.WebAuthnRPID && !strings.HasSuffix(host, "."+s.WebAuthnRPID):
+			errs["webauthnOrigins"] = host + " n'est pas dans le domaine des passkeys (" + s.WebAuthnRPID + ")"
+		}
+		if err == nil && !seen[n] {
+			seen[n] = true
+			origins = append(origins, n)
+		}
+	}
+	if len(origins) > 20 {
+		errs["webauthnOrigins"] = "20 adresses au maximum"
+	}
+	s.WebAuthnOrigins = origins
 	return errs
+}
+
+// NormalizeOrigin checks a browser address of the interface and returns it
+// as "https://name[:port]" (port 443 left out, lowercase), with its name.
+func NormalizeOrigin(o string) (origin, host string, err error) {
+	o = strings.TrimSpace(o)
+	if !strings.Contains(o, "://") {
+		o = "https://" + o
+	}
+	u, perr := url.Parse(o)
+	if perr != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return "", "", errors.New("adresse invalide : " + strings.TrimSpace(o) + " (attendu : https://nom ou https://nom:port)")
+	}
+	host = strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if _, err := netip.ParseAddr(host); err == nil {
+		return "", "", errors.New("les passkeys exigent un nom de domaine, pas une adresse IP : " + host)
+	}
+	origin = "https://" + host
+	if p := u.Port(); p != "" && p != "443" {
+		origin += ":" + p
+	}
+	return origin, host, nil
 }
 
 // AllowedNetworks returns the parsed UI allow-list (empty = everyone).

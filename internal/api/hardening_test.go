@@ -102,6 +102,41 @@ func TestWebAuthnOriginFromConfig(t *testing.T) {
 	}
 }
 
+// Several addresses under one domain (each cluster node, the virtual IP):
+// one passkey works at each of them, and only at them.
+func TestWebAuthnSeveralOrigins(t *testing.T) {
+	h := newHarness(t, map[string]string{"LEAZONE_PUBLIC_URL": "https://dns.test"})
+	sec := h.auth.Security()
+	sec.WebAuthnOrigins = []string{"https://dns1.test:8443", "dns2.test", "https://dns2.test:443"}
+	if _, err := h.auth.SetSecurity(context.Background(), sec); err == nil {
+		t.Fatal("several addresses accepted without a common domain")
+	}
+	sec.WebAuthnRPID = "test"
+	sec.WebAuthnOrigins = append(sec.WebAuthnOrigins, "https://dns.other:8443")
+	if _, err := h.auth.SetSecurity(context.Background(), sec); err == nil {
+		t.Fatal("address outside the domain accepted")
+	}
+	sec.WebAuthnOrigins = []string{"https://dns1.test:8443", "dns2.test", "https://DNS2.test:443/"}
+	saved, err := h.auth.SetSecurity(context.Background(), sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(saved.WebAuthnOrigins, ",") != "https://dns1.test:8443,https://dns2.test" {
+		t.Fatalf("normalized: %v", saved.WebAuthnOrigins)
+	}
+	for _, c := range [][2]string{{"dns1.test", "https://dns1.test:8443"}, {"dns2.test", "https://dns2.test"}, {"dns.test", "https://dns.test"}} {
+		rp, why := rpFor(h, c[0], c[1])
+		if why != "" || rp.ID != "test" || len(rp.Origins) != 3 {
+			t.Fatalf("%s: %+v %q", c[1], rp, why)
+		}
+	}
+	for _, c := range [][2]string{{"dns1.test", "https://dns1.test"}, {"evil.test", "https://evil.test"}} {
+		if rp, why := rpFor(h, c[0], c[1]); why == "" {
+			t.Fatalf("%s accepted: %+v", c[1], rp)
+		}
+	}
+}
+
 // Operators manage records and leases, not the blocking module.
 func TestBlockingNeedsConfigWrite(t *testing.T) {
 	h := newHarness(t, nil)

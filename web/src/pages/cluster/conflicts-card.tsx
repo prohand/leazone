@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ChevronRight, RotateCcw, TriangleAlert, X } from "lucide-react"
+import { ChevronRight, ListX, RotateCcw, TriangleAlert, X } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { clusterConflictsQuery, qk } from "@/api/queries"
@@ -31,7 +31,7 @@ function pretty(row?: string): string {
   }
 }
 
-type Pending = { kind: "reapply" | "dismiss"; c: Conflict } | null
+type Pending = { kind: "reapply" | "dismiss"; c: Conflict } | { kind: "dismiss-all" } | null
 
 /** Changes lost by this node as a former primary (never applied automatically). */
 export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; isAdmin: boolean; onClose?: () => void }) {
@@ -60,7 +60,17 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
     },
   })
 
+  const dismissAll = useMutation({
+    mutationFn: () => api.delete("/cluster/conflicts"),
+    onSuccess: (v) => {
+      refresh()
+      const n = v?.dismissed ?? 0
+      toast.success(n > 1 ? `${n} conflits ignorés.` : n === 1 ? "1 conflit ignoré." : "Aucun conflit en attente.")
+    },
+  })
+
   const items = list.data?.items ?? []
+  const pendingItems = items.filter((c) => c.status === "pending").length
   return (
     <Card className="gap-3 border-warning/50" data-testid="conflicts-card">
       <CardHeader className="flex flex-row items-start justify-between gap-3">
@@ -79,11 +89,18 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
             pas appliquées automatiquement.
           </CardDescription>
         </div>
-        {onClose && (
-          <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Masquer les conflits">
-            <X />
-          </Button>
-        )}
+        <div className="flex shrink-0 items-center gap-1">
+          {isAdmin && pendingItems > 0 && (
+            <Button size="sm" variant="outline" onClick={() => setConfirm({ kind: "dismiss-all" })}>
+              <ListX /> Tout ignorer
+            </Button>
+          )}
+          {onClose && (
+            <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Masquer les conflits">
+              <X />
+            </Button>
+          )}
+        </div>
       </CardHeader>
       <CardContent>
         {!isAdmin ? (
@@ -175,12 +192,12 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
         title="Réappliquer cette modification ?"
         description={
           <>
-            La modification de <strong>{confirm?.c.table}</strong> ({confirm?.c.pk}) sera appliquée sur le primaire et copiée
+            La modification de <strong>{confirm?.kind === "reapply" && confirm.c.table}</strong> ({confirm?.kind === "reapply" && confirm.c.pk}) sera appliquée sur le primaire et copiée
             sur tous les nœuds. Elle peut remplacer une modification plus récente : vérifiez son contenu avant.
           </>
         }
         confirmLabel="Réappliquer"
-        onConfirm={() => reapply.mutateAsync(confirm?.c.id ?? "")}
+        onConfirm={() => reapply.mutateAsync(confirm?.kind === "reapply" ? (confirm.c.id ?? "") : "")}
       />
       <ConfirmDialog
         open={confirm?.kind === "dismiss"}
@@ -189,7 +206,16 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
         title="Ignorer ce conflit ?"
         description="La modification perdue ne sera pas appliquée. Elle reste visible dans la liste comme « ignorée »."
         confirmLabel="Ignorer"
-        onConfirm={() => dismiss.mutateAsync(confirm?.c.id ?? "")}
+        onConfirm={() => dismiss.mutateAsync(confirm?.kind === "dismiss" ? (confirm.c.id ?? "") : "")}
+      />
+      <ConfirmDialog
+        open={confirm?.kind === "dismiss-all"}
+        onOpenChange={(o) => !o && setConfirm(null)}
+        destructive
+        title={`Ignorer les ${pendingItems} conflits en attente ?`}
+        description="Aucune de ces modifications perdues ne sera appliquée. Elles restent visibles dans la liste comme « ignorées »."
+        confirmLabel="Tout ignorer"
+        onConfirm={() => dismissAll.mutateAsync()}
       />
     </Card>
   )

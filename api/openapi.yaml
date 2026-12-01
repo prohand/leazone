@@ -1429,6 +1429,17 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Conflict" } }
+    delete:
+      summary: Ignore every pending conflict of this node (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dismissed: { type: integer, description: "Number of conflicts ignored" }
   /cluster/conflicts/{id}/reapply:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2212,7 +2223,8 @@ components:
           type: string
           description: >
             Empty = host name of the public URL or of the request. A parent domain needs LEAZONE_PUBLIC_URL:
-            without it, passkeys only work when the browser address is the RP ID itself.
+            without it (and without webauthnOrigins), passkeys only work when the browser address is the RP ID itself.
+        webauthnOrigins: { type: array, items: { type: string }, description: "Other addresses where passkeys work (https://name[:port], each under webauthnRpId): each cluster node, the virtual IP name. The public URL is always allowed." }
         auditRetentionDays:
           type: integer
           minimum: 30

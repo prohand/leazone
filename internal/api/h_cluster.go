@@ -75,6 +75,7 @@ func (s *Server) registerClusterRoutes() {
 	s.handle("GET /cluster/conflicts", need(adm), s.listConflicts)
 	s.handle("POST /cluster/conflicts/{id}/reapply", need(adm), s.reapplyConflict)
 	s.handle("DELETE /cluster/conflicts/{id}", need(adm), s.dismissConflict)
+	s.handle("DELETE /cluster/conflicts", need(adm), s.dismissAllConflicts)
 }
 
 var errStandalone = clientError{http.StatusConflict, TConflict, "haute disponibilité non configurée (nœud seul)"}
@@ -160,6 +161,20 @@ func (s *Server) listConflicts(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) reapplyConflict(w http.ResponseWriter, r *http.Request) {
 	s.clusterOp(w, r, "cluster.conflict.reapply", func(ctx context.Context) error { return s.cluster.Reapply(ctx, r.PathValue("id")) })
+}
+
+func (s *Server) dismissAllConflicts(w http.ResponseWriter, r *http.Request) {
+	if s.cluster == nil {
+		s.fail(w, r, errStandalone)
+		return
+	}
+	n, err := s.cluster.DismissAll(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.record(r, "cluster.conflict.dismiss_all", "conflicts", audit.Success, map[string]any{"count": n})
+	writeJSON(w, http.StatusOK, map[string]int{"dismissed": n})
 }
 
 func (s *Server) dismissConflict(w http.ResponseWriter, r *http.Request) {

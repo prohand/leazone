@@ -13,6 +13,14 @@
   - un nœud configuré refuse la configuration d'un primaire qui n'a aucun compte, et garde la sienne.
 - README : les commandes `docker exec` utilisent `/leazone` (le binaire n'est pas dans le `PATH` de l'image).
 
+### Nouveautés
+
+- **Passkeys sur plusieurs adresses** (*Paramètres > Sécurité > Adresses des passkeys*) : avec un domaine commun
+  (RP ID, ex. `mondomaine.lan`), une même passkey marche sur chaque nœud et sur l'IP virtuelle. Seules les adresses
+  listées sont acceptées.
+- **Cluster > Conflits > Tout ignorer** : ignore d'un coup tous les conflits en attente de ce nœud (audit
+  `cluster.conflict.dismiss_all`). API : `DELETE /cluster/conflicts`.
+
 ## 1.3.0
 
 ### Nouveautés

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -127,7 +128,27 @@ func (s *Server) rp(r *http.Request) (auth.RP, string) {
 	if net.ParseIP(c.Host) != nil || c.Host == "" {
 		return auth.RP{}, "Les passkeys exigent un nom de domaine. Ouvrez l'interface par son nom (ex : https://leazone.mondomaine.lan), pas par une adresse IP."
 	}
-	id := s.auth.Security().WebAuthnRPID
+	sec := s.auth.Security()
+	id := sec.WebAuthnRPID
+	if len(sec.WebAuthnOrigins) > 0 && id != "" {
+		// Several addresses (each node, the virtual IP...) under one
+		// common domain: one passkey works at all of them.
+		allowed := append([]string{}, sec.WebAuthnOrigins...)
+		if publicURL := s.cfg.Public(); publicURL != "" {
+			if o, _, err := auth.NormalizeOrigin(publicURL); err == nil && !slices.Contains(allowed, o) {
+				allowed = append(allowed, o)
+			}
+		}
+		here, _, err := auth.NormalizeOrigin(c.Origin)
+		if err != nil || !slices.Contains(allowed, here) {
+			return auth.RP{}, "Les passkeys ne fonctionnent qu'aux adresses configurées (" + strings.Join(allowed, ", ") +
+				"). Ouvrez l'interface par l'une d'elles, pas par " + c.Origin + ", ou ajoutez-la dans Paramètres > Sécurité."
+		}
+		if c.Host != id && !strings.HasSuffix(c.Host, "."+id) {
+			return auth.RP{}, "Le domaine des passkeys (" + id + ") ne correspond pas au nom utilisé dans le navigateur (" + c.Host + ")."
+		}
+		return auth.RP{ID: id, Origins: allowed}, ""
+	}
 	if publicURL := s.cfg.Public(); publicURL != "" {
 		pub := ""
 		if u, err := url.Parse(publicURL); err == nil {

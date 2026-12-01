@@ -622,6 +622,13 @@ Utilisez **le même nom** pour les deux nœuds (celui de l'IP virtuelle, ou ngin
 publique (*Paramètres > Général*) est commune aux deux nœuds. Une passkey est liée à un nom : avec un nom par nœud, elle ne marcherait plus après une bascule.
 Le certificat importé est répliqué (chiffré) sur les deux nœuds.
 
+**Une passkey pour chaque nœud et l'IP virtuelle** (pour ouvrir aussi le secondaire, en lecture) : dans
+*Paramètres > Sécurité*, mettez le domaine commun dans *RP ID WebAuthn* (ex. `mondomaine.lan`) et la liste des
+adresses dans *Adresses des passkeys* (ex. `https://dns1.mondomaine.lan:8443`, `https://dns2.mondomaine.lan:8443`,
+`https://dns.mondomaine.lan:8443`). Mettez ces noms dans le certificat (Let's Encrypt : un nom par ligne). Les
+passkeys créées avant ce changement ne marchent plus : reconnectez-vous avec un code TOTP ou un code de secours,
+puis recréez votre passkey. Seules les adresses de la liste sont acceptées (pas tous les sous-domaines).
+
 ### Mise à jour sans coupure
 
 1. Mettez à jour le **secondaire** :
