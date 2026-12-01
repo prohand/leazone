@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ChevronRight, ListX, RotateCcw, TriangleAlert, X } from "lucide-react"
+import { ChevronRight, ListRestart, ListX, RotateCcw, TriangleAlert, X } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { clusterConflictsQuery, qk } from "@/api/queries"
@@ -31,7 +31,7 @@ function pretty(row?: string): string {
   }
 }
 
-type Pending = { kind: "reapply" | "dismiss"; c: Conflict } | { kind: "dismiss-all" } | null
+type Pending = { kind: "reapply" | "dismiss"; c: Conflict } | { kind: "dismiss-all" | "reapply-all" } | null
 
 /** Changes lost by this node as a former primary (never applied automatically). */
 export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; isAdmin: boolean; onClose?: () => void }) {
@@ -69,6 +69,15 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
     },
   })
 
+  const reapplyAll = useMutation({
+    mutationFn: () => api.post("/cluster/conflicts/reapply"),
+    onSuccess: (v) => {
+      refresh()
+      const n = v?.reapplied ?? 0
+      toast.success(n > 1 ? `${n} modifications réappliquées sur le primaire.` : n === 1 ? "1 modification réappliquée sur le primaire." : "Aucun conflit en attente.")
+    },
+  })
+
   const items = list.data?.items ?? []
   const pendingItems = items.filter((c) => c.status === "pending").length
   return (
@@ -91,9 +100,14 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {isAdmin && pendingItems > 0 && (
-            <Button size="sm" variant="outline" onClick={() => setConfirm({ kind: "dismiss-all" })}>
-              <ListX /> Tout ignorer
-            </Button>
+            <>
+              <Button size="sm" variant="outline" onClick={() => setConfirm({ kind: "reapply-all" })}>
+                <ListRestart /> Tout réappliquer
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setConfirm({ kind: "dismiss-all" })}>
+                <ListX /> Tout ignorer
+              </Button>
+            </>
           )}
           {onClose && (
             <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Masquer les conflits">
@@ -207,6 +221,22 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
         description="La modification perdue ne sera pas appliquée. Elle reste visible dans la liste comme « ignorée »."
         confirmLabel="Ignorer"
         onConfirm={() => dismiss.mutateAsync(confirm?.kind === "dismiss" ? (confirm.c.id ?? "") : "")}
+      />
+      <ConfirmDialog
+        open={confirm?.kind === "reapply-all"}
+        onOpenChange={(o) => !o && setConfirm(null)}
+        destructive
+        title={`Réappliquer les ${pendingItems} modifications en attente ?`}
+        description={
+          <>
+            Elles seront appliquées sur le primaire dans l'ordre où elles ont été faites, puis copiées sur tous les nœuds.
+            Elles <strong>remplacent</strong> les modifications plus récentes des mêmes éléments, et une suppression perdue
+            supprime l'élément. Tout ou rien : si une seule échoue, aucune n'est appliquée. Après une restauration de
+            sauvegarde, préférez « Tout ignorer ».
+          </>
+        }
+        confirmLabel="Tout réappliquer"
+        onConfirm={() => reapplyAll.mutateAsync()}
       />
       <ConfirmDialog
         open={confirm?.kind === "dismiss-all"}

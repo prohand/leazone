@@ -3845,6 +3845,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/conflicts/reapply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-apply every pending conflict of this node on the primary, oldest first, all or none (admin, step-up) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Number of changes re-applied */
+                            reapplied?: number;
+                        };
+                    };
+                };
+                /** @description Nothing re-applied (no primary, or a change cannot be applied: named in detail) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/conflicts/{id}/reapply": {
         parameters: {
             query?: never;

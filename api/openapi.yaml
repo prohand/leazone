@@ -1440,6 +1440,19 @@ paths:
                 type: object
                 properties:
                   dismissed: { type: integer, description: "Number of conflicts ignored" }
+  /cluster/conflicts/reapply:
+    post:
+      summary: Re-apply every pending conflict of this node on the primary, oldest first, all or none (admin, step-up)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reapplied: { type: integer, description: "Number of changes re-applied" }
+        "409": { description: "Nothing re-applied (no primary, or a change cannot be applied: named in detail)" }
   /cluster/conflicts/{id}/reapply:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }

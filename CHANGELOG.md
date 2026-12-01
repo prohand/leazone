@@ -20,6 +20,10 @@
   listées sont acceptées.
 - **Cluster > Conflits > Tout ignorer** : ignore d'un coup tous les conflits en attente de ce nœud (audit
   `cluster.conflict.dismiss_all`). API : `DELETE /cluster/conflicts`.
+- **Cluster > Conflits > Tout réappliquer** : applique sur le primaire tous les conflits en attente, dans l'ordre où
+  ils ont été faits, en une fois (tout ou rien ; l'erreur nomme la modification en cause). Revérification d'identité
+  demandée, audit `cluster.conflict.reapply_all`. API : `POST /cluster/conflicts/reapply`.
+- Un conflit réappliqué depuis le secondaire est noté « réappliqué » (il apparaissait « ignoré »).
 
 ## 1.3.0
 

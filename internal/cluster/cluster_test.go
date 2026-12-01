@@ -504,3 +504,78 @@ func TestEmptyPrimaryDoesNotWipeFollower(t *testing.T) {
 		t.Fatalf("%d conflicts saved for a refused snapshot", conflicts)
 	}
 }
+
+// Several changes lost by a former primary that stays secondary: "re-apply
+// all" sends them to the primary in order, in one go, and both nodes get them.
+func TestReapplyAllFromSecondary(t *testing.T) {
+	h := newHarness(t)
+	n1, n2 := h.addWith("node1", 9000), h.addWith("node2", 9000)
+	st := Settings{HeartbeatMs: 100, FailCount: 3, LeaseMs: 9000, FailbackMode: "manual", FailbackDelaySec: 0, DHCPMode: "load-balancing"}
+	_ = n1.db.PutSetting(context.Background(), SettingsKey, st)
+	_ = n2.db.PutSetting(context.Background(), SettingsKey, st)
+	h.start(n1, "primary")
+	h.start(n2, "secondary")
+	h.waitRole(n1, proto.RolePrimary, 3*time.Second)
+	h.waitRole(n2, proto.RoleSecondary, 3*time.Second)
+	write(t, n1, "synced")
+	h.waitSame(n1, n2, 3*time.Second)
+
+	cut(n1, n2.addr, true)
+	cut(n2, n1.addr, true)
+	cut(n1, h.witnessHost(), true)
+	// A sync request already under way is held by the primary until a
+	// change comes (up to 5 s): let it end, a real cut would break it.
+	time.Sleep(5500 * time.Millisecond)
+	if !n1.node.IsPrimary() {
+		t.Fatal("node1 stepped down too early for this scenario")
+	}
+	// Lost changes, in order: create then rename (the order matters).
+	for _, q := range []string{
+		`INSERT INTO vlans(id, vlan_id, name, created_at, updated_at) VALUES ('lost1', 3991, 'first', 1, 1)`,
+		`UPDATE vlans SET name = 'renamed' WHERE id = 'lost1'`,
+		`INSERT INTO vlans(id, vlan_id, name, created_at, updated_at) VALUES ('lost2', 3992, 'lost2', 1, 1)`,
+	} {
+		if _, err := n1.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.waitRole(n2, proto.RolePrimary, 12*time.Second)
+	write(t, n2, "new")
+	if hasVLAN(n2, "lost1") {
+		t.Fatal("lost change reached node2 through the cut")
+	}
+	cut(n1, n2.addr, false)
+	cut(n2, n1.addr, false)
+	cut(n1, h.witnessHost(), false)
+	h.waitRole(n1, proto.RoleSecondary, 8*time.Second) // manual failback: stays secondary
+	if hasVLAN(n2, "lost1") {
+		t.Fatal("lost change reached node2 right after the reconnection")
+	}
+	var pending []repl.Conflict
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if pending, _ = n1.node.d.Repl.PendingConflicts(context.Background()); len(pending) == 3 {
+			break
+		}
+	}
+	if len(pending) != 3 {
+		t.Fatalf("pending conflicts: %+v", pending)
+	}
+	k, err := n1.node.ReapplyAll(context.Background())
+	if err != nil || k != 3 {
+		t.Fatalf("ReapplyAll: %d %v", k, err)
+	}
+	h.waitSame(n1, n2, 3*time.Second)
+	var name string
+	if err := n2.db.QueryRow(`SELECT name FROM vlans WHERE id = 'lost1'`).Scan(&name); err != nil || name != "renamed" {
+		t.Fatalf("lost1 on the primary: %q %v", name, err)
+	}
+	if !hasVLAN(n2, "lost2") || !hasVLAN(n2, "new") || !hasVLAN(n1, "lost2") {
+		t.Fatal("re-applied changes missing")
+	}
+	if left, _ := n1.node.d.Repl.PendingConflicts(context.Background()); len(left) != 0 {
+		t.Fatalf("still pending: %+v", left)
+	}
+	if k, err := n1.node.ReapplyAll(context.Background()); err != nil || k != 0 {
+		t.Fatalf("second ReapplyAll: %d %v", k, err)
+	}
+}
