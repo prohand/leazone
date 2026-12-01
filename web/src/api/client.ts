@@ -20,6 +20,7 @@ export const API_BASE = "/api/v1"
 
 export const ProblemType = {
   unauthenticated: "urn:leazone:unauthenticated",
+  badCredentials: "urn:leazone:bad-credentials",
   forbidden: "urn:leazone:forbidden",
   stepUpRequired: "urn:leazone:step-up-required",
   mfaRequired: "urn:leazone:mfa-required",
@@ -82,22 +83,14 @@ export function isApiError(err: unknown, type?: string): err is ApiError {
   return err instanceof ApiError && (type === undefined || err.type === type)
 }
 
-/*
- * The server answers 401 urn:leazone:unauthenticated both when the session is
- * missing or expired and when a credential is refused (bad password, bad
- * TOTP or recovery code, refused passkey): the two cases share the problem
- * type and only differ by the detail message (internal/auth errors).
- */
-const CREDENTIAL_REFUSED = /^(code invalide|passkey refusée|identifiants invalides)/i
-
 /** 401 for a refused credential (wrong code, password or passkey): the session is still valid. */
 export function isCredentialRefused(err: unknown): boolean {
-  return isApiError(err, ProblemType.unauthenticated) && CREDENTIAL_REFUSED.test(err.detail ?? "")
+  return isApiError(err, ProblemType.badCredentials)
 }
 
 /** 401 because the session is missing, expired or revoked (not a refused credential). */
 export function isSessionMissing(err: unknown): boolean {
-  return isApiError(err, ProblemType.unauthenticated) && !isCredentialRefused(err)
+  return isApiError(err, ProblemType.unauthenticated)
 }
 
 // ---- User activity (session idle timeout) ----

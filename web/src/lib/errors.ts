@@ -18,6 +18,8 @@ export function errorMessage(err: unknown): string {
         return err.detail || "Vous n'avez pas le droit de faire cette action."
       case ProblemType.unauthenticated:
         return err.detail || "Session expirée. Reconnectez-vous."
+      case ProblemType.badCredentials:
+        return err.detail || "Code ou identifiants incorrects."
       case ProblemType.csrf:
         // Refused origin (proxy or address problem): the server explains it.
         if (isOriginRefused(err)) return err.detail || "Origine de la requête refusée."
