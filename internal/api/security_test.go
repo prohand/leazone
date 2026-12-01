@@ -2,13 +2,17 @@ package api
 
 import (
 	"context"
-	"github.com/prohand/leazone/internal/audit"
-	"github.com/prohand/leazone/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
+
+	apispec "github.com/prohand/leazone/api"
+	"github.com/prohand/leazone/internal/audit"
+	"github.com/prohand/leazone/internal/auth"
 )
 
 // A stolen full session must not add a second factor or an API token
@@ -238,4 +242,46 @@ func TestNoSessionIs401(t *testing.T) {
 	if w.Code != 401 || !strings.Contains(w.Body.String(), TUnauthenticated) {
 		t.Fatalf("no session: %d %q", w.Code, w.Body.String())
 	}
+}
+
+// The specification follows the handlers: step-up of POST /users, nodeId of
+// audit entries, search in the IP.
+func TestSpecMatchesAuditAndUsers(t *testing.T) {
+	var spec struct {
+		Paths      map[string]map[string]any `yaml:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]any `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(apispec.YAML, &spec); err != nil {
+		t.Fatal(err)
+	}
+	op := func(path, method string) map[string]any { m, _ := spec.Paths[path][method].(map[string]any); return m }
+	if s, _ := op("/users", "post")["summary"].(string); !strings.Contains(s, "step-up") {
+		t.Fatalf("POST /users: step-up not documented: %q", s)
+	}
+	if _, ok := spec.Components.Schemas["AuditEntry"].Properties["nodeId"]; !ok {
+		t.Fatal("AuditEntry.nodeId not documented")
+	}
+	raw, _ := yaml.Marshal(op("/audit", "get")["parameters"])
+	if !strings.Contains(string(raw), "IP") {
+		t.Fatal("search in the IP not documented")
+	}
+}
+
+// limit above 500 gives 500 entries, not the default 50; deleting an
+// unknown passkey is a 404, not the last-factor conflict.
+func TestAuditLimitAndUnknownPasskey(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	for i := 0; i < 60; i++ {
+		h.audit.Record(context.Background(), audit.Entry{Action: "test.entry"})
+	}
+	var page struct{ Items []audit.Entry }
+	if s := c.do("GET", "/api/v1/audit?limit=1000", nil, &page); s != 200 || len(page.Items) <= 50 {
+		t.Fatalf("limit=1000: %d, %d items", s, len(page.Items))
+	}
+	c.expect("DELETE", "/api/v1/me/passkeys/inconnue", nil, 404, TNotFound)
 }

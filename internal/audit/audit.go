@@ -631,9 +631,10 @@ var ErrBadCursor = errors.New("curseur de pagination invalide")
 
 // List returns a page of entries and the cursor for the next page.
 func (l *Log) List(ctx context.Context, q Query) ([]Entry, string, error) {
-	if q.Limit <= 0 || q.Limit > 500 {
+	if q.Limit <= 0 {
 		q.Limit = 50
 	}
+	q.Limit = min(q.Limit, 500)
 	where := []string{"1=1"}
 	var args []any
 	if q.Cursor != "" {
