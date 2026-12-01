@@ -194,14 +194,80 @@ func (s *Service) Create(ctx context.Context, password string) ([]byte, error) {
 	}
 	f := File{Format: Format, Version: version.Version, Schema: schema, CreatedAt: s.now().UTC().Truncate(time.Second),
 		Node: s.Node, KDF: kdf, Key: sealed, MAC: mac, Tables: tables}
-	body, err := yaml.Marshal(f)
+	body, err := encodeFile(&f)
 	if err != nil {
 		return nil, err
+	}
+	// The file must read back to the same tables: a backup that cannot be
+	// restored must fail now, not on the day it is needed.
+	var back File
+	if err := yaml.Unmarshal(body, &back); err != nil {
+		return nil, fmt.Errorf("sauvegarde illisible après écriture (%v) : signalez ce problème", err)
+	}
+	for n, rows := range back.Tables {
+		back.Tables[n] = normalizeRows(rows)
+	}
+	if again, err := tablesMAC(dek, back.Tables); err != nil || again != mac {
+		return nil, errors.New("la sauvegarde relue ne correspond pas aux données : signalez ce problème")
 	}
 	head := fmt.Sprintf("# Sauvegarde Leazone du %s (nœud %s).\n# Restauration : Paramètres > Sauvegarde, ou « leazone restore <fichier> ».\n"+
 		"# Les secrets sont chiffrés ; sans le mot de passe ce fichier ne peut pas être restauré.\n",
 		f.CreatedAt.Format("2006-01-02 15:04 UTC"), s.Node)
 	return append([]byte(head), body...), nil
+}
+
+// encodeFile writes f as YAML. Strings with a line break, a tab or leading
+// or trailing white space are written double-quoted: yaml.v3 writes some of
+// them as literal blocks that it cannot read back (e.g. a PEM certificate
+// starting with an empty line, or a comment starting with a tab). Node.Encode
+// itself re-reads its output, so these strings are first replaced by unique
+// placeholders, then put back in the node tree with the double-quoted style.
+func encodeFile(f *File) ([]byte, error) {
+	tok := make([]byte, 12)
+	if _, err := rand.Read(tok); err != nil {
+		return nil, err
+	}
+	prefix := "leazone-placeholder-" + base64.RawURLEncoding.EncodeToString(tok) + "-"
+	awkward := map[string]string{}
+	cp := *f
+	cp.Tables = make(map[string][]map[string]any, len(f.Tables))
+	for name, rows := range f.Tables {
+		out := make([]map[string]any, len(rows))
+		for i, r := range rows {
+			m := make(map[string]any, len(r))
+			for k, v := range r {
+				if str, ok := v.(string); ok && needsQuotes(str) {
+					ph := fmt.Sprintf("%s%d", prefix, len(awkward))
+					awkward[ph] = str
+					v = ph
+				}
+				m[k] = v
+			}
+			out[i] = m
+		}
+		cp.Tables[name] = out
+	}
+	var n yaml.Node
+	if err := n.Encode(&cp); err != nil {
+		return nil, err
+	}
+	var restore func(n *yaml.Node)
+	restore = func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode {
+			if str, ok := awkward[n.Value]; ok {
+				n.Value, n.Tag, n.Style = str, "!!str", yaml.DoubleQuotedStyle
+			}
+		}
+		for _, c := range n.Content {
+			restore(c)
+		}
+	}
+	restore(&n)
+	return yaml.Marshal(&n)
+}
+
+func needsQuotes(s string) bool {
+	return s != strings.TrimSpace(s) || strings.ContainsAny(s, "\n\r\t")
 }
 
 func seal(key, plain []byte) (string, error) {
@@ -372,6 +438,13 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 		return nil, ErrNoAdmin
 	}
 	if dryRun {
+		// Run the restore and roll it back: the check fails exactly when
+		// the restore would (UNIQUE values moved between rows, foreign keys).
+		if err := s.Repl.CheckRestore(ctx, f.Tables, func(tx *sql.Tx) error {
+			return dropRevokedAccess(ctx, tx, local, s.now())
+		}); err != nil {
+			return nil, err
+		}
 		return res, nil
 	}
 	res.KeyChanged = !hmac.Equal(dek, s.Box.Key())

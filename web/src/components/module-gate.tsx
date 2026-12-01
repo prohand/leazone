@@ -1,6 +1,6 @@
 import type * as React from "react"
 import { Link, useLocation } from "react-router"
-import { PowerOff, Settings } from "lucide-react"
+import { PowerOff, RefreshCw, Settings } from "lucide-react"
 import { PageHeader } from "@/components/page-header"
 import { BlockSpinner } from "@/components/spinner"
 import { Button } from "@/components/ui/button"
@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useCurrentUser } from "@/hooks/use-session"
 import { useModules, type ModuleName } from "@/lib/modules"
 import { findNavItem } from "@/lib/nav"
+import { errorMessage } from "@/lib/errors"
 import { can } from "@/lib/permissions"
 
 const moduleLabel: Record<ModuleName, string> = {
@@ -27,6 +28,24 @@ export function RequireModule({ module, children }: { module: ModuleName; childr
   if (modules[module]) return <>{children}</>
   const item = findNavItem(pathname)
   const isAdmin = can(user?.role, "admin")
+  if (modules.error) {
+    return (
+      <>
+        <PageHeader title={item?.title ?? "Module"} />
+        <Card className="max-w-xl">
+          <CardHeader>
+            <CardTitle>Impossible de lire l'état des modules</CardTitle>
+            <CardDescription className="text-destructive">{errorMessage(modules.error)}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button variant="outline" onClick={modules.refetch}>
+              <RefreshCw /> Réessayer
+            </Button>
+          </CardContent>
+        </Card>
+      </>
+    )
+  }
   return (
     <>
       <PageHeader title={item?.title ?? "Module"} />

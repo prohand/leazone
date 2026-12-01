@@ -1,0 +1,247 @@
+package dhcpsrv
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/insomniacslk/dhcp/dhcpv4"
+
+	"github.com/prohand/leazone/internal/dhcpconf"
+)
+
+// A lease still bound here but past its end, expired by the peer: its DNS
+// records are removed once (not by ApplyRemote and Sweep both, nor by none).
+func TestApplyRemoteExpiredEndsUnsweptLease(t *testing.T) {
+	e, h, now := newEngine(t)
+	e.NodeID = "a"
+	ctx := context.Background()
+	ip, _ := dora(t, e, mac(1), 10)
+	*now = now.Add(3601 * time.Second)
+	l := *leaseOf(e, ip)
+	l.State, l.DNSName, l.Owner, l.HLC = StateExpired, "", "b", l.HLC+1
+	e.ApplyRemote(ctx, []Lease{l})
+	e.Sweep(ctx)
+	if h.ended != 1 {
+		t.Fatalf("ended hooks = %d", h.ended)
+	}
+	// Same client, still bound but past its end on the peer: Sweep ends it, once.
+	ip2, _ := dora(t, e, mac(2), 10)
+	*now = now.Add(3601 * time.Second)
+	l = *leaseOf(e, ip2)
+	l.Owner, l.HLC = "b", l.HLC+1
+	e.ApplyRemote(ctx, []Lease{l})
+	e.Sweep(ctx)
+	if h.ended != 2 {
+		t.Fatalf("ended hooks = %d", h.ended)
+	}
+}
+
+// A bound client renaming itself through DISCOVER + REQUEST gets its new
+// DNS name.
+func TestRediscoverRenameUpdatesDNS(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ip, _ := dora(t, e, mac(1), 10, dhcpv4.WithOption(dhcpv4.OptHostName("old")))
+	ip2, _ := dora(t, e, mac(1), 10, dhcpv4.WithOption(dhcpv4.OptHostName("new")))
+	if ip2 != ip {
+		t.Fatalf("address changed: %v then %v", ip, ip2)
+	}
+	if l := leaseOf(e, ip); l.Hostname != "new" || l.DNSName != "new.lan." {
+		t.Fatalf("host=%q dns=%q", l.Hostname, l.DNSName)
+	}
+}
+
+// A bound lease past its end, not swept yet, taken by another client: the
+// DNS records of the former holder are removed.
+func TestExpiredBoundLeaseTakenEndsFormerHolder(t *testing.T) {
+	for _, initReboot := range []bool{false, true} {
+		e, h, now := newEngine(t)
+		ctx := context.Background()
+		scopes := scopesOf(e)
+		id := firstScope(e, "eth0.10")
+		scopes[id].RangeEnd = "10.0.10.100" // a single address
+		setConfig(e, scopes)
+		ip, _ := dora(t, e, mac(1), 10)
+		*now = now.Add(3601 * time.Second)
+		if initReboot {
+			r := e.Handle(ctx, Packet{Msg: request(mac(2), ip, netip.Addr{}), IfIndex: 10})
+			if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck {
+				t.Fatalf("INIT-REBOOT: %v", r)
+			}
+		} else if ip2, _ := dora(t, e, mac(2), 10); ip2 != ip {
+			t.Fatalf("got %v", ip2)
+		}
+		if h.ended != 1 || h.log[1] != "Ended mac:"+mac(1).String()+" "+ip.String() {
+			t.Fatalf("initReboot=%v hooks: %q", initReboot, h.log)
+		}
+		e.Sweep(ctx)
+		if h.ended != 1 {
+			t.Fatalf("ended twice: %q", h.log)
+		}
+	}
+}
+
+// The same MAC adding or dropping a client identifier (option 61): the DNS
+// owner key changes, the records follow it.
+func TestClientIDChangeMovesDNSOwner(t *testing.T) {
+	e, h, _ := newEngine(t)
+	ctx := context.Background()
+	cid := dhcpv4.WithOption(dhcpv4.OptClientIdentifier([]byte{1, 2, 3}))
+	ip, _ := dora(t, e, mac(1), 10, dhcpv4.WithOption(dhcpv4.OptHostName("pc")))
+	if ip2, _ := dora(t, e, mac(1), 10, cid); ip2 != ip {
+		t.Fatalf("got %v then %v", ip, ip2)
+	}
+	// Renewal without option 61 again.
+	if r := e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10}); r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck {
+		t.Fatalf("renew: %v", r)
+	}
+	m, k := "mac:"+mac(1).String()+" "+ip.String(), "id:01:02:03 "+ip.String()
+	want := []string{"Bound " + m, "Ended " + m, "Bound " + k, "Ended " + k, "Bound " + m}
+	if fmt.Sprint(h.log) != fmt.Sprint(want) {
+		t.Fatalf("hooks: %q", h.log)
+	}
+	// The peer sees the change the other way round.
+	l := *leaseOf(e, ip)
+	l.ClientID, l.Owner, l.HLC = "01:02:03", "b", l.HLC+1
+	e.ApplyRemote(ctx, []Lease{l})
+	if got := h.log[len(h.log)-2:]; fmt.Sprint(got) != fmt.Sprint([]string{"Ended " + m, "Bound " + k}) {
+		t.Fatalf("ApplyRemote hooks: %q", h.log)
+	}
+}
+
+// A request without client identity (hlen 0, no option 61) is ignored: it
+// would match a declined address (no identity either) or another such client.
+func TestNoClientIdentity(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ctx := context.Background()
+	ip, _ := dora(t, e, mac(1), 10)
+	decline, _ := dhcpv4.New(dhcpv4.WithMessageType(dhcpv4.MessageTypeDecline), dhcpv4.WithHwAddr(mac(1)),
+		dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(net.IP(ip.AsSlice()))))
+	e.Handle(ctx, Packet{Msg: decline, IfIndex: 10})
+	noID := func(d *dhcpv4.DHCPv4) { d.ClientHWAddr = nil; d.HWType = 0 }
+	if r := e.Handle(ctx, Packet{Msg: request(mac(1), ip, netip.Addr{}, noID), IfIndex: 10}); r != nil && r.Msg.MessageType() == dhcpv4.MessageTypeAck {
+		t.Fatal("declined address acknowledged to a client without identity")
+	}
+	if r := e.Handle(ctx, Packet{Msg: discover(mac(1), noID), IfIndex: 10}); r != nil {
+		t.Fatalf("client without identity answered: %v", r.Msg.MessageType())
+	}
+	l := Lease{State: StateDeclined}
+	if l.sameClient("", "") {
+		t.Fatal("two empty identities are the same client")
+	}
+}
+
+// OFFER and ACK go to ciaddr only when it is the client's address.
+func TestReplyNotSentToArbitraryCiaddr(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ctx := context.Background()
+	ci := dhcpv4.WithClientIP(net.IPv4(8, 8, 8, 8))
+	off := e.Handle(ctx, Packet{Msg: discover(mac(1), ci), IfIndex: 10})
+	if off == nil || off.To.IsValid() || !off.Broadcast {
+		t.Fatalf("OFFER: %+v", off)
+	}
+	ip := ipOf(off.Msg.YourIPAddr)
+	ack := e.Handle(ctx, Packet{Msg: request(mac(1), ip, ipOf(off.Msg.ServerIdentifier()), ci), IfIndex: 10})
+	if ack == nil || ack.Msg.MessageType() != dhcpv4.MessageTypeAck || ack.To.IsValid() || !ack.Broadcast {
+		t.Fatalf("ACK: %+v", ack)
+	}
+	// A renewal is answered by unicast.
+	if r := e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10}); r == nil || r.To != ip || r.Broadcast {
+		t.Fatalf("renewal: %+v", r)
+	}
+}
+
+// RENEWING (RFC 2131 §4.3.2): a relayed client renews by unicast, without
+// giaddr. The scope is the one of ciaddr, the reply goes to ciaddr.
+func TestRelayedClientRenewsByUnicast(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ctx := context.Background()
+	ip, _ := dora(t, e, mac(1), 1, dhcpv4.WithGatewayIP(net.IPv4(10, 0, 40, 1)))
+	if !netip.MustParsePrefix("10.0.40.0/24").Contains(ip) {
+		t.Fatalf("relayed lease: %v", ip)
+	}
+	us := netip.MustParseAddr("192.168.1.2") // reached through the uplink (DHCP off there)
+	r := e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 1, Dst: us, Src: ip})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck || r.To != ip || r.Broadcast || r.ToRelay || r.Src != us {
+		t.Fatalf("renewal: %+v", r)
+	}
+	// Received on a direct VLAN (the server answers ARP for all its addresses).
+	r = e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10, Dst: us, Src: ip})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck || r.To != ip || r.Broadcast {
+		t.Fatalf("renewal received on VLAN 10: %+v", r)
+	}
+	// A lease the client does not hold: NAK by unicast, never an ACK.
+	other := netip.MustParseAddr("10.0.40.140")
+	r = e.Handle(ctx, Packet{Msg: renew(mac(2), other), IfIndex: 10, Dst: us, Src: other})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeNak || r.To != other || r.Broadcast {
+		t.Fatalf("unknown lease: %+v", r)
+	}
+	// Source address other than ciaddr: not a renewal of that address.
+	r = e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10, Dst: us, Src: netip.MustParseAddr("10.0.10.77")})
+	if r != nil && r.Msg.MessageType() == dhcpv4.MessageTypeAck {
+		t.Fatalf("renewal from another address acknowledged: %+v", r)
+	}
+}
+
+// The server's own address is never handed out.
+func TestOwnAddressNotAllocated(t *testing.T) {
+	e, _, _ := newEngine(t)
+	scopes := scopesOf(e)
+	id := firstScope(e, "eth0.10")
+	scopes[id].RangeStart, scopes[id].RangeEnd = "10.0.10.2", "10.0.10.2" // 10.0.10.2 is eth0.10
+	setConfig(e, scopes)
+	if ip, r := dora(t, e, mac(1), 10); ip.IsValid() || r != nil {
+		t.Fatalf("got %v", ip)
+	}
+	r := e.Handle(context.Background(), Packet{Msg: request(mac(1), netip.MustParseAddr("10.0.10.2"), netip.Addr{}), IfIndex: 10})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeNak {
+		t.Fatalf("INIT-REBOOT for our address: %v", r)
+	}
+	if u := e.Usage()[id]; u.Size != 0 {
+		t.Fatalf("usage: %+v", u)
+	}
+}
+
+// The VIP and the peer's address are not on this node's interfaces but are
+// never handed out either.
+func TestHostAddressesNotAllocated(t *testing.T) {
+	e, _, _ := newEngine(t)
+	scopes := scopesOf(e)
+	id := firstScope(e, "eth0.10")
+	scopes[id].RangeStart, scopes[id].RangeEnd = "10.0.10.150", "10.0.10.151"
+	setConfig(e, scopes)
+	e.SetHostAddresses([]netip.Addr{netip.MustParseAddr("10.0.10.150"), netip.MustParseAddr("10.0.10.151")})
+	if ip, _ := dora(t, e, mac(1), 10); ip.IsValid() {
+		t.Fatalf("got %v", ip)
+	}
+	if u := e.Usage()[id]; u.Size != 0 {
+		t.Fatalf("usage: %+v", u)
+	}
+}
+
+// A reserved address in quarantine (declined): the log says so, not "pool
+// exhausted".
+func TestReservedAddressInConflictLog(t *testing.T) {
+	e, _, _ := newEngine(t)
+	var buf bytes.Buffer
+	e.log = slog.New(slog.NewTextHandler(&buf, nil))
+	id := firstScope(e, "eth0.10")
+	setConfig(e, scopesOf(e), &dhcpconf.Reservation{ID: "r1", ScopeID: id, MAC: mac(42).String(), IP: "10.0.10.100"})
+	ip, _ := dora(t, e, mac(42), 10)
+	dec, _ := dhcpv4.New(dhcpv4.WithMessageType(dhcpv4.MessageTypeDecline), dhcpv4.WithHwAddr(mac(42)),
+		dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(net.IP(ip.AsSlice()))))
+	e.Handle(context.Background(), Packet{Msg: dec, IfIndex: 10})
+	buf.Reset()
+	if ip2, _ := dora(t, e, mac(42), 10); ip2.IsValid() {
+		t.Fatalf("declined reserved address given: %v", ip2)
+	}
+	if out := buf.String(); strings.Contains(out, "pool exhausted") || !strings.Contains(out, "reserved address in conflict") {
+		t.Fatalf("log: %s", out)
+	}
+}

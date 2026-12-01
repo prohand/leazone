@@ -368,16 +368,53 @@ func (s *Server) verifyPasskey(w http.ResponseWriter, r *http.Request, kind stri
 		return
 	}
 	p := current(r)
-	if _, err := s.auth.FinishPasskeyLogin(r.Context(), rp, p.User, kind, in.CeremonyID, in.Credential); err != nil {
-		s.record(r, failureAction(kind), p.User.Username, audit.Failure, map[string]any{"method": "passkey"})
-		s.fail(w, r, err)
+	keys := []string{auth.IPKey(client(r).IP.String()), auth.MFAKey(p.User.Username)}
+	if !s.guardedAttempt(w, r, failureAction(kind), map[string]any{"method": "passkey"}, keys, func() error {
+		_, err := s.auth.FinishPasskeyLogin(r.Context(), rp, p.User, kind, in.CeremonyID, in.Credential)
+		return err
+	}) {
 		return
 	}
+	_ = s.auth.GuardReset(r.Context(), keys[1])
 	if err := then(p); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.writeState(w, r, p.User, p.Session)
+}
+
+// guardedAttempt runs a passkey verification of a signed-in user with the
+// protection of the login: the attempt goes through the failure counters
+// of keys (GuardEnter / GuardFail), and the attempts refused while a key
+// is locked are audited once per client and window (RecordThrottled), so a
+// flood of bad answers cannot fill the replicated audit log.
+func (s *Server) guardedAttempt(w http.ResponseWriter, r *http.Request, action string, details map[string]any,
+	keys []string, check func() error) bool {
+	p := current(r)
+	release, err := s.auth.GuardEnter(r.Context(), keys...)
+	if err != nil {
+		var rl *auth.RateLimitError
+		if errors.As(err, &rl) {
+			d := map[string]any{"reason": "rate_limited"}
+			for k, v := range details {
+				d[k] = v
+			}
+			s.audit.RecordThrottled(r.Context(), action+":"+keys[0], rateLimitedAuditWindow, audit.Entry{Actor: p.actor(),
+				IP: client(r).IP.String(), Action: action, Target: p.User.Username, Result: audit.Failure, Details: d})
+		}
+		s.fail(w, r, err)
+		return false
+	}
+	defer release()
+	if err := check(); err != nil {
+		if errors.Is(err, auth.ErrPasskeyRefused) || errors.Is(err, auth.ErrCeremony) {
+			_ = s.auth.GuardFail(r.Context(), keys...)
+			s.record(r, action, p.User.Username, audit.Failure, details)
+		}
+		s.fail(w, r, err)
+		return false
+	}
+	return true
 }
 
 func failureAction(kind string) string {
@@ -394,12 +431,17 @@ func (s *Server) completeMFA(w http.ResponseWriter, r *http.Request, p *principa
 	if err != nil {
 		return err
 	}
+	s.loggedIn(w, r, p, token, se, method)
+	return nil
+}
+
+// loggedIn sets the cookie of the promoted session se and records the login.
+func (s *Server) loggedIn(w http.ResponseWriter, r *http.Request, p *principal, token string, se *auth.Session, method string) {
 	setSessionCookie(w, token)
 	p.Session = se
 	_ = s.auth.GuardReset(r.Context(), auth.MFAKey(p.User.Username))
 	_ = s.auth.TouchLogin(r.Context(), p.User.ID)
 	s.record(r, "auth.login.success", p.User.Username, audit.Success, map[string]any{"method": "password+" + method})
-	return nil
 }
 
 // codeCheck runs a code verification with brute-force protection: the per-IP
@@ -447,14 +489,30 @@ func (s *Server) mfaTOTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) mfaRecovery(w http.ResponseWriter, r *http.Request) {
 	p := current(r)
-	if !s.codeCheck(w, r, "auth.mfa.failure", func(c string) error { return s.auth.UseRecoveryCode(r.Context(), p.User.ID, c) }) {
-		return
-	}
-	s.record(r, "auth.recovery_code.used", p.User.Username, audit.Success, nil)
-	if err := s.completeMFA(w, r, p, "recovery"); err != nil {
+	// A recovery code replaces a factor the policy accepts, never one it
+	// no longer accepts (that account goes through the forced setup).
+	m, err := s.auth.MFA(r.Context(), p.User.ID)
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	if !s.auth.Security().FactorUsable(m) {
+		_ = s.auth.RevokeSession(r.Context(), p.Session)
+		clearSessionCookie(w)
+		problem(w, http.StatusUnauthorized, TUnauthenticated, "La politique de sécurité a changé : reconnectez-vous.")
+		return
+	}
+	// The code is spent only if the session is promoted (same transaction).
+	var token string
+	var se *auth.Session
+	if !s.codeCheck(w, r, "auth.mfa.failure", func(c string) (err error) {
+		token, se, err = s.auth.PromoteSessionWithRecovery(r.Context(), p.Session, c, client(r).IP.String(), r.UserAgent())
+		return err
+	}) {
+		return
+	}
+	s.record(r, "auth.recovery_code.used", p.User.Username, audit.Success, nil)
+	s.loggedIn(w, r, p, token, se, "recovery")
 	s.writeState(w, r, p.User, p.Session)
 }
 
@@ -489,12 +547,17 @@ func (s *Server) stepUpTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := current(r)
+	m, err := s.auth.MFA(r.Context(), p.User.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	verify := s.auth.VerifyTOTP
-	if p.Session.Level == auth.LevelMFASetup {
-		// Forced setup under a passkey-only policy: the TOTP no longer logs
-		// in, but proves the identity before a passkey replaces it. The
-		// elevation only opens the passkey enrollment (other step-up routes
-		// need a full session).
+	if p.Session.Level == auth.LevelMFASetup || !s.auth.CanStepUp(m) {
+		// Passkey-only policy and no passkey: the TOTP no longer logs in,
+		// but proves the identity (rather than the password) before a
+		// passkey replaces it. In the forced setup the elevation only opens
+		// the passkey enrollment (other step-up routes need a full session).
 		verify = s.auth.VerifyTOTPProof
 	}
 	if !s.codeCheck(w, r, "auth.stepup.failure", func(c string) error { return verify(r.Context(), p.User.ID, c) }) {
@@ -508,9 +571,10 @@ func (s *Server) stepUpTOTP(w http.ResponseWriter, r *http.Request) {
 	s.writeState(w, r, p.User, p.Session)
 }
 
-// stepUpPassword re-verifies an account that has no usable second factor
-// with its password (before it adds a factor or a token from a session
-// that is no longer fresh). Accounts with a factor must use it.
+// stepUpPassword re-verifies an account that has no second factor with its
+// password (before it adds a factor or a token from a session that is no
+// longer fresh). Accounts with a factor must use it, even a TOTP that the
+// policy no longer accepts (proof before a passkey replaces it).
 func (s *Server) stepUpPassword(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r) {
 		return
@@ -530,6 +594,10 @@ func (s *Server) stepUpPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.auth.CanStepUp(m) {
 		problem(w, http.StatusForbidden, TForbidden, "Confirmez votre identité avec votre passkey ou un code TOTP.")
+		return
+	}
+	if m.Enabled() {
+		problem(w, http.StatusForbidden, TForbidden, "Confirmez votre identité avec un code de votre application TOTP.")
 		return
 	}
 	if _, err := s.auth.Authenticate(r.Context(), p.User.Username, in.Password, client(r).IP.String()); err != nil {

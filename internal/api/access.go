@@ -175,8 +175,10 @@ func (s *Server) guard(a access, h http.HandlerFunc) http.Handler {
 // from a session that is not elevated ("" = none). A stolen session must
 // not be turned into lasting access:
 //   - full session, user with a usable factor: passkey or TOTP;
-//   - full session, user without one: the password (the session is no
-//     longer fresh: a login elevates it for StepUpWindow);
+//   - full session, user whose only factor is a TOTP that the policy no
+//     longer accepts: a TOTP code (proof of the factor, not the password);
+//   - full session, user without any factor: the password (the session is
+//     no longer fresh: a login elevates it for StepUpWindow);
 //   - forced setup (a password typed less than 10 minutes ago): nothing,
 //     unless the user has a TOTP that the policy no longer accepts. The
 //     password alone must not replace it by a passkey: a TOTP code first.
@@ -193,6 +195,8 @@ func (s *Server) enrollStepUp(r *http.Request, p *principal) (string, error) {
 		return "", nil
 	case s.auth.CanStepUp(m):
 		return "Confirmez votre identité avec une passkey ou un code TOTP.", nil
+	case m.TOTPEnabled:
+		return "Confirmez votre identité avec un code de votre application TOTP.", nil
 	default:
 		return "Confirmez votre identité avec votre mot de passe.", nil
 	}
@@ -207,13 +211,11 @@ func containsLevel(ls []auth.Level, l auth.Level) bool {
 	return false
 }
 
-// authenticate resolves a bearer token or the session cookie.
+// authenticate resolves a bearer token or the session cookie. Another
+// authorization scheme (Basic credentials of a reverse proxy) is not ours:
+// it is ignored. The scheme name is case-insensitive (RFC 9110).
 func (s *Server) authenticate(r *http.Request) (*principal, error) {
-	if h := r.Header.Get("Authorization"); h != "" {
-		tok, ok := strings.CutPrefix(h, "Bearer ")
-		if !ok {
-			return nil, auth.ErrBadToken
-		}
+	if scheme, tok, _ := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " "); strings.EqualFold(scheme, "Bearer") {
 		u, t, err := s.auth.AuthenticateToken(r.Context(), strings.TrimSpace(tok))
 		if err != nil {
 			return nil, err

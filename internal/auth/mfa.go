@@ -44,8 +44,13 @@ func (s *Service) BeginTOTP(ctx context.Context, u *User) (TOTPSetup, error) {
 	return setup, err
 }
 
-// ConfirmTOTP activates the pending secret when code is right.
+// ConfirmTOTP activates the pending secret when code is right. The policy
+// is checked again: a secret set up before it changed to "passkey only"
+// must not become a factor.
 func (s *Service) ConfirmTOTP(ctx context.Context, u *User, code string) error {
+	if !s.Security().TOTPAllowed() {
+		return ErrTOTPNotAllowed
+	}
 	secret, confirmed, err := s.totpSecret(ctx, u.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrTOTPNoSetup
@@ -162,8 +167,12 @@ func (s *Service) recoveryHash(userID, code string) string {
 
 // UseRecoveryCode consumes a recovery code. Each code works once.
 func (s *Service) UseRecoveryCode(ctx context.Context, userID, code string) error {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error { return s.useRecoveryCode(ctx, tx, userID, code) })
+}
+
+func (s *Service) useRecoveryCode(ctx context.Context, tx *sql.Tx, userID, code string) error {
 	want := s.recoveryHash(userID, code)
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.code_hash FROM recovery_codes c WHERE c.user_id = ?
+	rows, err := tx.QueryContext(ctx, `SELECT c.id, c.code_hash FROM recovery_codes c WHERE c.user_id = ?
 		AND NOT EXISTS (SELECT 1 FROM recovery_usage u WHERE u.code_id = c.id)`, userID)
 	if err != nil {
 		return err
@@ -183,7 +192,7 @@ func (s *Service) UseRecoveryCode(ctx context.Context, userID, code string) erro
 	if match == "" {
 		return ErrBadCode
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO recovery_usage(code_id, used_at) VALUES (?, ?)`, match, s.Now().UnixMilli())
+	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO recovery_usage(code_id, used_at) VALUES (?, ?)`, match, s.Now().UnixMilli())
 	if err != nil {
 		return err
 	}
@@ -207,12 +216,16 @@ func (s *Service) EnsureRecoveryCodes(ctx context.Context, userID string) ([]str
 }
 
 // LoginLevel decides the session level after a successful password check.
+// A user who enrolled a second factor always gives it, even when the policy
+// does not require MFA for the role: when the policy no longer accepts that
+// factor (a TOTP under "passkey only"), the forced setup asks to enroll an
+// accepted one, after a proof of the old one (see the API's enrollStepUp).
 func (s *Service) LoginLevel(u *User, m MFAStatus) Level {
 	sec := s.Security()
 	switch {
 	case sec.FactorUsable(m):
 		return LevelMFAPending
-	case sec.MFARequired(u.Role):
+	case sec.MFARequired(u.Role), m.Enabled():
 		return LevelMFASetup
 	default:
 		return LevelFull

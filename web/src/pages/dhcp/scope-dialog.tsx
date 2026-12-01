@@ -45,8 +45,8 @@ import {
 import { fieldError, formError } from "@/lib/errors"
 import { isIPv4 } from "@/lib/net"
 
-type Unit = "min" | "h" | "j"
-const unitSeconds: Record<Unit, number> = { min: 60, h: 3600, j: 86400 }
+type Unit = "s" | "min" | "h" | "j"
+const unitSeconds: Record<Unit, number> = { s: 1, min: 60, h: 3600, j: 86400 }
 
 type OptionRow = { code: string; type: DhcpOptionType; value: string }
 
@@ -105,7 +105,19 @@ function splitLease(seconds?: number): { leaseValue: string; leaseUnit: Unit } {
   const s = seconds && seconds > 0 ? seconds : 86400
   if (s % 86400 === 0) return { leaseValue: String(s / 86400), leaseUnit: "j" }
   if (s % 3600 === 0) return { leaseValue: String(s / 3600), leaseUnit: "h" }
-  return { leaseValue: String(Math.max(1, Math.round(s / 60))), leaseUnit: "min" }
+  if (s % 60 === 0) return { leaseValue: String(s / 60), leaseUnit: "min" }
+  // Exact value (90 s typed as "1,5 min"): rounding to minutes would change the lease on save.
+  return { leaseValue: String(s), leaseUnit: "s" }
+}
+
+/** Lease in seconds as typed; the scope's own value when the field was not changed. */
+function leaseTimeOf(f: Form, scope: Scope | null): number {
+  const orig = scope?.leaseTime
+  if (orig && orig > 0) {
+    const shown = splitLease(orig)
+    if (f.leaseValue.trim() === shown.leaseValue && f.leaseUnit === shown.leaseUnit) return orig
+  }
+  return Math.round(Number(f.leaseValue.replace(",", ".")) * unitSeconds[f.leaseUnit])
 }
 
 function toForm(s: Scope): Form {
@@ -150,7 +162,7 @@ function clean(f: Form): Form {
   }
 }
 
-function toInput(f: Form): ScopeInput {
+function toInput(f: Form, scope: Scope | null): ScopeInput {
   return {
     name: f.name.trim(),
     vlanId: f.vlanId.trim() ? Number(f.vlanId) : null,
@@ -159,7 +171,7 @@ function toInput(f: Form): ScopeInput {
     rangeStart: f.rangeStart.trim(),
     rangeEnd: f.rangeEnd.trim(),
     exclusions: f.exclusions,
-    leaseTime: Math.round(Number(f.leaseValue.replace(",", ".")) * unitSeconds[f.leaseUnit]),
+    leaseTime: leaseTimeOf(f, scope),
     gateway: f.gateway.trim(),
     dnsServers: f.dnsServers,
     domain: f.domain.trim().replace(/\.$/, ""),
@@ -477,7 +489,7 @@ export function ScopeDialog({
       scrollToError()
       return
     }
-    save.mutate(toInput(f))
+    save.mutate(toInput(f, scope))
   }
 
   const mode: ScopeMode = form.direct && form.interface ? (form.relay ? "both" : "direct") : form.relay ? "relay" : "none"
@@ -724,6 +736,7 @@ export function ScopeDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value="s">secondes</SelectItem>
                         <SelectItem value="min">minutes</SelectItem>
                         <SelectItem value="h">heures</SelectItem>
                         <SelectItem value="j">jours</SelectItem>

@@ -44,9 +44,15 @@ export function ModulesTab() {
   const both = !!cluster.data?.enabled
 
   const save = useMutation({
-    mutationFn: (body: Modules) => api.put("/settings/modules", { body }),
-    onSuccess: (m, body) => {
-      qc.setQueryData(qk.modules, m ?? body)
+    // PUT replaces the three modules: start from a fresh GET, not from the
+    // cache (stale, or empty after a failed load), and change only this one.
+    mutationFn: async ({ key, on }: { key: Key; on: boolean }) => {
+      const fresh = await api.get("/settings/modules")
+      const body: Modules = { ...modulesOf(fresh), [key]: on }
+      return (await api.put("/settings/modules", { body })) ?? body
+    },
+    onSuccess: (m) => {
+      qc.setQueryData(qk.modules, m)
       // Pages of the module (and the dashboard card) read fresh data.
       void qc.invalidateQueries({ queryKey: qk.blocking })
       void qc.invalidateQueries({ queryKey: qk.dnssec })
@@ -55,10 +61,12 @@ export function ModulesTab() {
 
   if (q.isPending) return <BlockSpinner />
   const current = modulesOf(q.data)
+  // Unknown state (load failed): a switch would show and send wrong values.
+  const unknown = !q.data || q.isError
 
   const toggle = (key: Key, on: boolean) => {
     save.mutate(
-      { ...current, [key]: on },
+      { key, on },
       {
         onSuccess: () =>
           toast.success(
@@ -81,7 +89,7 @@ export function ModulesTab() {
         <ul className="divide-y rounded-lg border">
           {items.map((it) => {
             const on = current[it.key]
-            const busy = save.isPending && save.variables?.[it.key] !== current[it.key]
+            const busy = save.isPending && save.variables?.key === it.key
             const id = `module-${it.key}`
             return (
               <li key={it.key} className="flex items-start gap-4 px-4 py-4">
@@ -101,7 +109,7 @@ export function ModulesTab() {
                 </div>
                 <div className="flex items-center gap-2 pt-0.5">
                   {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
-                  <Switch id={id} checked={on} disabled={save.isPending} onCheckedChange={(v) => toggle(it.key, v)} />
+                  <Switch id={id} checked={on} disabled={save.isPending || unknown} onCheckedChange={(v) => toggle(it.key, v)} />
                 </div>
               </li>
             )

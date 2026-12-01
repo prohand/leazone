@@ -386,7 +386,9 @@ func (f *forwarders) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, *upstre
 		if err == nil && r.Rcode == dns.RcodeRefused {
 			err = errors.New("le serveur a refusé la requête (REFUSED)")
 		}
-		u.record(err, time.Since(start))
+		if !errors.Is(err, context.Canceled) {
+			u.record(err, time.Since(start)) // a cancelled query says nothing of the upstream
+		}
 		if err != nil {
 			lastErr = err
 			continue

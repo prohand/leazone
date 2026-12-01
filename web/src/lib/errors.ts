@@ -18,6 +18,8 @@ export function errorMessage(err: unknown): string {
         return err.detail || "Vous n'avez pas le droit de faire cette action."
       case ProblemType.unauthenticated:
         return err.detail || "Session expirée. Reconnectez-vous."
+      case ProblemType.badCredentials:
+        return err.detail || "Code ou identifiants incorrects."
       case ProblemType.csrf:
         // Refused origin (proxy or address problem): the server explains it.
         if (isOriginRefused(err)) return err.detail || "Origine de la requête refusée."
@@ -31,8 +33,9 @@ export function errorMessage(err: unknown): string {
       case ProblemType.readOnly:
         return err.detail || "Configuration en lecture seule pour le moment."
       case ProblemType.validation: {
-        const first = err.errors ? Object.values(err.errors)[0] : undefined
-        return err.detail || first || "Certaines valeurs ne sont pas valides."
+        // The detail is generic ("Vérifiez les champs."): the field messages say what is wrong.
+        const fields = fieldMessages(err.errors)
+        return fields || err.detail || "Certaines valeurs ne sont pas valides."
       }
     }
     return err.detail || err.title || `Erreur ${err.status}`
@@ -45,6 +48,12 @@ export function errorMessage(err: unknown): string {
   }
   if (err instanceof Error) return err.message
   return "Erreur inconnue."
+}
+
+/** Field messages of a validation problem as one text (each one ends with a period). */
+function fieldMessages(errors?: Record<string, string>): string {
+  const msgs = [...new Set(Object.values(errors ?? {}).map((m) => m.trim()).filter(Boolean))]
+  return msgs.map((m) => (/[.!?…]$/.test(m) ? m : `${m}.`)).join(" ")
 }
 
 /** Field level message from a 422 validation problem. */

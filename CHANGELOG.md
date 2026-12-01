@@ -1,5 +1,131 @@
 # Changements
 
+## 1.1.1
+
+Correction de 64 bugs trouvés par une nouvelle revue complète (DNS, DHCP, haute disponibilité, connexion, API,
+audit, sauvegarde, import, interface, publication). Chaque correctif a son test.
+
+### À savoir avant la mise à jour
+
+**Haute disponibilité : mettez à jour les 3 hôtes à la suite** (témoin, nœud 1, nœud 2), comme d'habitude.
+- Le protocole reste compatible pendant la mise à jour. La page Cluster peut afficher « même version de
+  configuration mais contenu différent » tant que les nœuds n'ont pas la même version : c'est normal.
+- La bascule automatique vers le nœud préféré prend environ 1 s de plus (marge contre deux primaires).
+- Une durée de bail témoin trop courte (5 heartbeats ou moins) est relevée automatiquement au démarrage.
+
+**IP virtuelle sur une interface au nom long** (13 caractères ou plus, ex. `enp0s31f6.100`)
+- La VIP porte maintenant le libellé `leazone:vip`. Une VIP posée par une ancienne version sur une telle interface
+  n'est pas reconnue : après la mise à jour, retirez-la une fois à la main sur le nœud secondaire
+  (`ip addr del <VIP> dev <interface>`).
+
+**Connexion**
+- Un utilisateur qui a un second facteur (TOTP ou passkey) doit toujours le donner, même si son rôle n'y est pas
+  obligé. Si son seul facteur n'est plus autorisé par la politique (TOTP sous « passkey uniquement »), il donne
+  d'abord son code TOTP puis enregistre une passkey.
+- Changer la politique de sécurité ferme les sessions concernées, y compris celles en cours de connexion.
+- Baisser la durée maximale de session raccourcit aussi les sessions déjà ouvertes.
+- API : un mauvais mot de passe, code ou passkey renvoie maintenant le type `urn:leazone:bad-credentials` (toujours
+  en 401). `urn:leazone:unauthenticated` veut dire « session absente ou expirée ».
+
+**Configuration**
+- Valeurs maintenant refusées au démarrage : ports hors de 1–65535 (`dhcp_port` jusqu'à 65534), `log_level`
+  inconnu, adresse de pair ou de témoin sans hôte. En HA, `NODE1_IP` / `NODE2_IP` absents de `compose/.env`
+  arrêtent le démarrage avec un message clair.
+
+**Journal des requêtes**
+- Au premier démarrage, `logs.db` est compacté une fois (peut prendre quelques secondes sur une grosse base). Il
+  rétrécit ensuite après une purge, et la taille affichée est la taille réelle sur le disque.
+
+**Enregistrements TXT**
+- Les `\` et `"` saisis sont maintenant envoyés tels quels. Un TXT importé avant cette version et qui contient ces
+  caractères peut apparaître doublement échappé : vérifiez-le et corrigez-le si besoin.
+
+### DNS et DNSSEC
+- Validation : un faux NXDOMAIN fabriqué avec les preuves authentiques de la zone parente était accepté (AD=1) ;
+  il est refusé (SERVFAIL).
+- Validation : une requête de type CNAME vers un CNAME signé, et une redirection DNAME signée, ne donnent plus
+  SERVFAIL.
+- Une requête DS à l'apex d'une zone enfant locale est servie par la zone parente locale.
+- Zone signée : une requête de type NSEC ou RRSIG reçoit l'enregistrement, plus un NODATA contradictoire.
+- CNAME local vers un nom extérieur : SERVFAIL si la cible ne répond pas (au lieu d'un CNAME seul), et le
+  NXDOMAIN de la cible est transmis avec son SOA.
+- Fermer l'outil de test de résolution ne fait plus échouer les requêtes des clients pour le même nom, et ne
+  marque plus le redirecteur en panne.
+- Un écouteur arrêté juste après son démarrage libère bien le port 53.
+- Un rechargement de la configuration DNS qui échoue est retenté (1 s, puis jusqu'à 1 min).
+- Blocage : les règles cosmétiques AdBlock (`site.com##.pub`) ne bloquent plus tout le domaine.
+
+### DHCP
+- Un client derrière un relais renouvelle son bail à T1 (unicast), au lieu d'attendre T2.
+- DNS automatique : les enregistrements sont bien retirés quand un bail expire chez le pair, quand une adresse
+  expirée est reprise par un autre client, et quand l'option 61 apparaît ou disparaît. Un client qui change de
+  nom obtient son nouveau nom.
+- Le serveur ne distribue plus ses propres adresses, ni la VIP, ni l'adresse des nœuds du cluster.
+- OFFER et ACK ne partent plus vers une adresse `ciaddr` quelconque.
+- Un paquet sans adresse MAC ni option 61 est ignoré (il pouvait obtenir une adresse en quarantaine).
+- Client-id et options en hexadécimal : les valeurs invalides (`1g:2h`) sont refusées.
+- Adresse réservée en conflit : le journal le dit, au lieu de « pool exhausted ».
+
+### Haute disponibilité
+- Supprimer une passkey déjà utilisée, supprimer son utilisateur ou réinitialiser sa MFA échouait (même sur un
+  nœud seul) : corrigé.
+- Un témoin qui a perdu son état ne peut plus faire reculer l'epoch ni élire un nœud en retard.
+- Un nœud qui revient ne distribue aucune nouvelle adresse avant d'avoir reçu les baux de l'autre nœud, y compris
+  au démarrage. L'échange des baux attend que les nouvelles étendues soient connues.
+- Deux nœuds coupés qui ouvrent le même numéro d'epoch sont détectés : les écritures du perdant sont gardées comme
+  conflits.
+- La purge d'audit d'un nœud ne supprime plus de lignes chez l'autre.
+- L'utilisation d'un jeton d'API sur le secondaire ne bloque plus le retour automatique du primaire.
+- Les suppressions faites pendant l'absence de l'autre nœud (verrouillages de compte…) ne reviennent plus.
+- Versions mixtes : le secondaire n'interroge plus le primaire en boucle.
+- Un DHCPACK n'attend jamais plus de 500 ms la réplication du bail.
+- Marge de sécurité accrue contre deux primaires simultanés ; erreurs de changement de rôle traitées.
+
+### Connexion, API et audit
+- Un utilisateur non admin avec un TOTP pouvait se connecter avec le mot de passe seul sous la politique
+  « passkey uniquement » : corrigé (voir plus haut).
+- Chaîne d'audit : une réécriture complète sans signature, ou une fausse ancre de purge, sont maintenant détectées.
+- Les échecs de passkey sont limités comme les échecs de connexion (plus de remplissage du journal d'audit).
+- Un enrôlement TOTP commencé avant le passage à « passkey uniquement » ne peut plus être terminé.
+- Code de secours : il n'est plus consommé si la connexion échoue, et il est refusé sur un compte sans facteur
+  autorisé.
+- La réinitialisation MFA d'un compte ferme vraiment ses sessions, ou échoue.
+- Un en-tête `Authorization` non-Bearer (proxy en Basic) n'est plus refusé ; `bearer` accepté sans tenir compte de
+  la casse.
+- Journal d'audit : curseur invalide → 422 (au lieu de 500), `limit` plafonné à 500.
+- Suppression d'une passkey inconnue → 404 ; la spécification OpenAPI suit les handlers.
+- Import d'un certificat pas encore valide refusé avec un message clair.
+
+### Sauvegarde, import et système
+- Une sauvegarde contenant un texte qui commence par un saut de ligne (ex. certificat) ne pouvait plus être
+  restaurée : corrigé, et chaque sauvegarde est relue après sa création.
+- Restauration possible quand des valeurs uniques ont changé de ligne (ex. deux réservations échangées) ; le test
+  à blanc fait maintenant la vraie restauration puis l'annule.
+- `leazone restore --password-file pw.txt sauvegarde.yaml` marche (les deux fichiers étaient inversés).
+- Une restauration de plus de 30 s ne fait plus échouer la commande.
+- Arrêt propre : les requêtes en cours ont leur délai de 5 s et les dernières entrées du journal sont écrites.
+- Import Technitium :
+  - une erreur de Technitium ne laisse plus de zone vide qui fait autorité ;
+  - zones et enregistrements désactivés restent désactivés (ou sont ignorés, avec une ligne au rapport) ;
+  - liste de recherche, routes statiques, PXE et TFTP importés (options 119, 121, 66/67, 150) ; ce qui ne peut pas
+    l'être est signalé ;
+  - réservations vérifiées dès l'aperçu, session Technitium fermée à la fin.
+
+### Interface
+- Session MFA expirée : retour à la connexion, au lieu de « Code incorrect » en boucle.
+- Un mauvais code TOTP ou une passkey refusée n'affiche plus « Session expirée ».
+- Enregistrements SRV et MX : un champ à 0 n'est plus vidé à l'édition.
+- Modules : impossible d'éteindre DNSSEC par erreur quand l'état n'a pas pu être chargé.
+- Import de zone : limite de taille alignée sur celle du serveur.
+- Les erreurs de validation affichent le champ en cause ; le filtre « Client » du journal DNS est vérifié pendant la
+  frappe.
+- Durée de bail DHCP : plus d'arrondi silencieux (unité « secondes » ajoutée).
+- Réseaux autorisés : une adresse IP seule est acceptée.
+
+### Publication (CI)
+- L'image est contrôlée (taille) et signée avant de recevoir ses tags.
+- `latest` ne bouge que pour la version la plus haute (publier une 1.0.x après une 1.1.0 ne le fait plus reculer).
+
 ## 1.1.0
 
 Version de sécurité : correction de toutes les failles trouvées par une revue de sécurité complète (DNS, DHCP,

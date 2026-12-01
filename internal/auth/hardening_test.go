@@ -241,3 +241,31 @@ func TestTOTPProofIgnoresPolicy(t *testing.T) {
 		t.Fatal("TOTP proof replayed")
 	}
 }
+
+// A recovery code is spent only when the session is promoted.
+func TestRecoveryCodeKeptWhenPromotionFails(t *testing.T) {
+	s, _ := newTestService(t)
+	ctx := context.Background()
+	u, _ := s.CreateUser(ctx, "bob", RoleOperator, "a long enough one")
+	codes, _ := s.RegenerateRecoveryCodes(ctx, u.ID)
+	_, se, _ := s.CreateSession(ctx, u.ID, LevelMFAPending, "10.0.0.1", "test")
+	if err := s.RevokeSession(ctx, se); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.PromoteSessionWithRecovery(ctx, se, codes[0], "10.0.0.1", "test"); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("revoked session: %v", err)
+	}
+	if m, _ := s.MFA(ctx, u.ID); m.RecoveryRemaining != RecoveryCodeCount {
+		t.Fatalf("code spent by a failed promotion: %d left", m.RecoveryRemaining)
+	}
+	_, se, _ = s.CreateSession(ctx, u.ID, LevelMFAPending, "10.0.0.1", "test")
+	if _, _, err := s.PromoteSessionWithRecovery(ctx, se, "AAAAA-BBBBB", "10.0.0.1", "test"); !errors.Is(err, ErrBadCode) {
+		t.Fatalf("bad code: %v", err)
+	}
+	if _, ns, err := s.PromoteSessionWithRecovery(ctx, se, codes[0], "10.0.0.1", "test"); err != nil || ns.Level != LevelFull {
+		t.Fatalf("good code: %v", err)
+	}
+	if m, _ := s.MFA(ctx, u.ID); m.RecoveryRemaining != RecoveryCodeCount-1 {
+		t.Fatalf("code not spent: %d left", m.RecoveryRemaining)
+	}
+}

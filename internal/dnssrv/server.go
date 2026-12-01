@@ -355,14 +355,19 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		defer release()
 		up, _, src, x, err := e.recurse(ctx, st, m, q, target, r.CheckingDisabled, do, client, local, false)
 		ede = x
-		if err == nil && up == nil {
+		m.Authoritative = false
+		if err != nil {
+			// The target could not be resolved: the chain is incomplete.
+			e.failed.Add(1)
+			m.Rcode = dns.RcodeServerFailure
+			return finish(SourceError)
+		}
+		if up == nil {
 			return finish(src) // blocked or bogus
 		}
-		if err == nil {
-			m.Answer = append(m.Answer, up.Answer...)
-			m.Rcode = up.Rcode
-		}
-		m.Authoritative = false
+		m.Answer = append(m.Answer, up.Answer...)
+		m.Ns = append(m.Ns, up.Ns...) // the target's SOA (NXDOMAIN, NODATA) and proofs
+		m.Rcode = up.Rcode
 		return finish(SourceLocal)
 	}
 
@@ -498,24 +503,35 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 		return m, SourceCache, nil
 	}
 	key := cacheKey(q, do, cd)
-	v, err, _ := e.sf.Do(key, func() (any, error) {
+	// The shared call serves every merged caller: it must not stop when
+	// the first one goes away (an API request cancelled), so it runs on a
+	// context detached from the caller's cancellation (resolve bounds it
+	// with its own timeout). Each caller still stops waiting on its own.
+	sctx := context.WithoutCancel(ctx)
+	ch := e.sf.DoChan(key, func() (any, error) {
 		qm := new(dns.Msg)
 		qm.SetQuestion(q.Name, q.Qtype)
 		qm.Question[0].Qclass = q.Qclass
 		qm.RecursionDesired = true
 		qm.CheckingDisabled = cd
 		qm.SetEdns0(ednsSize, do)
-		r, _, err := st.fwd.resolve(ctx, qm)
+		r, _, err := st.fwd.resolve(sctx, qm)
 		if err != nil {
 			return nil, err
 		}
 		e.cache.set(q, do, cd, r)
 		return r, nil
 	})
-	if err != nil {
-		return nil, "", err
+	var res singleflight.Result
+	select {
+	case res = <-ch:
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
 	}
-	return v.(*dns.Msg).Copy(), SourceForwarder, nil
+	if res.Err != nil {
+		return nil, "", res.Err
+	}
+	return res.Val.(*dns.Msg).Copy(), SourceForwarder, nil
 }
 
 // LookupResult is returned by Lookup (UI test tool).
@@ -716,12 +732,19 @@ func serve(log *slog.Logger, s *dns.Server) {
 	}
 }
 
+// stop releases the sockets. Shutdown fails ("server not started") while
+// the serving goroutine has not reached ActivateAndServe yet: the socket is
+// then closed here, and that goroutine stops on the closed socket.
 func (l *listener) stop() {
 	if l.udp != nil {
-		_ = l.udp.Shutdown()
+		if err := l.udp.Shutdown(); err != nil {
+			_ = l.udp.PacketConn.Close()
+		}
 	}
 	if l.tcp != nil {
-		_ = l.tcp.Shutdown()
+		if err := l.tcp.Shutdown(); err != nil {
+			_ = l.tcp.Listener.Close()
+		}
 	}
 }
 

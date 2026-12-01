@@ -105,7 +105,7 @@ func TestBackupRestore(t *testing.T) {
 	if st := c.login("admin", adminPass); st.State != "mfa_required" {
 		t.Fatalf("login after restore: %+v", st)
 	}
-	c.expect("POST", "/api/v1/auth/mfa/recovery", map[string]string{"code": codes[1]}, 401, TUnauthenticated)
+	c.expect("POST", "/api/v1/auth/mfa/recovery", map[string]string{"code": codes[1]}, 401, TBadCredentials)
 	h.clock = 31 * time.Second
 	if s := c.do("POST", "/api/v1/auth/mfa/totp", map[string]string{"code": totpCode(t, secret, time.Now().Add(h.clock))}, nil); s != 200 {
 		t.Fatalf("TOTP after restore: %d", s)

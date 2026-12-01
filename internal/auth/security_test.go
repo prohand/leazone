@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
 )
@@ -79,7 +80,7 @@ func TestStricterMFAPolicyRevokesSessions(t *testing.T) {
 	s, _ := newTestService(t)
 	ctx := context.Background()
 	sec := s.Security()
-	sec.MFARequiredFor = "admins"
+	sec.MFARequiredFor = "admins" // keep the session: no MFA asked of readers
 	if _, err := s.SetSecurity(ctx, sec); err != nil {
 		t.Fatal(err)
 	}
@@ -185,5 +186,61 @@ func TestCeremonyStoreBounds(t *testing.T) {
 	}
 	if len(c.items) != len(c.byOwner["ip:10.0.0.1"]) {
 		t.Fatal("index out of sync")
+	}
+}
+
+// The MFA reset ends the sessions in its own transaction, except the one
+// of an admin resetting their own account.
+func TestMFAResetRevokesSessions(t *testing.T) {
+	s, _ := newTestService(t)
+	ctx := context.Background()
+	u, _ := s.CreateUser(ctx, "erin", RoleOperator, "a long enough one")
+	giveTOTP(t, s, u.ID)
+	tok1, _, _ := s.CreateSession(ctx, u.ID, LevelFull, "10.0.0.1", "test")
+	tok2, keep, _ := s.CreateSession(ctx, u.ID, LevelFull, "10.0.0.1", "test")
+	if err := s.ResetMFAExcept(ctx, u.ID, keep.PublicID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupSession(ctx, tok1); !errors.Is(err, ErrNoSession) {
+		t.Fatal("session survived the MFA reset")
+	}
+	if _, err := s.LookupSession(ctx, tok2); err != nil {
+		t.Fatalf("own session revoked: %v", err)
+	}
+	if err := s.ResetMFA(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupSession(ctx, tok2); !errors.Is(err, ErrNoSession) {
+		t.Fatal("ResetMFA kept a session")
+	}
+}
+
+// A lower maximum session lifetime also ends the sessions already open.
+func TestLowerSessionMaxHoursAppliesToOpenSessions(t *testing.T) {
+	s, now := newTestService(t)
+	ctx := context.Background()
+	u, _ := s.CreateUser(ctx, "frank", RoleReadonly, "a long enough one")
+	tok, _, _ := s.CreateSession(ctx, u.ID, LevelFull, "10.0.0.1", "test") // 12 h by default
+	sec := s.Security()
+	sec.SessionMaxHours = 1
+	sec.SessionIdleMinutes = 120
+	sec.MFARequiredFor = "admins" // keep the session: no MFA asked of readers
+	if _, err := s.SetSecurity(ctx, sec); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(50 * time.Minute)
+	se, err := s.LookupSession(ctx, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if se.ExpiresAt.After(now.Add(10 * time.Minute)) {
+		t.Fatalf("expiry not shortened: %v", se.ExpiresAt)
+	}
+	*now = now.Add(11 * time.Minute)
+	if list, _ := s.ListSessions(ctx, u.ID); len(list) != 0 {
+		t.Fatalf("listed after the new maximum: %d", len(list))
+	}
+	if _, err := s.LookupSession(ctx, tok); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("session older than the new maximum still valid: %v", err)
 	}
 }

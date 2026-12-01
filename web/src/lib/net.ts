@@ -53,6 +53,9 @@ export function isCidr(v: string): boolean {
   return false
 }
 
+/** A single address or a network, as the server's ParsePrefixOrAddr accepts. */
+export const isIPOrCidr = (v: string) => isIP(v) || isCidr(v)
+
 /** Split a textarea into trimmed non-empty lines. */
 export const lines = (text: string) =>
   text

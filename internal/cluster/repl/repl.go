@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -41,6 +42,14 @@ var ConfigTables = []struct {
 	{"block_lists", ""}, {"block_rules", ""}, {"block_policies", ""}, {"dnssec_keys", ""},
 }
 
+// localColumns are columns of config tables that each node writes for
+// itself (usage marks): they are left out of the journal, the snapshots,
+// the backups and the config hash, and shipped as state instead (op
+// "touch", the larger value wins). Writing them on a secondary does not
+// make its configuration differ, and on the primary does not journal a
+// config change outside BeginWrite.
+var localColumns = map[string][]string{"api_tokens": {"last_used_at"}}
+
 // StateTables are merged between nodes (no single source of truth).
 var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery_usage", "login_guard", "audit_log", "user_activity"}
 
@@ -54,6 +63,11 @@ type table struct {
 	pk     string
 	cols   []column
 	filter string
+	// uniques lists the UNIQUE constraints other than the primary key
+	// (column names of each).
+	uniques [][]string
+	// local: columns not replicated as config (localColumns).
+	local map[string]bool
 }
 
 // Store manages replication tables and triggers.
@@ -73,6 +87,14 @@ func Open(ctx context.Context, db *store.DB) (*Store, error) {
 			return nil, err
 		}
 		t.filter = ct.Filter
+		for _, c := range localColumns[t.name] {
+			if t.has(c) {
+				if t.local == nil {
+					t.local = map[string]bool{}
+				}
+				t.local[c] = true
+			}
+		}
 		s.config = append(s.config, t)
 		s.byName[t.name] = t
 	}
@@ -83,6 +105,13 @@ func Open(ctx context.Context, db *store.DB) (*Store, error) {
 		}
 		s.state[name] = t
 		s.byName[name] = t
+	}
+	// Deletions of state rows, so that a full exchange does not bring them
+	// back (see FullState). Not part of the migrations: generated like the
+	// triggers, harmless for an older version.
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS state_tombstones (
+		tbl TEXT NOT NULL, pk TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (tbl, pk))`); err != nil {
+		return nil, err
 	}
 	return s, s.installTriggers(ctx)
 }
@@ -105,16 +134,72 @@ func (s *Store) inspect(ctx context.Context, name string) (*table, error) {
 			t.pk = n
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
 	if len(t.cols) == 0 || t.pk == "" {
 		return nil, fmt.Errorf("replication: table %s missing or without single-column primary key", name)
 	}
-	return t, rows.Err()
+	idx, err := s.db.QueryContext(ctx, `SELECT name FROM pragma_index_list(?) WHERE "unique" = 1 AND origin <> 'pk' AND partial = 0`, name)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for idx.Next() {
+		var n string
+		if err := idx.Scan(&n); err != nil {
+			idx.Close()
+			return nil, err
+		}
+		names = append(names, n)
+	}
+	idx.Close()
+	if err := idx.Err(); err != nil {
+		return nil, err
+	}
+	for _, in := range names {
+		ic, err := s.db.QueryContext(ctx, `SELECT name FROM pragma_index_info(?) ORDER BY seqno`, in)
+		if err != nil {
+			return nil, err
+		}
+		var cols []string
+		for ic.Next() {
+			var c sql.NullString
+			if err := ic.Scan(&c); err != nil {
+				ic.Close()
+				return nil, err
+			}
+			cols = append(cols, c.String)
+		}
+		ic.Close()
+		if err := ic.Err(); err != nil {
+			return nil, err
+		}
+		if len(cols) > 0 && !slices.Contains(cols, "") {
+			t.uniques = append(t.uniques, cols)
+		}
+	}
+	return t, nil
 }
 
-// rowJSON is a json_object() expression of the row (blobs in hex).
+func (t *table) has(col string) bool {
+	for _, c := range t.cols {
+		if c.name == col {
+			return true
+		}
+	}
+	return false
+}
+
+// rowJSON is a json_object() expression of the row (blobs in hex), without
+// the local columns.
 func (t *table) rowJSON(prefix string) string {
 	parts := make([]string, 0, len(t.cols))
 	for _, c := range t.cols {
+		if t.local[c.name] {
+			continue
+		}
 		v := prefix + "." + c.name
 		if c.blob {
 			v = "hex(" + v + ")"
@@ -122,6 +207,34 @@ func (t *table) rowJSON(prefix string) string {
 		parts = append(parts, fmt.Sprintf("'%s', %s", c.name, v))
 	}
 	return "json_object(" + strings.Join(parts, ", ") + ")"
+}
+
+// pkBlob reports whether the primary key column is a BLOB.
+func (t *table) pkBlob() bool {
+	for _, c := range t.cols {
+		if c.name == t.pk {
+			return c.blob
+		}
+	}
+	return false
+}
+
+// pkExpr is the primary key of the row as a JSON-safe value (blobs in hex,
+// as in rowJSON: JSON cannot hold BLOB values).
+func (t *table) pkExpr(prefix string) string {
+	if t.pkBlob() {
+		return "hex(" + prefix + "." + t.pk + ")"
+	}
+	return prefix + "." + t.pk
+}
+
+// pkArg converts a primary key received in a row JSON back to the column
+// type (blobs travel in hex).
+func (t *table) pkArg(v any) (any, error) {
+	if s, ok := v.(string); ok && t.pkBlob() {
+		return hex.DecodeString(s)
+	}
+	return fmt.Sprint(v), nil
 }
 
 const nowMs = `CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`
@@ -144,19 +257,52 @@ func (s *Store) installTriggers(ctx context.Context) error {
 			return fmt.Sprintf(`INSERT INTO changelog(epoch, tbl, pk, op, row, ts) VALUES ((SELECT epoch FROM repl_state WHERE id = 1), '%s', %s.%s, '%s', %s, %s)`,
 				t.name, p, t.pk, op, row, nowMs)
 		}
+		upd := ""
+		if len(t.local) > 0 {
+			// Not when only local columns are set.
+			var cols []string
+			for _, c := range t.cols {
+				if !t.local[c.name] {
+					cols = append(cols, c.name)
+				}
+			}
+			upd = " OF " + strings.Join(cols, ", ")
+			var parts []string
+			for _, c := range t.cols {
+				if t.local[c.name] {
+					parts = append(parts, fmt.Sprintf("'%s', NEW.%s", c.name, c.name))
+				}
+			}
+			var local []string
+			for c := range t.local {
+				local = append(local, c)
+			}
+			sort.Strings(local)
+			stmts = append(stmts, fmt.Sprintf(`CREATE TRIGGER repl_%s_l AFTER UPDATE OF %s ON %s WHEN (SELECT applying = 0 FROM repl_state WHERE id = 1)
+				BEGIN INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'touch', json_object('%s', %s, %s)); END`,
+				t.name, strings.Join(local, ", "), t.name, t.name, t.pk, t.pkExpr("NEW"), strings.Join(parts, ", ")))
+		}
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; END`, t.name, t.name, cond("NEW"), ins("upsert", "NEW")),
-			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, cond("NEW"), ins("upsert", "NEW")),
+			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE%s ON %s WHEN %s BEGIN %s; END`, t.name, upd, t.name, cond("NEW"), ins("upsert", "NEW")),
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, cond("OLD"), ins("delete", "OLD")))
 	}
 	for _, t := range s.state {
 		guard := `(SELECT applying = 0 FROM repl_state WHERE id = 1)`
 		put := fmt.Sprintf(`INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'upsert', %s)`, t.name, t.rowJSON("NEW"))
-		del := fmt.Sprintf(`INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'delete', json_object('%s', OLD.%s))`, t.name, t.pk, t.pk)
+		del := fmt.Sprintf(`INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'delete', json_object('%s', %s))`, t.name, t.pk, t.pkExpr("OLD"))
+		if !unionTables[t.name] && !localDeletes[t.name] {
+			// A local write of the key revives it; a local delete buries it.
+			put += fmt.Sprintf(`; DELETE FROM state_tombstones WHERE tbl = '%s' AND pk = CAST(%s AS TEXT)`, t.name, t.pkExpr("NEW"))
+			del += fmt.Sprintf(`; INSERT INTO state_tombstones(tbl, pk, at) VALUES ('%s', CAST(%s AS TEXT), %s)
+				ON CONFLICT(tbl, pk) DO UPDATE SET at = excluded.at`, t.name, t.pkExpr("OLD"), nowMs)
+		}
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put),
-			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put),
-			fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, del))
+			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put))
+		if !localDeletes[t.name] {
+			stmts = append(stmts, fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, del))
+		}
 	}
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'repl\_%' ESCAPE '\'`)
@@ -225,6 +371,29 @@ func (s *Store) Has(ctx context.Context, seq, epoch uint64) bool {
 	return be == fmt.Sprint(epoch) && bs == fmt.Sprint(seq)
 }
 
+// EpochNode returns the node that opened epoch ("" when unknown, or for
+// the single-node history, epoch 0).
+func (s *Store) EpochNode(ctx context.Context, epoch uint64) string {
+	var n string
+	_ = s.db.QueryRowContext(ctx, `SELECT node_id FROM epochs WHERE epoch = ?`, epoch).Scan(&n)
+	return n
+}
+
+// HasFrom is Has for an entry of an epoch opened by node: without a witness
+// two nodes cut from each other may both open the same epoch number, and
+// their entries (seq, epoch) then look alike although they differ. node ""
+// (an older node, or unknown) compares the numbers only.
+func (s *Store) HasFrom(ctx context.Context, seq, epoch uint64, node string) bool {
+	if !s.Has(ctx, seq, epoch) {
+		return false
+	}
+	if seq == 0 || node == "" {
+		return true
+	}
+	mine := s.EpochNode(ctx, epoch)
+	return mine == "" || mine == node
+}
+
 // Oldest returns the first seq still in the journal (0 when empty).
 func (s *Store) Oldest(ctx context.Context) uint64 {
 	var v sql.NullInt64
@@ -253,6 +422,13 @@ func (s *Store) ChangesAfter(ctx context.Context, seq uint64, limit int) ([]prot
 // withApplying runs fn in a transaction on a dedicated connection with the
 // triggers' "applying" switch on, optionally without foreign key checks.
 func (s *Store) withApplying(ctx context.Context, noFK bool, fn func(*sql.Tx) error) error {
+	return s.withConnTx(ctx, noFK, true, fn)
+}
+
+// withConnTx runs fn in a transaction on a dedicated connection, optionally
+// without foreign key checks (see cleanOrphans) and with the triggers'
+// "applying" switch on (changes received from the peer are not journaled).
+func (s *Store) withConnTx(ctx context.Context, noFK, applying bool, fn func(*sql.Tx) error) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -269,16 +445,81 @@ func (s *Store) withApplying(ctx context.Context, noFK bool, fn func(*sql.Tx) er
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 1 WHERE id = 1`); err != nil {
-		return err
+	if applying {
+		if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 1 WHERE id = 1`); err != nil {
+			return err
+		}
 	}
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 0 WHERE id = 1`); err != nil {
-		return err
+	if applying {
+		if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 0 WHERE id = 1`); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+// cleanOrphans finishes a transaction run without foreign key checks: the
+// rows whose parent is gone are deleted, as ON DELETE CASCADE (the only
+// action of the schema) would have done, except config rows: an orphan
+// config row is an error (as a failed foreign key check was).
+func (s *Store) cleanOrphans(ctx context.Context, tx *sql.Tx) error {
+	for range 16 { // cascades are a few levels deep at most
+		rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+		if err != nil {
+			return err
+		}
+		type orphan struct {
+			table  string
+			rowid  sql.NullInt64
+			parent string
+		}
+		var list []orphan
+		for rows.Next() {
+			var o orphan
+			var fkid int
+			if err := rows.Scan(&o.table, &o.rowid, &o.parent, &fkid); err != nil {
+				rows.Close()
+				return err
+			}
+			list = append(list, o)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			return nil
+		}
+		for _, o := range list {
+			if !o.rowid.Valid {
+				return fmt.Errorf("FOREIGN KEY constraint failed: %s -> %s", o.table, o.parent)
+			}
+			if t := s.byName[o.table]; t != nil && s.isConfig(t) {
+				q := fmt.Sprintf(`SELECT COUNT(*) FROM %s AS NEW WHERE rowid = ?`, t.name)
+				if t.filter != "" {
+					q += " AND NEW." + t.filter
+				}
+				var n int
+				if err := tx.QueryRowContext(ctx, q, o.rowid.Int64).Scan(&n); err != nil {
+					return err
+				}
+				if n > 0 {
+					return fmt.Errorf("FOREIGN KEY constraint failed: %s -> %s", o.table, o.parent)
+				}
+			}
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, o.table), o.rowid.Int64); err != nil {
+				return err
+			}
+		}
+	}
+	return errors.New("FOREIGN KEY constraint failed: cascade too deep")
+}
+
+func (s *Store) isConfig(t *table) bool {
+	return slices.Contains(s.config, t)
 }
 
 // decodeRow parses a row JSON keeping integers exact.
@@ -336,12 +577,14 @@ func (s *Store) upsert(ctx context.Context, tx *sql.Tx, t *table, row map[string
 }
 
 // Apply applies journal entries received from the primary, in order, and
-// records them in the local journal with the same numbers.
+// records them in the local journal with the same numbers. Foreign keys are
+// checked at the end of the batch (cleanOrphans): a row deleted then
+// re-created (restore of a backup) keeps its children, as on the primary.
 func (s *Store) Apply(ctx context.Context, changes []proto.Change) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	return s.withApplying(ctx, false, func(tx *sql.Tx) error {
+	return s.withApplying(ctx, true, func(tx *sql.Tx) error {
 		for _, c := range changes {
 			t := s.byName[c.Table]
 			if t == nil {
@@ -370,7 +613,7 @@ func (s *Store) Apply(ctx context.Context, changes []proto.Change) error {
 				return err
 			}
 		}
-		return nil
+		return s.cleanOrphans(ctx, tx)
 	})
 }
 
@@ -530,6 +773,24 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot) error {
 // snapshot attempt that fails afterwards can be retried. It returns the
 // number of new conflicts.
 func (s *Store) SaveConflicts(ctx context.Context, primaryEpochs []proto.EpochStart, primarySeq uint64) (int, error) {
+	// The same epoch number opened by another node (no witness, split) is
+	// another history.
+	theirs := map[uint64]string{}
+	for _, e := range primaryEpochs {
+		theirs[e.Epoch] = e.NodeID
+	}
+	local, err := s.Epochs(ctx)
+	if err != nil {
+		return 0, err
+	}
+	mine := map[uint64]string{}
+	for _, e := range local {
+		mine[e.Epoch] = e.NodeID
+	}
+	sameOpener := func(epoch uint64) bool {
+		a, b := theirs[epoch], mine[epoch]
+		return a == "" || b == "" || a == b
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT seq, epoch, tbl, pk, op, COALESCE(row, '') FROM changelog ORDER BY seq`)
 	if err != nil {
 		return 0, err
@@ -541,7 +802,7 @@ func (s *Store) SaveConflicts(ctx context.Context, primaryEpochs []proto.EpochSt
 			rows.Close()
 			return 0, err
 		}
-		if c.Table != "epochs" && !InHistory(primaryEpochs, primarySeq, c.Seq, c.Epoch) {
+		if c.Table != "epochs" && (!InHistory(primaryEpochs, primarySeq, c.Seq, c.Epoch) || !sameOpener(c.Epoch)) {
 			list = append(list, c)
 		}
 	}
@@ -705,19 +966,62 @@ func (s *Store) Epochs(ctx context.Context) ([]proto.EpochStart, error) {
 	return out, rows.Err()
 }
 
+// ErrStaleEpoch is returned by BeginEpoch for an epoch that is not above
+// every epoch this node knows.
+var ErrStaleEpoch = errors.New("replication: epoch not above the current one")
+
+// MaxEpoch returns the highest epoch this node knows: in the epoch history,
+// the journal, the snapshot base or the journaling switch.
+func (s *Store) MaxEpoch(ctx context.Context) (uint64, error) {
+	return maxEpoch(ctx, s.db)
+}
+
+func maxEpoch(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (uint64, error) {
+	var e int64
+	err := q.QueryRowContext(ctx, `SELECT max(
+		COALESCE((SELECT MAX(epoch) FROM epochs), 0),
+		COALESCE((SELECT MAX(epoch) FROM changelog), 0),
+		COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'repl_base_epoch'), 0),
+		COALESCE((SELECT epoch FROM repl_state WHERE id = 1), 0))`).Scan(&e)
+	return uint64(e), err
+}
+
 // BeginEpoch makes this node the journal writer for epoch: the epoch row is
-// the first journaled change of the new term.
+// the first journaled change of the new term. The epoch must be above every
+// epoch known here (ErrStaleEpoch): entries of a lower epoch written after
+// those of a higher one would break the ordering of histories. Journaling
+// is turned on in the same transaction as the epoch row.
 func (s *Store) BeginEpoch(ctx context.Context, epoch uint64, nodeID, name, reason string) error {
-	if err := s.SetRecording(ctx, true, epoch); err != nil {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		cur, err := maxEpoch(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if epoch <= cur {
+			return fmt.Errorf("%w (%d <= %d)", ErrStaleEpoch, epoch, cur)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET record = 1, epoch = ? WHERE id = 1`, epoch); err != nil {
+			return err
+		}
+		var seq uint64
+		var q sql.NullInt64
+		err = tx.QueryRowContext(ctx, `SELECT seq FROM changelog ORDER BY seq DESC LIMIT 1`).Scan(&q)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			var bs string
+			_ = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'repl_base_seq'`).Scan(&bs)
+			fmt.Sscan(bs, &seq)
+		case err != nil:
+			return err
+		default:
+			seq = uint64(q.Int64)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO epochs(epoch, start_seq, node_id, name, at, reason) VALUES (?, ?, ?, ?, ?, ?)`,
+			epoch, seq+1, nodeID, name, time.Now().UnixMilli(), reason)
 		return err
-	}
-	_, seq, err := s.Position(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO epochs(epoch, start_seq, node_id, name, at, reason) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(epoch) DO NOTHING`, epoch, seq+1, nodeID, name, time.Now().UnixMilli(), reason)
-	return err
+	})
 }
 
 // Trim keeps the journal below keep entries.
@@ -769,7 +1073,23 @@ func (s *Store) TrimOutbox(ctx context.Context, keep int) error {
 	return err
 }
 
-// FullState returns every state row (initial exchange after a (re)join).
+// unionTables keep every row ever seen on either node: a used TOTP
+// counter or recovery code must never become usable again, so their
+// deletions are not carried by the full exchange (anti-replay).
+var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true}
+
+// rowTime is the column that dates a state row, to order it against a
+// deletion (a row written after the deletion wins). Tables without one:
+// the deletion wins while it is remembered.
+var rowTime = map[string]string{"sessions": "last_seen_at", "login_guard": "updated_at", "webauthn_usage": "last_used_at",
+	"user_activity": "last_login_at"}
+
+// tombstoneKeep is how long deletions are remembered for a full exchange.
+const tombstoneKeep = 30 * 24 * time.Hour
+
+// FullState returns every state row (initial exchange after a (re)join),
+// then the deletions made here (op "delete" with the time "_deletedAt"),
+// so that the peer drops the rows deleted while it was away.
 func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
 	var out []proto.StateRow
 	names := make([]string, 0, len(s.state))
@@ -786,7 +1106,115 @@ func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
 			out = append(out, proto.StateRow{Table: n, Op: "upsert", Row: r})
 		}
 	}
-	return out, nil
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < ?`, time.Now().Add(-tombstoneKeep).UnixMilli()); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT tbl, pk, at FROM state_tombstones ORDER BY tbl, pk`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tbl, pk string
+		var at int64
+		if err := rows.Scan(&tbl, &pk, &at); err != nil {
+			return nil, err
+		}
+		t := s.state[tbl]
+		if t == nil || unionTables[tbl] || localDeletes[tbl] {
+			continue
+		}
+		b, _ := json.Marshal(map[string]any{t.pk: pk, "_deletedAt": at})
+		out = append(out, proto.StateRow{Table: tbl, Op: "delete", Row: string(b)})
+	}
+	return out, rows.Err()
+}
+
+// ApplyFullState merges the full state of the peer (FullState). Unlike
+// ApplyState it compares rows with deletions: a row deleted here since it
+// was last written is not brought back, and a deletion made on the peer
+// removes the row here unless it was written again afterwards. The union
+// tables (anti-replay) keep every row.
+func (s *Store) ApplyFullState(ctx context.Context, rows []proto.StateRow) error {
+	var keep []proto.StateRow
+	err := func() error {
+		for _, r := range rows {
+			t := s.state[r.Table]
+			if t == nil || unionTables[t.name] || localDeletes[t.name] {
+				if r.Op != "delete" {
+					keep = append(keep, r)
+				}
+				continue
+			}
+			row, err := decodeRow(r.Row)
+			if err != nil {
+				return err
+			}
+			key := fmt.Sprint(row[t.pk])
+			if r.Op == "delete" {
+				at, ok := intOf(row["_deletedAt"])
+				if !ok {
+					continue
+				}
+				newer, err := s.writtenAfter(ctx, t, key, at)
+				if err != nil {
+					return err
+				}
+				if !newer {
+					keep = append(keep, r)
+				}
+				continue
+			}
+			var at int64
+			err = s.db.QueryRowContext(ctx, `SELECT at FROM state_tombstones WHERE tbl = ? AND pk = ?`, t.name, key).Scan(&at)
+			if errors.Is(err, sql.ErrNoRows) {
+				keep = append(keep, r)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if v, ok := intOf(row[rowTime[t.name]]); ok && rowTime[t.name] != "" && v > at {
+				keep = append(keep, r) // written on the peer after our deletion
+			}
+		}
+		return nil
+	}()
+	if err != nil {
+		return err
+	}
+	return s.ApplyState(ctx, keep)
+}
+
+// writtenAfter reports whether the local row key of t was written after at
+// (false when it does not exist or cannot be dated).
+func (s *Store) writtenAfter(ctx context.Context, t *table, key string, at int64) (bool, error) {
+	col := rowTime[t.name]
+	if col == "" {
+		return false, nil
+	}
+	var v sql.NullInt64
+	err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM %s AS NEW WHERE CAST(%s AS TEXT) = ?`, col, t.name, t.pkExpr("NEW")), key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return v.Valid && v.Int64 > at, nil
+}
+
+func intOf(v any) (int64, bool) {
+	switch x := v.(type) {
+	case json.Number:
+		i, err := x.Int64()
+		return i, err == nil
+	case float64:
+		return int64(x), true
+	case int64:
+		return x, true
+	}
+	return 0, false
 }
 
 // merge rules: column -> "max" (keep the larger), "keep" (never overwrite
@@ -799,6 +1227,14 @@ var mergeRules = map[string]map[string]string{
 	"user_activity":  {"last_login_at": "max"},
 }
 
+// localDeletes are the state tables whose deletions are not replicated.
+// audit_log: each node numbers the entries itself (seq is local, the stable
+// identity is id) and purges by its own retention, moving the anchor of each
+// chain it verifies (see audit.purgeNode); a deletion copied from the peer
+// would remove entries out of that order, or another entry altogether when
+// it named a seq, and break the chain verification.
+var localDeletes = map[string]bool{"audit_log": true}
+
 // ApplyState merges state rows received from the peer.
 func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 	if len(rows) == 0 {
@@ -806,6 +1242,12 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 	}
 	return s.withApplying(ctx, true, func(tx *sql.Tx) error {
 		for _, r := range rows {
+			if r.Op == "touch" {
+				if err := s.touch(ctx, tx, r); err != nil {
+					return err
+				}
+				continue
+			}
 			t := s.state[r.Table]
 			if t == nil {
 				continue
@@ -815,7 +1257,14 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				return err
 			}
 			if r.Op == "delete" {
-				if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), fmt.Sprint(row[t.pk])); err != nil {
+				if localDeletes[t.name] {
+					continue // sent by an older node
+				}
+				pk, err := t.pkArg(row[t.pk])
+				if err != nil {
+					return fmt.Errorf("state %s: %w", t.name, err)
+				}
+				if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), pk); err != nil {
 					return err
 				}
 				continue
@@ -839,6 +1288,38 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 		}
 		return nil
 	})
+}
+
+// touch merges the local columns of a config row (the larger value wins;
+// a row unknown here is ignored).
+func (s *Store) touch(ctx context.Context, tx *sql.Tx, r proto.StateRow) error {
+	t := s.byName[r.Table]
+	if t == nil || len(t.local) == 0 {
+		return nil
+	}
+	row, err := decodeRow(r.Row)
+	if err != nil {
+		return err
+	}
+	pk, err := t.pkArg(row[t.pk])
+	if err != nil {
+		return err
+	}
+	for c := range t.local {
+		v, ok := row[c]
+		if !ok || v == nil {
+			continue
+		}
+		v, err := t.colArg(c, v)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET %s = CASE WHEN %s IS NULL OR %s < ? THEN ? ELSE %s END WHERE %s = ?`,
+			t.name, c, c, c, c, t.pk), v, v, pk); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) insertNoPK(ctx context.Context, tx *sql.Tx, t *table, row map[string]any) error {
@@ -948,8 +1429,27 @@ func (s *Store) ConfigTableNames() []string {
 // transaction. Changes are journaled like any local write, so a secondary
 // follows. Unknown columns are ignored, missing ones keep their default.
 // extra runs inside the same transaction (to store the data key).
+//
+// A row kept in place may hold a UNIQUE value (address of a reservation,
+// user name...) that the backup gives to another row: it is deleted first
+// and re-created from the backup with its own values. Foreign keys are not
+// checked during the swap, so such a row keeps its children (leases of a
+// scope...); rows whose parent is really gone are deleted at the end, as
+// the cascade would have done.
 func (s *Store) Restore(ctx context.Context, tables map[string][]map[string]any, extra func(*sql.Tx) error) error {
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+	return s.restore(ctx, tables, extra, true)
+}
+
+// CheckRestore runs Restore and rolls it back: the dry run of a restore
+// fails exactly when the restore would.
+func (s *Store) CheckRestore(ctx context.Context, tables map[string][]map[string]any, extra func(*sql.Tx) error) error {
+	return s.restore(ctx, tables, extra, false)
+}
+
+var errRollback = errors.New("rollback")
+
+func (s *Store) restore(ctx context.Context, tables map[string][]map[string]any, extra func(*sql.Tx) error, commit bool) error {
+	err := s.withConnTx(ctx, true, false, func(tx *sql.Tx) error {
 		for i := len(s.config) - 1; i >= 0; i-- {
 			t := s.config[i]
 			if t.name == "epochs" {
@@ -989,15 +1489,106 @@ func (s *Store) Restore(ctx context.Context, tables map[string][]map[string]any,
 			if t.name == "epochs" {
 				continue
 			}
+			done := map[string]bool{}
 			for _, r := range tables[t.name] {
+				if err := s.freeUnique(ctx, tx, t, r, done); err != nil {
+					return fmt.Errorf("%s: %w", t.name, err)
+				}
 				if err := s.upsert(ctx, tx, t, r); err != nil {
 					return fmt.Errorf("%s: %w", t.name, err)
 				}
+				done[fmt.Sprint(r[t.pk])] = true
 			}
 		}
 		if extra != nil {
-			return extra(tx)
+			if err := extra(tx); err != nil {
+				return err
+			}
+		}
+		if err := s.cleanOrphans(ctx, tx); err != nil {
+			return err
+		}
+		if !commit {
+			return errRollback
 		}
 		return nil
 	})
+	if errors.Is(err, errRollback) {
+		return nil
+	}
+	return err
+}
+
+// freeUnique deletes the rows of t, other than r, that hold one of r's
+// UNIQUE values. A deleted row that the backup also has is re-created when
+// its turn comes; one already restored means the backup itself has a
+// duplicate.
+func (s *Store) freeUnique(ctx context.Context, tx *sql.Tx, t *table, r map[string]any, done map[string]bool) error {
+	pk := fmt.Sprint(r[t.pk])
+	for _, cols := range t.uniques {
+		var conds []string
+		var args []any
+		for _, c := range cols {
+			v, ok := r[c]
+			if !ok || v == nil {
+				conds = nil
+				break
+			}
+			v, err := t.colArg(c, v)
+			if err != nil {
+				return err
+			}
+			conds = append(conds, c+" = ?")
+			args = append(args, v)
+		}
+		if conds == nil {
+			continue // NULLs never conflict; unknown column keeps its default
+		}
+		where := strings.Join(conds, " AND ") + fmt.Sprintf(" AND CAST(%s AS TEXT) <> ?", t.pk)
+		args = append(args, pk)
+		rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT CAST(%s AS TEXT) FROM %s WHERE %s`, t.pk, t.name, where), args...)
+		if err != nil {
+			return err
+		}
+		var other []string
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				rows.Close()
+				return err
+			}
+			other = append(other, k)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, k := range other {
+			if done[k] {
+				return fmt.Errorf("UNIQUE constraint failed: %s.%s (rows %s and %s of the backup)", t.name, strings.Join(cols, ", "), k, pk)
+			}
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE CAST(%s AS TEXT) = ?`, t.name, t.pk), k); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// colArg converts a value of a row JSON to the type of column c.
+func (t *table) colArg(c string, v any) (any, error) {
+	switch x := v.(type) {
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return i, nil
+		}
+		return x.Float64()
+	case string:
+		for _, col := range t.cols {
+			if col.name == c && col.blob {
+				return hex.DecodeString(x)
+			}
+		}
+	}
+	return v, nil
 }

@@ -2,10 +2,12 @@ package repl
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/store"
@@ -243,6 +245,338 @@ func TestInHistory(t *testing.T) {
 	for _, c := range cases {
 		if got := InHistory(eps, 120, c.seq, c.epoch); got != c.in {
 			t.Errorf("seq %d epoch %d: %v, want %v", c.seq, c.epoch, got, c.in)
+		}
+	}
+}
+
+// Deleting a state row whose key is a BLOB (webauthn_usage) must work and
+// be replicated: JSON cannot hold BLOB values, the key travels in hex.
+func TestStateDeleteBlobKey(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	for _, db := range []*store.DB{adb, bdb} {
+		exec(t, db, `INSERT INTO webauthn_usage(credential_id, sign_count, last_used_at) VALUES (X'00FF10', 3, 1)`)
+	}
+	a.ClearOutbox(ctx)
+	exec(t, adb, `DELETE FROM webauthn_usage WHERE credential_id = X'00FF10'`)
+	_, rows, _ := a.Outbox(ctx, 100)
+	if len(rows) != 1 || rows[0].Op != "delete" {
+		t.Fatalf("outbox: %+v", rows)
+	}
+	if err := b.ApplyState(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	bdb.QueryRow(`SELECT COUNT(*) FROM webauthn_usage`).Scan(&n)
+	if n != 0 {
+		t.Fatal("blob-keyed delete not applied on the peer")
+	}
+}
+
+func scope(t *testing.T, db *store.DB, id, name string) {
+	exec(t, db, `INSERT INTO dhcp_scopes(id, name, network, range_start, range_end, lease_time, created_at, updated_at)
+		VALUES (?, ?, '10.0.0.0/24', '10.0.0.100', '10.0.0.200', 3600, 1, 1)`, id, name)
+}
+
+func lease(t *testing.T, db *store.DB, scopeID, ip string) {
+	exec(t, db, `INSERT INTO dhcp_leases(scope_id, ip, state, starts, ends) VALUES (?, ?, 'bound', 1, 9999999999999)`, scopeID, ip)
+}
+
+func count(db *store.DB, q string, args ...any) int {
+	var n int
+	db.QueryRow(q, args...).Scan(&n)
+	return n
+}
+
+// A UNIQUE value that moved to another row since the backup (reservation
+// addresses, scope names swapped) does not make the restore fail, and the
+// dry run fails exactly when the restore would.
+func TestRestoreUniqueMoved(t *testing.T) {
+	ctx := context.Background()
+	db, s := node(t)
+	if err := s.BeginEpoch(ctx, 1, "A", "node1", "bootstrap"); err != nil {
+		t.Fatal(err)
+	}
+	seed(t, db)
+	scope(t, db, "s1", "lan")
+	scope(t, db, "s2", "iot")
+	lease(t, db, "s1", "10.0.0.150")
+	lease(t, db, "s2", "10.0.0.151")
+	exec(t, db, `INSERT INTO dhcp_reservations(id, scope_id, ip, created_at, updated_at) VALUES ('a', 's1', '10.0.0.10', 1, 1), ('b', 's1', '10.0.0.30', 1, 1)`)
+	backup, err := s.Export(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, db, `UPDATE dhcp_reservations SET ip = '10.0.0.20' WHERE id = 'a'`)
+	exec(t, db, `UPDATE dhcp_reservations SET ip = '10.0.0.10' WHERE id = 'b'`)
+	exec(t, db, `UPDATE dhcp_scopes SET name = 'tmp' WHERE id = 's1'`)
+	exec(t, db, `UPDATE dhcp_scopes SET name = 'lan' WHERE id = 's2'`)
+	exec(t, db, `UPDATE dhcp_scopes SET name = 'iot' WHERE id = 's1'`)
+	exec(t, db, `UPDATE users SET username = 'old' WHERE id = 'u1'`)
+	exec(t, db, `INSERT INTO users(id, username, role, password_hash, webauthn_handle, disabled, created_at, updated_at, password_changed_at)
+		VALUES ('u2', 'admin', 'admin', 'h', X'02', 0, 1, 1, 1)`)
+	// A follower in sync before the restore, with the same leases.
+	fdb, f := node(t)
+	f.SetRecording(ctx, false, 0)
+	ch, _ := s.ChangesAfter(ctx, 0, 10000)
+	if err := f.Apply(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	_, before, _ := s.Position(ctx)
+	lease(t, fdb, "s1", "10.0.0.150")
+	lease(t, fdb, "s2", "10.0.0.151")
+	if err := s.CheckRestore(ctx, backup, nil); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if got := count(db, `SELECT COUNT(*) FROM dhcp_reservations WHERE id = 'a' AND ip = '10.0.0.20'`); got != 1 {
+		t.Fatal("dry run changed the data")
+	}
+	if err := s.Restore(ctx, backup, nil); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if count(db, `SELECT COUNT(*) FROM dhcp_reservations WHERE (id = 'a' AND ip = '10.0.0.10') OR (id = 'b' AND ip = '10.0.0.30')`) != 2 ||
+		count(db, `SELECT COUNT(*) FROM dhcp_scopes WHERE (id = 's1' AND name = 'lan') OR (id = 's2' AND name = 'iot')`) != 2 ||
+		count(db, `SELECT COUNT(*) FROM users WHERE id = 'u1' AND username = 'admin'`) != 1 ||
+		count(db, `SELECT COUNT(*) FROM users`) != 1 {
+		t.Fatal("configuration not restored")
+	}
+	// Leases of the scopes kept in place survive (no cascade on the swap).
+	if count(db, `SELECT COUNT(*) FROM dhcp_leases`) != 2 {
+		t.Fatal("leases of the restored scopes lost")
+	}
+	// The follower applying the journal ends with the same configuration,
+	// and keeps the leases too.
+	ch, _ = s.ChangesAfter(ctx, before, 10000)
+	if err := f.Apply(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	sameConfig(t, s, f)
+	if count(fdb, `SELECT COUNT(*) FROM dhcp_leases`) != 2 {
+		t.Fatal("follower lost the leases of the restored scopes")
+	}
+	// A scope removed by the restore takes its leases with it.
+	scope(t, db, "s3", "guest")
+	lease(t, db, "s3", "10.0.0.152")
+	if err := s.Restore(ctx, backup, nil); err != nil {
+		t.Fatal(err)
+	}
+	if count(db, `SELECT COUNT(*) FROM dhcp_leases WHERE scope_id = 's3'`) != 0 {
+		t.Fatal("orphan leases left")
+	}
+	// A backup holding the same address twice fails in the dry run too.
+	bad, _ := s.Export(ctx)
+	for _, r := range bad["dhcp_reservations"] {
+		r["ip"] = "10.0.0.99"
+	}
+	if err := s.CheckRestore(ctx, bad, nil); err == nil {
+		t.Fatal("dry run accepted a backup that cannot be restored")
+	}
+	if err := s.Restore(ctx, bad, nil); err == nil {
+		t.Fatal("restore of a duplicate accepted")
+	}
+	// A child whose parent is not in the backup is refused.
+	bad, _ = s.Export(ctx)
+	bad["dhcp_reservations"][0]["scope_id"] = "nope"
+	if err := s.CheckRestore(ctx, bad, nil); err == nil {
+		t.Fatal("dry run accepted an orphan reservation")
+	}
+}
+
+// A new term never starts with an epoch at or below one already known: its
+// entries would look older than the previous ones.
+func TestBeginEpochRefusesStaleEpoch(t *testing.T) {
+	ctx := context.Background()
+	db, s := node(t)
+	if err := s.BeginEpoch(ctx, 7, "A", "node1", "x"); err != nil {
+		t.Fatal(err)
+	}
+	seed(t, db)
+	for _, e := range []uint64{1, 7} {
+		if err := s.BeginEpoch(ctx, e, "A", "node1", "x"); !errors.Is(err, ErrStaleEpoch) {
+			t.Fatalf("epoch %d: %v", e, err)
+		}
+	}
+	if e, _, _ := s.Position(ctx); e != 7 {
+		t.Fatalf("journaling epoch changed by a refused term: %d", e)
+	}
+	var rec, ep int
+	db.QueryRow(`SELECT record, epoch FROM repl_state`).Scan(&rec, &ep)
+	if ep != 7 {
+		t.Fatalf("repl_state epoch %d", ep)
+	}
+	if err := s.BeginEpoch(ctx, 8, "A", "node1", "x"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func auditRow(t *testing.T, db *store.DB, id string) {
+	exec(t, db, `INSERT INTO audit_log(id, ts, node_id, actor, ip, action, target, result, details, prev_hash, hash)
+		VALUES (?, 1, 'n', 'a', '', 'x', '', 'ok', '{}', '', ?)`, id, "h"+id)
+}
+
+// Audit entries are numbered locally (seq): a deletion is never replicated
+// (each node purges by its own retention), and a deletion sent by an older
+// node, naming a seq, does not remove another entry.
+func TestAuditDeleteNotReplicated(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	auditRow(t, bdb, "local") // seq 1 on b
+	auditRow(t, adb, "e1")
+	auditRow(t, adb, "e2")
+	_, rows, _ := a.Outbox(ctx, 100)
+	if err := b.ApplyState(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	a.ClearOutbox(ctx)
+	exec(t, adb, `DELETE FROM audit_log WHERE id = 'e1'`) // seq 1 on a
+	if _, rows, _ := a.Outbox(ctx, 100); len(rows) != 0 {
+		t.Fatalf("audit deletion queued for the peer: %+v", rows)
+	}
+	if err := b.ApplyState(ctx, []proto.StateRow{{Table: "audit_log", Op: "delete", Row: `{"seq":1}`}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(bdb, `SELECT COUNT(*) FROM audit_log`); n != 3 {
+		t.Fatalf("audit entries on the peer: %d", n)
+	}
+}
+
+// Without a witness, two nodes cut from each other may both open epoch 5:
+// their entries (seq, 5) differ although the numbers match. The opener of
+// the epoch tells them apart, and the follower's entries become conflicts.
+func TestSameEpochOtherNode(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	a.BeginEpoch(ctx, 4, "A", "node1", "bootstrap")
+	seed(t, adb)
+	snap, _ := a.Snapshot(ctx)
+	b.SetRecording(ctx, false, 0)
+	if err := b.ApplySnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	// Split: both promote to epoch 5 and write one change each.
+	if err := a.BeginEpoch(ctx, 5, "A", "node1", "split"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.BeginEpoch(ctx, 5, "B", "node2", "split"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, adb, `INSERT INTO forwarders(id, domain, position, protocol, address, port, created_at, updated_at) VALUES ('fa', '', 0, 'udp', '1.1.1.1', 53, 1, 1)`)
+	exec(t, bdb, `INSERT INTO forwarders(id, domain, position, protocol, address, port, created_at, updated_at) VALUES ('fb', '', 0, 'udp', '9.9.9.9', 53, 1, 1)`)
+	eb, sb, _ := b.Position(ctx)
+	if !a.Has(ctx, sb, eb) {
+		t.Fatal("test setup: same (seq, epoch) expected on both nodes")
+	}
+	if a.HasFrom(ctx, sb, eb, b.EpochNode(ctx, eb)) {
+		t.Fatal("divergent entry of the same epoch number reported as known")
+	}
+	if !a.HasFrom(ctx, sb, eb, "A") || !a.HasFrom(ctx, sb, eb, "") {
+		t.Fatal("own entry not recognised")
+	}
+	// b gives in: its change is kept as a conflict before the snapshot.
+	ep, _ := a.Epochs(ctx)
+	_, sa, _ := a.Position(ctx)
+	if n, err := b.SaveConflicts(ctx, ep, sa); err != nil || n != 1 {
+		t.Fatalf("conflicts: %d %v", n, err)
+	}
+	cs, _ := b.Conflicts(ctx)
+	if len(cs) != 1 || cs[0].PK != "fb" {
+		t.Fatalf("conflicts: %+v", cs)
+	}
+}
+
+// Using an API token marks it (last_used_at) on the node that served the
+// request: not a config change (no journal entry, same config hash, so a
+// secondary stays "in sync"), but shipped to the peer as state.
+func TestTokenUseIsNotConfig(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	a.BeginEpoch(ctx, 1, "A", "node1", "bootstrap")
+	seed(t, adb)
+	exec(t, adb, `INSERT INTO api_tokens(id, user_id, name, prefix, secret_hash, scope, created_at) VALUES ('t1', 'u1', 't', 'p', 'h', 'read', 1)`)
+	b.SetRecording(ctx, false, 0)
+	ch, _ := a.ChangesAfter(ctx, 0, 1000)
+	if err := b.Apply(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	sameConfig(t, a, b)
+	_, before, _ := a.Position(ctx)
+	a.ClearOutbox(ctx)
+	exec(t, adb, `UPDATE api_tokens SET last_used_at = 500 WHERE id = 't1'`)
+	exec(t, bdb, `UPDATE api_tokens SET last_used_at = 400 WHERE id = 't1'`)
+	if _, after, _ := a.Position(ctx); after != before {
+		t.Fatal("token use journaled as a config change")
+	}
+	sameConfig(t, a, b)
+	_, rows, _ := a.Outbox(ctx, 100)
+	if len(rows) != 1 || rows[0].Op != "touch" {
+		t.Fatalf("outbox: %+v", rows)
+	}
+	if err := b.ApplyState(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(bdb, `SELECT last_used_at FROM api_tokens WHERE id = 't1'`); n != 500 {
+		t.Fatalf("last use on the peer: %d", n)
+	}
+	// Older value: the latest use is kept.
+	if err := b.ApplyState(ctx, []proto.StateRow{{Table: "api_tokens", Op: "touch", Row: `{"id":"t1","last_used_at":100}`}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(bdb, `SELECT last_used_at FROM api_tokens WHERE id = 't1'`); n != 500 {
+		t.Fatalf("last use went back: %d", n)
+	}
+	// Other changes of the token are still config.
+	exec(t, adb, `UPDATE api_tokens SET revoked_at = 9 WHERE id = 't1'`)
+	if _, after, _ := a.Position(ctx); after != before+1 {
+		t.Fatal("token revocation not journaled")
+	}
+}
+
+// State deleted on one node while the other was away (login guard reset,
+// passkey removed...) does not come back with the full exchange, and is
+// deleted on the other node, unless written there afterwards. Used TOTP
+// counters and recovery codes are kept on both (anti-replay).
+func TestFullExchangeKeepsDeletions(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	for _, db := range []*store.DB{adb, bdb} {
+		exec(t, db, `INSERT INTO login_guard(key, failures, locked_until, updated_at) VALUES ('ip:1', 5, 9999, 100), ('ip:2', 5, 9999, 100)`)
+		exec(t, db, `INSERT INTO webauthn_usage(credential_id, sign_count, last_used_at) VALUES (X'0A0B', 3, 100)`)
+		exec(t, db, `INSERT INTO totp_usage(user_id, last_counter) VALUES ('u1', 42)`)
+	}
+	// b is away: a resets the guards, forgets the passkey and the TOTP.
+	exec(t, adb, `DELETE FROM login_guard`)
+	exec(t, adb, `DELETE FROM webauthn_usage`)
+	exec(t, adb, `DELETE FROM totp_usage`)
+	// Meanwhile b records a new failure for ip:2 (after the deletion).
+	exec(t, bdb, `UPDATE login_guard SET failures = 6, updated_at = ? WHERE key = 'ip:2'`, time.Now().Add(time.Hour).UnixMilli())
+	fa, err := a.FullState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb, _ := b.FullState(ctx)
+	if err := a.ApplyFullState(ctx, fb); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ApplyFullState(ctx, fa); err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []*store.DB{adb, bdb} {
+		if count(db, `SELECT COUNT(*) FROM login_guard WHERE key = 'ip:1'`) != 0 {
+			t.Fatal("login guard reset came back")
+		}
+		if count(db, `SELECT COUNT(*) FROM login_guard WHERE key = 'ip:2' AND failures = 6`) != 1 {
+			t.Fatal("failure recorded after the reset lost")
+		}
+		if count(db, `SELECT COUNT(*) FROM webauthn_usage`) != 0 {
+			t.Fatal("deleted passkey usage came back")
+		}
+		if count(db, `SELECT COUNT(*) FROM totp_usage WHERE last_counter = 42`) != 1 {
+			t.Fatal("used TOTP counter forgotten (replay)")
 		}
 	}
 }

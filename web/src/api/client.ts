@@ -20,6 +20,7 @@ export const API_BASE = "/api/v1"
 
 export const ProblemType = {
   unauthenticated: "urn:leazone:unauthenticated",
+  badCredentials: "urn:leazone:bad-credentials",
   forbidden: "urn:leazone:forbidden",
   stepUpRequired: "urn:leazone:step-up-required",
   mfaRequired: "urn:leazone:mfa-required",
@@ -80,6 +81,16 @@ export function isOriginRefused(err: unknown): boolean {
 
 export function isApiError(err: unknown, type?: string): err is ApiError {
   return err instanceof ApiError && (type === undefined || err.type === type)
+}
+
+/** 401 for a refused credential (wrong code, password or passkey): the session is still valid. */
+export function isCredentialRefused(err: unknown): boolean {
+  return isApiError(err, ProblemType.badCredentials)
+}
+
+/** 401 because the session is missing, expired or revoked (not a refused credential). */
+export function isSessionMissing(err: unknown): boolean {
+  return isApiError(err, ProblemType.unauthenticated)
 }
 
 // ---- User activity (session idle timeout) ----
@@ -250,8 +261,11 @@ async function parseError(res: Response): Promise<ApiError> {
 }
 
 // Paths that are part of the login / step-up flows: never trigger the
-// "auth lost" handler or a step-up for them.
+// "auth lost" handler or a step-up for them...
 const AUTH_FLOW = /^\/auth\//
+// ...except the second factor and step-up calls, which need a session: when it
+// is gone (the pending MFA session lasts 10 min), the user must log in again.
+const SESSION_AUTH_FLOW = /^\/auth\/(mfa|step-up)\//
 
 /** Sends the request; on error runs the global handlers (step-up + retry once, auth lost, read-only). */
 async function send<P extends Path, M extends Method>(
@@ -300,10 +314,10 @@ async function send<P extends Path, M extends Method>(
     // A refused origin (proxy or address mismatch) is not a lost session:
     // logging in again would not help, the message says what is wrong.
     const sessionLost =
-      err.is(ProblemType.unauthenticated) ||
+      isSessionMissing(err) ||
       err.is(ProblemType.mfaRequired) ||
       (err.is(ProblemType.csrf) && !isOriginRefused(err))
-    if (!inAuthFlow && sessionLost) {
+    if ((!inAuthFlow || SESSION_AUTH_FLOW.test(path)) && sessionLost) {
       authLostHandler?.(err)
     }
 

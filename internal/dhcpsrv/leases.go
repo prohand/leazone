@@ -62,7 +62,9 @@ func (l *Lease) sameClient(mac, clientID string) bool {
 	if clientID != "" && l.ClientID != "" {
 		return l.ClientID == clientID
 	}
-	return l.MAC == mac
+	// Never two empty identities: a declined lease has none, and clients
+	// without a hardware address are not the same client.
+	return mac != "" && l.MAC == mac
 }
 
 // leaseDB persists leases in SQLite (write-through, memory is the source).

@@ -12,7 +12,8 @@ info:
         its owner has no second factor that the security policy requires, and revoked when the owner's role changes.
 
     Errors use RFC 9457 `application/problem+json`. The `type` field is stable:
-      - `urn:leazone:unauthenticated` (401)
+      - `urn:leazone:unauthenticated` (401) -> no valid session or token: log in again
+      - `urn:leazone:bad-credentials` (401) -> wrong password, TOTP or recovery code, or refused passkey (the session, if any, is kept)
       - `urn:leazone:forbidden` (403)
       - `urn:leazone:step-up-required` (403) -> re-verify with passkey/TOTP, see /auth/step-up/*
       - `urn:leazone:mfa-required` (403) -> session is not fully authenticated
@@ -326,6 +327,8 @@ paths:
       summary: Delete a passkey (step-up required)
       responses:
         "204": { description: Deleted }
+        "404": { description: Unknown passkey }
+        "409": { description: Last second factor while the policy requires MFA }
 
   /me/totp:
     get:
@@ -474,7 +477,7 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/User" } }
     post:
-      summary: Create a user (admin). If password is empty, a temporary one is generated and returned once.
+      summary: Create a user (admin, step-up required). If password is empty, a temporary one is generated and returned once.
       requestBody:
         required: true
         content:
@@ -597,9 +600,9 @@ paths:
     get:
       summary: Audit log (admin), newest first
       parameters:
-        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 500 } }
-        - { name: cursor, in: query, schema: { type: string } }
-        - { name: q, in: query, schema: { type: string }, description: "Search in actor, action, target" }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 500 }, description: "Larger values are capped to 500" }
+        - { name: cursor, in: query, schema: { type: string }, description: "nextCursor of the previous page (422 when malformed)" }
+        - { name: q, in: query, schema: { type: string }, description: "Search in actor, action, target, IP" }
         - { name: action, in: query, schema: { type: string }, description: "Action prefix, e.g. auth." }
       responses:
         "200":
@@ -1941,6 +1944,7 @@ components:
       properties:
         id: { type: string }
         ts: { type: string, format: date-time }
+        nodeId: { type: string, description: "Node that wrote the entry (cluster)" }
         actor: { type: string }
         ip: { type: string }
         action: { type: string, example: auth.login.success }

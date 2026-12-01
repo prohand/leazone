@@ -90,7 +90,6 @@ type DHCPEntry struct {
 }
 
 const schema = `
-PRAGMA auto_vacuum = INCREMENTAL;
 CREATE TABLE IF NOT EXISTS dns_queries (
     id      INTEGER PRIMARY KEY,
     ts      INTEGER NOT NULL,
@@ -135,11 +134,27 @@ type Log struct {
 
 // Open opens (or creates) the log database.
 func Open(path string, log *slog.Logger) (*Log, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	// auto_vacuum comes first: it only applies to a database without
+	// tables, and switching to WAL already writes the database header.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(2)
+	// A database created without incremental auto_vacuum (earlier versions)
+	// never shrinks: convert it once (VACUUM rewrites the file).
+	var av int
+	if err := db.QueryRow(`PRAGMA auto_vacuum`).Scan(&av); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("logs.db: %w", err)
+	}
+	if av != 2 {
+		if _, err := db.Exec(`PRAGMA auto_vacuum = INCREMENTAL`); err == nil {
+			if _, err := db.Exec(`VACUUM`); err != nil {
+				log.Warn("logs.db: VACUUM failed, the file will not shrink", "err", err)
+			}
+		}
+	}
 	for _, st := range strings.Split(schema, ";") {
 		if strings.TrimSpace(st) == "" {
 			continue
@@ -184,6 +199,19 @@ func (l *Log) AddDHCP(e DHCPEntry) {
 		l.dropped.Add(1)
 	}
 }
+
+// Start runs Run in the background; Wait returns once it has written what
+// was queued and closed the database.
+func (l *Log) Start(ctx context.Context) {
+	l.wg.Add(1)
+	go func() {
+		defer l.wg.Done()
+		l.Run(ctx)
+	}()
+}
+
+// Wait waits for the end of the Run started by Start (ctx done).
+func (l *Log) Wait() { l.wg.Wait() }
 
 // Run writes queued entries in batches and applies the retention until
 // ctx is done.
@@ -364,7 +392,11 @@ func (l *Log) Status(ctx context.Context) (Status, error) {
 		t := time.UnixMilli(o.Int64).UTC()
 		s.Oldest = &t
 	}
-	s.SizeBytes = l.size()
+	// Size on disk (the database file, then its WAL).
+	s.SizeBytes = 0
+	if fi, err := os.Stat(l.path); err == nil {
+		s.SizeBytes = fi.Size()
+	}
 	if fi, err := os.Stat(l.path + "-wal"); err == nil {
 		s.SizeBytes += fi.Size()
 	}

@@ -460,7 +460,19 @@ find:
 	return negResult{st: vBogus, why: "preuve de non-existence absente ou incomplète pour " + name}
 }
 
+// delegationBitmap tells whether a NSEC(3) bitmap is the one of a zone cut
+// (NS without SOA) or of a DNAME: such a record says nothing of the names
+// below its owner (RFC 6840 §4.1, RFC 5155 §8.3, RFC 6672 §5.3.4).
+func delegationBitmap(bitmap []uint16) bool {
+	return hasType(bitmap, dns.TypeNS) && !hasType(bitmap, dns.TypeSOA) || hasType(bitmap, dns.TypeDNAME)
+}
+
 func (v *validator) nsecProof(name string, qtype uint16, nx bool, nsecs []*dns.NSEC, res *negResult) bool {
+	for _, n := range nsecs {
+		if o := strings.ToLower(n.Hdr.Name); o != name && dns.IsSubDomain(o, name) && delegationBitmap(n.TypeBitMap) {
+			return false // name is below a delegation or a DNAME of the signer
+		}
+	}
 	var cover *dns.NSEC
 	for _, n := range nsecs {
 		if strings.EqualFold(n.Hdr.Name, name) {
@@ -558,6 +570,9 @@ func (v *validator) nsec3Proof(name string, qtype uint16, nx bool, ns []*dns.NSE
 	if ce == "" {
 		return false
 	}
+	if delegationBitmap(match(ce).TypeBitMap) {
+		return false // the names below a delegation or a DNAME are not in this zone
+	}
 	c := cover(next)
 	if c == nil {
 		return false
@@ -589,11 +604,35 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 	result := vSecure
 	cur := strings.ToLower(dns.Fqdn(qname))
 	answered := false
-	for _, s := range group(m.Answer) {
-		if s.t == dns.TypeCNAME && s.owner == cur && len(s.rrs) > 0 {
-			cur = strings.ToLower(s.rrs[0].(*dns.CNAME).Target)
-		} else if s.owner == cur && (s.t == qtype || qtype == dns.TypeANY) {
+	sets := group(m.Answer)
+	var dnames []*dns.DNAME // validated DNAMEs of the answer
+	for _, s := range sets {
+		if s.t != dns.TypeDNAME {
+			continue
+		}
+		if st, why := v.checkSet(ctx, s, m.Ns); st == vBogus {
+			return vBogus, why
+		} else if st == vSecure {
+			for _, rr := range s.rrs {
+				dnames = append(dnames, rr.(*dns.DNAME))
+			}
+		}
+	}
+	for _, s := range sets {
+		// The asked type first: a CNAME asked for (or with ANY) is the
+		// answer, not a link to follow.
+		if s.owner == cur && (s.t == qtype || qtype == dns.TypeANY) {
 			answered = true
+		} else if s.t == dns.TypeCNAME && s.owner == cur && len(s.rrs) > 0 {
+			cur = strings.ToLower(s.rrs[0].(*dns.CNAME).Target)
+		}
+		if s.t == dns.TypeDNAME {
+			continue // checked above
+		}
+		if s.t == dns.TypeCNAME && len(s.rrs) == 1 && synthesized(s.rrs[0].(*dns.CNAME), dnames) {
+			// The CNAME synthesized from a DNAME is not signed: the
+			// validated DNAME vouches for it (RFC 6672 §5.3.1).
+			continue
 		}
 		st, why := v.checkSet(ctx, s, m.Ns)
 		switch st {
@@ -632,6 +671,30 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 		return vInsecure, ""
 	}
 	return vSecure, ""
+}
+
+// synthesized tells whether c is exactly the CNAME that one of the DNAMEs
+// synthesizes for its owner (RFC 6672 §2.2).
+func synthesized(c *dns.CNAME, dnames []*dns.DNAME) bool {
+	owner, target := strings.ToLower(c.Hdr.Name), strings.ToLower(c.Target)
+	for _, d := range dnames {
+		do := strings.ToLower(d.Hdr.Name)
+		if owner == do || !dns.IsSubDomain(do, owner) {
+			continue
+		}
+		prefix := owner // with its trailing dot
+		if do != "." {
+			prefix = owner[:len(owner)-len(do)]
+		}
+		want := prefix + strings.ToLower(d.Target)
+		if d.Target == "." {
+			want = prefix
+		}
+		if target == want {
+			return true
+		}
+	}
+	return false
 }
 
 // checkSet validates one RRset of the answer section.

@@ -98,6 +98,20 @@ func (zs *zoneSet) find(qname string) *zoneData {
 	}
 }
 
+// zoneFor returns the zone that answers name/qtype: the longest suffix
+// match, except for a DS at the apex of a local zone delegated from a local
+// parent zone, which the parent answers (RFC 4035 §3.1.4.1).
+func (zs *zoneSet) zoneFor(name string, qtype uint16) *zoneData {
+	z := zs.find(name)
+	if z == nil || qtype != dns.TypeDS || z.name != name || name == "." {
+		return z
+	}
+	if p := zs.find(parentName(name)); p != nil && len(p.rrs[name][dns.TypeNS]) > 0 {
+		return p
+	}
+	return z
+}
+
 func copyRRs(in []dns.RR, owner string) []dns.RR {
 	out := make([]dns.RR, len(in))
 	for i, rr := range in {
@@ -139,7 +153,7 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 	name := strings.ToLower(qname)
 	seen := map[string]bool{}
 	for hop := 0; hop < 8; hop++ {
-		z := zs.find(name)
+		z := zs.zoneFor(name, qtype)
 		if z == nil {
 			if hop == 0 {
 				return authResult{}
@@ -187,6 +201,13 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 				m.Answer = append(m.Answer, copyRRs(s, owner)...)
 			}
 			return authResult{msg: m, authorized: true}
+		}
+		if _, exact := z.rrs[name]; exact && z.sec != nil {
+			// The DNSSEC records of a signed zone are asked for too.
+			if s := z.sec.records(name, qtype); len(s) > 0 {
+				m.Answer = append(m.Answer, s...)
+				return authResult{msg: m, authorized: true}
+			}
 		}
 		if s := sets[qtype]; len(s) > 0 {
 			m.Answer = append(m.Answer, copyRRs(s, owner)...)

@@ -4,6 +4,7 @@ package dhcpconf
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/netip"
@@ -65,13 +66,10 @@ func NormalizeHex(s string) (string, []byte, error) {
 	if len(clean)%2 != 0 {
 		return "", nil, fmt.Errorf("hexadécimal invalide")
 	}
-	b := make([]byte, len(clean)/2)
-	for i := range b {
-		var v byte
-		if _, err := fmt.Sscanf(clean[2*i:2*i+2], "%02x", &v); err != nil {
-			return "", nil, fmt.Errorf("hexadécimal invalide")
-		}
-		b[i] = v
+	// Every character must be a hex digit ("1g" is not "01").
+	b, err := hex.DecodeString(clean)
+	if err != nil {
+		return "", nil, fmt.Errorf("hexadécimal invalide")
 	}
 	parts := make([]string, len(b))
 	for i, v := range b {

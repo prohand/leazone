@@ -24,6 +24,7 @@ import { cleanDomain, useAddRule } from "@/lib/blocking"
 import { errorMessage } from "@/lib/errors"
 import { dnsSourceClass, dnsSourceLabel, dnsSources, periodRange, queryTypes, rcodeClass, rcodes } from "@/lib/logs"
 import { useModules } from "@/lib/modules"
+import { isIPOrCidr } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import { LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
 
@@ -46,6 +47,8 @@ export function DnsTab() {
     to: period === "custom" ? to : "",
   }
   const key = qk.dnsLogs(filters)
+  // Checked here too: the server refuses it (422), and the filter box says why.
+  const clientOk = !filters.client || isIPOrCidr(filters.client)
 
   const logs = useInfiniteQuery({
     queryKey: key,
@@ -66,6 +69,7 @@ export function DnsTab() {
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     placeholderData: keepPreviousData,
+    enabled: clientOk,
     // "Suivre en direct": the first page again every 2 s.
     refetchInterval: live ? 2_000 : false,
   })
@@ -82,7 +86,7 @@ export function DnsTab() {
   const settings = useQuery(logSettingsQuery)
   const rows = logs.data?.pages.flatMap((p) => p.items ?? []) ?? []
   const loadMore = () => {
-    if (logs.isFetchingNextPage || !logs.hasNextPage) return
+    if (!clientOk || logs.isFetchingNextPage || !logs.hasNextPage) return
     if (live) setParam({ live: undefined })
     void logs.fetchNextPage()
   }
@@ -100,6 +104,7 @@ export function DnsTab() {
           label="Filtrer par client"
           className="col-span-2 sm:w-60"
           mono
+          validate={validClient}
         />
         <UrlSelect name="type" params={params} setParam={setParam} label="Type" allLabel="Tous types" options={queryTypes.map((t) => ({ value: t, label: t }))} />
         <UrlSelect
@@ -152,7 +157,13 @@ export function DnsTab() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {logs.isPending ? (
+            {!clientOk ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={COLS} className="h-24 text-center text-muted-foreground">
+                  Filtre client non valide : corrigez-le ou effacez-le.
+                </TableCell>
+              </TableRow>
+            ) : logs.isPending ? (
               Array.from({ length: 6 }).map((_, i) => (
                 <TableRow key={i}>
                   {Array.from({ length: COLS }).map((__, j) => (
@@ -181,10 +192,13 @@ export function DnsTab() {
         </Table>
       </div>
 
-      <LoadMore hasMore={!!logs.hasNextPage} loading={logs.isFetchingNextPage} onLoad={loadMore} auto={!live} count={rows.length} />
+      <LoadMore hasMore={clientOk && !!logs.hasNextPage} loading={logs.isFetchingNextPage} onLoad={loadMore} auto={!live} count={rows.length} />
     </div>
   )
 }
+
+const validClient = (v: string) =>
+  isIPOrCidr(v) ? null : "Adresse IP ou réseau non valide (ex. : 192.168.1.10 ou 192.168.1.0/24)."
 
 function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, string | undefined>) => void }) {
   const perms = usePermissions()

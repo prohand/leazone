@@ -2,10 +2,12 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
+	"github.com/prohand/leazone/internal/store"
 )
 
 type meResp struct {
@@ -116,10 +118,11 @@ func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := current(r)
-	pk, err := s.auth.FinishPasskeyRegistration(r.Context(), rp, p.User, in.CeremonyID, in.Name, in.Credential)
-	if err != nil {
-		s.record(r, "passkey.add", p.User.Username, audit.Failure, nil)
-		s.fail(w, r, err)
+	var pk *auth.Passkey
+	if !s.guardedAttempt(w, r, "passkey.add", nil, []string{auth.IPKey(client(r).IP.String())}, func() (err error) {
+		pk, err = s.auth.FinishPasskeyRegistration(r.Context(), rp, p.User, in.CeremonyID, in.Name, in.Credential)
+		return err
+	}) {
 		return
 	}
 	s.record(r, "passkey.add", p.User.Username, audit.Success, map[string]any{"name": pk.Name, "id": pk.ID})
@@ -127,8 +130,20 @@ func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 }
 
 // afterEnroll gives recovery codes on the first MFA method and finishes a
-// forced MFA setup.
+// forced MFA setup, only when the account now has a factor the policy
+// accepts.
 func (s *Server) afterEnroll(w http.ResponseWriter, r *http.Request, p *principal) {
+	if p.Session != nil && p.Session.Level == auth.LevelMFASetup {
+		m, err := s.auth.MFA(r.Context(), p.User.ID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if !s.auth.Security().FactorUsable(m) {
+			s.fail(w, r, auth.ErrTOTPNotAllowed)
+			return
+		}
+	}
 	codes, err := s.auth.EnsureRecoveryCodes(r.Context(), p.User.ID)
 	if err != nil {
 		s.fail(w, r, err)
@@ -193,6 +208,16 @@ func (s *Server) lastFactorGuard(r *http.Request, removingPasskey bool) error {
 }
 
 func (s *Server) deletePasskey(w http.ResponseWriter, r *http.Request) {
+	// An unknown passkey is a 404, not the last-factor conflict.
+	pks, err := s.auth.ListPasskeys(r.Context(), current(r).User.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !slices.ContainsFunc(pks, func(p *auth.Passkey) bool { return p.ID == r.PathValue("id") }) {
+		s.fail(w, r, store.ErrNotFound)
+		return
+	}
 	if err := s.lastFactorGuard(r, true); err != nil {
 		s.fail(w, r, err)
 		return

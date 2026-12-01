@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,5 +58,36 @@ func TestRestrictExec(t *testing.T) {
 	fi, _ := os.Stat(path)
 	if fi.Mode().Perm() != 0o750 {
 		t.Fatalf("mode %o", fi.Mode().Perm())
+	}
+}
+
+// "--flag value" is a flag with its value, not a positional argument:
+// "restore --password-file pw.txt backup.yaml" restores backup.yaml.
+func TestSplitFlags(t *testing.T) {
+	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	dry := fs.Bool("dry-run", false, "")
+	pw := fs.String("password-file", "", "")
+	for _, args := range [][]string{
+		{"--password-file", "pw.txt", "backup.yaml"},
+		{"backup.yaml", "--password-file", "pw.txt", "--dry-run"},
+		{"--dry-run", "--password-file=pw.txt", "backup.yaml"},
+		{"-password-file", "pw.txt", "--", "backup.yaml"},
+	} {
+		*pw, *dry = "", false
+		flags, pos := splitFlags(fs, args)
+		if err := fs.Parse(flags); err != nil {
+			t.Fatal(err)
+		}
+		pos = append(pos, fs.Args()...)
+		if len(pos) != 1 || pos[0] != "backup.yaml" || *pw != "pw.txt" {
+			t.Fatalf("%v: positional %v, password file %q", args, pos, *pw)
+		}
+	}
+}
+
+func TestBackupRejectsPositional(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"backup", "out.yaml"}, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "out.yaml") {
+		t.Fatalf("backup out.yaml: %d %s", code, errOut.String())
 	}
 }

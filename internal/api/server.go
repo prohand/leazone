@@ -112,7 +112,11 @@ func (s *Server) ListenAndServe(ctx context.Context, ln net.Listener) error {
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
 	}
+	// ServeTLS returns as soon as Shutdown starts: wait for the end of the
+	// grace period (requests in progress) before returning.
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -120,6 +124,7 @@ func (s *Server) ListenAndServe(ctx context.Context, ln net.Listener) error {
 	}()
 	err := srv.ServeTLS(ln, "", "")
 	if err == http.ErrServerClosed {
+		<-stopped
 		return nil
 	}
 	return err

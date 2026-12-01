@@ -1,7 +1,7 @@
 import * as React from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Fingerprint, Loader2 } from "lucide-react"
-import { api, isApiError, ProblemType } from "@/api/client"
+import { api, isApiError, isSessionMissing, ProblemType } from "@/api/client"
 import { systemInfoQuery } from "@/api/queries"
 import { AuthShell } from "@/components/auth-shell"
 import { CodeInput } from "@/components/code-input"
@@ -41,6 +41,9 @@ export default function LoginMfaPage() {
       applySession((await fn()) as Parameters<typeof applySession>[0])
     } catch (e) {
       if (isApiError(e, ProblemType.rateLimited)) cooldown.start(e.retryAfter ?? 60)
+      // Pending MFA session expired (10 min): the API client refreshes the
+      // session state, and the route guard goes back to the login page.
+      else if (isSessionMissing(e)) setError("Session expirée, reconnectez-vous.")
       else if (isApiError(e) && (e.status === 401 || e.status === 422))
         setError(kind === "passkey" ? "Passkey non reconnue." : "Code incorrect.")
       else setError(errorMessage(e))

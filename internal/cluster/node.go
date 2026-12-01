@@ -56,8 +56,8 @@ func (s *Settings) Validate() map[string]string {
 	if s.FailCount < 2 || s.FailCount > 20 {
 		e["failCount"] = "entre 2 et 20"
 	}
-	if s.LeaseMs < 2*s.HeartbeatMs*s.FailCount/2 || s.LeaseMs < 2000 || s.LeaseMs > 60000 {
-		e["leaseMs"] = "entre 2000 et 60000 ms, et au moins le délai de détection"
+	if s.LeaseMs < s.minLeaseMs() || s.LeaseMs > 60000 {
+		e["leaseMs"] = fmt.Sprintf("entre %d et 60000 ms : au moins le délai de détection, et 5 intervalles de heartbeat", s.minLeaseMs())
 	}
 	if s.FailbackMode != "auto" && s.FailbackMode != "manual" {
 		e["failbackMode"] = "auto ou manual"
@@ -69,6 +69,14 @@ func (s *Settings) Validate() map[string]string {
 		e["dhcpMode"] = "load-balancing ou active-passive"
 	}
 	return e
+}
+
+// minLeaseMs is the shortest witness lease: at least the detection delay,
+// and above the margin a primary keeps before its lease ends (leaseMargin,
+// 3 heartbeats) by two renewals, or a single late renewal would make it
+// give up its role.
+func (s *Settings) minLeaseMs() int {
+	return max(2000, s.HeartbeatMs*s.FailCount, 5*s.HeartbeatMs)
 }
 
 // Deps are the parts of the node the cluster drives.
@@ -115,6 +123,9 @@ type peer struct {
 	needExchange  bool
 	exchanging    bool
 	exchangeAfter time.Time
+	// unknownSince: first exchange of the current round that found leases
+	// of scopes unknown here (configuration behind).
+	unknownSince time.Time
 }
 
 type compatibility struct {
@@ -162,9 +173,17 @@ type Node struct {
 	// their commit (BeginWrite); losing the primary role takes it
 	// exclusively before journaling stops, so no write in progress on the
 	// primary ends up unjournaled.
-	writeMu      sync.RWMutex
-	stateMu      sync.Mutex
+	writeMu sync.RWMutex
+	// shipSem serializes lease shipping (one slot); acquired with a
+	// deadline so the DHCPACK path never waits for a slow shipment.
+	shipSem      chan struct{}
 	appliedNotif chan struct{}
+	// recordingOn: turning journaling off failed when the node lost the
+	// primary role (retried by asFollower).
+	recordingOn bool
+	// heardRound: a first heartbeat round has completed, so the node knows
+	// whether its peers are up (and which ones still need a full exchange).
+	heardRound bool
 }
 
 type witnessState struct {
@@ -200,7 +219,7 @@ func New(d Deps) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{d: d, ca: ca, cert: cert, kek: keys.KEK(), started: time.Now(), role: proto.RoleJoining, peers: map[string]*peer{},
-		appliedNotif: make(chan struct{}, 1)}
+		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1)}
 	def := DefaultSettings()
 	n.settings.Store(&def)
 	n.client = &http.Client{Transport: &http.Transport{TLSClientConfig: ca.ClientConfig(cert, pki.AnyNode), Proxy: nil,
@@ -270,6 +289,11 @@ func (n *Node) loadSettings(ctx context.Context) {
 	st := DefaultSettings()
 	if _, err := n.d.DB.GetSetting(ctx, SettingsKey, &st); err != nil {
 		n.log().Warn("cluster settings", "err", err)
+	}
+	if errs := st.Validate(); len(errs) == 1 && errs["leaseMs"] != "" && st.LeaseMs < st.minLeaseMs() {
+		// Saved by an older version, which allowed a lease within the margin.
+		n.log().Warn("cluster witness lease too short, raised", "leaseMs", st.LeaseMs, "min", st.minLeaseMs())
+		st.LeaseMs = st.minLeaseMs()
 	}
 	if len(st.Validate()) > 0 {
 		st = DefaultSettings()
@@ -440,6 +464,9 @@ func (n *Node) heartbeats(ctx context.Context) {
 		}(p)
 	}
 	wg.Wait()
+	n.mu.Lock()
+	n.heardRound = true
+	n.mu.Unlock()
 	n.transitions(ctx)
 }
 
@@ -485,14 +512,25 @@ func (n *Node) transitions(ctx context.Context) {
 			err := n.fullExchange(context.WithoutCancel(ctx), p)
 			n.mu.Lock()
 			p.exchanging = false
+			if errors.Is(err, errUnknownScopes) {
+				// Wait (a bounded time) for the configuration to arrive.
+				if p.unknownSince.IsZero() {
+					p.unknownSince = time.Now()
+				} else if time.Since(p.unknownSince) > unknownScopesMax {
+					n.log().Warn("leases of scopes unknown on this node ignored", "err", err)
+					err = nil
+				}
+			}
 			if err == nil {
-				p.needExchange = false
+				p.needExchange, p.unknownSince = false, time.Time{}
 			} else {
 				p.exchangeAfter = time.Now().Add(exchangeRetry)
 			}
 			n.mu.Unlock()
 			if err != nil {
 				n.log().Warn("full exchange with the peer failed, will retry", "err", err)
+			} else {
+				n.applyDHCPPolicy() // the peer's leases are known: new addresses again
 			}
 		}(p)
 	}
@@ -563,7 +601,21 @@ func (n *Node) decide(ctx context.Context) {
 }
 
 func (n *Node) asFollower(ctx context.Context) {
+	n.mu.Lock()
+	retry, epoch := n.recordingOn && n.role != proto.RolePrimary, n.epoch
+	n.mu.Unlock()
+	if retry {
+		n.writeMu.Lock()
+		n.mu.Lock()
+		still := n.role != proto.RolePrimary
+		n.mu.Unlock()
+		if still {
+			n.stopRecording(ctx, epoch)
+		}
+		n.writeMu.Unlock()
+	}
 	lastEpoch, mySeq := n.position(ctx)
+	known, _ := n.d.Repl.MaxEpoch(ctx)
 	n.mu.Lock()
 	if n.handingOff {
 		n.mu.Unlock()
@@ -593,7 +645,14 @@ func (n *Node) asFollower(ctx context.Context) {
 	if since.IsZero() {
 		since = n.started
 	}
-	wait := n.deadAfter()
+	// The former primary may have kept its role with the peer as only
+	// quorum (witness lease expired: we just followed it): it steps down
+	// once it sees us dead, which takes it up to deadAfter plus one round
+	// of its loop (witness call, interval) plus one interval after its last
+	// contact with us. We saw it alive up to deadAfter after that contact,
+	// one round of ours (an interval) before lastPrimary: waiting 4
+	// intervals from lastPrimary means it is gone before we promote.
+	wait := max(n.deadAfter(), n.leaseMargin()+n.interval())
 	if n.d.Config.PreferredRole != "primary" {
 		wait += 2 * n.interval() // let the preferred primary win when both start together
 	}
@@ -603,7 +662,7 @@ func (n *Node) asFollower(ctx context.Context) {
 	if peerUp != nil {
 		peerSeq, peerEpoch = peerUp.status.Seq, peerUp.status.Epoch
 	}
-	myEpoch := n.epoch
+	myEpoch := max(n.epoch, known)
 	n.mu.Unlock()
 
 	if time.Since(since) < wait {
@@ -643,7 +702,7 @@ func (n *Node) asFollower(ctx context.Context) {
 		n.mu.Lock()
 		n.witness.lastOK, n.witness.reachable = time.Now(), true
 		n.mu.Unlock()
-		n.becomePrimary(ctx, resp.Epoch, n.promoteReason(peerUp))
+		_ = n.becomePrimary(ctx, resp.Epoch, n.promoteReason(peerUp))
 	case "ping":
 		ip := netip.MustParseAddr(strings.TrimPrefix(n.d.Config.Witness, "ping:"))
 		ok := n.d.Pinger != nil && n.d.Pinger.InUse(ctx, ip)
@@ -658,12 +717,12 @@ func (n *Node) asFollower(ctx context.Context) {
 			n.noteBlocked("l'IP témoin " + ip.String() + " ne répond pas (ce nœud est peut-être isolé)")
 			return
 		}
-		n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, n.promoteReason(peerUp))
+		_ = n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, n.promoteReason(peerUp))
 	default:
 		// No witness: only the preferred primary starts as primary, and only
 		// when it sees its peer (both agree). Otherwise: manual promotion.
 		if n.d.Config.PreferredRole == "primary" && peerUp != nil {
-			n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, "démarrage du cluster (sans témoin)")
+			_ = n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, "démarrage du cluster (sans témoin)")
 			return
 		}
 		n.setRole(proto.RoleIsolated)
@@ -702,12 +761,12 @@ func (n *Node) setRole(r proto.Role) {
 
 // becomePrimary starts a new epoch on this node. It waits for any config
 // sync in progress so nothing from the peer is applied afterwards.
-func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) {
+func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) error {
 	n.syncMu.Lock()
 	defer n.syncMu.Unlock()
 	if err := n.d.Repl.BeginEpoch(ctx, epoch, n.d.NodeID, n.d.Config.NodeName, reason); err != nil {
 		n.log().Error("begin epoch", "err", err)
-		return
+		return err
 	}
 	n.mu.Lock()
 	n.role, n.epoch, n.primaryID, n.primaryURL = proto.RolePrimary, epoch, n.d.NodeID, n.d.Config.PublicURL
@@ -724,6 +783,7 @@ func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) {
 		n.d.Audit(ctx, "cluster.primary", n.d.Config.NodeName, map[string]any{"epoch": epoch, "reason": reason})
 	}
 	n.d.ConfigApplied(ctx)
+	return nil
 }
 
 // becomeSecondary stops writing config and releases the VIP.
@@ -741,13 +801,27 @@ func (n *Node) becomeSecondary(ctx context.Context, reason string) {
 	// Writes that started as primary finish while still journaled, then
 	// journaling stops.
 	n.writeMu.Lock()
-	_ = n.d.Repl.SetRecording(ctx, false, epoch)
+	n.stopRecording(ctx, epoch)
 	n.writeMu.Unlock()
 	if was == proto.RolePrimary {
 		n.log().Warn("this node is no longer primary", "reason", reason)
 		if n.d.Audit != nil {
 			n.d.Audit(ctx, "cluster.stepdown", n.d.Config.NodeName, map[string]any{"reason": reason})
 		}
+	}
+}
+
+// stopRecording turns journaling off (n.writeMu held exclusively, or the
+// node not primary). On a failure the node keeps trying at each round
+// (asFollower): a node that is not primary must never journal a local
+// change as if it were one.
+func (n *Node) stopRecording(ctx context.Context, epoch uint64) {
+	err := n.d.Repl.SetRecording(context.WithoutCancel(ctx), false, epoch)
+	n.mu.Lock()
+	n.recordingOn = err != nil
+	n.mu.Unlock()
+	if err != nil {
+		n.log().Error("cannot stop journaling config changes, will retry", "err", err)
 	}
 }
 
@@ -919,8 +993,12 @@ func (n *Node) Failback(ctx context.Context) error {
 // Promote forces this node to become primary (no witness, or when the admin
 // knows the other node is down).
 func (n *Node) Promote(ctx context.Context) error {
+	// Not at the same time as an election or a handoff (one extra epoch,
+	// or a second BeginEpoch on a node already primary).
+	n.promoteMu.Lock()
+	defer n.promoteMu.Unlock()
 	n.mu.Lock()
-	if n.role == proto.RolePrimary {
+	if n.role == proto.RolePrimary || n.handingOff {
 		n.mu.Unlock()
 		return errors.New("ce nœud est déjà primaire")
 	}
@@ -933,6 +1011,9 @@ func (n *Node) Promote(ctx context.Context) error {
 		epoch = max(epoch, p.status.Epoch)
 	}
 	n.mu.Unlock()
+	if known, err := n.d.Repl.MaxEpoch(ctx); err == nil {
+		epoch = max(epoch, known)
+	}
 	lastEpoch, seq := n.position(ctx)
 	if n.witnessM == "container" {
 		resp, err := n.witnessCall(ctx, "acquire", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,
@@ -943,11 +1024,9 @@ func (n *Node) Promote(ctx context.Context) error {
 		if !resp.Granted {
 			return errors.New("le témoin refuse : " + resp.Reason)
 		}
-		n.becomePrimary(ctx, resp.Epoch, "promotion manuelle")
-		return nil
+		return n.becomePrimary(ctx, resp.Epoch, "promotion manuelle")
 	}
-	n.becomePrimary(ctx, epoch+1, "promotion manuelle")
-	return nil
+	return n.becomePrimary(ctx, epoch+1, "promotion manuelle")
 }
 
 // ---- DHCP policy ----
@@ -977,6 +1056,7 @@ func (n *Node) dhcpPolicy() (owns func(string, uint32) bool, serves func(byte) b
 	for _, p := range n.peers {
 		nodes = append(nodes, p.nodeID)
 	}
+	pending := n.exchangePending()
 	n.mu.Unlock()
 	nodes = uniq(nodes)
 	all := func(string, uint32) bool { return true }
@@ -986,6 +1066,15 @@ func (n *Node) dhcpPolicy() (owns func(string, uint32) bool, serves func(byte) b
 	switch {
 	case partnerDown && role == proto.RolePrimary:
 		return all, allC
+	case pending:
+		// The leases of a peer that is (back) online are not known yet: it
+		// may have given addresses of our share while serving the whole
+		// pool. No new address until the full exchange is done; leases
+		// already known here are renewed (own clients).
+		if mode == "active-passive" && role != proto.RolePrimary {
+			return none, noneC
+		}
+		return none, dhcpsrv.Buckets(nodes, n.d.NodeID)
 	case mode == "active-passive" && role == proto.RolePrimary:
 		return all, allC
 	case mode == "active-passive" && role == proto.RoleSecondary:
@@ -1000,6 +1089,50 @@ func (n *Node) dhcpPolicy() (owns func(string, uint32) bool, serves func(byte) b
 	default:
 		// Load balancing, or a degraded state: own clients and own addresses.
 		return dhcpsrv.AddressOwner(nodes, n.d.NodeID), dhcpsrv.Buckets(nodes, n.d.NodeID)
+	}
+}
+
+// exchangePending reports whether this node may not know all the leases
+// yet (n.mu held): before the first heartbeat round (peers unknown), or
+// while a live compatible peer waits for its full lease/state exchange.
+func (n *Node) exchangePending() bool {
+	if len(n.peers) > 0 && !n.heardRound {
+		return true
+	}
+	for _, p := range n.peers {
+		if p.alive(n.deadAfter()) && p.compat.ok && (p.needExchange || p.exchanging) {
+			return true
+		}
+	}
+	return false
+}
+
+// DHCPReady reports whether this node knows the leases of its peers: the
+// first heartbeat round is done and no live peer waits for its full
+// exchange. Until then the DHCP policy hands out no new address (renewals
+// only); a caller starting the DHCP server may wait for it (WaitDHCPReady).
+func (n *Node) DHCPReady() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return !n.exchangePending()
+}
+
+// WaitDHCPReady waits until DHCPReady (or ctx is done, or max elapsed) and
+// reports whether it is.
+func (n *Node) WaitDHCPReady(ctx context.Context, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for {
+		if n.DHCPReady() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 

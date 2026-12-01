@@ -1,0 +1,121 @@
+package dnssrv
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+
+	"github.com/prohand/leazone/internal/dnsconf"
+)
+
+// A caller that goes away (cancelled API request) must not make the other
+// callers of the same merged query fail, nor count as a forwarder failure.
+// DoH is used: its transport stops on cancellation.
+func TestForwardSharedCallSurvivesCancel(t *testing.T) {
+	srvConf, pool := tlsPair(t)
+	doh := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := new(dns.Msg)
+		if q.Unpack(body) != nil {
+			http.Error(w, "bad", 400)
+			return
+		}
+		time.Sleep(400 * time.Millisecond)
+		m := new(dns.Msg)
+		m.SetReply(q)
+		m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: net.ParseIP("10.0.0.9")}}
+		out, _ := m.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		w.Write(out)
+	}))
+	doh.TLS = srvConf
+	doh.StartTLS()
+	defer doh.Close()
+	port := doh.Listener.Addr().(*net.TCPAddr).Port
+	e := New(quiet, 0)
+	e.SetRootCAs(pool)
+	f := fwd("f1", "", "doh", "127.0.0.1", port)
+	f.DoHURL = "https://example.com:" + strconv.Itoa(port) + "/dns-query"
+	e.Load(nil, nil, []*dnsconf.Forwarder{f}, dnsconf.DefaultSettings())
+
+	q := new(dns.Msg)
+	q.SetQuestion("slow.example.", dns.TypeA)
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan *dns.Msg, 1)
+	go func() {
+		r, _ := e.handle(ctx, q.Copy(), netip.MustParseAddr("192.168.1.2"))
+		first <- r
+	}()
+	time.Sleep(50 * time.Millisecond)
+	second := make(chan *dns.Msg, 1)
+	go func() {
+		r, _ := e.handle(context.Background(), q.Copy(), netip.MustParseAddr("192.168.1.3"))
+		second <- r
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	<-first
+	if r := <-second; r.Rcode != dns.RcodeSuccess || len(r.Answer) != 1 {
+		t.Fatalf("merged caller failed with the first one: %v", r)
+	}
+	if hl := e.Health()["f1"]; !hl.Healthy {
+		t.Fatalf("cancellation counted as a forwarder failure: %+v", hl)
+	}
+}
+
+// A local CNAME to an outside name: the target's failure is a SERVFAIL,
+// its NXDOMAIN (with its SOA) is passed on.
+func TestLocalCNAMEOutsideTarget(t *testing.T) {
+	z, recs := testZones()
+	recs["z1"] = append(recs["z1"], &dnsconf.Record{Name: "gone", Type: "CNAME", Data: dnsconf.RecordData{Target: "missing.example."}})
+	q := func(e *Engine, name string) (*dns.Msg, string) {
+		m := new(dns.Msg)
+		m.SetQuestion(name, dns.TypeA)
+		return e.handle(context.Background(), m, netip.MustParseAddr("192.168.1.2"))
+	}
+
+	dead := New(quiet, 0)
+	dead.Load(z, recs, []*dnsconf.Forwarder{fwd("g", "", "tcp", "127.0.0.1", freePort(t))}, dnsconf.DefaultSettings())
+	if m, src := q(dead, "ext.maison.lan."); m.Rcode != dns.RcodeServerFailure || src != SourceError || dead.Stats().Failed != 1 {
+		t.Fatalf("unresolved target: %s %v", src, m)
+	}
+
+	e := New(quiet, 0)
+	e.Load(z, recs, []*dnsconf.Forwarder{fwd("g", "", "udp", "127.0.0.1", startUDPTCP(t, &upstreamHandler{ip: "10.0.0.1"}))}, dnsconf.DefaultSettings())
+	m, _ := q(e, "gone.maison.lan.")
+	if m.Rcode != dns.RcodeNameError || !hasRR(m.Answer, dns.TypeCNAME) || !hasRR(m.Ns, dns.TypeSOA) {
+		t.Fatalf("NXDOMAIN of the target: %v", m)
+	}
+	if m, _ := q(e, "ext.maison.lan."); m.Rcode != dns.RcodeSuccess || !hasRR(m.Answer, dns.TypeA) {
+		t.Fatalf("resolved target: %v", m)
+	}
+}
+
+// Listeners stopped right after they were started release their sockets.
+func TestListenerStopRightAfterStart(t *testing.T) {
+	port := freePort(t)
+	hp := "127.0.0.1:" + strconv.Itoa(port)
+	for i := 0; i < 20; i++ {
+		e := New(quiet, port)
+		e.SetListeners([]ListenAddr{{IP: netip.MustParseAddr("127.0.0.1")}})
+		e.Close()
+		pc, err := net.ListenPacket("udp", hp)
+		if err != nil {
+			t.Fatalf("try %d: udp socket still bound: %v", i, err)
+		}
+		pc.Close()
+		ln, err := net.Listen("tcp", hp)
+		if err != nil {
+			t.Fatalf("try %d: tcp socket still bound: %v", i, err)
+		}
+		ln.Close()
+	}
+}

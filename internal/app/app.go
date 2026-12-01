@@ -179,7 +179,14 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		}
 	}
 	loadLogSettings(ctx)
-	go qlog.Run(ctx)
+	// On the way out (stop or start failure), the log writes what is
+	// queued before Run returns.
+	logCtx, stopLog := context.WithCancel(ctx)
+	qlog.Start(logCtx)
+	defer func() {
+		stopLog()
+		qlog.Wait()
+	}()
 	engine.SetObserver(func(qi *dnssrv.QueryInfo) {
 		failed := qi.Rcode == dns.RcodeServerFailure || qi.Source == dnssrv.SourceError
 		client := qi.Client.String()
@@ -205,6 +212,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		dhcpEngine.Pinger, hm.PingAvailable = p, true
 	}
 	dhcpEngine.Hooks = &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, Reload: dm, Log: log, Active: activeOwner(dhcpEngine)}
+	dhcpEngine.SetHostAddresses(hostAddresses(cfg))
+	if cfg.Clustered() {
+		// The DHCP sockets open below, before the cluster node has started
+		// and set the HA policy (cluster.New derives keys, which takes a
+		// while): until then, hand out no new address.
+		holdDHCP(dhcpEngine)
+	}
 	if err := hm.Reload(ctx); err != nil {
 		return fmt.Errorf("DHCP: %w", err)
 	}
@@ -296,6 +310,34 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	err = srv.ListenAndServe(ctx, ln)
 	log.Info("stopped")
 	return err
+}
+
+// hostAddresses lists the addresses DHCP must never hand out although they
+// may not be on this node's interfaces: the virtual IP and the IP literals
+// of the cluster nodes (a host name is not resolved here).
+func hostAddresses(cfg *config.Config) []netip.Addr {
+	var out []netip.Addr
+	if p, err := netip.ParsePrefix(cfg.VIP); err == nil {
+		out = append(out, p.Addr())
+	}
+	for _, s := range append([]string{cfg.ClusterAddr}, cfg.Peers...) {
+		u, err := url.Parse(s)
+		if err != nil {
+			continue
+		}
+		if a, err := netip.ParseAddr(u.Hostname()); err == nil {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// holdDHCP sets the DHCP policy of a cluster node that has not started its
+// cluster yet: no new address and no client served on its own initiative,
+// like a passive node; existing leases are still renewed. The cluster node
+// replaces it as soon as it starts.
+func holdDHCP(e *dhcpsrv.Engine) {
+	e.SetPolicy(func(string, uint32) bool { return false }, func(byte) bool { return false })
 }
 
 func (n *Node) openStore(ctx context.Context) error {

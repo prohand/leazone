@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/miekg/dns"
+
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/netif"
@@ -87,6 +89,8 @@ type client struct {
 	base  string
 	token string
 	hc    *http.Client
+	// session: the token comes from a login (closed at the end).
+	session bool
 }
 
 // envelope is the common Technitium response wrapper.
@@ -95,6 +99,26 @@ type envelope struct {
 	ErrorMessage string          `json:"errorMessage"`
 	Response     json.RawMessage `json:"response"`
 	Token        string          `json:"token"`
+}
+
+// err converts a status other than "ok" into an error.
+func (env *envelope) err() error {
+	switch env.Status {
+	case "ok":
+		return nil
+	case "invalid-token":
+		return RemoteError{"jeton ou session refusé par Technitium"}
+	case "2fa-required":
+		return RemoteError{"le compte a l'authentification à deux facteurs : utilisez un jeton d'API Technitium"}
+	case "":
+		return RemoteError{"réponse sans statut de Technitium"}
+	default:
+		msg := env.ErrorMessage
+		if msg == "" {
+			msg = "erreur " + env.Status
+		}
+		return RemoteError{"Technitium : " + msg}
+	}
 }
 
 func (c *client) get(ctx context.Context, path string, params url.Values, out any) error {
@@ -106,14 +130,8 @@ func (c *client) get(ctx context.Context, path string, params url.Values, out an
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return RemoteError{fmt.Sprintf("réponse illisible de %s (est-ce bien Technitium ?)", path)}
 	}
-	switch env.Status {
-	case "ok":
-	case "invalid-token":
-		return RemoteError{"jeton ou session refusé par Technitium"}
-	case "2fa-required":
-		return RemoteError{"le compte a l'authentification à deux facteurs : utilisez un jeton d'API Technitium"}
-	default:
-		return RemoteError{"Technitium : " + env.ErrorMessage}
+	if err := env.err(); err != nil {
+		return err
 	}
 	if out == nil {
 		return nil
@@ -155,7 +173,16 @@ func (c *client) raw(ctx context.Context, path string, params url.Values) ([]byt
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", RemoteError{fmt.Sprintf("Technitium a répondu HTTP %d sur %s", resp.StatusCode, path)}
 	}
-	return body, resp.Header.Get("Content-Type"), nil
+	// Technitium reports its errors with HTTP 200 and a JSON body, also for
+	// the calls that otherwise answer plain text (zone export).
+	ctype := resp.Header.Get("Content-Type")
+	if t := strings.TrimSpace(string(body)); strings.HasPrefix(t, "{") || strings.Contains(ctype, "json") {
+		var env envelope
+		if json.Unmarshal(body, &env) == nil && env.Status != "" && env.Status != "ok" {
+			return nil, "", env.err()
+		}
+	}
+	return body, ctype, nil
 }
 
 // transportError describes a failed request without its URL (which could
@@ -191,7 +218,7 @@ func (im *Importer) connect(ctx context.Context, o Options) (*client, error) {
 		if login.Token == "" {
 			return nil, RemoteError{"connexion à Technitium refusée"}
 		}
-		c.token = login.Token
+		c.token, c.session = login.Token, true
 	}
 	return c, nil
 }
@@ -201,6 +228,14 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 	c, err := im.connect(ctx, o)
 	if err != nil {
 		return nil, err
+	}
+	if c.session {
+		// Close the session opened by the login (an API token stays).
+		defer func() {
+			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			_ = c.get(lctx, "/api/user/logout", nil, nil)
+		}()
 	}
 	rep := &Report{DryRun: on(o.DryRun), Items: []Item{}}
 	var settings struct {
@@ -267,9 +302,131 @@ func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fw
 	return nil
 }
 
+// tRecord is a record as /api/zones/records/get lists it.
+type tRecord struct {
+	Name     string                     `json:"name"`
+	Type     string                     `json:"type"`
+	Disabled bool                       `json:"disabled"`
+	RData    map[string]json.RawMessage `json:"rData"`
+}
+
+func (r tRecord) str(field string) string {
+	var v any
+	_ = json.Unmarshal(r.RData[field], &v)
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
+// key identifies a record by owner, type and value, to find the disabled
+// records of Technitium in its zone export ("" when the type is not one
+// Leazone imports).
+func (r tRecord) key() string {
+	var val string
+	switch r.Type {
+	case "A", "AAAA":
+		a, err := netip.ParseAddr(r.str("ipAddress"))
+		if err != nil {
+			return ""
+		}
+		val = a.String()
+	case "CNAME":
+		val = r.str("cname")
+	case "PTR":
+		val = r.str("ptrName")
+	case "NS":
+		val = r.str("nameServer")
+	case "MX":
+		val = r.str("preference") + " " + r.str("exchange")
+	case "TXT":
+		val = r.str("text")
+	case "SRV":
+		val = r.str("priority") + " " + r.str("weight") + " " + r.str("port") + " " + r.str("target")
+	default:
+		return ""
+	}
+	return recordKey(r.Name, r.Type, val)
+}
+
+func recordKey(name, typ, val string) string {
+	norm := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".")) }
+	if typ == "TXT" {
+		return norm(name) + "|" + typ + "|" + val
+	}
+	f := strings.Fields(val)
+	for i := range f {
+		f[i] = norm(f[i])
+	}
+	return norm(name) + "|" + typ + "|" + strings.Join(f, " ")
+}
+
+// rrKey is tRecord.key for a record of the zone export.
+func rrKey(rr dns.RR) string {
+	name := rr.Header().Name
+	switch v := rr.(type) {
+	case *dns.A:
+		return recordKey(name, "A", v.A.String())
+	case *dns.AAAA:
+		return recordKey(name, "AAAA", v.AAAA.String())
+	case *dns.CNAME:
+		return recordKey(name, "CNAME", v.Target)
+	case *dns.PTR:
+		return recordKey(name, "PTR", v.Ptr)
+	case *dns.NS:
+		return recordKey(name, "NS", v.Ns)
+	case *dns.MX:
+		return recordKey(name, "MX", fmt.Sprintf("%d %s", v.Preference, v.Mx))
+	case *dns.TXT:
+		// The export is in presentation format (\" \\ \DDD), the API gives
+		// the raw text: compare raw texts.
+		raw := make([]string, len(v.Txt))
+		for i, t := range v.Txt {
+			raw[i] = unescapeTXT(t)
+		}
+		return recordKey(name, "TXT", strings.Join(raw, ""))
+	case *dns.SRV:
+		return recordKey(name, "SRV", fmt.Sprintf("%d %d %d %s", v.Priority, v.Weight, v.Port, v.Target))
+	}
+	return ""
+}
+
+// unescapeTXT reads a TXT character-string in presentation format (\X and
+// \DDD) back into raw bytes.
+func unescapeTXT(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '\\' || i+1 >= len(s) {
+			b.WriteByte(c)
+			continue
+		}
+		if i+3 < len(s) && isDigit(s[i+1]) && isDigit(s[i+2]) && isDigit(s[i+3]) {
+			if v := int(s[i+1]-'0')*100 + int(s[i+2]-'0')*10 + int(s[i+3]-'0'); v <= 255 {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i+1])
+		i++
+	}
+	return b.String()
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
 func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z tZone) {
 	if _, err := im.DNS.ZoneByName(ctx, z.Name); err == nil {
 		rep.add("zone", z.Name, "skip", "la zone existe déjà dans Leazone")
+		return
+	}
+	// Leazone has no disabled zone: importing it would make it answer.
+	if z.Disabled {
+		rep.add("zone", z.Name, "skip", "zone désactivée dans Technitium : non importée (Leazone n'a pas de zone désactivée)")
 		return
 	}
 	text, _, err := c.raw(ctx, "/api/zones/export", url.Values{"zone": {z.Name}})
@@ -277,20 +434,47 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		rep.add("zone", z.Name, "error", err.Error())
 		return
 	}
-	rrs, skipped, _ := dnsconf.ParseZoneLenient(string(text), z.Name, 3600)
+	rrs, skipped, perrs := dnsconf.ParseZoneLenient(string(text), z.Name, 3600)
+	if len(rrs) == 0 && len(perrs) > 0 {
+		rep.add("zone", z.Name, "error", "export de la zone illisible : "+perrs[0])
+		return
+	}
+	// Disabled records: Leazone has no disabled record, they are left out.
+	var recs struct {
+		Records []tRecord `json:"records"`
+	}
+	if err := c.get(ctx, "/api/zones/records/get", url.Values{"domain": {z.Name}, "zone": {z.Name}, "listZone": {"true"}}, &recs); err != nil {
+		rep.add("zone", z.Name, "error", "liste des enregistrements : "+err.Error())
+		return
+	}
+	off := map[string]bool{}
+	nOff := 0
+	for _, r := range recs.Records {
+		if r.Disabled {
+			nOff++
+			if k := r.key(); k != "" {
+				off[k] = true
+			}
+		}
+	}
+	var lines []string
 	n := 0
 	for _, rr := range rrs {
+		if k := rrKey(rr); k != "" && off[k] {
+			continue
+		}
+		lines = append(lines, rr.String())
 		switch rr.Header().Rrtype {
 		case 1, 28, 5, 15, 16, 33, 12, 2: // A AAAA CNAME MX TXT SRV PTR NS
 			n++
 		}
 	}
+	note := ""
+	if nOff > 0 {
+		note = fmt.Sprintf(", %d enregistrements désactivés dans Technitium non importés", nOff)
+	}
 	if rep.DryRun {
-		detail := fmt.Sprintf("%d enregistrements", n)
-		if z.Disabled {
-			detail += " (zone désactivée dans Technitium)"
-		}
-		rep.add("zone", z.Name, "create", detail)
+		rep.add("zone", z.Name, "create", fmt.Sprintf("%d enregistrements", n)+note)
 		return
 	}
 	created, err := im.DNS.CreateZone(ctx, dnsconf.ZoneInput{Name: z.Name})
@@ -298,16 +482,22 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		rep.add("zone", z.Name, "error", err.Error())
 		return
 	}
-	res, err := im.DNS.Import(ctx, created.ID, string(text), false)
+	res, err := im.DNS.Import(ctx, created.ID, strings.Join(lines, "\n")+"\n", false)
 	if err != nil {
-		rep.add("zone", z.Name, "error", err.Error())
+		// No empty zone left behind: it would answer with authority for
+		// the domain, and a new attempt would skip it as existing.
+		if derr := im.DNS.DeleteZone(ctx, created.ID); derr != nil {
+			rep.add("zone", z.Name, "error", humanErr(err)+" (et la zone vide créée n'a pas pu être supprimée : "+derr.Error()+")")
+			return
+		}
+		rep.add("zone", z.Name, "error", humanErr(err))
 		return
 	}
 	detail := fmt.Sprintf("%d enregistrements importés", res.Imported)
 	if res.Skipped+skipped > 1 { // the SOA is always skipped
 		detail += fmt.Sprintf(", %d ignorés (SOA, types non gérés)", res.Skipped)
 	}
-	rep.add("zone", z.Name, "create", detail)
+	rep.add("zone", z.Name, "create", detail+note)
 }
 
 // fwdTarget is a Technitium "name server address" converted to a forwarder.
@@ -368,10 +558,7 @@ func splitHostPort(s string) (string, int) {
 
 func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z tZone) {
 	var recs struct {
-		Records []struct {
-			Type  string                     `json:"type"`
-			RData map[string]json.RawMessage `json:"rData"`
-		} `json:"records"`
+		Records []tRecord `json:"records"`
 	}
 	if err := c.get(ctx, "/api/zones/records/get", url.Values{"domain": {z.Name}, "zone": {z.Name}, "listZone": {"true"}}, &recs); err != nil {
 		rep.add("forwarder", z.Name, "error", err.Error())
@@ -400,6 +587,12 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 			continue
 		}
 		in.Domain = z.Name
+		// A disabled zone or FWD record is imported disabled.
+		if z.Disabled || r.Disabled {
+			enabled := false
+			in.Enabled = &enabled
+			label += " (désactivé dans Technitium)"
+		}
 		im.createForwarder(ctx, rep, label, in)
 	}
 	if !found {
@@ -470,7 +663,22 @@ type tScope struct {
 		StartingAddress string `json:"startingAddress"`
 		EndingAddress   string `json:"endingAddress"`
 	} `json:"exclusions"`
-	ReservedLeases []struct {
+	DomainSearchList []string `json:"domainSearchList"`
+	StaticRoutes     []struct {
+		Destination string `json:"destination"`
+		SubnetMask  string `json:"subnetMask"`
+		Router      string `json:"router"`
+	} `json:"staticRoutes"`
+	VendorInfo []struct {
+		Identifier  string `json:"identifier"`
+		Information string `json:"information"`
+	} `json:"vendorInfo"`
+	ServerAddress           string   `json:"serverAddress"`
+	ServerHostName          string   `json:"serverHostName"`
+	BootFileName            string   `json:"bootFileName"`
+	TFTPServerAddresses     []string `json:"tftpServerAddresses"`
+	AllowOnlyReservedLeases bool     `json:"allowOnlyReservedLeases"`
+	ReservedLeases          []struct {
 		HostName        *string `json:"hostName"`
 		HardwareAddress string  `json:"hardwareAddress"`
 		Address         string  `json:"address"`
@@ -521,9 +729,22 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 	for _, o := range t.GenericOptions {
 		in.Options = append(in.Options, dhcpconf.Option{Code: o.Code, Type: "hex", Value: o.Value})
 	}
+	notes := []string{}
+	extra, lost := extraOptions(t)
+	for _, o := range extra {
+		dup := false
+		for _, e := range in.Options {
+			dup = dup || e.Code == o.Code
+		}
+		if !dup {
+			in.Options = append(in.Options, o)
+		}
+	}
+	if len(lost) > 0 {
+		notes = append(notes, "non importé (non géré par Leazone) : "+strings.Join(lost, ", "))
+	}
 	// Technitium serves a scope on the interface holding an address of the
 	// network, otherwise through relays: do the same.
-	notes := []string{}
 	if im.Ifaces != nil {
 		for _, it := range im.Ifaces() {
 			for _, a := range it.IPv4() {
@@ -561,7 +782,12 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 	detail := prefix.String() + ", " + strings.Join(notes, ", ")
 	if rep.DryRun {
 		rep.add("scope", t.Name, "create", detail)
+		seen := map[string]bool{}
 		for _, r := range t.ReservedLeases {
+			if why := previewReservation(prefix, t.RouterAddress, r.HardwareAddress, r.Address, seen); why != "" {
+				rep.add("reservation", r.Address, "error", why)
+				continue
+			}
 			rep.add("reservation", r.Address, "create", "étendue "+t.Name+", MAC "+r.HardwareAddress)
 		}
 		return
@@ -585,6 +811,131 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		}
 		rep.add("reservation", r.Address, "create", "étendue "+t.Name+", MAC "+r.HardwareAddress)
 	}
+}
+
+// previewReservation checks a reservation of a scope not created yet (the
+// checks of dhcpconf that do not need the scope in the database).
+func previewReservation(prefix netip.Prefix, gateway, mac, ip string, seen map[string]bool) string {
+	m, err := dhcpconf.NormalizeMAC(mac)
+	if err != nil {
+		return "mac : " + err.Error()
+	}
+	a, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil || !a.Is4() {
+		return "ip : adresse IPv4 attendue"
+	}
+	if !prefix.Contains(a) || a == prefix.Masked().Addr() || a == dhcpconf.Broadcast(prefix) {
+		return "ip : l'adresse doit être dans le réseau " + prefix.String()
+	}
+	if a.String() == gateway {
+		return "ip : c'est l'adresse de la passerelle"
+	}
+	if seen["ip "+a.String()] {
+		return "l'adresse " + a.String() + " est déjà réservée"
+	}
+	if seen["mac "+m] {
+		return "cette adresse MAC a déjà une réservation"
+	}
+	seen["ip "+a.String()], seen["mac "+m] = true, true
+	return ""
+}
+
+// extraOptions converts the scope settings of Technitium that Leazone has
+// as custom options (search list 119, classless routes 121, PXE 66/67,
+// TFTP servers 150), and names those it cannot represent.
+func extraOptions(t tScope) (opts []dhcpconf.Option, lost []string) {
+	if len(t.DomainSearchList) > 0 {
+		if h, err := searchListHex(t.DomainSearchList); err == nil {
+			opts = append(opts, dhcpconf.Option{Code: 119, Type: "hex", Value: h})
+		} else {
+			lost = append(lost, "liste de recherche DNS ("+err.Error()+")")
+		}
+	}
+	if len(t.StaticRoutes) > 0 {
+		var b []byte
+		ok := true
+		for _, r := range t.StaticRoutes {
+			dst, err1 := netip.ParseAddr(r.Destination)
+			gw, err2 := netip.ParseAddr(r.Router)
+			mask := net.ParseIP(r.SubnetMask).To4()
+			if err1 != nil || err2 != nil || mask == nil || !dst.Is4() || !gw.Is4() {
+				ok = false
+				break
+			}
+			ones, bits := net.IPMask(mask).Size()
+			if bits != 32 {
+				ok = false
+				break
+			}
+			d := netip.PrefixFrom(dst, ones).Masked().Addr().As4()
+			g := gw.As4()
+			b = append(b, byte(ones))
+			b = append(b, d[:(ones+7)/8]...)
+			b = append(b, g[:]...)
+		}
+		if ok && len(b) <= 255 {
+			opts = append(opts, dhcpconf.Option{Code: 121, Type: "hex", Value: hexBytes(b)})
+		} else {
+			lost = append(lost, "routes statiques (illisibles ou trop nombreuses)")
+		}
+	}
+	if t.ServerAddress != "" || t.ServerHostName != "" {
+		// Leazone does not set the "next server" (siaddr) field: option 66
+		// (TFTP server name) is what most PXE clients also read.
+		name := t.ServerHostName
+		if name == "" {
+			name = t.ServerAddress
+		}
+		opts = append(opts, dhcpconf.Option{Code: 66, Type: "string", Value: name})
+		if t.ServerAddress != "" {
+			lost = append(lost, "adresse du serveur de démarrage dans le champ siaddr (donnée en option 66)")
+		}
+	}
+	if t.BootFileName != "" {
+		opts = append(opts, dhcpconf.Option{Code: 67, Type: "string", Value: t.BootFileName})
+	}
+	if len(t.TFTPServerAddresses) > 0 {
+		opts = append(opts, dhcpconf.Option{Code: 150, Type: "ips", Value: strings.Join(t.TFTPServerAddresses, ",")})
+	}
+	if len(t.VendorInfo) > 0 {
+		lost = append(lost, "informations constructeur (option 43 par classe de fournisseur)")
+	}
+	if t.AllowOnlyReservedLeases {
+		lost = append(lost, "« réservations uniquement » (l'étendue servira aussi les clients inconnus)")
+	}
+	return opts, lost
+}
+
+// searchListHex encodes a domain search list (option 119, RFC 3397,
+// without compression).
+func searchListHex(names []string) (string, error) {
+	var b []byte
+	for _, n := range names {
+		n = strings.TrimSuffix(strings.TrimSpace(n), ".")
+		if n == "" {
+			continue
+		}
+		for _, l := range strings.Split(n, ".") {
+			if l == "" || len(l) > 63 {
+				return "", fmt.Errorf("nom %q invalide", n)
+			}
+			b = append(b, byte(len(l)))
+			b = append(b, l...)
+		}
+		b = append(b, 0)
+	}
+	if len(b) == 0 || len(b) > 255 {
+		return "", errors.New("liste vide ou trop longue")
+	}
+	return hexBytes(b), nil
+}
+
+func hexBytes(b []byte) string {
+	parts := make([]string, len(b))
+	for i, c := range b {
+		parts[i] = fmt.Sprintf("%02x", c)
+	}
+	return strings.Join(parts, ":")
 }
 
 func humanErr(err error) string {

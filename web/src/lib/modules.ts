@@ -25,7 +25,14 @@ export function modulesOf(data?: Modules): Required<Modules> {
 }
 
 /** Modules state; everything off while loading. */
-export function useModules(): ModuleState & { pending: boolean } {
+export function useModules(): ModuleState & { pending: boolean; error: Error | null; refetch: () => void } {
   const q = useQuery(modulesQuery)
-  return { ...(q.data ? modulesOf(q.data) : allOff), loaded: !!q.data, pending: q.isPending }
+  return {
+    ...(q.data ? modulesOf(q.data) : allOff),
+    loaded: !!q.data,
+    pending: q.isPending,
+    // Load failure with no known state (not "module off").
+    error: q.data ? null : q.error,
+    refetch: () => void q.refetch(),
+  }
 }

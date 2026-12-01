@@ -54,13 +54,18 @@ func (m *Manager) Status() (bool, string) {
 // VIP can be told from an address of the host.
 const labelSuffix = ":lz"
 
-// label is the address label of the VIP: "<interface>:lz" when it fits in
-// the kernel limit (15 characters), else the interface name.
+// longLabel marks the VIP when "<interface>:lz" does not fit in the kernel
+// limit (15 characters), e.g. "enp0s31f6.100": the interface name alone
+// could not tell our VIP from an address of the host after a crash.
+const longLabel = "leazone:vip"
+
+// label is the address label of the VIP: "<interface>:lz" when it fits,
+// else longLabel (the kernel accepts any label).
 func (m *Manager) label() string {
 	if l := m.Interface + labelSuffix; len(l) <= 15 {
 		return l
 	}
-	return m.Interface
+	return longLabel
 }
 
 func (m *Manager) addr() *netlink.Addr {
@@ -89,7 +94,7 @@ func (m *Manager) existing(link netlink.Link) (*netlink.Addr, error) {
 // unlabeled address is the host's own: it is never removed (a wrong
 // LEAZONE_VIP must not cut the host from the network).
 func (m *Manager) leazoneAddr(a *netlink.Addr) bool {
-	return a.Label == m.Interface+labelSuffix || a.Flags&unix.IFA_F_SECONDARY != 0
+	return a.Label == m.label() || a.Flags&unix.IFA_F_SECONDARY != 0
 }
 
 // ErrHostAddress is returned when the VIP is an address of the host itself.

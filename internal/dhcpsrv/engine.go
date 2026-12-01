@@ -72,6 +72,8 @@ type Engine struct {
 	ordered []*scopeRT              // scopes sorted by ID (deterministic selection)
 	ifaces  map[int]netif.Interface // by index
 	dhcpOn  map[string]bool         // interface name -> DHCP enabled
+	own     map[netip.Addr]bool     // our interface addresses (never handed out)
+	fixed   map[netip.Addr]bool     // other host addresses never handed out (VIP, cluster nodes)
 	leases  map[string]map[uint32]*Lease
 	pending map[string]map[uint32]bool // addresses being ping-checked
 }
@@ -141,14 +143,34 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 	e.scopes, e.ordered = rt, ordered
 }
 
+// SetHostAddresses sets addresses that belong to the cluster and are never
+// handed out even when this node does not hold them: the virtual IP and the
+// addresses of every node (the peer's interface addresses are not in this
+// node's interface snapshot).
+func (e *Engine) SetHostAddresses(list []netip.Addr) {
+	m := map[netip.Addr]bool{}
+	for _, a := range list {
+		if a.IsValid() {
+			m[a.Unmap()] = true
+		}
+	}
+	e.mu.Lock()
+	e.fixed = m
+	e.mu.Unlock()
+}
+
 // SetInterfaces replaces the interface snapshot and the DHCP-enabled set.
 func (e *Engine) SetInterfaces(list []netif.Interface, enabled map[string]bool) {
 	m := map[int]netif.Interface{}
+	own := map[netip.Addr]bool{}
 	for _, it := range list {
 		m[it.Index] = it
+		for _, a := range it.Addresses {
+			own[a.Prefix.Addr()] = true
+		}
 	}
 	e.mu.Lock()
-	e.ifaces, e.dhcpOn = m, enabled
+	e.ifaces, e.dhcpOn, e.own = m, enabled, own
 	e.mu.Unlock()
 }
 
@@ -296,10 +318,20 @@ func (e *Engine) ApplyRemote(ctx context.Context, list []Lease) {
 		return
 	}
 	for _, c := range changes {
-		wasBound := c.old.State == StateBound && c.old.Active(now)
+		// A bound lease past its end but not swept yet still has its DNS
+		// records: it counts as bound, or nobody would ever remove them.
+		wasBound := c.old.State == StateBound
 		isBound := c.new.State == StateBound && c.new.Active(now)
+		// A new owner key (client identifier added or dropped) moves the DNS
+		// records: the old key's are ended, the new key registers.
+		same := c.old.sameClient(c.new.MAC, c.new.ClientID) && c.old.Key() == c.new.Key()
 		switch {
-		case wasBound && (!isBound || !c.old.sameClient(c.new.MAC, c.new.ClientID)):
+		case wasBound && (!isBound || !same):
+			// The same client's lease still bound but past its end: Sweep
+			// expires it and calls Hooks.Ended (only once).
+			if !isBound && same && c.new.State == StateBound {
+				break
+			}
 			e.Hooks.Ended(ctx, c.sc, c.old)
 			if isBound {
 				e.setDNSName(ctx, c.new, e.Hooks.Bound(ctx, c.sc, c.new))
@@ -321,7 +353,7 @@ func (e *Engine) setDNSName(ctx context.Context, l Lease, name string) {
 
 // usable reports whether ip may be given to the client (e.mu held).
 func (e *Engine) usable(s *scopeRT, ip uint32, mac, cid string, now time.Time) bool {
-	if !s.allocatable(ip, mac, cid) {
+	if !e.allocatable(s, ip, mac, cid) {
 		return false
 	}
 	if e.pending[s.ID][ip] {
@@ -334,11 +366,11 @@ func (e *Engine) usable(s *scopeRT, ip uint32, mac, cid string, now time.Time) b
 }
 
 // allocatable reports whether the configuration lets the client have ip:
-// inside the range, not excluded, not the gateway, not reserved for another
-// client.
-func (s *scopeRT) allocatable(ip uint32, mac, cid string) bool {
+// inside the range, not excluded, not the gateway nor one of our own
+// addresses, not reserved for another client (e.mu held).
+func (e *Engine) allocatable(s *scopeRT, ip uint32, mac, cid string) bool {
 	a := dhcpconf.FromU32(ip)
-	if ip < s.start || ip > s.end || s.Excluded(a) || a == s.gateway {
+	if ip < s.start || ip > s.end || s.Excluded(a) || a == s.gateway || e.own[a] || e.fixed[a] {
 		return false
 	}
 	r := s.reserved[ip]
@@ -365,7 +397,14 @@ func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now tim
 	if r := s.reservationFor(mac, cid); r != nil {
 		a, _ := netip.ParseAddr(r.IP)
 		if l := e.leaseAt(s.ID, dhcpconf.U32(a)); l != nil && l.Active(now) && !l.sameClient(mac, cid) {
-			e.log.Warn("reserved address in use by another client", "ip", a, "reservedFor", mac)
+			// The client gets no other address: it would have to move to its
+			// reservation later, and the conflict must be fixed anyway.
+			if l.State == StateDeclined {
+				e.log.Warn("DHCP: reserved address in conflict (declined or answering ping), not offered until the quarantine ends",
+					"ip", a, "reservedFor", mac, "scope", s.Name, "until", l.Ends)
+			} else {
+				e.log.Warn("DHCP: reserved address in use by another client", "ip", a, "reservedFor", mac, "heldBy", l.MAC, "scope", s.Name)
+			}
 			return netip.Addr{}, false
 		}
 		return a, true
@@ -423,7 +462,7 @@ func (e *Engine) Usage() map[string]Usage {
 		u := Usage{}
 		for ip := s.start; ip <= s.end; ip++ { // s.end is never 255.255.255.255 (broadcast excluded)
 			a := dhcpconf.FromU32(ip)
-			if s.Excluded(a) || a == s.gateway {
+			if s.Excluded(a) || a == s.gateway || e.own[a] || e.fixed[a] {
 				continue
 			}
 			u.Size++

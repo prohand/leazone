@@ -28,7 +28,7 @@ func TestLoginFailuresCannotFillTheAuditLog(t *testing.T) {
 	c := h.client()
 	huge := strings.Repeat("x", 512<<10)
 	for i := 0; i < 20; i++ {
-		c.expect("POST", "/api/v1/auth/login", map[string]string{"username": huge, "password": "whatever pass"}, 401, TUnauthenticated)
+		c.expect("POST", "/api/v1/auth/login", map[string]string{"username": huge, "password": "whatever pass"}, 401, TBadCredentials)
 	}
 	for i := 0; i < 10; i++ {
 		c.expect("POST", "/api/v1/auth/login", map[string]string{"username": huge, "password": "whatever pass"}, 429, TRateLimited)
@@ -137,7 +137,7 @@ func TestPasskeyOnlySetupNeedsTheOldTOTP(t *testing.T) {
 		t.Fatalf("login: %s", st.State)
 	}
 	c.expect("POST", "/api/v1/me/passkeys/begin", nil, 403, TStepUp)
-	c.expect("POST", "/api/v1/auth/step-up/totp", map[string]string{"code": "000000"}, 401, TUnauthenticated)
+	c.expect("POST", "/api/v1/auth/step-up/totp", map[string]string{"code": "000000"}, 401, TBadCredentials)
 	h.clock = 31 * time.Second
 	if s := c.do("POST", "/api/v1/auth/step-up/totp", map[string]string{"code": totpCode(t, secret, time.Now().Add(h.clock))}, nil); s != 200 {
 		t.Fatalf("TOTP proof: %d", s)

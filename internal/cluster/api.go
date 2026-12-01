@@ -313,6 +313,15 @@ func (e SettingsError) Error() string { return "paramètres de cluster invalides
 // Reload is called after replicated changes (settings may have changed).
 func (n *Node) Reload(ctx context.Context) {
 	n.loadSettings(ctx)
+	// A full exchange waiting for new scopes is retried at the next
+	// heartbeat rather than after the usual delay.
+	n.mu.Lock()
+	for _, p := range n.peers {
+		if !p.unknownSince.IsZero() {
+			p.exchangeAfter = time.Time{}
+		}
+	}
+	n.mu.Unlock()
 	n.applyDHCPPolicy()
 }
 

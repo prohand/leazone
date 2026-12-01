@@ -7,8 +7,12 @@ name: Release
 # Only commits of main are published: a tag on another branch, or a manual run
 # from another branch, is refused. The tests run first, and the publishing job
 # uses the "release" environment (approval by the reviewers set on GitHub).
-# Tags: 1.2.3, 1.2 and latest. Each image has an SBOM and a provenance
-# attestation, and is signed with cosign (keyless, GitHub OIDC).
+# Tags: 1.2.3, 1.2 and latest (only when this version is the highest
+# released one: a fix published for an older branch does not move latest
+# back). Each image has an SBOM and a provenance attestation, and is signed
+# with cosign (keyless, GitHub OIDC).
+# The image is pushed by digest only, checked (size) and signed, and only
+# then given its tags: a tag never points to an unchecked, unsigned image.
 #
 # Actions are pinned by full commit SHA (tag in the comment); Dependabot
 # (.github/dependabot.yml) proposes the updates.
@@ -39,6 +43,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       date: ${{ steps.v.outputs.date }}
+      latest: ${{ steps.v.outputs.latest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -84,6 +89,13 @@ jobs:
               exit 1
             fi
           fi
+          # latest: only when no released version is higher than this one
+          # (metadata-action's "auto" would tag any X.Y.Z as latest).
+          released=$(git tag --list 'v*.*.*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' || true)
+          highest=$(printf '%s\n' $released "$v" | sort -V | tail -n1)
+          if [ "$highest" = "$v" ]; then latest=true; else latest=false; fi
+          echo "latest=$latest (highest version: $highest)"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
@@ -148,18 +160,20 @@ jobs:
           tags: |
             type=semver,pattern={{version}},value=v${{ needs.guard.outputs.version }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ needs.guard.outputs.version }}
-          # "latest" is added automatically for the highest semver tag.
+          # Explicit: latest only for the highest released version (guard job).
+          flavor: |
+            latest=${{ needs.guard.outputs.latest }}
 
-      - name: Build and push (amd64 + arm64, SBOM, provenance)
+      # Pushed by digest only (no tag): nobody pulls it before the checks.
+      - name: Build and push by digest (amd64 + arm64, SBOM, provenance)
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
           sbom: true
           provenance: mode=max
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ needs.guard.outputs.version }}
@@ -183,6 +197,24 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - name: Tag the checked and signed image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r t; do
+            [ -n "$t" ] && args+=(--tag "$t")
+          done <<< "$TAGS"
+          # One source index: the tags point to the very same digest.
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+          got=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          if [ "$got" != "$DIGEST" ]; then
+            echo "::error::$IMAGE:$VERSION points to $got, not to the signed $DIGEST."
+            exit 1
+          fi
 
       - name: Tag and GitHub release
         env:

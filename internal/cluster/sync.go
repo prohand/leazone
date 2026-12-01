@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -183,6 +184,7 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 	q := r.URL.Query()
 	after, _ := strconv.ParseUint(q.Get("after"), 10, 64)
 	fepoch, _ := strconv.ParseUint(q.Get("epoch"), 10, 64)
+	fopener := q.Get("opener") // node that opened fepoch on the follower ("" from older nodes)
 	from := q.Get("node")
 	if !callerIs(r, from) {
 		return errIdentity, http.StatusForbidden
@@ -200,19 +202,25 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 	// The follower's position counts as acknowledged (failback, AfterWrite)
 	// only when its history is ours up to that point: a divergent follower
 	// with a high seq has not got our changes.
-	if p != nil && after <= seq && n.d.Repl.Has(ctx, after, fepoch) {
+	if p != nil && after <= seq && n.d.Repl.HasFrom(ctx, after, fepoch, fopener) {
 		n.mu.Lock()
 		p.acked, p.ackedAt = after, time.Now()
 		n.mu.Unlock()
 	}
 	if frozen {
-		return resp, http.StatusOK // mixed versions: no config sync until aligned
+		// Mixed versions: no config sync until aligned. Older followers ask
+		// again at once: hold the answer for a heartbeat interval.
+		select {
+		case <-ctx.Done():
+		case <-time.After(n.interval()):
+		}
+		return resp, http.StatusOK
 	}
 	if after == 0 && fepoch == 0 && seq > 0 {
 		resp.Snapshot, resp.Reason = true, "nouveau nœud"
 		return resp, http.StatusOK
 	}
-	if after > seq || !n.d.Repl.Has(ctx, after, fepoch) {
+	if after > seq || !n.d.Repl.HasFrom(ctx, after, fepoch, fopener) {
 		resp.Snapshot, resp.Reason = true, "historique différent"
 		// Tell the follower where our history diverged from its epoch.
 		if eps, err := n.d.Repl.Epochs(ctx); err == nil {
@@ -301,8 +309,9 @@ func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
 	var resp proto.ChangesResponse
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	url := fmt.Sprintf("%s/cluster/v1/changes?after=%d&epoch=%d&node=%s", p.addr, seq, epoch, n.d.NodeID)
-	if err := n.do(cctx, http.MethodGet, url, nil, &resp); err != nil {
+	u := fmt.Sprintf("%s/cluster/v1/changes?after=%d&epoch=%d&node=%s&opener=%s", p.addr, seq, epoch, n.d.NodeID,
+		url.QueryEscape(n.d.Repl.EpochNode(ctx, epoch)))
+	if err := n.do(cctx, http.MethodGet, u, nil, &resp); err != nil {
 		return err
 	}
 	n.mu.Lock()
@@ -312,6 +321,16 @@ func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
 		n.frozen = ""
 	}
 	n.mu.Unlock()
+	if resp.Frozen {
+		// Mixed versions: nothing is sent, nothing is applied (the node is
+		// not "synchronized"). Ask again after a heartbeat interval, the
+		// primary does not hold the request.
+		select {
+		case <-ctx.Done():
+		case <-time.After(n.interval()):
+		}
+		return nil
+	}
 	// Apply only if still following (the role may have changed meanwhile:
 	// a node that became primary must never take changes from the peer).
 	n.syncMu.Lock()
@@ -452,9 +471,42 @@ func (n *Node) hLeases(r *http.Request) (any, int) {
 			list = append(list, l)
 		}
 	}
+	list, unknown := n.knownScopes(list)
 	n.d.DHCP.ApplyRemote(r.Context(), list)
+	if len(unknown) > 0 {
+		// Our configuration is behind (scope not received or not loaded
+		// yet): the sender keeps the leases and sends them again.
+		return map[string]any{"error": "étendue inconnue sur ce nœud (configuration pas encore à jour)", "unknownScopes": unknown},
+			http.StatusConflict
+	}
 	return map[string]bool{"ok": true}, http.StatusOK
 }
+
+// knownScopes splits leases between those of scopes loaded in the DHCP
+// engine and the IDs of the others (which ApplyRemote would ignore).
+func (n *Node) knownScopes(list []dhcpsrv.Lease) ([]dhcpsrv.Lease, []string) {
+	known := list[:0:0]
+	seen := map[string]bool{}
+	var unknown []string
+	for _, l := range list {
+		if n.d.DHCP.Scope(l.ScopeID) != nil {
+			known = append(known, l)
+		} else if !seen[l.ScopeID] {
+			seen[l.ScopeID] = true
+			unknown = append(unknown, l.ScopeID)
+		}
+	}
+	return known, unknown
+}
+
+// errUnknownScopes: the peer has leases of scopes this node does not know
+// yet (its configuration is behind): the exchange is done again later.
+var errUnknownScopes = errors.New("baux d'étendues inconnues ici (configuration pas encore à jour)")
+
+// unknownScopesMax bounds how long a full exchange waits for the
+// configuration of scopes the peer has: after that the leases of scopes
+// still unknown are dropped (the configurations differ for good).
+const unknownScopesMax = time.Minute
 
 func (n *Node) hAllLeases(*http.Request) (any, int) {
 	all := n.d.DHCP.Leases()
@@ -479,7 +531,8 @@ func (n *Node) alivePeers() []*peer {
 }
 
 // syncLeasesNow sends pending lease changes and waits for the peer (500 ms
-// max). Called before each DHCPACK.
+// max, including the wait for a shipment in progress: the lease then goes
+// with the next one). Called before each DHCPACK.
 func (n *Node) syncLeasesNow(ctx context.Context) {
 	cctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
@@ -487,15 +540,21 @@ func (n *Node) syncLeasesNow(ctx context.Context) {
 }
 
 func (n *Node) shipLeases(ctx context.Context) {
-	n.stateMu.Lock()
-	defer n.stateMu.Unlock()
+	select {
+	case n.shipSem <- struct{}{}:
+		defer func() { <-n.shipSem }()
+	case <-ctx.Done():
+		return
+	}
 	peers := n.alivePeers()
 	if len(peers) == 0 {
 		// Peer down: keep the outbox (capped by the engine); the full
 		// exchange at its return also covers what was dropped.
 		return
 	}
-	list := n.d.DHCP.TakeOutbox()
+	// Leases of a scope deleted here meanwhile are dropped: the peer would
+	// refuse them until it deletes the scope too.
+	list, _ := n.knownScopes(n.d.DHCP.TakeOutbox())
 	if len(list) == 0 {
 		return
 	}
@@ -559,13 +618,18 @@ func (n *Node) fullExchange(ctx context.Context, p *peer) error {
 			list = append(list, l)
 		}
 	}
+	list, unknown := n.knownScopes(list)
 	n.d.DHCP.ApplyRemote(cctx, list)
 	var rows []proto.StateRow
 	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/state", nil, &rows); err != nil {
 		return fmt.Errorf("état : %w", err)
 	}
-	if err := n.d.Repl.ApplyState(cctx, rows); err != nil {
+	if err := n.d.Repl.ApplyFullState(cctx, rows); err != nil {
 		return fmt.Errorf("état : %w", err)
+	}
+	if len(unknown) > 0 {
+		// Not done until the configuration (new scope) is applied here.
+		return fmt.Errorf("%w : %v", errUnknownScopes, unknown)
 	}
 	return nil
 }
@@ -609,7 +673,9 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 		n.witness.lastOK, n.witness.reachable, n.witness.lastErr = sent, true, ""
 		n.mu.Unlock()
 	}
-	n.becomePrimary(context.WithoutCancel(r.Context()), h.Epoch, "retour du primaire d'origine")
+	if err := n.becomePrimary(context.WithoutCancel(r.Context()), h.Epoch, "retour du primaire d'origine"); err != nil {
+		return map[string]string{"error": err.Error()}, http.StatusInternalServerError
+	}
 	return map[string]bool{"ok": true}, http.StatusOK
 }
 

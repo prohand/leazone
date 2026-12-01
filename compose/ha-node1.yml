@@ -30,9 +30,9 @@ services:
     environment:
       LEAZONE_NODE_NAME: ${NODE1_NAME:-node1}
       LEAZONE_PREFERRED_ROLE: primary
-      LEAZONE_CLUSTER_ADDR: https://${NODE1_IP}:7443
-      LEAZONE_CLUSTER_PEERS: https://${NODE2_IP}:7443
-      LEAZONE_CLUSTER_LISTEN: ${NODE1_IP}:7443
+      LEAZONE_CLUSTER_ADDR: https://${NODE1_IP:?NODE1_IP manquant dans .env}:7443
+      LEAZONE_CLUSTER_PEERS: https://${NODE2_IP:?NODE2_IP manquant dans .env}:7443
+      LEAZONE_CLUSTER_LISTEN: ${NODE1_IP:?NODE1_IP manquant dans .env}:7443
       LEAZONE_WITNESS: ${LEAZONE_WITNESS:-}
       LEAZONE_CLUSTER_KEY_FILE: /run/secrets/cluster_key
       LEAZONE_VIP: ${LEAZONE_VIP:-}

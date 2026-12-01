@@ -95,16 +95,15 @@ func (s *Service) SetSecurity(ctx context.Context, sec SecuritySettings) (Securi
 // revokeUnprotectedSessions ends the open sessions and revokes the API
 // tokens of users that the policy subjects to MFA but who have no second
 // factor it accepts (after a policy change): at their next login they will
-// have to enroll one.
+// have to enroll one. The sessions of users whose only factor the policy no
+// longer accepts end too, whatever their role: they enrolled a factor, so
+// their next login goes through the forced setup (LoginLevel).
 func (s *Service) revokeUnprotectedSessions(ctx context.Context, sec SecuritySettings) error {
 	users, err := s.ListUsers(ctx)
 	if err != nil {
 		return err
 	}
 	for _, u := range users {
-		if !sec.MFARequired(u.Role) {
-			continue
-		}
 		m, err := s.MFA(ctx, u.ID)
 		if err != nil {
 			return err
@@ -112,10 +111,19 @@ func (s *Service) revokeUnprotectedSessions(ctx context.Context, sec SecuritySet
 		if sec.FactorUsable(m) {
 			continue
 		}
+		required := sec.MFARequired(u.Role)
+		if !required && !m.Enabled() {
+			continue
+		}
+		// Every level: a session waiting for the second factor would end
+		// with a recovery code on an account without an accepted factor.
 		now := s.Now().UnixMilli()
-		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND auth_level = ? AND revoked_at IS NULL`,
-			now, u.ID, LevelFull); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+			now, u.ID); err != nil {
 			return err
+		}
+		if !required {
+			continue
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
 			now, u.ID); err != nil {
@@ -400,12 +408,24 @@ func (s *Service) SetPassword(ctx context.Context, userID, password, exceptSessi
 }
 
 // ResetMFA removes passkeys, TOTP and recovery codes and revokes the user's
-// API tokens. The user will have to enroll again at next login (if the
-// policy requires MFA). Callers revoke the sessions.
+// API tokens and sessions. The user will have to enroll again at next login
+// (if the policy requires MFA).
 func (s *Service) ResetMFA(ctx context.Context, userID string) error {
+	return s.ResetMFAExcept(ctx, userID, "")
+}
+
+// ResetMFAExcept is ResetMFA keeping one session (public id: the admin who
+// resets their own account), in a single transaction: the factors are not
+// removed while sessions opened with them would survive.
+func (s *Service) ResetMFAExcept(ctx context.Context, userID, exceptPublicID string) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		now := s.Now().UnixMilli()
 		if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
-			s.Now().UnixMilli(), userID); err != nil {
+			now, userID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND public_id != ? AND revoked_at IS NULL`,
+			now, userID, exceptPublicID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM login_guard WHERE key = (SELECT 'mfa:' || username FROM users WHERE id = ?)`,

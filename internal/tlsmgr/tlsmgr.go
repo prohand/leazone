@@ -315,6 +315,12 @@ func (m *Manager) activate(certPEM, keyPEM, source string, allowExpired bool) er
 				"source", source, "notAfter", leaf.NotAfter.Format(time.DateOnly))
 		}
 	}
+	// A certificate valid only in the future would be refused by every
+	// browser until then (a clock in advance where it was made).
+	if !allowExpired && time.Now().Before(leaf.NotBefore) {
+		return fmt.Errorf("certificat pas encore valide : il le sera à partir du %s UTC ; vérifiez l'horloge du serveur ou importez-le plus tard",
+			leaf.NotBefore.UTC().Format("2006-01-02 15:04"))
+	}
 	if err := checkKeyStrength(leaf.PublicKey); err != nil {
 		return err
 	}

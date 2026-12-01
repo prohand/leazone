@@ -74,9 +74,12 @@ function recordToForm(r: DnsRecord): Form {
   const f = emptyForm(r.type ?? "A")
   f.name = r.name ?? ""
   f.ttl = r.ttl === null || r.ttl === undefined ? "" : String(r.ttl)
+  const required = fieldsByType[f.type] ?? []
   for (const k of allDataKeys) {
     const v = r.data?.[k]
     if (v !== undefined && v !== null) f[k] = String(v)
+    // The server omits zero values (omitempty): a missing number of this type is 0.
+    else if (numeric.includes(k) && required.includes(k)) f[k] = "0"
   }
   return f
 }
