@@ -116,10 +116,11 @@ func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := current(r)
-	pk, err := s.auth.FinishPasskeyRegistration(r.Context(), rp, p.User, in.CeremonyID, in.Name, in.Credential)
-	if err != nil {
-		s.record(r, "passkey.add", p.User.Username, audit.Failure, nil)
-		s.fail(w, r, err)
+	var pk *auth.Passkey
+	if !s.guardedAttempt(w, r, "passkey.add", nil, []string{auth.IPKey(client(r).IP.String())}, func() (err error) {
+		pk, err = s.auth.FinishPasskeyRegistration(r.Context(), rp, p.User, in.CeremonyID, in.Name, in.Credential)
+		return err
+	}) {
 		return
 	}
 	s.record(r, "passkey.add", p.User.Username, audit.Success, map[string]any{"name": pk.Name, "id": pk.ID})

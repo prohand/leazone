@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"testing"
 	"time"
@@ -106,5 +107,34 @@ func TestEnrolledFactorAlwaysRequired(t *testing.T) {
 	}
 	if s := c.do("POST", "/api/v1/me/passkeys/begin", nil, nil); s != 200 {
 		t.Fatalf("passkey begin after the proof: %d", s)
+	}
+}
+
+// Refused passkey answers (second factor, step-up, enrollment) go through
+// the login counters: a flood writes a bounded number of audit entries.
+func TestPasskeyFailuresAreThrottled(t *testing.T) {
+	h := newHarness(t, nil)
+	c, _, _ := adminWithSecret(t, h)
+	bad := map[string]any{"ceremonyId": "inconnue", "credential": map[string]string{"id": "x"}}
+	limited := 0
+	for i := 0; i < 40; i++ {
+		var p problemResp
+		switch s := c.do("POST", "/api/v1/auth/step-up/passkey/finish", bad, &p); s {
+		case 400:
+		case 429:
+			limited++
+		default:
+			t.Fatalf("attempt %d: HTTP %d", i, s)
+		}
+		c.do("POST", "/api/v1/me/passkeys/finish", bad, nil)
+	}
+	if limited == 0 {
+		t.Fatal("bad passkey answers never locked")
+	}
+	for _, action := range []string{"auth.stepup.failure", "passkey.add"} {
+		items, _, _ := h.audit.List(context.Background(), audit.Query{Action: action, Limit: 500})
+		if len(items) > 12 {
+			t.Fatalf("%s: %d audit entries for 40 attempts", action, len(items))
+		}
 	}
 }

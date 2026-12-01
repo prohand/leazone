@@ -368,16 +368,53 @@ func (s *Server) verifyPasskey(w http.ResponseWriter, r *http.Request, kind stri
 		return
 	}
 	p := current(r)
-	if _, err := s.auth.FinishPasskeyLogin(r.Context(), rp, p.User, kind, in.CeremonyID, in.Credential); err != nil {
-		s.record(r, failureAction(kind), p.User.Username, audit.Failure, map[string]any{"method": "passkey"})
-		s.fail(w, r, err)
+	keys := []string{auth.IPKey(client(r).IP.String()), auth.MFAKey(p.User.Username)}
+	if !s.guardedAttempt(w, r, failureAction(kind), map[string]any{"method": "passkey"}, keys, func() error {
+		_, err := s.auth.FinishPasskeyLogin(r.Context(), rp, p.User, kind, in.CeremonyID, in.Credential)
+		return err
+	}) {
 		return
 	}
+	_ = s.auth.GuardReset(r.Context(), keys[1])
 	if err := then(p); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.writeState(w, r, p.User, p.Session)
+}
+
+// guardedAttempt runs a passkey verification of a signed-in user with the
+// protection of the login: the attempt goes through the failure counters
+// of keys (GuardEnter / GuardFail), and the attempts refused while a key
+// is locked are audited once per client and window (RecordThrottled), so a
+// flood of bad answers cannot fill the replicated audit log.
+func (s *Server) guardedAttempt(w http.ResponseWriter, r *http.Request, action string, details map[string]any,
+	keys []string, check func() error) bool {
+	p := current(r)
+	release, err := s.auth.GuardEnter(r.Context(), keys...)
+	if err != nil {
+		var rl *auth.RateLimitError
+		if errors.As(err, &rl) {
+			d := map[string]any{"reason": "rate_limited"}
+			for k, v := range details {
+				d[k] = v
+			}
+			s.audit.RecordThrottled(r.Context(), action+":"+keys[0], rateLimitedAuditWindow, audit.Entry{Actor: p.actor(),
+				IP: client(r).IP.String(), Action: action, Target: p.User.Username, Result: audit.Failure, Details: d})
+		}
+		s.fail(w, r, err)
+		return false
+	}
+	defer release()
+	if err := check(); err != nil {
+		if errors.Is(err, auth.ErrPasskeyRefused) || errors.Is(err, auth.ErrCeremony) {
+			_ = s.auth.GuardFail(r.Context(), keys...)
+			s.record(r, action, p.User.Username, audit.Failure, details)
+		}
+		s.fail(w, r, err)
+		return false
+	}
+	return true
 }
 
 func failureAction(kind string) string {
