@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"io/fs"
 	"net/http"
 	"path"
@@ -222,6 +223,9 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	items, next, err := s.audit.List(r.Context(), audit.Query{Limit: limit, Cursor: q.Get("cursor"), Q: q.Get("q"), Action: q.Get("action")})
+	if errors.Is(err, audit.ErrBadCursor) {
+		err = auth.ErrValidation{"cursor": err.Error()}
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return

@@ -161,3 +161,10 @@ func TestPendingTOTPRefusedAfterPasskeyOnly(t *testing.T) {
 	c.expect("POST", "/api/v1/me/totp/confirm", map[string]string{"code": totpCode(t, setup.Secret, time.Now())}, 403, TForbidden)
 	c.expect("GET", "/api/v1/users", nil, 403, TMFARequired)
 }
+
+// A malformed audit page cursor is a client error, not a 500.
+func TestAuditBadCursor(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	c.expect("GET", "/api/v1/audit?cursor=abc", nil, 422, TValidation)
+}

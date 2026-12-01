@@ -626,6 +626,9 @@ type Query struct {
 	Action string // prefix
 }
 
+// ErrBadCursor means that a page cursor was not made by List.
+var ErrBadCursor = errors.New("curseur de pagination invalide")
+
 // List returns a page of entries and the cursor for the next page.
 func (l *Log) List(ctx context.Context, q Query) ([]Entry, string, error) {
 	if q.Limit <= 0 || q.Limit > 500 {
@@ -636,7 +639,7 @@ func (l *Log) List(ctx context.Context, q Query) ([]Entry, string, error) {
 	if q.Cursor != "" {
 		seq, err := strconv.ParseInt(q.Cursor, 10, 64)
 		if err != nil {
-			return nil, "", fmt.Errorf("bad cursor")
+			return nil, "", ErrBadCursor
 		}
 		where = append(where, "seq < ?")
 		args = append(args, seq)
