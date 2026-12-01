@@ -32,6 +32,7 @@ func idleNode(t *testing.T, db *store.DB) *Node {
 		if err := db.Migrate(context.Background(), t.TempDir(), quiet); err != nil {
 			t.Fatal(err)
 		}
+		addAdmin(t, db)
 	}
 	rs, err := repl.Open(context.Background(), db)
 	if err != nil {

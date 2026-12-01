@@ -3,9 +3,11 @@ package repl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -578,5 +580,52 @@ func TestFullExchangeKeepsDeletions(t *testing.T) {
 		if count(db, `SELECT COUNT(*) FROM totp_usage WHERE last_counter = 42`) != 1 {
 			t.Fatal("used TOTP counter forgotten (replay)")
 		}
+	}
+}
+
+func TestDismissAll(t *testing.T) {
+	db, s := node(t)
+	ctx := context.Background()
+	for i, st := range []string{"pending", "pending", "reapplied", "pending"} {
+		exec(t, db, `INSERT INTO conflicts(id, epoch, seq, tbl, pk, op, row, detected_at, status) VALUES (?, 1, ?, 'zones', 'z', 'upsert', NULL, 1, ?)`,
+			fmt.Sprint("c", i), i+1, st)
+	}
+	n, err := s.DismissAll(ctx)
+	if err != nil || n != 3 {
+		t.Fatalf("DismissAll: %d %v", n, err)
+	}
+	var pending, reapplied int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM conflicts WHERE status = 'pending'`).Scan(&pending)
+	_ = db.QueryRow(`SELECT COUNT(*) FROM conflicts WHERE status = 'reapplied'`).Scan(&reapplied)
+	if pending != 0 || reapplied != 1 {
+		t.Fatalf("pending %d, reapplied %d", pending, reapplied)
+	}
+	if n, _ := s.DismissAll(ctx); n != 0 {
+		t.Fatalf("second DismissAll: %d", n)
+	}
+}
+
+// All or none: a change that cannot be applied leaves everything pending.
+func TestReapplyAllIsAtomic(t *testing.T) {
+	db, s := node(t)
+	ctx := context.Background()
+	exec(t, db, `INSERT INTO conflicts(id, epoch, seq, tbl, pk, op, row, detected_at) VALUES ('a', 1, 1, 'vlans', 'v1', 'upsert', ?, 1)`,
+		`{"id":"v1","vlan_id":3001,"name":"v1","created_at":1,"updated_at":1}`)
+	exec(t, db, `INSERT INTO conflicts(id, epoch, seq, tbl, pk, op, row, detected_at) VALUES ('b', 1, 2, 'nosuchtable', 'x', 'upsert', '{}', 1)`)
+	if _, err := s.ReapplyAll(ctx); err == nil || !strings.Contains(err.Error(), "nosuchtable") {
+		t.Fatalf("want an error naming the failing change, got %v", err)
+	}
+	var n int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM vlans WHERE id = 'v1'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("partial re-apply")
+	}
+	exec(t, db, `UPDATE conflicts SET status = 'dismissed' WHERE id = 'b'`)
+	if k, err := s.ReapplyAll(ctx); err != nil || k != 1 {
+		t.Fatalf("ReapplyAll: %d %v", k, err)
+	}
+	_ = db.QueryRow(`SELECT COUNT(*) FROM vlans WHERE id = 'v1'`).Scan(&n)
+	if n != 1 {
+		t.Fatal("not applied")
 	}
 }

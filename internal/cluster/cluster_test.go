@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -129,6 +130,16 @@ func newHarness(t *testing.T) *harness {
 	return h
 }
 
+// addAdmin gives db the account of a configured node (same row on every
+// node, written before replication starts).
+func addAdmin(t *testing.T, db *store.DB) {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO users(id, username, role, password_hash, webauthn_handle, disabled, created_at, updated_at, password_changed_at)
+		VALUES ('u-admin', 'admin', 'admin', 'h', X'00FF10', 0, 1, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // add prepares a node (database survives restarts).
 func (h *harness) add(name, preferred string) *testNode { return h.addWith(name, 2000) }
 
@@ -143,6 +154,7 @@ func (h *harness) addWith(name string, leaseMs int) *testNode {
 	}
 	st := Settings{HeartbeatMs: 100, FailCount: 3, LeaseMs: leaseMs, FailbackMode: "auto", FailbackDelaySec: 0, DHCPMode: "load-balancing"}
 	_ = db.PutSetting(context.Background(), SettingsKey, st)
+	addAdmin(h.t, db) // a configured node (a node without account never becomes primary)
 	tn := &testNode{name: name, addr: freeAddr(h.t), db: db, dek: secrets.NewDEK()}
 	h.nodes[name] = tn
 	return tn
@@ -430,4 +442,140 @@ func testLogger() *slog.Logger {
 		return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	}
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func userCount(t *testing.T, tn *testNode) int {
+	t.Helper()
+	var n int
+	if err := tn.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A node that joined (no account yet) and starts before the configured
+// node never becomes primary, even as preferred primary and with the
+// witness: its empty configuration would replace the other node's.
+func TestJoiningNodeNeverBecomesPrimary(t *testing.T) {
+	h := newHarness(t)
+	n1, n2 := h.add("node1", "primary"), h.add("node2", "secondary")
+	if _, err := n2.db.Exec(`DELETE FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	h.start(n2, "primary")
+	time.Sleep(1500 * time.Millisecond)
+	if n2.node.IsPrimary() {
+		t.Fatal("a node without configuration became primary")
+	}
+	if err := n2.node.Promote(context.Background()); !errors.Is(err, errNoConfig) {
+		t.Fatalf("manual promotion of an empty node: %v", err)
+	}
+	// The configured node starts: it becomes primary, the other follows
+	// and receives the configuration.
+	h.start(n1, "secondary")
+	h.waitRole(n1, proto.RolePrimary, 5*time.Second)
+	h.waitRole(n2, proto.RoleSecondary, 5*time.Second)
+	h.waitSame(n1, n2, 3*time.Second)
+	if userCount(t, n2) != 1 || userCount(t, n1) != 1 {
+		t.Fatalf("accounts: node1 %d, node2 %d", userCount(t, n1), userCount(t, n2))
+	}
+}
+
+// A primary without any account (made primary by an older version) never
+// wipes the configuration of the node that follows it.
+func TestEmptyPrimaryDoesNotWipeFollower(t *testing.T) {
+	h := newHarness(t)
+	n1, n2 := h.add("node1", "primary"), h.add("node2", "secondary")
+	if _, err := n1.db.Exec(`DELETE FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	h.start(n1, "secondary")
+	if err := n1.node.becomePrimary(context.Background(), 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	h.start(n2, "primary")
+	time.Sleep(2 * time.Second)
+	if userCount(t, n2) != 1 {
+		t.Fatal("the configuration of the follower was replaced by an empty one")
+	}
+	var conflicts int
+	_ = n2.db.QueryRow(`SELECT COUNT(*) FROM conflicts`).Scan(&conflicts)
+	if conflicts != 0 {
+		t.Fatalf("%d conflicts saved for a refused snapshot", conflicts)
+	}
+}
+
+// Several changes lost by a former primary that stays secondary: "re-apply
+// all" sends them to the primary in order, in one go, and both nodes get them.
+func TestReapplyAllFromSecondary(t *testing.T) {
+	h := newHarness(t)
+	n1, n2 := h.addWith("node1", 9000), h.addWith("node2", 9000)
+	st := Settings{HeartbeatMs: 100, FailCount: 3, LeaseMs: 9000, FailbackMode: "manual", FailbackDelaySec: 0, DHCPMode: "load-balancing"}
+	_ = n1.db.PutSetting(context.Background(), SettingsKey, st)
+	_ = n2.db.PutSetting(context.Background(), SettingsKey, st)
+	h.start(n1, "primary")
+	h.start(n2, "secondary")
+	h.waitRole(n1, proto.RolePrimary, 3*time.Second)
+	h.waitRole(n2, proto.RoleSecondary, 3*time.Second)
+	write(t, n1, "synced")
+	h.waitSame(n1, n2, 3*time.Second)
+
+	cut(n1, n2.addr, true)
+	cut(n2, n1.addr, true)
+	cut(n1, h.witnessHost(), true)
+	// A sync request already under way is held by the primary until a
+	// change comes (up to 5 s): let it end, a real cut would break it.
+	time.Sleep(5500 * time.Millisecond)
+	if !n1.node.IsPrimary() {
+		t.Fatal("node1 stepped down too early for this scenario")
+	}
+	// Lost changes, in order: create then rename (the order matters).
+	for _, q := range []string{
+		`INSERT INTO vlans(id, vlan_id, name, created_at, updated_at) VALUES ('lost1', 3991, 'first', 1, 1)`,
+		`UPDATE vlans SET name = 'renamed' WHERE id = 'lost1'`,
+		`INSERT INTO vlans(id, vlan_id, name, created_at, updated_at) VALUES ('lost2', 3992, 'lost2', 1, 1)`,
+	} {
+		if _, err := n1.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.waitRole(n2, proto.RolePrimary, 12*time.Second)
+	write(t, n2, "new")
+	if hasVLAN(n2, "lost1") {
+		t.Fatal("lost change reached node2 through the cut")
+	}
+	cut(n1, n2.addr, false)
+	cut(n2, n1.addr, false)
+	cut(n1, h.witnessHost(), false)
+	h.waitRole(n1, proto.RoleSecondary, 8*time.Second) // manual failback: stays secondary
+	if hasVLAN(n2, "lost1") {
+		t.Fatal("lost change reached node2 right after the reconnection")
+	}
+	var pending []repl.Conflict
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if pending, _ = n1.node.d.Repl.PendingConflicts(context.Background()); len(pending) == 3 {
+			break
+		}
+	}
+	if len(pending) != 3 {
+		t.Fatalf("pending conflicts: %+v", pending)
+	}
+	k, err := n1.node.ReapplyAll(context.Background())
+	if err != nil || k != 3 {
+		t.Fatalf("ReapplyAll: %d %v", k, err)
+	}
+	h.waitSame(n1, n2, 3*time.Second)
+	var name string
+	if err := n2.db.QueryRow(`SELECT name FROM vlans WHERE id = 'lost1'`).Scan(&name); err != nil || name != "renamed" {
+		t.Fatalf("lost1 on the primary: %q %v", name, err)
+	}
+	if !hasVLAN(n2, "lost2") || !hasVLAN(n2, "new") || !hasVLAN(n1, "lost2") {
+		t.Fatal("re-applied changes missing")
+	}
+	if left, _ := n1.node.d.Repl.PendingConflicts(context.Background()); len(left) != 0 {
+		t.Fatalf("still pending: %+v", left)
+	}
+	if k, err := n1.node.ReapplyAll(context.Background()); err != nil || k != 0 {
+		t.Fatalf("second ReapplyAll: %d %v", k, err)
+	}
 }

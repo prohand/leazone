@@ -934,6 +934,95 @@ func (s *Store) ApplyLocal(ctx context.Context, c proto.Change) error {
 	})
 }
 
+// applyChange applies one change inside tx.
+func (s *Store) applyChange(ctx context.Context, tx *sql.Tx, c proto.Change) error {
+	t := s.byName[c.Table]
+	if t == nil {
+		return fmt.Errorf("table inconnue %s", c.Table)
+	}
+	if c.Op == "delete" {
+		_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), c.PK)
+		return err
+	}
+	row, err := decodeRow(c.Row)
+	if err != nil {
+		return err
+	}
+	return s.upsert(ctx, tx, t, row)
+}
+
+// ApplyLocalBatch applies changes in order as local writes, in one
+// transaction: all or none. The error names the change that failed.
+func (s *Store) ApplyLocalBatch(ctx context.Context, changes []proto.Change) error {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		for _, c := range changes {
+			if err := s.applyChange(ctx, tx, c); err != nil {
+				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
+			}
+		}
+		return nil
+	})
+}
+
+// PendingConflicts returns the pending conflicts in the order they were
+// made (epoch, then journal position).
+func (s *Store) PendingConflicts(ctx context.Context) ([]Conflict, error) {
+	all, err := s.Conflicts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []Conflict{}
+	for _, c := range all {
+		if c.Status == "pending" {
+			out = append(out, c)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Epoch != out[j].Epoch {
+			return out[i].Epoch < out[j].Epoch
+		}
+		return out[i].Seq < out[j].Seq
+	})
+	return out, nil
+}
+
+// ReapplyAll applies every pending conflict, oldest first, as local changes
+// (on the primary) in one transaction, and marks them re-applied. All or
+// none: the error names the change that failed.
+func (s *Store) ReapplyAll(ctx context.Context) (int, error) {
+	list, err := s.PendingConflicts(ctx)
+	if err != nil || len(list) == 0 {
+		return 0, err
+	}
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		for _, c := range list {
+			if err := s.applyChange(ctx, tx, proto.Change{Table: c.Table, PK: c.PK, Op: c.Op, Row: c.Row}); err != nil {
+				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, c.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(list), nil
+}
+
+// MarkReapplied marks conflicts as re-applied (done on the primary).
+func (s *Store) MarkReapplied(ctx context.Context, ids []string) error {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		for _, id := range ids {
+			if _, err := tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ? AND status = 'pending'`, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // Dismiss marks a conflict as ignored.
 func (s *Store) Dismiss(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE conflicts SET status = 'dismissed' WHERE id = ? AND status = 'pending'`, id)
@@ -944,6 +1033,16 @@ func (s *Store) Dismiss(ctx context.Context, id string) error {
 		return store.ErrNotFound
 	}
 	return nil
+}
+
+// DismissAll marks every pending conflict as ignored and returns how many.
+func (s *Store) DismissAll(ctx context.Context) (int, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE conflicts SET status = 'dismissed' WHERE status = 'pending'`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }
 
 // Epochs returns the epoch history (newest first).

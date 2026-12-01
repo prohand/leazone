@@ -3816,6 +3816,75 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        /** Ignore every pending conflict of this node (admin) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Number of conflicts ignored */
+                            dismissed?: number;
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/conflicts/reapply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-apply every pending conflict of this node on the primary, oldest first, all or none (admin, step-up) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Number of changes re-applied */
+                            reapplied?: number;
+                        };
+                    };
+                };
+                /** @description Nothing re-applied (no primary, or a change cannot be applied: named in detail) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -5531,8 +5600,10 @@ export interface components {
             sessionIdleMinutes?: number;
             /** @description CIDR list, empty = all */
             uiAllowedNetworks?: string[];
-            /** @description Empty = host name of the public URL or of the request. A parent domain needs LEAZONE_PUBLIC_URL: without it, passkeys only work when the browser address is the RP ID itself. */
+            /** @description Empty = host name of the public URL or of the request. A parent domain needs LEAZONE_PUBLIC_URL: without it (and without webauthnOrigins), passkeys only work when the browser address is the RP ID itself. */
             webauthnRpId?: string;
+            /** @description Other addresses where passkeys work (https://name[:port], each under webauthnRpId): each cluster node, the virtual IP name. The public URL is always allowed. */
+            webauthnOrigins?: string[];
             /**
              * @description Audit entries older than this are deleted (missing or 0 = 365).
              * @default 365

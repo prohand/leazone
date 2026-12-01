@@ -367,11 +367,77 @@ func (n *Node) Reapply(ctx context.Context, id string) error {
 	if err := n.post(ctx, primary.addr+"/cluster/v1/reapply", proto.Change{Table: c.Table, PK: c.PK, Op: c.Op, Row: c.Row}, nil); err != nil {
 		return err
 	}
-	return n.d.Repl.Dismiss(ctx, id) // done on the primary
+	return n.d.Repl.MarkReapplied(ctx, []string{id}) // done on the primary
+}
+
+// ReapplyAll applies every pending conflict of this node on the primary,
+// oldest first, in one go (all or none). It returns how many.
+func (n *Node) ReapplyAll(ctx context.Context) (int, error) {
+	list, err := n.d.Repl.PendingConflicts(ctx)
+	if err != nil || len(list) == 0 {
+		return 0, err
+	}
+	if n.IsPrimary() {
+		done, err := n.BeginWrite()
+		if err != nil {
+			return 0, err
+		}
+		k, err := n.d.Repl.ReapplyAll(ctx)
+		done()
+		if err != nil {
+			return 0, err
+		}
+		n.d.ConfigApplied(ctx) // reload DNS/DHCP with the re-applied changes
+		return k, nil
+	}
+	n.mu.Lock()
+	primary := n.livePrimary()
+	n.mu.Unlock()
+	if primary == nil {
+		return 0, errors.New("aucun primaire joignable")
+	}
+	changes := make([]proto.Change, 0, len(list))
+	ids := make([]string, 0, len(list))
+	for _, c := range list {
+		changes = append(changes, proto.Change{Table: c.Table, PK: c.PK, Op: c.Op, Row: c.Row})
+		ids = append(ids, c.ID)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if err := n.doLong(cctx, http.MethodPost, primary.addr+"/cluster/v1/reapply-batch", changes, nil); err != nil {
+		return 0, err
+	}
+	if err := n.d.Repl.MarkReapplied(ctx, ids); err != nil {
+		return 0, err
+	}
+	return len(ids), nil
 }
 
 // Dismiss ignores a conflict.
 func (n *Node) Dismiss(ctx context.Context, id string) error { return n.d.Repl.Dismiss(ctx, id) }
+
+// DismissAll ignores every pending conflict of this node.
+func (n *Node) DismissAll(ctx context.Context) (int, error) { return n.d.Repl.DismissAll(ctx) }
+
+// hReapplyBatch applies the lost changes sent by the other node, in order,
+// all or none.
+func (n *Node) hReapplyBatch(r *http.Request) (any, int) {
+	var changes []proto.Change
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&changes); err != nil {
+		return map[string]string{"error": "bad request"}, http.StatusBadRequest
+	}
+	done, err := n.BeginWrite()
+	if err != nil {
+		return map[string]string{"error": err.Error()}, http.StatusConflict
+	}
+	err = n.d.Repl.ApplyLocalBatch(r.Context(), changes)
+	done()
+	if err != nil {
+		return map[string]string{"error": err.Error()}, http.StatusInternalServerError
+	}
+	n.d.ConfigApplied(r.Context())
+	return map[string]int{"applied": len(changes)}, http.StatusOK
+}
 
 func (n *Node) hReapply(r *http.Request) (any, int) {
 	var c proto.Change

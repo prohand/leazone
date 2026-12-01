@@ -1,5 +1,30 @@
 # Changements
 
+## 1.3.1
+
+### Corrections (haute disponibilité)
+
+- **Un nœud qui vient de rejoindre un cluster pouvait effacer la configuration de l'autre.** S'il démarrait avant que
+  le serveur configuré n'active le cluster, il devenait primaire alors qu'il n'avait encore rien reçu (témoin « ping »,
+  ou historique local non vide après un premier démarrage). Le serveur configuré le suivait ensuite et prenait sa
+  configuration vide (DNS et DHCP arrêtés, ancienne configuration rangée en « conflits »). Désormais :
+  - un nœud sans aucun compte ne devient jamais primaire, ni seul ni par *Promouvoir ce nœud* (raison affichée sur
+    la page Cluster) ;
+  - un nœud configuré refuse la configuration d'un primaire qui n'a aucun compte, et garde la sienne.
+- README : les commandes `docker exec` utilisent `/leazone` (le binaire n'est pas dans le `PATH` de l'image).
+
+### Nouveautés
+
+- **Passkeys sur plusieurs adresses** (*Paramètres > Sécurité > Adresses des passkeys*) : avec un domaine commun
+  (RP ID, ex. `mondomaine.lan`), une même passkey marche sur chaque nœud et sur l'IP virtuelle. Seules les adresses
+  listées sont acceptées.
+- **Cluster > Conflits > Tout ignorer** : ignore d'un coup tous les conflits en attente de ce nœud (audit
+  `cluster.conflict.dismiss_all`). API : `DELETE /cluster/conflicts`.
+- **Cluster > Conflits > Tout réappliquer** : applique sur le primaire tous les conflits en attente, dans l'ordre où
+  ils ont été faits, en une fois (tout ou rien ; l'erreur nomme la modification en cause). Revérification d'identité
+  demandée, audit `cluster.conflict.reapply_all`. API : `POST /cluster/conflicts/reapply`.
+- Un conflit réappliqué depuis le secondaire est noté « réappliqué » (il apparaissait « ignoré »).
+
 ## 1.3.0
 
 ### Nouveautés

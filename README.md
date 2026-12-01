@@ -497,11 +497,11 @@ nœud et garde les 7 derniers.
 **En ligne de commande** (avec la sauvegarde automatique activée, son mot de passe est pris par défaut) :
 
 ```bash
-docker exec leazone leazone backup > leazone-backup.yaml
+docker exec leazone /leazone backup > leazone-backup.yaml
 ```
 
 ```bash
-docker exec -i leazone leazone restore - < leazone-backup.yaml
+docker exec -i leazone /leazone restore - < leazone-backup.yaml
 ```
 
 (`--password-file <fichier>` donne un autre mot de passe ; `--dry-run` vérifie le fichier et le mot de passe sans
@@ -622,6 +622,13 @@ Utilisez **le même nom** pour les deux nœuds (celui de l'IP virtuelle, ou ngin
 publique (*Paramètres > Général*) est commune aux deux nœuds. Une passkey est liée à un nom : avec un nom par nœud, elle ne marcherait plus après une bascule.
 Le certificat importé est répliqué (chiffré) sur les deux nœuds.
 
+**Une passkey pour chaque nœud et l'IP virtuelle** (pour ouvrir aussi le secondaire, en lecture) : dans
+*Paramètres > Sécurité*, mettez le domaine commun dans *RP ID WebAuthn* (ex. `mondomaine.lan`) et la liste des
+adresses dans *Adresses des passkeys* (ex. `https://dns1.mondomaine.lan:8443`, `https://dns2.mondomaine.lan:8443`,
+`https://dns.mondomaine.lan:8443`). Mettez ces noms dans le certificat (Let's Encrypt : un nom par ligne). Les
+passkeys créées avant ce changement ne marchent plus : reconnectez-vous avec un code TOTP ou un code de secours,
+puis recréez votre passkey. Seules les adresses de la liste sont acceptées (pas tous les sous-domaines).
+
 ### Mise à jour sans coupure
 
 1. Mettez à jour le **secondaire** :
@@ -676,19 +683,19 @@ jusqu'à ce que les 3 hôtes soient à jour.
 Elles passent par un socket local du conteneur : il faut un accès à l'hôte.
 
 ```bash
-docker exec -it leazone leazone admin reset-mfa <utilisateur>
+docker exec -it leazone /leazone admin reset-mfa <utilisateur>
 ```
 
 ```bash
-docker exec -it leazone leazone admin reset-password <utilisateur>
+docker exec -it leazone /leazone admin reset-password <utilisateur>
 ```
 
 ```bash
-docker exec -it leazone leazone admin reset-ui-allowlist
+docker exec -it leazone /leazone admin reset-ui-allowlist
 ```
 
 ```bash
-docker exec -it leazone leazone admin setup-code
+docker exec -it leazone /leazone admin setup-code
 ```
 
 (`setup-code` : code du premier démarrage, tant que le compte administrateur n'existe pas.)
@@ -861,10 +868,10 @@ témoin (`docker logs leazone-witness`) et la page Cluster (raison affichée). S
 C'est normal : modifiez sur le primaire (lien dans le bandeau), ou passez par l'IP virtuelle.
 
 **Je me suis bloqué avec la liste d'IP autorisées**
-`docker exec -it leazone leazone admin reset-ui-allowlist`.
+`docker exec -it leazone /leazone admin reset-ui-allowlist`.
 
 **Vérifier les capabilities effectives**
-`docker exec leazone leazone caps` affiche par exemple `NET_BIND_SERVICE=yes NET_RAW=yes NET_ADMIN=no`.
+`docker exec leazone /leazone caps` affiche par exemple `NET_BIND_SERVICE=yes NET_RAW=yes NET_ADMIN=no`.
 
 `leazone internal setcap` et `leazone internal install` servent **uniquement** à construire l'image. Ne les lancez
 pas sur un binaire de l'hôte : tout utilisateur qui pourrait l'exécuter recevrait ces capabilities avec sa propre
