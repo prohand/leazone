@@ -438,6 +438,13 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 		return nil, ErrNoAdmin
 	}
 	if dryRun {
+		// Run the restore and roll it back: the check fails exactly when
+		// the restore would (UNIQUE values moved between rows, foreign keys).
+		if err := s.Repl.CheckRestore(ctx, f.Tables, func(tx *sql.Tx) error {
+			return dropRevokedAccess(ctx, tx, local, s.now())
+		}); err != nil {
+			return nil, err
+		}
 		return res, nil
 	}
 	res.KeyChanged = !hmac.Equal(dek, s.Box.Key())

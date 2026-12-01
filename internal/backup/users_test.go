@@ -190,3 +190,42 @@ func TestRestoreMergedNeedsAnAdmin(t *testing.T) {
 		t.Fatalf("restore without an active admin after merge: %v", err)
 	}
 }
+
+// The dry run runs the real restore and rolls it back: reservations whose
+// addresses were swapped since the backup pass both, and the dry run leaves
+// the data unchanged.
+func TestDryRunRunsTheRestore(t *testing.T) {
+	ctx := context.Background()
+	s := newService(t)
+	addUser(t, s, "admin", "admin", "h", 100, 0)
+	mustExec := func(q string) {
+		t.Helper()
+		if _, err := s.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(`INSERT INTO dhcp_scopes(id, name, network, range_start, range_end, lease_time, created_at, updated_at)
+		VALUES ('s1', 'lan', '10.0.0.0/24', '10.0.0.100', '10.0.0.200', 3600, 1, 1)`)
+	mustExec(`INSERT INTO dhcp_reservations(id, scope_id, ip, created_at, updated_at) VALUES ('a', 's1', '10.0.0.10', 1, 1), ('b', 's1', '10.0.0.30', 1, 1)`)
+	file, err := s.Create(ctx, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(`UPDATE dhcp_reservations SET ip = '10.0.0.20' WHERE id = 'a'`)
+	mustExec(`UPDATE dhcp_reservations SET ip = '10.0.0.10' WHERE id = 'b'`)
+	if _, err := s.Restore(ctx, file, testPassword, true); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	var ip string
+	s.DB.QueryRow(`SELECT ip FROM dhcp_reservations WHERE id = 'a'`).Scan(&ip)
+	if ip != "10.0.0.20" {
+		t.Fatalf("dry run changed the data: a=%s", ip)
+	}
+	if _, err := s.Restore(ctx, file, testPassword, false); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	s.DB.QueryRow(`SELECT ip FROM dhcp_reservations WHERE id = 'a'`).Scan(&ip)
+	if ip != "10.0.0.10" {
+		t.Fatalf("restore: a=%s", ip)
+	}
+}
