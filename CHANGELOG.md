@@ -1,6 +1,6 @@
 # Changements
 
-## 1.2.0 (non publiée)
+## 1.2.0
 
 Tout se règle dans l'interface web : le compose n'a plus besoin de variables ni de secrets.
 
