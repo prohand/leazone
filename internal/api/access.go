@@ -211,13 +211,11 @@ func containsLevel(ls []auth.Level, l auth.Level) bool {
 	return false
 }
 
-// authenticate resolves a bearer token or the session cookie.
+// authenticate resolves a bearer token or the session cookie. Another
+// authorization scheme (Basic credentials of a reverse proxy) is not ours:
+// it is ignored. The scheme name is case-insensitive (RFC 9110).
 func (s *Server) authenticate(r *http.Request) (*principal, error) {
-	if h := r.Header.Get("Authorization"); h != "" {
-		tok, ok := strings.CutPrefix(h, "Bearer ")
-		if !ok {
-			return nil, auth.ErrBadToken
-		}
+	if scheme, tok, _ := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " "); strings.EqualFold(scheme, "Bearer") {
 		u, t, err := s.auth.AuthenticateToken(r.Context(), strings.TrimSpace(tok))
 		if err != nil {
 			return nil, err

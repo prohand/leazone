@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -167,4 +168,39 @@ func TestAuditBadCursor(t *testing.T) {
 	h := newHarness(t, nil)
 	c := adminClient(t, h)
 	c.expect("GET", "/api/v1/audit?cursor=abc", nil, 422, TValidation)
+}
+
+// The Basic credentials of a reverse proxy do not break the session, and
+// the "Bearer" scheme is case-insensitive.
+func TestAuthorizationSchemes(t *testing.T) {
+	h := newHarness(t, nil)
+	c, _, _ := adminWithSecret(t, h)
+	u, _ := h.auth.GetUserByName(context.Background(), "admin")
+	plain, _, _ := h.auth.CreateToken(context.Background(), u.ID, "script", "read", nil)
+	get := func(authz string, withCookies bool) int {
+		req, _ := http.NewRequest("GET", "https://"+testHost+"/api/v1/users", nil)
+		req.Header.Set("Authorization", authz)
+		hc := c.hc
+		if !withCookies {
+			hc = h.client().hc
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if s := get("Basic cHJveHk6c2VjcmV0", true); s != 200 {
+		t.Fatalf("session with a Basic header: %d", s)
+	}
+	if s := get("Basic cHJveHk6c2VjcmV0", false); s != 401 {
+		t.Fatalf("Basic header alone: %d", s)
+	}
+	if s := get("bearer "+plain, false); s != 200 {
+		t.Fatalf("lower-case bearer: %d", s)
+	}
+	if s := get("Bearer wrong", true); s != 401 {
+		t.Fatalf("bad bearer token: %d", s)
+	}
 }
