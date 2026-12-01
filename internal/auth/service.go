@@ -115,17 +115,15 @@ func (s *Service) revokeUnprotectedSessions(ctx context.Context, sec SecuritySet
 		if !required && !m.Enabled() {
 			continue
 		}
+		// Every level: a session waiting for the second factor would end
+		// with a recovery code on an account without an accepted factor.
 		now := s.Now().UnixMilli()
-		if !required {
-			if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
-				now, u.ID); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND auth_level = ? AND revoked_at IS NULL`,
-			now, u.ID, LevelFull); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+			now, u.ID); err != nil {
 			return err
+		}
+		if !required {
+			continue
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
 			now, u.ID); err != nil {

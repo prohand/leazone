@@ -204,3 +204,26 @@ func TestAuthorizationSchemes(t *testing.T) {
 		t.Fatalf("bad bearer token: %d", s)
 	}
 }
+
+// A session waiting for the second factor ends with a policy change that
+// leaves the account without an accepted factor: a recovery code does not
+// finish it.
+func TestPendingSessionEndsWithPolicyChange(t *testing.T) {
+	h := newHarness(t, nil)
+	_, _, codes := adminWithSecret(t, h)
+	c := h.client()
+	if st := c.login("admin", adminPass); st.State != "mfa_required" {
+		t.Fatalf("login: %s", st.State)
+	}
+	sec := h.auth.Security()
+	sec.MFAMethods = "passkey"
+	if _, err := h.auth.SetSecurity(context.Background(), sec); err != nil {
+		t.Fatal(err)
+	}
+	c.expect("POST", "/api/v1/auth/mfa/recovery", map[string]string{"code": codes[0]}, 401, TUnauthenticated)
+	// The code was not spent.
+	u, _ := h.auth.GetUserByName(context.Background(), "admin")
+	if m, _ := h.auth.MFA(context.Background(), u.ID); m.RecoveryRemaining != len(codes) {
+		t.Fatalf("recovery codes left: %d", m.RecoveryRemaining)
+	}
+}

@@ -484,6 +484,19 @@ func (s *Server) mfaTOTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) mfaRecovery(w http.ResponseWriter, r *http.Request) {
 	p := current(r)
+	// A recovery code replaces a factor the policy accepts, never one it
+	// no longer accepts (that account goes through the forced setup).
+	m, err := s.auth.MFA(r.Context(), p.User.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !s.auth.Security().FactorUsable(m) {
+		_ = s.auth.RevokeSession(r.Context(), p.Session)
+		clearSessionCookie(w)
+		problem(w, http.StatusUnauthorized, TUnauthenticated, "La politique de sécurité a changé : reconnectez-vous.")
+		return
+	}
 	if !s.codeCheck(w, r, "auth.mfa.failure", func(c string) error { return s.auth.UseRecoveryCode(r.Context(), p.User.ID, c) }) {
 		return
 	}
