@@ -408,12 +408,24 @@ func (s *Service) SetPassword(ctx context.Context, userID, password, exceptSessi
 }
 
 // ResetMFA removes passkeys, TOTP and recovery codes and revokes the user's
-// API tokens. The user will have to enroll again at next login (if the
-// policy requires MFA). Callers revoke the sessions.
+// API tokens and sessions. The user will have to enroll again at next login
+// (if the policy requires MFA).
 func (s *Service) ResetMFA(ctx context.Context, userID string) error {
+	return s.ResetMFAExcept(ctx, userID, "")
+}
+
+// ResetMFAExcept is ResetMFA keeping one session (public id: the admin who
+// resets their own account), in a single transaction: the factors are not
+// removed while sessions opened with them would survive.
+func (s *Service) ResetMFAExcept(ctx context.Context, userID, exceptPublicID string) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		now := s.Now().UnixMilli()
 		if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
-			s.Now().UnixMilli(), userID); err != nil {
+			now, userID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND public_id != ? AND revoked_at IS NULL`,
+			now, userID, exceptPublicID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM login_guard WHERE key = (SELECT 'mfa:' || username FROM users WHERE id = ?)`,

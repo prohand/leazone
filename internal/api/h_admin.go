@@ -133,16 +133,17 @@ func (s *Server) resetUserMFA(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if err := s.auth.ResetMFA(r.Context(), u.ID); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	// Existing sessions keep no value once the factors are gone.
+	// Existing sessions keep no value once the factors are gone: they end
+	// in the same transaction (an error leaves everything as it was).
 	except := ""
 	if u.ID == current(r).User.ID {
 		except = current(r).Session.PublicID
 	}
-	_ = s.auth.RevokeUserSessions(r.Context(), u.ID, except)
+	if err := s.auth.ResetMFAExcept(r.Context(), u.ID, except); err != nil {
+		s.record(r, "user.mfa_reset", u.Username, audit.Failure, nil)
+		s.fail(w, r, err)
+		return
+	}
 	s.record(r, "user.mfa_reset", u.Username, audit.Success, nil)
 	w.WriteHeader(http.StatusNoContent)
 }

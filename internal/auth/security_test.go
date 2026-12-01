@@ -187,3 +187,29 @@ func TestCeremonyStoreBounds(t *testing.T) {
 		t.Fatal("index out of sync")
 	}
 }
+
+// The MFA reset ends the sessions in its own transaction, except the one
+// of an admin resetting their own account.
+func TestMFAResetRevokesSessions(t *testing.T) {
+	s, _ := newTestService(t)
+	ctx := context.Background()
+	u, _ := s.CreateUser(ctx, "erin", RoleOperator, "a long enough one")
+	giveTOTP(t, s, u.ID)
+	tok1, _, _ := s.CreateSession(ctx, u.ID, LevelFull, "10.0.0.1", "test")
+	tok2, keep, _ := s.CreateSession(ctx, u.ID, LevelFull, "10.0.0.1", "test")
+	if err := s.ResetMFAExcept(ctx, u.ID, keep.PublicID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupSession(ctx, tok1); !errors.Is(err, ErrNoSession) {
+		t.Fatal("session survived the MFA reset")
+	}
+	if _, err := s.LookupSession(ctx, tok2); err != nil {
+		t.Fatalf("own session revoked: %v", err)
+	}
+	if err := s.ResetMFA(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LookupSession(ctx, tok2); !errors.Is(err, ErrNoSession) {
+		t.Fatal("ResetMFA kept a session")
+	}
+}
