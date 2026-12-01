@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useDebounced } from "@/hooks/use-debounced"
-import { usePermissions } from "@/hooks/use-cluster"
+import { useClusterView, usePermissions } from "@/hooks/use-cluster"
 import { ipToInt, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
 import { errorMessage } from "@/lib/errors"
 import { formatDateTime, formatRelativeShort } from "@/lib/format"
@@ -56,6 +56,8 @@ export default function LeasesPage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const perms = usePermissions()
+  // In a cluster, each lease shows the node that gave it (useful in 50/50 mode).
+  const inCluster = !!useClusterView().data?.enabled
   // Releasing a lease is local to this node; turning it into a reservation changes the config.
   const canWrite = perms.can("leases.release")
   const canReserve = perms.can("leases.write")
@@ -229,6 +231,23 @@ export default function LeasesPage() {
           )
         },
       },
+      ...(inCluster
+        ? [
+            {
+              id: "servedBy",
+              accessorFn: (l) => l.servedBy ?? "",
+              header: ({ column }) => <SortHeader column={column} title="Nœud" />,
+              cell: ({ row }) =>
+                row.original.servedBy ? (
+                  <span className="text-sm whitespace-nowrap" title="Dernier nœud qui a donné ou renouvelé ce bail">
+                    {row.original.servedBy}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                ),
+            } satisfies ColumnDef<Lease>,
+          ]
+        : []),
       {
         id: "relay",
         accessorFn: (l) => `${l.giaddr ?? ""} ${l.circuitId ?? ""} ${l.remoteId ?? ""}`,
@@ -299,7 +318,7 @@ export default function LeasesPage() {
           ]
         : []),
     ],
-    [canWrite, canReserve, reserveMutate, vlanNames],
+    [canWrite, canReserve, reserveMutate, vlanNames, inCluster],
   )
 
   const updated = list.dataUpdatedAt ? new Date(list.dataUpdatedAt).toLocaleTimeString("fr-FR") : ""
@@ -333,7 +352,7 @@ export default function LeasesPage() {
           getRowId={leaseKey}
           search={q}
           onSearchChange={setQ}
-          searchPlaceholder="IP, MAC, nom, circuit-id…"
+          searchPlaceholder={inCluster ? "IP, MAC, nom, nœud, circuit-id…" : "IP, MAC, nom, circuit-id…"}
           initialSorting={[{ id: "ip", desc: false }]}
           empty={
             scopes.data && scopeItems.length === 0 ? "Aucune étendue : créez-en une pour distribuer des adresses." : "Aucun bail pour ces filtres."

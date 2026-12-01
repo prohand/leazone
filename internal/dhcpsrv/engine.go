@@ -449,6 +449,8 @@ func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now tim
 
 // Usage is the fill level of a scope.
 type Usage struct {
+	// Size and Used count the pool only (fill level); Active counts every
+	// bound lease of the scope, reservations outside the pool included.
 	Size, Used, Active int
 }
 
@@ -470,11 +472,13 @@ func (e *Engine) Usage() map[string]Usage {
 			switch {
 			case l != nil && l.Active(now):
 				u.Used++
-				if l.State == StateBound {
-					u.Active++
-				}
 			case s.reserved[ip] != nil:
 				u.Used++
+			}
+		}
+		for _, l := range e.leases[id] {
+			if l.State == StateBound && l.Active(now) {
+				u.Active++
 			}
 		}
 		out[id] = u

@@ -66,14 +66,14 @@ if wait_healthy $NAME; then ok "container healthy"; else ko "container not healt
 [ "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' $NAME)" = true ] && ok "read-only root filesystem" || ko "rootfs writable"
 caps=$(docker exec $NAME /leazone caps)
 [ "$caps" = "NET_BIND_SERVICE=yes NET_RAW=yes NET_ADMIN=no" ] && ok "capabilities: $caps" || ko "capabilities: $caps"
-docker logs $NAME 2>&1 | grep -q "capabilities.*NET_ADMIN=no" && ok "startup log shows effective capabilities" || ko "caps log"
+docker logs $NAME 2>&1 | grep "capabilities.*NET_ADMIN=no" >/dev/null && ok "startup log shows effective capabilities" || ko "caps log"
 
 echo "== API"
 B="https://127.0.0.1:$PORT"
-curl -skf $B/health | grep -q '"ok"' && ok "/health on privileged port $PORT" || ko "/health"
+curl -skf $B/health | grep '"ok"' >/dev/null && ok "/health on privileged port $PORT" || ko "/health"
 hdr=$(curl -skI $B/)
 echo "$hdr" | grep -qi "content-security-policy: default-src 'self'" && ok "CSP header" || ko "CSP header"
-curl -sk $B/ | grep -qi '<div id="root"' && ok "web UI served" || ko "web UI not served"
+curl -sk $B/ | grep -i '<div id="root"' >/dev/null && ok "web UI served" || ko "web UI not served"
 st=$(curl -sk -X POST -H 'Content-Type: application/json' -H "Origin: $B" $B/api/v1/auth/login \
   -d '{"username":"admin","password":"admin password for tests 123"}')
 echo "$st" | grep -q '"mfa_setup_required"' && ok "first login forces MFA setup" || ko "first login: $st"
@@ -93,7 +93,7 @@ newpw=$(echo "$out" | sed 's/.*: //')
 st=$(curl -sk -X POST -H 'Content-Type: application/json' -H "Origin: $B" $B/api/v1/auth/login \
   -d "{\"username\":\"admin\",\"password\":\"$newpw\"}")
 echo "$st" | grep -q '"mfa_setup_required"' && ok "login with the new password" || ko "login after reset: $st"
-docker exec $NAME /leazone admin reset-mfa admin | grep -q "MFA réinitialisé" && ok "admin reset-mfa" || ko "reset-mfa"
+docker exec $NAME /leazone admin reset-mfa admin | grep "MFA réinitialisé" >/dev/null && ok "admin reset-mfa" || ko "reset-mfa"
 ms=$(docker exec $NAME /leazone migrate status)
 [[ "$ms" =~ schéma\ de\ la\ base\ :\ ([0-9]+),\ attendu\ par\ cette\ version\ :\ ([0-9]+) ]] && \
   [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] && ok "migrate status: schema up to date (${BASH_REMATCH[1]})" || ko "migrate status: $ms"

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -216,5 +217,44 @@ func TestDashboardScopeAlertThreshold(t *testing.T) {
 	}
 	if len(d.DHCP.Scopes) != 1 || d.DHCP.Scopes[0].AlertThreshold != 65 || d.DHCP.Scopes[0].Alert == nil || *d.DHCP.Scopes[0].Alert {
 		t.Fatalf("dashboard scopes: %+v", d.DHCP.Scopes)
+	}
+}
+
+// A lease on a reservation outside the pool counts as active (it used to be
+// skipped: a site with only reserved clients showed 0 active leases).
+func TestDashboardCountsReservedLeasesOutsidePool(t *testing.T) {
+	h := newHarness(t, nil)
+	addVLANIface(h)
+	c := adminClient(t, h)
+	in := map[string]any{"name": "20 - Invités", "vlanId": 20, "network": "10.20.0.0/24", "rangeStart": "10.20.0.100",
+		"rangeEnd": "10.20.0.199", "gateway": "10.20.0.1", "dnsServers": []string{"10.20.0.2"}, "interface": "eth0.20",
+		"ddnsDomain": "invites.lan"}
+	var sc struct{ ID string }
+	if s := c.do("POST", "/api/v1/dhcp/scopes", in, &sc); s != 201 {
+		t.Fatalf("create scope: %d", s)
+	}
+	if s := c.do("PATCH", "/api/v1/interfaces/eth0.20", map[string]any{"dhcpEnabled": true}, nil); s != 200 {
+		t.Fatalf("enable DHCP: %d", s)
+	}
+	res := map[string]any{"scopeId": sc.ID, "ip": "10.20.0.50", "mac": "02:00:00:00:00:02", "hostname": "imprimante"}
+	if s := c.do("POST", "/api/v1/dhcp/reservations", res, nil); s != 201 {
+		t.Fatalf("create reservation: %d", s)
+	}
+	lease(t, h, net.HardwareAddr{2, 0, 0, 0, 0, 1}, "pc")
+	if ip := lease(t, h, net.HardwareAddr{2, 0, 0, 0, 0, 2}, "imprimante"); ip.String() != "10.20.0.50" {
+		t.Fatalf("reserved lease: %v", ip)
+	}
+	var d struct {
+		DHCP struct {
+			ActiveLeases int
+			Scopes       []struct{ Used, Size int }
+		}
+	}
+	if s := c.do("GET", "/api/v1/dashboard", nil, &d); s != 200 {
+		t.Fatalf("dashboard: %d", s)
+	}
+	// Both leases are active; the pool fill level only counts the pool.
+	if d.DHCP.ActiveLeases != 2 || len(d.DHCP.Scopes) != 1 || d.DHCP.Scopes[0].Used != 1 || d.DHCP.Scopes[0].Size != 100 {
+		t.Fatalf("dashboard dhcp: %+v", d.DHCP)
 	}
 }

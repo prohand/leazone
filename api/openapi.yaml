@@ -2671,6 +2671,7 @@ components:
         giaddr: { type: string, description: "Relay address, empty in direct mode" }
         reserved: { type: boolean }
         dnsName: { type: [string, "null"], description: "FQDN registered in DNS" }
+        servedBy: { type: string, description: "Cluster only: name of the node that last gave or renewed the lease" }
 
     TechnitiumImportInput:
       type: object

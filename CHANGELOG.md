@@ -1,5 +1,18 @@
 # Changements
 
+## 1.3.2
+
+### Corrections
+
+- **« Baux actifs » restait à 0** (tableau de bord, pages Étendues et VLAN) quand les clients avaient une
+  **réservation hors de la plage** d'adresses : ces baux n'étaient pas comptés. Ils le sont maintenant. Le taux de
+  remplissage, lui, compte toujours seulement la plage.
+
+### Nouveautés
+
+- **Baux : colonne « Nœud » en cluster.** Elle montre le nœud qui a donné ou renouvelé chaque bail, utile en
+  partage 50/50. On peut trier et chercher dessus. Champ `servedBy` dans `GET /dhcp/leases`.
+
 ## 1.3.1
 
 ### Corrections (haute disponibilité)

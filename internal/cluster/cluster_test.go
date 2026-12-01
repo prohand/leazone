@@ -579,3 +579,18 @@ func TestReapplyAllFromSecondary(t *testing.T) {
 		t.Fatalf("second ReapplyAll: %d %v", k, err)
 	}
 }
+
+// Each node knows the names of both nodes (to show who served a lease).
+func TestNodeNames(t *testing.T) {
+	h := newHarness(t)
+	n1, n2 := h.add("node1", "primary"), h.add("node2", "secondary")
+	h.start(n1, "primary")
+	h.start(n2, "secondary")
+	h.waitRole(n2, proto.RoleSecondary, 3*time.Second)
+	for _, tn := range []*testNode{n1, n2} {
+		names := tn.node.NodeNames()
+		if names[n1.node.d.NodeID] != "node1" || names[n2.node.d.NodeID] != "node2" {
+			t.Fatalf("names seen by %s: %v", tn.node.d.Config.NodeName, names)
+		}
+	}
+}
