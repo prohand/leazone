@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/store"
@@ -531,5 +532,51 @@ func TestTokenUseIsNotConfig(t *testing.T) {
 	exec(t, adb, `UPDATE api_tokens SET revoked_at = 9 WHERE id = 't1'`)
 	if _, after, _ := a.Position(ctx); after != before+1 {
 		t.Fatal("token revocation not journaled")
+	}
+}
+
+// State deleted on one node while the other was away (login guard reset,
+// passkey removed...) does not come back with the full exchange, and is
+// deleted on the other node, unless written there afterwards. Used TOTP
+// counters and recovery codes are kept on both (anti-replay).
+func TestFullExchangeKeepsDeletions(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	for _, db := range []*store.DB{adb, bdb} {
+		exec(t, db, `INSERT INTO login_guard(key, failures, locked_until, updated_at) VALUES ('ip:1', 5, 9999, 100), ('ip:2', 5, 9999, 100)`)
+		exec(t, db, `INSERT INTO webauthn_usage(credential_id, sign_count, last_used_at) VALUES (X'0A0B', 3, 100)`)
+		exec(t, db, `INSERT INTO totp_usage(user_id, last_counter) VALUES ('u1', 42)`)
+	}
+	// b is away: a resets the guards, forgets the passkey and the TOTP.
+	exec(t, adb, `DELETE FROM login_guard`)
+	exec(t, adb, `DELETE FROM webauthn_usage`)
+	exec(t, adb, `DELETE FROM totp_usage`)
+	// Meanwhile b records a new failure for ip:2 (after the deletion).
+	exec(t, bdb, `UPDATE login_guard SET failures = 6, updated_at = ? WHERE key = 'ip:2'`, time.Now().Add(time.Hour).UnixMilli())
+	fa, err := a.FullState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb, _ := b.FullState(ctx)
+	if err := a.ApplyFullState(ctx, fb); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ApplyFullState(ctx, fa); err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []*store.DB{adb, bdb} {
+		if count(db, `SELECT COUNT(*) FROM login_guard WHERE key = 'ip:1'`) != 0 {
+			t.Fatal("login guard reset came back")
+		}
+		if count(db, `SELECT COUNT(*) FROM login_guard WHERE key = 'ip:2' AND failures = 6`) != 1 {
+			t.Fatal("failure recorded after the reset lost")
+		}
+		if count(db, `SELECT COUNT(*) FROM webauthn_usage`) != 0 {
+			t.Fatal("deleted passkey usage came back")
+		}
+		if count(db, `SELECT COUNT(*) FROM totp_usage WHERE last_counter = 42`) != 1 {
+			t.Fatal("used TOTP counter forgotten (replay)")
+		}
 	}
 }

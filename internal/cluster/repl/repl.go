@@ -106,6 +106,13 @@ func Open(ctx context.Context, db *store.DB) (*Store, error) {
 		s.state[name] = t
 		s.byName[name] = t
 	}
+	// Deletions of state rows, so that a full exchange does not bring them
+	// back (see FullState). Not part of the migrations: generated like the
+	// triggers, harmless for an older version.
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS state_tombstones (
+		tbl TEXT NOT NULL, pk TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (tbl, pk))`); err != nil {
+		return nil, err
+	}
 	return s, s.installTriggers(ctx)
 }
 
@@ -284,6 +291,12 @@ func (s *Store) installTriggers(ctx context.Context) error {
 		guard := `(SELECT applying = 0 FROM repl_state WHERE id = 1)`
 		put := fmt.Sprintf(`INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'upsert', %s)`, t.name, t.rowJSON("NEW"))
 		del := fmt.Sprintf(`INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'delete', json_object('%s', %s))`, t.name, t.pk, t.pkExpr("OLD"))
+		if !unionTables[t.name] && !localDeletes[t.name] {
+			// A local write of the key revives it; a local delete buries it.
+			put += fmt.Sprintf(`; DELETE FROM state_tombstones WHERE tbl = '%s' AND pk = CAST(%s AS TEXT)`, t.name, t.pkExpr("NEW"))
+			del += fmt.Sprintf(`; INSERT INTO state_tombstones(tbl, pk, at) VALUES ('%s', CAST(%s AS TEXT), %s)
+				ON CONFLICT(tbl, pk) DO UPDATE SET at = excluded.at`, t.name, t.pkExpr("OLD"), nowMs)
+		}
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put),
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put))
@@ -1060,7 +1073,23 @@ func (s *Store) TrimOutbox(ctx context.Context, keep int) error {
 	return err
 }
 
-// FullState returns every state row (initial exchange after a (re)join).
+// unionTables keep every row ever seen on either node: a used TOTP
+// counter or recovery code must never become usable again, so their
+// deletions are not carried by the full exchange (anti-replay).
+var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true}
+
+// rowTime is the column that dates a state row, to order it against a
+// deletion (a row written after the deletion wins). Tables without one:
+// the deletion wins while it is remembered.
+var rowTime = map[string]string{"sessions": "last_seen_at", "login_guard": "updated_at", "webauthn_usage": "last_used_at",
+	"user_activity": "last_login_at"}
+
+// tombstoneKeep is how long deletions are remembered for a full exchange.
+const tombstoneKeep = 30 * 24 * time.Hour
+
+// FullState returns every state row (initial exchange after a (re)join),
+// then the deletions made here (op "delete" with the time "_deletedAt"),
+// so that the peer drops the rows deleted while it was away.
 func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
 	var out []proto.StateRow
 	names := make([]string, 0, len(s.state))
@@ -1077,7 +1106,115 @@ func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
 			out = append(out, proto.StateRow{Table: n, Op: "upsert", Row: r})
 		}
 	}
-	return out, nil
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < ?`, time.Now().Add(-tombstoneKeep).UnixMilli()); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT tbl, pk, at FROM state_tombstones ORDER BY tbl, pk`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tbl, pk string
+		var at int64
+		if err := rows.Scan(&tbl, &pk, &at); err != nil {
+			return nil, err
+		}
+		t := s.state[tbl]
+		if t == nil || unionTables[tbl] || localDeletes[tbl] {
+			continue
+		}
+		b, _ := json.Marshal(map[string]any{t.pk: pk, "_deletedAt": at})
+		out = append(out, proto.StateRow{Table: tbl, Op: "delete", Row: string(b)})
+	}
+	return out, rows.Err()
+}
+
+// ApplyFullState merges the full state of the peer (FullState). Unlike
+// ApplyState it compares rows with deletions: a row deleted here since it
+// was last written is not brought back, and a deletion made on the peer
+// removes the row here unless it was written again afterwards. The union
+// tables (anti-replay) keep every row.
+func (s *Store) ApplyFullState(ctx context.Context, rows []proto.StateRow) error {
+	var keep []proto.StateRow
+	err := func() error {
+		for _, r := range rows {
+			t := s.state[r.Table]
+			if t == nil || unionTables[t.name] || localDeletes[t.name] {
+				if r.Op != "delete" {
+					keep = append(keep, r)
+				}
+				continue
+			}
+			row, err := decodeRow(r.Row)
+			if err != nil {
+				return err
+			}
+			key := fmt.Sprint(row[t.pk])
+			if r.Op == "delete" {
+				at, ok := intOf(row["_deletedAt"])
+				if !ok {
+					continue
+				}
+				newer, err := s.writtenAfter(ctx, t, key, at)
+				if err != nil {
+					return err
+				}
+				if !newer {
+					keep = append(keep, r)
+				}
+				continue
+			}
+			var at int64
+			err = s.db.QueryRowContext(ctx, `SELECT at FROM state_tombstones WHERE tbl = ? AND pk = ?`, t.name, key).Scan(&at)
+			if errors.Is(err, sql.ErrNoRows) {
+				keep = append(keep, r)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if v, ok := intOf(row[rowTime[t.name]]); ok && rowTime[t.name] != "" && v > at {
+				keep = append(keep, r) // written on the peer after our deletion
+			}
+		}
+		return nil
+	}()
+	if err != nil {
+		return err
+	}
+	return s.ApplyState(ctx, keep)
+}
+
+// writtenAfter reports whether the local row key of t was written after at
+// (false when it does not exist or cannot be dated).
+func (s *Store) writtenAfter(ctx context.Context, t *table, key string, at int64) (bool, error) {
+	col := rowTime[t.name]
+	if col == "" {
+		return false, nil
+	}
+	var v sql.NullInt64
+	err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM %s AS NEW WHERE CAST(%s AS TEXT) = ?`, col, t.name, t.pkExpr("NEW")), key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return v.Valid && v.Int64 > at, nil
+}
+
+func intOf(v any) (int64, bool) {
+	switch x := v.(type) {
+	case json.Number:
+		i, err := x.Int64()
+		return i, err == nil
+	case float64:
+		return int64(x), true
+	case int64:
+		return x, true
+	}
+	return 0, false
 }
 
 // merge rules: column -> "max" (keep the larger), "keep" (never overwrite

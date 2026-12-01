@@ -624,7 +624,7 @@ func (n *Node) fullExchange(ctx context.Context, p *peer) error {
 	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/state", nil, &rows); err != nil {
 		return fmt.Errorf("état : %w", err)
 	}
-	if err := n.d.Repl.ApplyState(cctx, rows); err != nil {
+	if err := n.d.Repl.ApplyFullState(cctx, rows); err != nil {
 		return fmt.Errorf("état : %w", err)
 	}
 	if len(unknown) > 0 {
