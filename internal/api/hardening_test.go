@@ -84,7 +84,7 @@ func TestWebAuthnOriginFromConfig(t *testing.T) {
 	setRPID(t, h, "test")
 	if rp, why := rpFor(h, "evil.test", "https://evil.test"); why == "" {
 		t.Fatalf("sub-domain accepted without a public URL: %+v", rp)
-	} else if !strings.Contains(why, "LEAZONE_PUBLIC_URL") {
+	} else if !strings.Contains(why, "Adresse publique") {
 		t.Fatalf("unclear reason: %q", why)
 	}
 	if _, why := rpFor(h, "test", "https://test"); why != "" {

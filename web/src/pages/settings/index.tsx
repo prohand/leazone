@@ -4,6 +4,7 @@ import { WriteGuard } from "@/components/read-only"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BackupTab } from "./backup-tab"
 import { DnsTab } from "./dns-tab"
+import { GeneralTab } from "./general-tab"
 import { HttpsTab } from "./https-tab"
 import { ImportTab } from "./import-tab"
 import { ModulesTab } from "./modules-tab"
@@ -12,13 +13,15 @@ import { SecurityTab } from "./security-tab"
 export default function SettingsPage() {
   const [params, setParams] = useSearchParams()
   const t = params.get("tab")
-  const tab = t === "https" || t === "dns" || t === "modules" || t === "import" || t === "backup" ? t : "security"
+  const tab =
+    t === "security" || t === "https" || t === "dns" || t === "modules" || t === "import" || t === "backup" ? t : "general"
   return (
     <>
       <PageHeader title="Paramètres" description="Réglages du serveur. Réservé aux administrateurs." />
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
         <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
           <TabsList>
+            <TabsTrigger value="general">Général</TabsTrigger>
             <TabsTrigger value="security">Sécurité</TabsTrigger>
             <TabsTrigger value="https">HTTPS</TabsTrigger>
             <TabsTrigger value="dns">DNS</TabsTrigger>
@@ -27,6 +30,10 @@ export default function SettingsPage() {
             <TabsTrigger value="backup">Sauvegarde</TabsTrigger>
           </TabsList>
         </div>
+        <TabsContent value="general" className="mt-4">
+          {/* Not guarded as a whole: the settings of this node work on every node. */}
+          <GeneralTab />
+        </TabsContent>
         <TabsContent value="security" className="mt-4">
           <WriteGuard block>
             <SecurityTab />

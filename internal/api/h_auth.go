@@ -128,13 +128,13 @@ func (s *Server) rp(r *http.Request) (auth.RP, string) {
 		return auth.RP{}, "Les passkeys exigent un nom de domaine. Ouvrez l'interface par son nom (ex : https://leazone.mondomaine.lan), pas par une adresse IP."
 	}
 	id := s.auth.Security().WebAuthnRPID
-	if s.cfg.PublicURL != "" {
+	if publicURL := s.cfg.Public(); publicURL != "" {
 		pub := ""
-		if u, err := url.Parse(s.cfg.PublicURL); err == nil {
+		if u, err := url.Parse(publicURL); err == nil {
 			pub = hostOnly(u.Host)
 		}
 		if c.Host != pub {
-			return auth.RP{}, "Les passkeys ne fonctionnent qu'à l'adresse configurée (" + s.cfg.PublicURL +
+			return auth.RP{}, "Les passkeys ne fonctionnent qu'à l'adresse configurée (" + publicURL +
 				"). Ouvrez l'interface par cette adresse, pas par " + c.Host + "."
 		}
 		if id == "" {
@@ -143,7 +143,7 @@ func (s *Server) rp(r *http.Request) (auth.RP, string) {
 		if pub != id && !strings.HasSuffix(pub, "."+id) {
 			return auth.RP{}, "Le RP ID configuré (" + id + ") ne correspond pas à l'adresse de l'interface (" + pub + ")."
 		}
-		return auth.RP{ID: id, Origins: []string{s.cfg.PublicURL}}, ""
+		return auth.RP{ID: id, Origins: []string{publicURL}}, ""
 	}
 	if id == "" {
 		id = c.Host
@@ -151,7 +151,7 @@ func (s *Server) rp(r *http.Request) (auth.RP, string) {
 	if c.Host != id {
 		if strings.HasSuffix(c.Host, "."+id) {
 			return auth.RP{}, "Le RP ID configuré (" + id + ") est un domaine parent du nom utilisé dans le navigateur (" + c.Host +
-				") : indiquez l'adresse exacte de l'interface dans LEAZONE_PUBLIC_URL (ex : https://" + c.Host + ") pour utiliser les passkeys."
+				") : indiquez l'adresse exacte de l'interface dans Paramètres > Général > Adresse publique (ex : https://" + c.Host + ") pour utiliser les passkeys."
 		}
 		return auth.RP{}, "Le RP ID configuré (" + id + ") ne correspond pas au nom utilisé dans le navigateur (" + c.Host + ")."
 	}
@@ -172,7 +172,16 @@ func (s *Server) rpOrFail(w http.ResponseWriter, r *http.Request) (auth.RP, bool
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	p := current(r)
 	if p == nil || p.Session == nil {
-		writeJSON(w, http.StatusOK, sessionState{State: "anonymous"})
+		// First start: no account yet.
+		st, err := s.setupState(r.Context())
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if st == "" {
+			st = "anonymous"
+		}
+		writeJSON(w, http.StatusOK, sessionState{State: st})
 		return
 	}
 	s.writeState(w, r, p.User, p.Session)

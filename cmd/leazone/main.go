@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -41,6 +42,7 @@ Commandes :
   admin reset-mfa <user>        Supprime le MFA d'un compte (secours)
   admin reset-password <user>   Donne un nouveau mot de passe à un compte (secours)
   admin reset-ui-allowlist      Vide la liste d'IP autorisées pour l'interface
+  admin setup-code              Affiche le code du premier démarrage (création du compte admin)
   backup [-o fichier] [--password-file f]
                                 Sauvegarde toute la config en YAML (sortie standard par défaut).
                                 Mot de passe : --password-file ou LEAZONE_BACKUP_PASSWORD_FILE
@@ -115,10 +117,24 @@ func serve() int {
 		return 1
 	}
 	log, closer := logging.Setup(cfg.LogLevel, cfg.LogFormat, cfg.LogDir)
-	defer closer.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	if err := app.Run(ctx, cfg, log); err != nil {
+	err := app.Run(ctx, cfg, log)
+	stop()
+	if errors.Is(err, app.ErrRestart) {
+		// New settings saved from the web interface: start again in a fresh
+		// process (every socket of this one is closed on exec).
+		closer.Close()
+		exe, xerr := os.Executable()
+		if xerr == nil {
+			xerr = syscall.Exec(exe, os.Args, os.Environ())
+		}
+		// Exec failed: exit, Docker (restart: unless-stopped) starts the
+		// container again.
+		fmt.Fprintln(os.Stderr, "restart:", xerr)
+		return 3
+	}
+	defer closer.Close()
+	if err != nil {
 		log.Error("fatal", "err", err)
 		return 1
 	}
@@ -226,7 +242,7 @@ func admin(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		req.Args["user"] = args[1]
-	case "reset-ui-allowlist":
+	case "reset-ui-allowlist", "setup-code":
 	default:
 		fmt.Fprintf(stderr, "commande admin inconnue : %s\n", args[0])
 		return 2

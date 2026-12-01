@@ -105,3 +105,10 @@ export type DhcpLogEvent = NonNullable<DhcpLogEntry["event"]>
 export type LogSettings = S["LogSettings"]
 export type LogStatus = S["LogStatus"]
 export type RestoreResult = S["RestoreResult"]
+
+// ---- Settings saved from the interface (formerly environment variables) ----
+export type GeneralSettings = S["GeneralSettings"]
+export type ClusterSetup = S["ClusterSetup"]
+export type ClusterSetupView = S["ClusterSetupView"]
+export type ClusterSetupRequest = S["ClusterSetupRequest"]
+export type ClusterCredentials = S["ClusterCredentials"]

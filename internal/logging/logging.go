@@ -15,18 +15,8 @@ import (
 // Setup returns a logger writing to stdout (text or json) and, when logDir is
 // writable, to <logDir>/leazone.log (json, rotated at 20 MB, 5 files kept).
 func Setup(level, format, logDir string) (*slog.Logger, io.Closer) {
-	var lvl slog.Level
-	switch strings.ToLower(level) {
-	case "debug":
-		lvl = slog.LevelDebug
-	case "warn", "warning":
-		lvl = slog.LevelWarn
-	case "error":
-		lvl = slog.LevelError
-	default:
-		lvl = slog.LevelInfo
-	}
-	opts := &slog.HandlerOptions{Level: lvl}
+	SetLevel(level)
+	opts := &slog.HandlerOptions{Level: &levelVar}
 	var stdout slog.Handler
 	if format == "json" {
 		stdout = slog.NewJSONHandler(os.Stdout, opts)
@@ -51,6 +41,25 @@ func Setup(level, format, logDir string) (*slog.Logger, io.Closer) {
 		}
 	}
 	return slog.New(multi(handlers)), closer
+}
+
+// levelVar is the level of every logger made by Setup: it can change while
+// the node runs (web interface).
+var levelVar slog.LevelVar
+
+// SetLevel changes the log level (debug, info, warn or error; anything else
+// is info).
+func SetLevel(level string) {
+	switch strings.ToLower(level) {
+	case "debug":
+		levelVar.Set(slog.LevelDebug)
+	case "warn", "warning":
+		levelVar.Set(slog.LevelWarn)
+	case "error":
+		levelVar.Set(slog.LevelError)
+	default:
+		levelVar.Set(slog.LevelInfo)
+	}
 }
 
 type nopCloser struct{}

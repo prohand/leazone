@@ -53,6 +53,83 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
 
+  /setup:
+    get:
+      summary: First start state (no account yet)
+      security: []
+      responses:
+        "200":
+          description: >
+            setup_required: create the first admin account (POST /setup/admin) or join a cluster
+            (POST /setup/join), with the setup code printed in the logs (docker logs).
+            cluster_syncing: this node joined a cluster and waits for the accounts of the primary.
+            done: accounts exist.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state: { type: string, enum: [setup_required, cluster_syncing, done] }
+
+  /setup/admin:
+    post:
+      summary: Create the first admin account (first start only, setup code required)
+      description: >
+        The setup code is printed once per start in the logs (docker logs leazone), or by
+        `leazone admin setup-code`. Wrong codes count like wrong passwords (rate limited per client).
+        Returns the new session: the MFA setup comes next.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, username, password]
+              properties:
+                code: { type: string }
+                username: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Account created, session started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionState" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+
+  /setup/join:
+    post:
+      summary: Join a cluster with the join code of the first node (first start only, setup code required). The node restarts.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, joinCode]
+              properties:
+                code: { type: string }
+                joinCode: { type: string, description: "lzj1-... shown on the first node" }
+                nodeName: { type: string }
+      responses:
+        "200":
+          description: Saved; the node restarts and synchronizes with the primary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  address: { type: string }
+                  peer: { type: string }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+
   /auth/login:
     post:
       summary: Password login (first factor)
@@ -544,6 +621,59 @@ paths:
                 type: object
                 properties:
                   temporaryPassword: { type: string }
+
+  /settings/general:
+    get:
+      summary: General settings (admin). `fixed` lists the settings set by an environment variable or leazone.yaml (read-only).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeneralSettings" }
+    put:
+      summary: Update the general settings, shared by the nodes (admin, step-up). Missing fields are kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                publicUrl: { type: string }
+                trustedProxies: { type: array, items: { type: string } }
+                logLevel: { type: string, enum: [debug, info, warn, error] }
+                autoBackup: { type: boolean }
+                backupPassword: { type: string, description: "empty = keep the saved password" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeneralSettings" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /settings/node:
+    put:
+      summary: Change the address of the web interface of this node (admin, step-up). The node restarts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [httpListen]
+              properties:
+                httpListen: { type: string, description: "8443, :8443 or 192.168.1.2:8443" }
+      responses:
+        "200": { $ref: "#/components/responses/Restarting" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /system/restart:
+    post:
+      summary: Restart this node (admin, step-up)
+      responses:
+        "200": { $ref: "#/components/responses/Restarting" }
 
   /settings/security:
     get:
@@ -1156,6 +1286,54 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ClusterView" }
+  /cluster/setup:
+    get:
+      summary: High availability setup of this node (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterSetup" }
+    post:
+      summary: Create a cluster with this node as the first node (admin, step-up). Returns the join code of the other node and the witness key. The cluster starts with the next restart (POST /system/restart), once the witness runs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClusterSetupRequest" }
+      responses:
+        "200":
+          description: Saved; in effect after the next restart
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterCredentials" }
+        "422": { $ref: "#/components/responses/Problem" }
+    put:
+      summary: Change the high availability setup of this node (admin, step-up). The cluster key is kept. The node restarts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClusterSetupRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Restarting" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Leave the cluster (admin, step-up). This node becomes a single node and keeps its configuration. It restarts.
+      responses:
+        "200": { $ref: "#/components/responses/Restarting" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /cluster/credentials:
+    get:
+      summary: Join code of the other node and witness key (admin, step-up). Secrets.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterCredentials" }
+        "422": { $ref: "#/components/responses/Problem" }
   /cluster/settings:
     get:
       summary: Cluster settings
@@ -1766,6 +1944,15 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    Restarting:
+      description: Saved; the node restarts in about one second
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [restarting]
+            properties:
+              restarting: { type: boolean }
 
   schemas:
     Problem:
@@ -1792,15 +1979,85 @@ components:
         passkeysUnavailableReason: { type: string }
         selfSignedCertificate: { type: boolean, description: "Show the warning banner" }
 
+    GeneralSettings:
+      type: object
+      required: [publicUrl, trustedProxies, logLevel, autoBackup, backupPasswordSet, httpListen, nodeName, fixed]
+      properties:
+        publicUrl: { type: string }
+        trustedProxies: { type: array, items: { type: string } }
+        logLevel: { type: string }
+        autoBackup: { type: boolean }
+        backupPasswordSet: { type: boolean }
+        httpListen: { type: string, description: "Address of the web interface of this node" }
+        nodeName: { type: string }
+        fixed:
+          type: object
+          description: "Setting name (publicUrl, trustedProxies, logLevel, httpListen, backupPassword, cluster) -> environment variable or file that sets it"
+          additionalProperties: { type: string }
+
+    ClusterSetupView:
+      type: object
+      required: [nodeName, address, peer, port, witness, vip, vipInterface, preferredRole]
+      properties:
+        nodeName: { type: string }
+        address: { type: string }
+        peer: { type: string }
+        port: { type: integer }
+        witness: { type: string }
+        vip: { type: string }
+        vipInterface: { type: string }
+        preferredRole: { type: string, enum: [primary, secondary] }
+
+    ClusterSetup:
+      type: object
+      required: [mode, addresses, hostname, netAdmin, pending]
+      properties:
+        mode: { type: string, enum: [none, ui, env] }
+        fixedBy: { type: string }
+        settings: { $ref: "#/components/schemas/ClusterSetupView" }
+        addresses:
+          type: array
+          items:
+            type: object
+            required: [ip, interface, prefix]
+            properties:
+              ip: { type: string }
+              interface: { type: string }
+              prefix: { type: string }
+        hostname: { type: string }
+        netAdmin: { type: boolean, description: "The container may manage a virtual IP (NET_ADMIN)" }
+        pending: { type: boolean, description: "Cluster created, in effect after the next restart" }
+
+    ClusterSetupRequest:
+      type: object
+      required: [address, peer]
+      properties:
+        nodeName: { type: string }
+        address: { type: string, description: "IP of this node" }
+        peer: { type: string, description: "IP of the other node" }
+        witness: { type: string, description: "empty, ping:IP1[,IP2,IP3] (connected while one answers), or the IP of a witness container (https://IP:7443)" }
+        vip: { type: string, description: "virtual IP (IPv4), optional" }
+        preferredRole: { type: string, enum: [primary, secondary] }
+
+    ClusterCredentials:
+      type: object
+      required: [joinCode, witnessKey, peer]
+      properties:
+        joinCode: { type: string, description: "To paste on the other node (first start page). Contains the cluster key." }
+        witnessKey: { type: string }
+        peer: { type: string }
+
     SessionState:
       type: object
       required: [state]
       properties:
         state:
           type: string
-          enum: [anonymous, mfa_required, mfa_setup_required, authenticated]
+          enum: [anonymous, setup_required, cluster_syncing, mfa_required, mfa_setup_required, authenticated]
           description: |
             anonymous: not logged in.
+            setup_required: first start, no account yet (see /setup).
+            cluster_syncing: this node joined a cluster and waits for the accounts of the primary.
             mfa_required: password OK, a second factor is needed (see mfaMethods).
             mfa_setup_required: the user must enroll a MFA method (see allowedMfaMethods) before using the UI.
             authenticated: full access according to role.

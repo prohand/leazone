@@ -10,6 +10,7 @@ import { RequireAdmin } from "@/pages/forbidden"
 const LoginPage = React.lazy(() => import("@/pages/login"))
 const LoginMfaPage = React.lazy(() => import("@/pages/login-mfa"))
 const SetupMfaPage = React.lazy(() => import("@/pages/setup-mfa"))
+const SetupPage = React.lazy(() => import("@/pages/setup"))
 const DashboardPage = React.lazy(() => import("@/pages/dashboard"))
 const AccountPage = React.lazy(() => import("@/pages/account"))
 const UsersPage = React.lazy(() => import("@/pages/users"))
@@ -41,6 +42,7 @@ export const router = createBrowserRouter([
   {
     element: <Root />,
     children: [
+      { path: "/setup", element: <AuthGate allow={["setup_required", "cluster_syncing"]}><SetupPage /></AuthGate> },
       { path: "/login", element: <AuthGate allow="anonymous"><LoginPage /></AuthGate> },
       { path: "/login/mfa", element: <AuthGate allow="mfa_required"><LoginMfaPage /></AuthGate> },
       { path: "/setup-mfa", element: <AuthGate allow="mfa_setup_required"><SetupMfaPage /></AuthGate> },

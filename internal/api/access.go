@@ -93,6 +93,9 @@ func localRoute(method, path string) bool {
 		return true
 	case strings.HasPrefix(path, "/cluster/") && path != "/cluster/settings":
 		return true
+	case strings.HasPrefix(path, "/setup/"), path == "/settings/node":
+		// First start (no account yet) and settings of this node only.
+		return true
 	}
 	return false
 }

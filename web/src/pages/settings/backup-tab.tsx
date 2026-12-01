@@ -1,20 +1,20 @@
 import * as React from "react"
 import { useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Archive, Download, FileCheck2, FileUp, HardDrive, Info, Loader2, RotateCcw, TriangleAlert } from "lucide-react"
+import { Archive, Download, FileCheck2, FileUp, HardDrive, Loader2, RotateCcw, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { api, requestFile } from "@/api/client"
-import { backupsQuery } from "@/api/queries"
+import { backupsQuery, generalSettingsQuery, qk } from "@/api/queries"
 import type { RestoreResult } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CopyButton } from "@/components/copy-button"
 import { Field, FormError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { usePermissions } from "@/hooks/use-cluster"
 import { downloadBlob } from "@/lib/download"
@@ -414,16 +414,9 @@ function AutoBackupsCard() {
         ) : list.isError ? (
           <p className="text-sm text-destructive">{errorMessage(list.error)}</p>
         ) : !list.data?.enabled ? (
-          <Alert data-testid="auto-backups-off">
-            <Info />
-            <AlertTitle>Désactivées</AlertTitle>
-            <AlertDescription>
-              <p>
-                Ajoutez <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">LEAZONE_BACKUP_PASSWORD_FILE</code> pour une sauvegarde automatique
-                chaque jour dans /data/backups (7 gardées).
-              </p>
-            </AlertDescription>
-          </Alert>
+          <p className="text-sm text-muted-foreground" data-testid="auto-backups-off">
+            Désactivées. Activez-les ci-dessous.
+          </p>
         ) : items.length === 0 ? (
           <p className="text-sm text-muted-foreground">Aucune sauvegarde pour l'instant : la première sera faite dans la journée.</p>
         ) : (
@@ -462,8 +455,92 @@ function AutoBackupsCard() {
             </Table>
           </div>
         )}
+        <div className="mt-6 border-t pt-6">
+          <AutoBackupSettings />
+        </div>
       </CardContent>
     </Card>
+  )
+}
+
+/** Turns the daily backups on or off and sets their password (shared by the nodes). */
+function AutoBackupSettings() {
+  const qc = useQueryClient()
+  const settings = useQuery(generalSettingsQuery)
+  const [enabled, setEnabled] = React.useState<boolean | null>(null)
+  const [password, setPassword] = React.useState("")
+  const [confirm, setConfirm] = React.useState("")
+  const [errors, setErrors] = React.useState<Record<string, string>>({})
+  const save = useMutation({
+    mutationFn: (body: { autoBackup: boolean; backupPassword?: string }) => api.put("/settings/general", { body }),
+    meta: { silent: true },
+    onSuccess: (s) => {
+      qc.setQueryData(qk.generalSettings, s)
+      void qc.invalidateQueries({ queryKey: backupsQuery.queryKey })
+      setPassword("")
+      setConfirm("")
+      setEnabled(null)
+      toast.success(s.autoBackup ? "Sauvegardes automatiques activées." : "Sauvegardes automatiques désactivées.")
+    },
+    onError: (e) => {
+      setErrors({ password: fieldError(e, "backupPassword") ?? "" })
+      toastError(e)
+    },
+  })
+  if (!settings.data) return null
+  const s = settings.data
+  const fixed = s.fixed?.backupPassword
+  if (fixed) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Mot de passe réglé par <code>{fixed}</code> : modifiable seulement à cet endroit.
+      </p>
+    )
+  }
+  const on = enabled ?? s.autoBackup
+  const needPassword = on && !s.backupPasswordSet
+  const dirty = on !== s.autoBackup || password !== ""
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    const errs: Record<string, string> = {}
+    if ((needPassword || password) && password.length < MIN_PASSWORD) errs.password = `Au moins ${MIN_PASSWORD} caractères.`
+    else if (password && password !== confirm) errs.confirm = "Les deux mots de passe sont différents."
+    setErrors(errs)
+    if (Object.keys(errs).length) return
+    save.mutate({ autoBackup: on, ...(password ? { backupPassword: password } : {}) })
+  }
+
+  return (
+    <WriteGuard block>
+      <form onSubmit={submit} noValidate className="space-y-4" data-testid="auto-backup-settings">
+        <label className="flex items-center gap-3">
+          <Switch checked={on} onCheckedChange={(v) => setEnabled(v)} />
+          <span className="text-sm font-medium">Une sauvegarde chaque jour</span>
+        </label>
+        {on && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label={s.backupPasswordSet ? "Nouveau mot de passe (facultatif)" : "Mot de passe des sauvegardes"}
+              htmlFor="auto-pw"
+              help="Chiffre les secrets des sauvegardes. Gardez-le en lieu sûr : il est demandé pour restaurer."
+              error={errors.password || undefined}
+            >
+              <Input id="auto-pw" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+            <Field label="Confirmer" htmlFor="auto-pw2" error={errors.confirm || undefined}>
+              <Input id="auto-pw2" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+            </Field>
+          </div>
+        )}
+        <div className="flex justify-end">
+          <Button type="submit" disabled={!dirty || save.isPending}>
+            {save.isPending && <Loader2 className="animate-spin" />}
+            Enregistrer
+          </Button>
+        </div>
+      </form>
+    </WriteGuard>
   )
 }
 

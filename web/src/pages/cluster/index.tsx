@@ -33,6 +33,7 @@ import { formatAgo, formatDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { ConflictsCard } from "./conflicts-card"
 import { SettingsCard } from "./settings-card"
+import { ClusterSetupCard, CreateClusterCard } from "./setup-card"
 
 type Confirm = "resync" | "failback" | "promote" | null
 
@@ -103,7 +104,7 @@ export default function ClusterPage() {
     return (
       <>
         <PageHeader title="Cluster" description="Haute disponibilité : deux nœuds Leazone et un témoin." />
-        <StandaloneCard />
+        {isAdmin ? <CreateClusterCard /> : <StandaloneCard />}
       </>
     )
   }
@@ -181,6 +182,11 @@ export default function ClusterPage() {
         <HistoryCard history={view.history ?? []} epoch={view.epoch} />
         <SettingsCard view={view} isAdmin={isAdmin} />
       </div>
+      {isAdmin && (
+        <div className="mt-4">
+          <ClusterSetupCard />
+        </div>
+      )}
 
       <ConfirmDialog
         open={confirm === "resync"}
@@ -234,22 +240,6 @@ export default function ClusterPage() {
 /* ------------------------------------------------------------------ */
 
 function StandaloneCard() {
-  const steps: React.ReactNode[] = [
-    <>
-      Sur le premier serveur, démarrez Leazone avec <Code>compose/ha-node1.yml</Code> (rôle d'origine : primaire).
-    </>,
-    <>
-      Sur le second serveur, démarrez <Code>compose/ha-node2.yml</Code> avec la même clé de cluster.
-    </>,
-    <>
-      Sur une troisième machine (même très petite), démarrez le témoin <Code>compose/witness.yml</Code>. Il évite d'avoir
-      deux primaires en même temps.
-    </>,
-    <>
-      Suivez la section <strong>« Haute disponibilité en 5 minutes »</strong> du README : clé de cluster, IP virtuelle et
-      vérifications.
-    </>,
-  ]
   return (
     <Card>
       <CardHeader className="flex flex-row items-start gap-4">
@@ -259,29 +249,13 @@ function StandaloneCard() {
         <div className="space-y-1.5">
           <CardTitle>Nœud seul (haute disponibilité non configurée)</CardTitle>
           <CardDescription>
-            Avec deux nœuds et un témoin, le DNS et le DHCP continuent de fonctionner si un serveur tombe. La configuration
-            est copiée automatiquement d'un nœud à l'autre.
+            Avec deux nœuds et un témoin, le DNS et le DHCP continuent de fonctionner si un serveur tombe. Un
+            administrateur peut créer le cluster depuis cette page.
           </CardDescription>
         </div>
       </CardHeader>
-      <CardContent>
-        <ol className="space-y-3">
-          {steps.map((s, i) => (
-            <li key={i} className="flex gap-3 text-sm">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium tabular-nums">
-                {i + 1}
-              </span>
-              <span className="pt-0.5">{s}</span>
-            </li>
-          ))}
-        </ol>
-      </CardContent>
     </Card>
   )
-}
-
-function Code({ children }: { children: React.ReactNode }) {
-  return <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs break-all">{children}</code>
 }
 
 /* ------------------------------------------------------------------ */
@@ -395,7 +369,7 @@ function NodeCard({ node: n, selfSeq }: { node: ClusterNode; selfSeq?: number })
 
 const witnessMode: Record<string, string> = {
   container: "conteneur témoin",
-  ping: "IP à pinger",
+  ping: "IP à pinguer",
   none: "aucun",
 }
 

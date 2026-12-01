@@ -96,7 +96,7 @@ func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.cfg.BackupPass != "", "items": files})
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.sys.BackupPassword(r.Context()) != "", "items": files})
 }
 
 func (s *Server) getBackup(w http.ResponseWriter, r *http.Request) {

@@ -99,7 +99,7 @@ func (m *Manager) leazoneAddr(a *netlink.Addr) bool {
 
 // ErrHostAddress is returned when the VIP is an address of the host itself.
 var ErrHostAddress = errors.New("l'IP virtuelle est déjà une adresse de l'hôte (adresse principale non gérée par Leazone) : " +
-	"elle n'est ni ajoutée ni retirée ; LEAZONE_VIP doit être une adresse libre")
+	"elle n'est ni ajoutée ni retirée ; l'IP virtuelle doit être une adresse libre")
 
 // Up adds the VIP and sends 3 gratuitous ARP.
 func (m *Manager) Up() error {

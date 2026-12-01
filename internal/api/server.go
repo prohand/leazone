@@ -10,6 +10,8 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prohand/leazone/internal/audit"
@@ -23,6 +25,7 @@ import (
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
+	"github.com/prohand/leazone/internal/sysconf"
 	"github.com/prohand/leazone/internal/tlsmgr"
 )
 
@@ -51,6 +54,15 @@ type Server struct {
 
 	// importClient overrides the HTTP client of imports (tests).
 	importClient *http.Client
+
+	// sys holds the settings changed from the interface (general, node, cluster).
+	sys *sysconf.Manager
+	// restart stops the node, which then starts again (new settings).
+	restart func()
+	// setupCode is asked by the first start page ("" = no setup).
+	setupCode string
+	setupMu   sync.Mutex
+	hasUsers  atomic.Bool
 }
 
 // Route documents a registered endpoint (used by the OpenAPI coverage test).
@@ -78,12 +90,21 @@ type Deps struct {
 	Log          *slog.Logger
 	UI           fs.FS
 	Spec         []byte // OpenAPI as JSON
+	// Sys holds the settings changed from the interface.
+	Sys *sysconf.Manager
+	// Restart stops the node so that it starts again with new settings.
+	Restart func()
+	// SetupCode is the code of the first start page ("" when accounts exist).
+	SetupCode string
 }
 
 // New builds the server and registers all routes.
 func New(d Deps) *Server {
 	s := &Server{cfg: d.Config, db: d.DB, auth: d.Auth, audit: d.Audit, tls: d.TLS, dns: d.DNS, dhcp: d.DHCP, cluster: d.Cluster, blocking: d.Blocking, stats: d.Stats, qlog: d.QueryLog, backup: d.Backup, afterRestore: d.AfterRestore, log: d.Log, ui: d.UI,
-		spec: d.Spec, mux: http.NewServeMux()}
+		spec: d.Spec, mux: http.NewServeMux(), sys: d.Sys, restart: d.Restart, setupCode: d.SetupCode}
+	if s.sys == nil {
+		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
+	}
 	s.registerRoutes()
 	return s
 }
@@ -204,9 +225,9 @@ func (s *Server) clientInfo(next http.Handler) http.Handler {
 			ci.Origin = "https://" + host
 			ci.Host = hostOnly(host)
 		}
-		if s.cfg.PublicURL != "" {
-			if u, err := url.Parse(s.cfg.PublicURL); err == nil && strings.EqualFold(hostOnly(u.Host), ci.Host) {
-				ci.Origin = s.cfg.PublicURL
+		if publicURL := s.cfg.Public(); publicURL != "" {
+			if u, err := url.Parse(publicURL); err == nil && strings.EqualFold(hostOnly(u.Host), ci.Host) {
+				ci.Origin = publicURL
 			}
 		}
 		// HSTS on direct access with a trusted certificate (imported or
