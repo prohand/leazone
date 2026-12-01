@@ -377,6 +377,10 @@ func (n *Node) markApplied() {
 	n.mu.Unlock()
 }
 
+// errEmptyPrimary refuses the snapshot of a primary that has no account.
+var errEmptyPrimary = errors.New("le primaire n'a aucune configuration (aucun compte) : synchronisation refusée " +
+	"pour ne pas effacer celle de ce nœud. Arrêtez le nœud vide, remettez-le à zéro puis faites-le rejoindre le cluster")
+
 // snapshotLocked replaces the config with the primary's (n.syncMu held).
 // When our history diverged, the local changes the primary does not have
 // are kept as conflicts first.
@@ -386,6 +390,11 @@ func (n *Node) snapshotLocked(ctx context.Context, p pullTarget, diverged bool, 
 	defer cancel()
 	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/snapshot", nil, &snap); err != nil {
 		return err
+	}
+	// A primary without any account never received a configuration (a node
+	// that joined, then took the role while alone): never let it wipe ours.
+	if len(snap.Tables["users"]) == 0 && n.hasConfig(ctx) {
+		return errEmptyPrimary
 	}
 	unwrap, _ := secrets.NewBox(n.kek)
 	dek, err := unwrap.Open(snap.DEK, "cluster-dek")

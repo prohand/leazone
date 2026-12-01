@@ -1,5 +1,18 @@
 # Changements
 
+## 1.3.1
+
+### Corrections (haute disponibilité)
+
+- **Un nœud qui vient de rejoindre un cluster pouvait effacer la configuration de l'autre.** S'il démarrait avant que
+  le serveur configuré n'active le cluster, il devenait primaire alors qu'il n'avait encore rien reçu (témoin « ping »,
+  ou historique local non vide après un premier démarrage). Le serveur configuré le suivait ensuite et prenait sa
+  configuration vide (DNS et DHCP arrêtés, ancienne configuration rangée en « conflits »). Désormais :
+  - un nœud sans aucun compte ne devient jamais primaire, ni seul ni par *Promouvoir ce nœud* (raison affichée sur
+    la page Cluster) ;
+  - un nœud configuré refuse la configuration d'un primaire qui n'a aucun compte, et garde la sienne.
+- README : les commandes `docker exec` utilisent `/leazone` (le binaire n'est pas dans le `PATH` de l'image).
+
 ## 1.3.0
 
 ### Nouveautés

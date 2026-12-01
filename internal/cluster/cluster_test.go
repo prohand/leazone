@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -129,6 +130,16 @@ func newHarness(t *testing.T) *harness {
 	return h
 }
 
+// addAdmin gives db the account of a configured node (same row on every
+// node, written before replication starts).
+func addAdmin(t *testing.T, db *store.DB) {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO users(id, username, role, password_hash, webauthn_handle, disabled, created_at, updated_at, password_changed_at)
+		VALUES ('u-admin', 'admin', 'admin', 'h', X'00FF10', 0, 1, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // add prepares a node (database survives restarts).
 func (h *harness) add(name, preferred string) *testNode { return h.addWith(name, 2000) }
 
@@ -143,6 +154,7 @@ func (h *harness) addWith(name string, leaseMs int) *testNode {
 	}
 	st := Settings{HeartbeatMs: 100, FailCount: 3, LeaseMs: leaseMs, FailbackMode: "auto", FailbackDelaySec: 0, DHCPMode: "load-balancing"}
 	_ = db.PutSetting(context.Background(), SettingsKey, st)
+	addAdmin(h.t, db) // a configured node (a node without account never becomes primary)
 	tn := &testNode{name: name, addr: freeAddr(h.t), db: db, dek: secrets.NewDEK()}
 	h.nodes[name] = tn
 	return tn
@@ -430,4 +442,65 @@ func testLogger() *slog.Logger {
 		return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	}
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func userCount(t *testing.T, tn *testNode) int {
+	t.Helper()
+	var n int
+	if err := tn.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A node that joined (no account yet) and starts before the configured
+// node never becomes primary, even as preferred primary and with the
+// witness: its empty configuration would replace the other node's.
+func TestJoiningNodeNeverBecomesPrimary(t *testing.T) {
+	h := newHarness(t)
+	n1, n2 := h.add("node1", "primary"), h.add("node2", "secondary")
+	if _, err := n2.db.Exec(`DELETE FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	h.start(n2, "primary")
+	time.Sleep(1500 * time.Millisecond)
+	if n2.node.IsPrimary() {
+		t.Fatal("a node without configuration became primary")
+	}
+	if err := n2.node.Promote(context.Background()); !errors.Is(err, errNoConfig) {
+		t.Fatalf("manual promotion of an empty node: %v", err)
+	}
+	// The configured node starts: it becomes primary, the other follows
+	// and receives the configuration.
+	h.start(n1, "secondary")
+	h.waitRole(n1, proto.RolePrimary, 5*time.Second)
+	h.waitRole(n2, proto.RoleSecondary, 5*time.Second)
+	h.waitSame(n1, n2, 3*time.Second)
+	if userCount(t, n2) != 1 || userCount(t, n1) != 1 {
+		t.Fatalf("accounts: node1 %d, node2 %d", userCount(t, n1), userCount(t, n2))
+	}
+}
+
+// A primary without any account (made primary by an older version) never
+// wipes the configuration of the node that follows it.
+func TestEmptyPrimaryDoesNotWipeFollower(t *testing.T) {
+	h := newHarness(t)
+	n1, n2 := h.add("node1", "primary"), h.add("node2", "secondary")
+	if _, err := n1.db.Exec(`DELETE FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	h.start(n1, "secondary")
+	if err := n1.node.becomePrimary(context.Background(), 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	h.start(n2, "primary")
+	time.Sleep(2 * time.Second)
+	if userCount(t, n2) != 1 {
+		t.Fatal("the configuration of the follower was replaced by an empty one")
+	}
+	var conflicts int
+	_ = n2.db.QueryRow(`SELECT COUNT(*) FROM conflicts`).Scan(&conflicts)
+	if conflicts != 0 {
+		t.Fatalf("%d conflicts saved for a refused snapshot", conflicts)
+	}
 }

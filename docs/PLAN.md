@@ -382,7 +382,7 @@ mot de passe OK ──▶ session "mfa_pending" ──▶ passkey / TOTP / code 
 passkey sans mot de passe ──▶ session "full" directement
 ```
 - Politique MFA : obligatoire pour tous / admins seulement ; méthodes : passkey seule ou passkey + TOTP.
-- Réinitialisation MFA par un admin : step-up exigé + audit. Secours CLI : `docker exec -it leazone leazone admin reset-mfa <user>` (via socket local).
+- Réinitialisation MFA par un admin : step-up exigé + audit. Secours CLI : `docker exec -it leazone /leazone admin reset-mfa <user>` (via socket local).
 
 ### Protections
 - Limites : par IP (seau de jetons) **et** par compte ; après 5 échecs, blocage 1 min, doublé à chaque fois (max 1 h). Message identique que le compte existe ou non.

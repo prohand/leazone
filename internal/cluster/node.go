@@ -678,6 +678,14 @@ func (n *Node) asFollower(ctx context.Context) {
 		n.setRole(proto.RoleIsolated)
 		return
 	}
+	// A node that never received the configuration of a primary (no
+	// account: it just joined) never becomes primary, whatever the witness
+	// says: its empty configuration would replace the other node's.
+	if !n.hasConfig(ctx) {
+		n.setRole(proto.RoleIsolated)
+		n.noteBlocked(errNoConfig.Error())
+		return
+	}
 	n.promoteMu.Lock()
 	defer n.promoteMu.Unlock()
 	n.mu.Lock()
@@ -776,6 +784,24 @@ func (n *Node) noteBlocked(reason string) {
 	if !same {
 		n.log().Warn("cannot become primary", "reason", reason)
 	}
+}
+
+// errNoConfig: this node has no configuration of its own yet.
+var errNoConfig = errors.New("ce nœud n'a pas encore reçu la configuration du primaire (aucun compte) : " +
+	"il ne peut pas devenir primaire. Démarrez et activez d'abord le cluster sur le serveur déjà configuré")
+
+// hasConfig reports whether this node holds a configuration (at least one
+// account). A node that joined a cluster has none until the primary sent
+// it. Unknown (no database, error): true, the other checks apply.
+func (n *Node) hasConfig(ctx context.Context) bool {
+	if n.d.DB == nil {
+		return true
+	}
+	var ok bool
+	if err := n.d.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users)`).Scan(&ok); err != nil {
+		return true
+	}
+	return ok
 }
 
 func (n *Node) promoteReason(peerUp *peer) string {
@@ -1038,6 +1064,10 @@ func (n *Node) Promote(ctx context.Context) error {
 	if n.role == proto.RolePrimary || n.handingOff {
 		n.mu.Unlock()
 		return errors.New("ce nœud est déjà primaire")
+	}
+	if !n.hasConfig(ctx) {
+		n.mu.Unlock()
+		return errNoConfig
 	}
 	if p := n.livePrimary(); p != nil {
 		n.mu.Unlock()
