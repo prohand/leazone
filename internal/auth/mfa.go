@@ -167,8 +167,12 @@ func (s *Service) recoveryHash(userID, code string) string {
 
 // UseRecoveryCode consumes a recovery code. Each code works once.
 func (s *Service) UseRecoveryCode(ctx context.Context, userID, code string) error {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error { return s.useRecoveryCode(ctx, tx, userID, code) })
+}
+
+func (s *Service) useRecoveryCode(ctx context.Context, tx *sql.Tx, userID, code string) error {
 	want := s.recoveryHash(userID, code)
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.code_hash FROM recovery_codes c WHERE c.user_id = ?
+	rows, err := tx.QueryContext(ctx, `SELECT c.id, c.code_hash FROM recovery_codes c WHERE c.user_id = ?
 		AND NOT EXISTS (SELECT 1 FROM recovery_usage u WHERE u.code_id = c.id)`, userID)
 	if err != nil {
 		return err
@@ -188,7 +192,7 @@ func (s *Service) UseRecoveryCode(ctx context.Context, userID, code string) erro
 	if match == "" {
 		return ErrBadCode
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO recovery_usage(code_id, used_at) VALUES (?, ?)`, match, s.Now().UnixMilli())
+	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO recovery_usage(code_id, used_at) VALUES (?, ?)`, match, s.Now().UnixMilli())
 	if err != nil {
 		return err
 	}

@@ -108,7 +108,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		problem(w, http.StatusNotFound, TNotFound, "")
 	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, auth.ErrBadCode),
-		errors.Is(err, auth.ErrPasskeyRefused), errors.Is(err, auth.ErrBadToken), errors.Is(err, auth.ErrUserDisabled):
+		errors.Is(err, auth.ErrPasskeyRefused), errors.Is(err, auth.ErrBadToken), errors.Is(err, auth.ErrUserDisabled),
+		errors.Is(err, auth.ErrNoSession):
 		problem(w, http.StatusUnauthorized, TUnauthenticated, err.Error())
 	case errors.Is(err, auth.ErrCeremony), errors.Is(err, auth.ErrTOTPNoSetup), errors.Is(err, errBadRequest):
 		problem(w, http.StatusBadRequest, TBadRequest, err.Error())

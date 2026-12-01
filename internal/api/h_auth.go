@@ -431,12 +431,17 @@ func (s *Server) completeMFA(w http.ResponseWriter, r *http.Request, p *principa
 	if err != nil {
 		return err
 	}
+	s.loggedIn(w, r, p, token, se, method)
+	return nil
+}
+
+// loggedIn sets the cookie of the promoted session se and records the login.
+func (s *Server) loggedIn(w http.ResponseWriter, r *http.Request, p *principal, token string, se *auth.Session, method string) {
 	setSessionCookie(w, token)
 	p.Session = se
 	_ = s.auth.GuardReset(r.Context(), auth.MFAKey(p.User.Username))
 	_ = s.auth.TouchLogin(r.Context(), p.User.ID)
 	s.record(r, "auth.login.success", p.User.Username, audit.Success, map[string]any{"method": "password+" + method})
-	return nil
 }
 
 // codeCheck runs a code verification with brute-force protection: the per-IP
@@ -497,14 +502,17 @@ func (s *Server) mfaRecovery(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnauthorized, TUnauthenticated, "La politique de sécurité a changé : reconnectez-vous.")
 		return
 	}
-	if !s.codeCheck(w, r, "auth.mfa.failure", func(c string) error { return s.auth.UseRecoveryCode(r.Context(), p.User.ID, c) }) {
+	// The code is spent only if the session is promoted (same transaction).
+	var token string
+	var se *auth.Session
+	if !s.codeCheck(w, r, "auth.mfa.failure", func(c string) (err error) {
+		token, se, err = s.auth.PromoteSessionWithRecovery(r.Context(), p.Session, c, client(r).IP.String(), r.UserAgent())
+		return err
+	}) {
 		return
 	}
 	s.record(r, "auth.recovery_code.used", p.User.Username, audit.Success, nil)
-	if err := s.completeMFA(w, r, p, "recovery"); err != nil {
-		s.fail(w, r, err)
-		return
-	}
+	s.loggedIn(w, r, p, token, se, "recovery")
 	s.writeState(w, r, p.User, p.Session)
 }
 

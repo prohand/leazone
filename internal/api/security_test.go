@@ -5,6 +5,8 @@ import (
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -225,5 +227,15 @@ func TestPendingSessionEndsWithPolicyChange(t *testing.T) {
 	u, _ := h.auth.GetUserByName(context.Background(), "admin")
 	if m, _ := h.auth.MFA(context.Background(), u.ID); m.RecoveryRemaining != len(codes) {
 		t.Fatalf("recovery codes left: %d", m.RecoveryRemaining)
+	}
+}
+
+// A session that is gone (already promoted or revoked) answers 401, not 500.
+func TestNoSessionIs401(t *testing.T) {
+	h := newHarness(t, nil)
+	w := httptest.NewRecorder()
+	h.srv.fail(w, httptest.NewRequest("POST", "/api/v1/auth/mfa/totp", nil), auth.ErrNoSession)
+	if w.Code != 401 || !strings.Contains(w.Body.String(), TUnauthenticated) {
+		t.Fatalf("no session: %d %q", w.Code, w.Body.String())
 	}
 }

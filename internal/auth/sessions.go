@@ -152,6 +152,17 @@ func (s *Service) UpgradeSession(ctx context.Context, se *Session) error {
 // fixed or stolen pending cookie) is worthless afterwards. The fresh MFA
 // proof also counts as a step-up.
 func (s *Service) PromoteSession(ctx context.Context, se *Session, ip, ua string) (string, *Session, error) {
+	return s.promoteSession(ctx, se, ip, ua, nil)
+}
+
+// PromoteSessionWithRecovery is PromoteSession after a recovery code check:
+// the code is spent in the same transaction, so it stays usable when the
+// promotion fails (session already promoted or revoked).
+func (s *Service) PromoteSessionWithRecovery(ctx context.Context, se *Session, code, ip, ua string) (string, *Session, error) {
+	return s.promoteSession(ctx, se, ip, ua, func(tx *sql.Tx) error { return s.useRecoveryCode(ctx, tx, se.UserID, code) })
+}
+
+func (s *Service) promoteSession(ctx context.Context, se *Session, ip, ua string, before func(*sql.Tx) error) (string, *Session, error) {
 	token := base64.RawURLEncoding.EncodeToString(randomBytes(32))
 	now := s.Now()
 	elev := now.Add(StepUpWindow)
@@ -162,6 +173,11 @@ func (s *Service) PromoteSession(ctx context.Context, se *Session, ip, ua string
 		CSRF: base64.RawURLEncoding.EncodeToString(randomBytes(24)), CreatedAt: now, LastSeenAt: now,
 		ExpiresAt: now.Add(time.Duration(s.Security().SessionMaxHours) * time.Hour), ElevatedUntil: &elev, IP: ip, UserAgent: ua}
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if before != nil {
+			if err := before(tx); err != nil {
+				return err
+			}
+		}
 		// Revoked rather than deleted: in a cluster, a late copy of the old
 		// row from the other node cannot bring it back (revoked_at is kept).
 		res, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE id_hash = ? AND revoked_at IS NULL`, now.UnixMilli(), se.IDHash)
