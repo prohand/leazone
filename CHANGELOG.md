@@ -1,5 +1,15 @@
 # Changements
 
+## 1.2.1
+
+Nettoyage après le passage de la haute disponibilité dans l'interface.
+
+- Fichiers retirés : `compose/ha-node1.yml`, `compose/ha-node2.yml` et `compose/.env.ha.example`. Tous les nœuds
+  utilisent `compose/single.yml` ; le cluster se crée dans la page *Cluster*.
+- `compose/witness.yml` et le README décrivent seulement la méthode par l'interface.
+- Les variables `LEAZONE_CLUSTER_*`, `LEAZONE_WITNESS`, `LEAZONE_VIP*`… restent lues (installation automatisée) :
+  un cluster déjà réglé par variables continue de fonctionner si vous gardez votre propre fichier compose.
+
 ## 1.2.0
 
 Tout se règle dans l'interface web : le compose n'a plus besoin de variables ni de secrets.

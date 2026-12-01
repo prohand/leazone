@@ -580,25 +580,6 @@ La clé de cluster est étirée par Argon2id (64 Mio, une fois au démarrage). C
 aléatoires ; elle est rangée dans la base de chaque nœud, chiffrée par sa clé maître (`/data/keys`). Le code
 d'adhésion la contient : ne le partagez pas.
 
-Un témoin installé avant la version 2.0 du protocole de cluster reçoit encore la clé de cluster
-(`LEAZONE_CLUSTER_KEY_FILE`) : il fonctionne, mais affiche un avertissement « SÉCURITÉ ». Pour le passer à la clé
-du témoin, avec le `compose/witness.yml` de cette version :
-
-```bash
-# hôte 1 : calculer la clé du témoin
-docker compose -f compose/ha-node1.yml --env-file compose/.env exec -T leazone /leazone cluster witness-key > witness_key
-```
-
-```bash
-# copier vers l'hôte 3
-scp witness_key <hôte3>:<dossier-leazone>/compose/secrets/witness_key && rm witness_key
-```
-
-```bash
-# hôte 3 : relancer le témoin avec la clé du témoin, puis supprimer la clé de cluster de cet hôte
-docker compose -f compose/witness.yml up -d && rm compose/secrets/cluster_key
-```
-
 ### DHCP en HA
 
 - **Load-balancing** (par défaut) : chaque client est servi par un seul nœud selon le hachage de sa MAC ou de son
@@ -632,9 +613,6 @@ Le certificat importé est répliqué (chiffré) sur les deux nœuds.
    nœud 1 reprend son rôle.
 3. Les deux nœuds ont la même version : la configuration redevient modifiable.
 
-(Cluster monté avec l'ancienne méthode : remplacez `compose/single.yml` par `compose/ha-node1.yml` ou
-`compose/ha-node2.yml`, avec `--env-file compose/.env`.)
-
 Deux versions trop éloignées (version majeure différente, ou plus d'une version mineure d'écart) refusent de se
 synchroniser, avec un message clair sur la page Cluster : mettez-les à jour l'une après l'autre.
 
@@ -644,13 +622,7 @@ hôtes ensemble** (témoin, puis nœud 1, puis nœud 2, `pull` puis `up -d` sur 
 quelques secondes où les versions diffèrent, aucun nœud ne peut devenir primaire à tort : un nœud qui voit l'autre
 refuser ses certificats reste « incompatible » (pas de nouvelle adresse DHCP, pas de prise de rôle), et un primaire
 qui perd le témoin redevient secondaire. La configuration est en lecture seule et l'IP virtuelle peut manquer
-jusqu'à ce que les 3 hôtes soient à jour. Ensuite, passez le témoin à sa propre clé (« Clé du témoin » plus haut).
-
-### Ancienne méthode : réglages par variables
-
-Les clusters montés avant cette version (`compose/ha-node1.yml`, `ha-node2.yml`, `.env.ha.example`, clé dans
-`compose/secrets/cluster_key`) continuent de fonctionner sans rien changer. La page Cluster montre alors les réglages
-en lecture seule (« réglés par le compose ») ; le code d'adhésion et la clé du témoin restent consultables.
+jusqu'à ce que les 3 hôtes soient à jour.
 
 ---
 
@@ -725,7 +697,7 @@ lecture seule (« réglé par LEAZONE_… »).
 | `LEAZONE_PUBLIC_URL`, `LEAZONE_TRUSTED_PROXIES`, `LEAZONE_LOG_LEVEL` | Comme *Paramètres > Général* |
 | `LEAZONE_ADMIN_USER` + `LEAZONE_ADMIN_PASSWORD_FILE` | Créer le premier compte sans la page de premier démarrage (installation automatisée) |
 | `LEAZONE_BACKUP_PASSWORD_FILE` | Mot de passe des sauvegardes automatiques |
-| `LEAZONE_CLUSTER_*`, `LEAZONE_WITNESS`, `LEAZONE_VIP*`, `LEAZONE_NODE_NAME` | Ancienne méthode de HA (voir plus haut) |
+| `LEAZONE_CLUSTER_KEY_FILE`, `LEAZONE_CLUSTER_ADDR`, `LEAZONE_CLUSTER_PEERS`, `LEAZONE_CLUSTER_LISTEN`, `LEAZONE_WITNESS`, `LEAZONE_VIP`, `LEAZONE_VIP_INTERFACE`, `LEAZONE_NODE_NAME`, `LEAZONE_PREFERRED_ROLE` | HA sans l'interface (installation automatisée). Préférez la page *Cluster* : une seule de ces variables rend la HA non modifiable dans l'interface |
 | `LEAZONE_WITNESS_KEY_FILE` | Clé du témoin (conteneur `leazone witness` seulement) |
 | `LEAZONE_LOG_FORMAT` | Format de `docker logs` : `text` (défaut) ou `json` |
 | `LEAZONE_DNS_PORT` / `LEAZONE_DHCP_PORT` | Ports DNS et DHCP (tests seulement) |
