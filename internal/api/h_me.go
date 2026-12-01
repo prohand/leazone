@@ -128,8 +128,20 @@ func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 }
 
 // afterEnroll gives recovery codes on the first MFA method and finishes a
-// forced MFA setup.
+// forced MFA setup, only when the account now has a factor the policy
+// accepts.
 func (s *Server) afterEnroll(w http.ResponseWriter, r *http.Request, p *principal) {
+	if p.Session != nil && p.Session.Level == auth.LevelMFASetup {
+		m, err := s.auth.MFA(r.Context(), p.User.ID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if !s.auth.Security().FactorUsable(m) {
+			s.fail(w, r, auth.ErrTOTPNotAllowed)
+			return
+		}
+	}
 	codes, err := s.auth.EnsureRecoveryCodes(r.Context(), p.User.ID)
 	if err != nil {
 		s.fail(w, r, err)

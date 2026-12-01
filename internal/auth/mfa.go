@@ -44,8 +44,13 @@ func (s *Service) BeginTOTP(ctx context.Context, u *User) (TOTPSetup, error) {
 	return setup, err
 }
 
-// ConfirmTOTP activates the pending secret when code is right.
+// ConfirmTOTP activates the pending secret when code is right. The policy
+// is checked again: a secret set up before it changed to "passkey only"
+// must not become a factor.
 func (s *Service) ConfirmTOTP(ctx context.Context, u *User, code string) error {
+	if !s.Security().TOTPAllowed() {
+		return ErrTOTPNotAllowed
+	}
 	secret, confirmed, err := s.totpSecret(ctx, u.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrTOTPNoSetup

@@ -138,3 +138,26 @@ func TestPasskeyFailuresAreThrottled(t *testing.T) {
 		}
 	}
 }
+
+// A TOTP secret set up before the policy changed to "passkey only" cannot
+// be confirmed afterwards to finish the forced setup.
+func TestPendingTOTPRefusedAfterPasskeyOnly(t *testing.T) {
+	h := newHarness(t, nil)
+	c := h.client()
+	c.login("admin", adminPass)
+	var setup struct{ Secret string }
+	if s := c.do("POST", "/api/v1/me/totp/setup", nil, &setup); s != 200 {
+		t.Fatalf("totp setup: %d", s)
+	}
+	sec := h.auth.Security()
+	sec.MFAMethods = "passkey"
+	if _, err := h.auth.SetSecurity(context.Background(), sec); err != nil {
+		t.Fatal(err)
+	}
+	c = h.client()
+	if st := c.login("admin", adminPass); st.State != "mfa_setup_required" {
+		t.Fatalf("login: %s", st.State)
+	}
+	c.expect("POST", "/api/v1/me/totp/confirm", map[string]string{"code": totpCode(t, setup.Secret, time.Now())}, 403, TForbidden)
+	c.expect("GET", "/api/v1/users", nil, 403, TMFARequired)
+}
