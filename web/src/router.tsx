@@ -3,6 +3,7 @@ import { createBrowserRouter, Outlet } from "react-router"
 import { AppLayout } from "@/components/app-layout"
 import { AuthGate } from "@/components/auth-gate"
 import { RequireModule } from "@/components/module-gate"
+import { RouteError } from "@/components/route-error"
 import { FullScreenSpinner } from "@/components/spinner"
 import { RequireAdmin } from "@/pages/forbidden"
 
@@ -41,6 +42,8 @@ function Root() {
 export const router = createBrowserRouter([
   {
     element: <Root />,
+    // Also catches a page that cannot be loaded after an update (reloads once).
+    errorElement: <RouteError />,
     children: [
       { path: "/setup", element: <AuthGate allow={["setup_required", "cluster_syncing"]}><SetupPage /></AuthGate> },
       { path: "/login", element: <AuthGate allow="anonymous"><LoginPage /></AuthGate> },

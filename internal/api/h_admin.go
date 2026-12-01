@@ -12,6 +12,7 @@ import (
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/ids"
+	"github.com/prohand/leazone/internal/tlsmgr"
 )
 
 // ---- users ----
@@ -216,6 +217,78 @@ func (s *Server) importTLS(w http.ResponseWriter, r *http.Request) {
 	s.record(r, "tls.import", "https", audit.Success, map[string]any{"subject": info.Subject, "notAfter": info.NotAfter,
 		"fingerprint": info.Fingerprint})
 	writeJSON(w, http.StatusOK, info)
+}
+
+// ---- Let's Encrypt ----
+
+type acmeView struct {
+	Settings    tlsmgr.ACMESettings   `json:"settings"`
+	Status      tlsmgr.ACMEStatus     `json:"status"`
+	Providers   []tlsmgr.ProviderInfo `json:"providers"`
+	Production  string                `json:"production"`
+	Staging     string                `json:"staging"`
+	FileManaged bool                  `json:"fileManaged"`
+}
+
+func (s *Server) acmeView(r *http.Request) (acmeView, error) {
+	set, err := s.tls.ACMESettings(r.Context())
+	if err != nil {
+		return acmeView{}, err
+	}
+	return acmeView{Settings: set, Status: s.tls.ACMEStatus(r.Context()), Providers: tlsmgr.Providers,
+		Production: tlsmgr.LetsEncrypt, Staging: tlsmgr.LetsEncryptStaging,
+		FileManaged: s.tls.Info().Source == tlsmgr.SourceFile}, nil
+}
+
+func (s *Server) getACME(w http.ResponseWriter, r *http.Request) {
+	v, err := s.acmeView(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) putACME(w http.ResponseWriter, r *http.Request) {
+	var in tlsmgr.ACMEInput
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	set, err := s.tls.SaveACME(r.Context(), in)
+	var verr tlsmgr.ACMEError
+	if errors.As(err, &verr) {
+		s.fail(w, r, auth.ErrValidation{verr.Field: verr.Msg})
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	// Never any secret in the audit log.
+	s.record(r, "tls.acme.settings", "https", audit.Success, map[string]any{"provider": set.Provider, "zone": set.Zone,
+		"names": set.Names, "directory": set.Directory})
+	v, err := s.acmeView(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) issueACME(w http.ResponseWriter, r *http.Request) {
+	if err := s.tls.StartACME(r.Context()); err != nil {
+		// Already running, settings missing, certificate given as a file.
+		problem(w, http.StatusConflict, TConflict, err.Error())
+		return
+	}
+	s.record(r, "tls.acme.request", "https", audit.Success, nil)
+	v, err := s.acmeView(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, v)
 }
 
 // ---- audit ----

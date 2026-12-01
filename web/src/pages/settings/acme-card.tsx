@@ -1,0 +1,415 @@
+import * as React from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { CheckCircle2, Circle, Loader2, Lock, Save, ShieldCheck, XCircle } from "lucide-react"
+import { toast } from "sonner"
+import { api } from "@/api/client"
+import { qk } from "@/api/queries"
+import type { AcmeStatus, AcmeView } from "@/api/types"
+import { BlockSpinner } from "@/components/spinner"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Textarea } from "@/components/ui/textarea"
+import { errorMessage, fieldError } from "@/lib/errors"
+import { formatDateTime } from "@/lib/format"
+
+const STEPS: { code: NonNullable<AcmeStatus["step"]>; title: string }[] = [
+  { code: "account", title: "Connexion au compte Let's Encrypt" },
+  { code: "order", title: "Commande du certificat" },
+  { code: "dns", title: "Enregistrement DNS du défi posé" },
+  { code: "propagation", title: "Attente de la publication DNS" },
+  { code: "validation", title: "Vérification par Let's Encrypt" },
+  { code: "issue", title: "Signature du certificat" },
+]
+
+const WAITS = [
+  { value: 0, label: "Selon le fournisseur (3 min, CSC : 20 min)" },
+  { value: 60, label: "1 min" },
+  { value: 180, label: "3 min" },
+  { value: 300, label: "5 min" },
+  { value: 600, label: "10 min" },
+  { value: 1200, label: "20 min" },
+  { value: 1800, label: "30 min" },
+]
+
+type Form = {
+  provider: string
+  zone: string
+  names: string
+  directory: "production" | "staging" | "custom"
+  customDirectory: string
+  maxWait: number
+  credentials: Record<string, string>
+}
+
+function formFrom(v: AcmeView): Form {
+  const s = v.settings ?? {}
+  const dir = s.directory ?? v.production ?? ""
+  return {
+    provider: s.provider || "",
+    zone: s.zone ?? "",
+    names: (s.names?.length ? s.names : [window.location.hostname]).join("\n"),
+    directory: dir === v.production ? "production" : dir === v.staging ? "staging" : "custom",
+    customDirectory: dir !== v.production && dir !== v.staging ? dir : "",
+    maxWait: s.maxWait ?? 0,
+    credentials: { ...(s.params ?? {}) },
+  }
+}
+
+export function AcmeCard() {
+  const acme = useQuery({
+    queryKey: qk.acme,
+    queryFn: () => api.get("/settings/tls/acme"),
+    // Follow the progress while a request runs.
+    refetchInterval: (q) => (q.state.data?.status?.running ? 2000 : false),
+  })
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <ShieldCheck className="size-5" /> Let's Encrypt
+        </CardTitle>
+        <CardDescription>
+          Certificat reconnu par tous les navigateurs, obtenu avec le défi DNS : Leazone pose un enregistrement TXT chez
+          votre fournisseur DNS. Le serveur n'a pas besoin d'être joignable depuis Internet. Renouvellement automatique
+          30 jours avant l'échéance.
+        </CardDescription>
+      </CardHeader>
+      {acme.isPending ? (
+        <CardContent>
+          <BlockSpinner />
+        </CardContent>
+      ) : acme.isError ? (
+        <CardContent>
+          <p className="text-sm text-destructive">{errorMessage(acme.error)}</p>
+        </CardContent>
+      ) : (
+        <AcmeForm view={acme.data} />
+      )}
+    </Card>
+  )
+}
+
+function AcmeForm({ view }: { view: AcmeView }) {
+  const qc = useQueryClient()
+  const [form, setForm] = React.useState<Form>(() => formFrom(view))
+  const set = (patch: Partial<Form>) => setForm((f) => ({ ...f, ...patch }))
+  const providers = view.providers ?? []
+  const provider = providers.find((p) => p.name === form.provider)
+  const savedProvider = view.settings?.provider ?? ""
+  const keepSecrets = !!view.settings?.credentialsSaved && savedProvider === form.provider
+  const status = view.status ?? {}
+  const running = !!status.running
+
+  // A request that ends: show the result and reload the certificate.
+  const wasRunning = React.useRef(running)
+  React.useEffect(() => {
+    if (wasRunning.current && !running) {
+      if (status.lastError) {
+        toast.error("Certificat Let's Encrypt non obtenu", { description: status.lastError })
+      } else {
+        toast.success("Certificat Let's Encrypt obtenu.", {
+          description: "Rechargez la page pour utiliser le nouveau certificat.",
+        })
+      }
+      void qc.invalidateQueries({ queryKey: qk.tls })
+      void qc.invalidateQueries({ queryKey: qk.systemInfo })
+    }
+    wasRunning.current = running
+  }, [running, status.lastError, qc])
+
+  const body = () => ({
+    provider: form.provider,
+    zone: form.zone.trim(),
+    names: form.names
+      .split(/[\s,;]+/)
+      .map((n) => n.trim())
+      .filter(Boolean),
+    directory:
+      form.directory === "production"
+        ? view.production
+        : form.directory === "staging"
+          ? view.staging
+          : form.customDirectory.trim(),
+    maxWait: form.maxWait,
+    credentials: Object.fromEntries(
+      (provider?.fields ?? []).map((f) => [f.name ?? "", (form.credentials[f.name ?? ""] ?? "").trim()]),
+    ),
+  })
+
+  const save = useMutation({
+    mutationFn: () => api.put("/settings/tls/acme", { body: body() }),
+    onSuccess: (v) => {
+      qc.setQueryData(qk.acme, v)
+      // Secrets are never shown again.
+      setForm((f) => ({ ...f, credentials: { ...(v.settings?.params ?? {}) } }))
+    },
+  })
+
+  const issue = useMutation({
+    mutationFn: async () => {
+      // Save first (what is on screen is what is used).
+      const saved = await api.put("/settings/tls/acme", { body: body() })
+      qc.setQueryData(qk.acme, saved)
+      setForm((f) => ({ ...f, credentials: { ...(saved.settings?.params ?? {}) } }))
+      return api.post("/settings/tls/acme/issue")
+    },
+    onSuccess: (v) => {
+      qc.setQueryData(qk.acme, v)
+      wasRunning.current = true
+      toast.info("Demande envoyée à Let's Encrypt.", { description: "Comptez 1 à 5 minutes." })
+    },
+  })
+
+  if (view.fileManaged) {
+    return (
+      <CardContent>
+        <Alert>
+          <Lock />
+          <AlertDescription>
+            Le certificat est fourni par fichier dans /data/tls. Retirez ces fichiers et redémarrez Leazone pour utiliser
+            Let's Encrypt.
+          </AlertDescription>
+        </Alert>
+      </CardContent>
+    )
+  }
+
+  const err = save.error ?? issue.error
+  const busy = save.isPending || issue.isPending || running
+
+  return (
+    <>
+      <CardContent className="space-y-6">
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="acme-provider">Fournisseur DNS de la zone publique</Label>
+            <Select value={form.provider} onValueChange={(v) => set({ provider: v, credentials: {} })} disabled={busy}>
+              <SelectTrigger id="acme-provider" className="w-full">
+                <SelectValue placeholder="Choisir un fournisseur" />
+              </SelectTrigger>
+              <SelectContent>
+                {providers.map((p) => (
+                  <SelectItem key={p.name} value={p.name ?? ""}>
+                    {p.title}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {provider?.help && <p className="text-xs text-muted-foreground">{provider.help}</p>}
+            {fieldError(err, "provider") && <p className="text-sm text-destructive">{fieldError(err, "provider")}</p>}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="acme-zone">Zone DNS</Label>
+            <Input
+              id="acme-zone"
+              placeholder="exemple.fr"
+              value={form.zone}
+              disabled={busy}
+              onChange={(e) => set({ zone: e.target.value })}
+            />
+            <p className="text-xs text-muted-foreground">Le domaine géré chez le fournisseur (ex. exemple.fr).</p>
+            {fieldError(err, "zone") && <p className="text-sm text-destructive">{fieldError(err, "zone")}</p>}
+          </div>
+        </div>
+
+        {provider && (provider.fields?.length ?? 0) > 0 && (
+          <div className="grid gap-4 md:grid-cols-2">
+            {provider.fields!.map((f) => {
+              const name = f.name ?? ""
+              const id = `acme-cred-${name}`
+              const error = fieldError(err, `credentials.${name}`)
+              return (
+                <div key={name} className="space-y-2">
+                  <Label htmlFor={id}>{f.title}</Label>
+                  {f.choices?.length ? (
+                    <Select
+                      value={form.credentials[name] ?? ""}
+                      onValueChange={(v) => set({ credentials: { ...form.credentials, [name]: v } })}
+                      disabled={busy}
+                    >
+                      <SelectTrigger id={id} className="w-full">
+                        <SelectValue placeholder="Choisir" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {f.choices.map((c) => (
+                          <SelectItem key={c} value={c}>
+                            {c}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      id={id}
+                      type={f.secret ? "password" : "text"}
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="font-mono"
+                      disabled={busy}
+                      placeholder={f.secret && keepSecrets ? "Enregistré : laisser vide pour le garder" : ""}
+                      value={form.credentials[name] ?? ""}
+                      onChange={(e) => set({ credentials: { ...form.credentials, [name]: e.target.value } })}
+                    />
+                  )}
+                  {error && <p className="text-sm text-destructive">{error}</p>}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="acme-names">Noms du certificat</Label>
+            <Textarea
+              id="acme-names"
+              rows={3}
+              spellCheck={false}
+              className="font-mono text-sm"
+              placeholder="dhcpdns01.exemple.fr"
+              value={form.names}
+              disabled={busy}
+              onChange={(e) => set({ names: e.target.value })}
+            />
+            <p className="text-xs text-muted-foreground">
+              Un nom par ligne, tous dans la zone (« *.exemple.fr » accepté). En haute disponibilité : le nom commun
+              (IP virtuelle) et, si besoin, celui de chaque nœud ; le certificat est copié sur l'autre nœud.
+            </p>
+            {fieldError(err, "names") && <p className="text-sm text-destructive">{fieldError(err, "names")}</p>}
+          </div>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="acme-directory">Annuaire</Label>
+              <Select
+                value={form.directory}
+                onValueChange={(v) => set({ directory: v as Form["directory"] })}
+                disabled={busy}
+              >
+                <SelectTrigger id="acme-directory" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="production">Let's Encrypt</SelectItem>
+                  <SelectItem value="staging">Let's Encrypt « staging » (essai, certificat non reconnu)</SelectItem>
+                  <SelectItem value="custom">Autre annuaire ACME</SelectItem>
+                </SelectContent>
+              </Select>
+              {form.directory === "custom" && (
+                <Input
+                  aria-label="Adresse de l'annuaire ACME"
+                  placeholder="https://…/directory"
+                  value={form.customDirectory}
+                  disabled={busy}
+                  onChange={(e) => set({ customDirectory: e.target.value })}
+                />
+              )}
+              {fieldError(err, "directory") && (
+                <p className="text-sm text-destructive">{fieldError(err, "directory")}</p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="acme-wait">Attente maximale de la publication DNS</Label>
+              <Select value={String(form.maxWait)} onValueChange={(v) => set({ maxWait: Number(v) })} disabled={busy}>
+                <SelectTrigger id="acme-wait" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {WAITS.map((w) => (
+                    <SelectItem key={w.value} value={String(w.value)}>
+                      {w.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Leazone vérifie lui-même que l'enregistrement est publié (port 53 sortant) : c'est un maximum.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <Progress status={status} />
+      </CardContent>
+      <CardFooter className="flex-wrap justify-end gap-2 border-t pt-6">
+        <Button
+          variant="outline"
+          onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Réglages enregistrés.") })}
+          disabled={busy || !form.provider}
+        >
+          {save.isPending && !issue.isPending ? <Loader2 className="animate-spin" /> : <Save />}
+          Enregistrer
+        </Button>
+        <Button onClick={() => issue.mutate()} disabled={busy || !form.provider}>
+          {issue.isPending || running ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
+          Obtenir le certificat
+        </Button>
+      </CardFooter>
+    </>
+  )
+}
+
+function useNow(active: boolean) {
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    if (!active) return
+    const t = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [active])
+  return now
+}
+
+function Progress({ status }: { status: AcmeStatus }) {
+  const running = !!status.running
+  const failed = !running && !!status.lastError
+  const now = useNow(running && !!status.stepUntil)
+  if (!running && !status.lastAttempt) return null
+  const current = STEPS.findIndex((s) => s.code === status.step)
+  const left = status.stepUntil ? Math.max(0, Math.round((new Date(status.stepUntil).getTime() - now) / 1000)) : null
+
+  return (
+    <div className="space-y-3 rounded-md border p-4">
+      <p className="text-sm font-medium">
+        {running ? "Demande en cours" : failed ? "Dernière demande en échec" : "Dernière demande réussie"}
+        {!running && status.lastAttempt && (
+          <span className="font-normal text-muted-foreground"> · {formatDateTime(status.lastAttempt)}</span>
+        )}
+      </p>
+      {(running || failed) && (
+        <ol className="space-y-1.5 text-sm">
+          {STEPS.map((s, i) => {
+            const done = i < current
+            const here = i === current
+            return (
+              <li key={s.code} className="flex items-start gap-2">
+                {done ? (
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
+                ) : here && running ? (
+                  <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin" />
+                ) : here && failed ? (
+                  <XCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+                ) : (
+                  <Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                )}
+                <span className={done || here ? "" : "text-muted-foreground"}>
+                  {s.title}
+                  {here && status.stepInfo && <span className="text-muted-foreground"> · {status.stepInfo}</span>}
+                  {here && running && left !== null && left > 0 && (
+                    <span className="text-muted-foreground"> · encore {left} s au plus</span>
+                  )}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+      {failed && <p className="text-sm break-words text-destructive">{status.lastError}</p>}
+      {status.lastSuccess && (
+        <p className="text-xs text-muted-foreground">Dernier certificat obtenu le {formatDateTime(status.lastSuccess)}.</p>
+      )}
+    </div>
+  )
+}

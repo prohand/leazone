@@ -12,6 +12,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { safeUrl } from "@/hooks/use-cluster"
 import { errorMessage, toastError } from "@/lib/errors"
 import { ThemeProvider } from "@/lib/theme"
+import { reloadForNewVersion } from "@/components/route-error"
 import { router } from "./router"
 import "./index.css"
 
@@ -78,6 +79,12 @@ setReadOnlyHandler((err) => {
     action: primary ? { label: "Ouvrir le primaire", onClick: () => window.open(primary, "_blank", "noopener,noreferrer") } : undefined,
   })
   void queryClient.invalidateQueries({ queryKey: qk.cluster })
+})
+
+// A file of the previous version that no longer exists (Leazone updated while
+// the tab was open): reload once to get the new version.
+window.addEventListener("vite:preloadError", (event) => {
+  if (reloadForNewVersion()) event.preventDefault()
 })
 
 createRoot(document.getElementById("root")!).render(

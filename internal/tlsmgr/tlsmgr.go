@@ -1,6 +1,7 @@
 // Package tlsmgr provides the HTTPS certificate of the UI/API: a certificate
-// dropped in <data>/tls/, one imported from the UI, or a self-signed one
-// generated on first start (installation only) and renewed automatically.
+// dropped in <data>/tls/, one imported from the UI, one obtained from
+// Let's Encrypt (DNS-01 challenge, renewed automatically), or a self-signed
+// one generated on first start (installation only) and renewed automatically.
 //
 // An expired certificate never prevents the service from starting: a
 // self-signed one is regenerated, a file or imported one is served with a
@@ -27,6 +28,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +45,7 @@ const (
 	SourceSelfSigned = "selfsigned"
 	SourceImport     = "import"
 	SourceFile       = "file"
+	SourceACME       = "acme"
 )
 
 // Info describes the active certificate.
@@ -66,6 +69,22 @@ type Manager struct {
 	mu   sync.RWMutex
 	cert *tls.Certificate
 	info Info
+
+	// Let's Encrypt.
+	runCtx       context.Context        // set by Run: lifetime of background requests
+	beginWrite   func() (func(), error) // set by Run: cluster primary only
+	acmeMu       sync.Mutex
+	acmeRunning  bool
+	acmeProgress ACMEStatus
+	// OnACME (optional) is called at the end of each request (audit).
+	OnACME func(ctx context.Context, names []string, err error)
+	// Tests: ACME and DNS API clients, DNS API base URLs, publication check.
+	acmeHTTP      *http.Client
+	acmeDNSClient *http.Client
+	acmeBases     map[string]string
+	acmeDNSCheck  dnsCheck
+	acmeCheckStep time.Duration
+	acmeFixedWait time.Duration
 }
 
 // New loads the certificate, generating a self-signed one if needed.
@@ -115,10 +134,18 @@ const renewBefore = 30 * 24 * time.Hour
 
 // RenewIfNeeded regenerates the self-signed certificate when it expires in
 // less than 30 days (or already expired). File and imported certificates are
-// left alone (only a warning is logged when they expire soon).
+// left alone (only a warning is logged when they expire soon). Let's Encrypt
+// certificates are renewed by Run.
 func (m *Manager) RenewIfNeeded(ctx context.Context) error {
 	info := m.Info()
 	left := time.Until(info.NotAfter)
+	if info.Source == SourceACME {
+		if left < 14*24*time.Hour {
+			m.log.Warn("Let's Encrypt certificate expires soon and was not renewed: see Settings > HTTPS",
+				"notAfter", info.NotAfter.Format(time.DateOnly))
+		}
+		return nil
+	}
 	if info.Source != SourceSelfSigned {
 		if left < renewBefore {
 			m.log.Warn("HTTPS certificate expires soon or has expired: import a new one",
@@ -133,12 +160,16 @@ func (m *Manager) RenewIfNeeded(ctx context.Context) error {
 	return m.generateSelfSigned(ctx, m.names)
 }
 
-// Run checks the certificate twice a day until ctx is done and renews the
-// self-signed one before it expires. beginWrite (optional) tells whether this
-// node may change the replicated configuration: in a cluster only the
-// primary renews, the other node picks the new certificate up with Reload.
+// Run checks the certificate every hour until ctx is done and renews the
+// self-signed or Let's Encrypt one before it expires. beginWrite (optional)
+// tells whether this node may change the replicated configuration: in a
+// cluster only the primary renews, the other node picks the new certificate
+// up with Reload.
 func (m *Manager) Run(ctx context.Context, beginWrite func() (done func(), err error)) {
-	t := time.NewTicker(12 * time.Hour)
+	m.acmeMu.Lock()
+	m.runCtx, m.beginWrite = ctx, beginWrite
+	m.acmeMu.Unlock()
+	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
 		select {
@@ -163,6 +194,7 @@ func (m *Manager) renewTick(ctx context.Context, beginWrite func() (func(), erro
 	if err := m.RenewIfNeeded(ctx); err != nil {
 		m.log.Warn("certificate renewal failed", "err", err)
 	}
+	m.acmeRenewIfNeeded(ctx)
 }
 
 func (m *Manager) generateSelfSigned(ctx context.Context, names []string) error {
@@ -269,7 +301,7 @@ func (m *Manager) store(ctx context.Context, certPEM, keyPEM, source string) err
 		if _, err := tx.ExecContext(ctx, `UPDATE certificates SET active = 0`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM certificates WHERE active = 0 AND source = ?`, SourceSelfSigned); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM certificates WHERE active = 0 AND source IN (?, ?)`, SourceSelfSigned, SourceACME); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO certificates(id, source, active, cert_pem, key_enc, not_after, created_at)

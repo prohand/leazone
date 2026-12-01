@@ -68,6 +68,9 @@ func (s *Server) registerRoutes() {
 	s.handle("PUT /settings/security", needStepUp(auth.PermAdmin), s.putSecurity)
 	s.handle("GET /settings/tls", need(auth.PermAdmin), s.getTLS)
 	s.handle("POST /settings/tls", needStepUp(auth.PermAdmin), s.importTLS)
+	s.handle("GET /settings/tls/acme", need(auth.PermAdmin), s.getACME)
+	s.handle("PUT /settings/tls/acme", needStepUp(auth.PermAdmin), s.putACME)
+	s.handle("POST /settings/tls/acme/issue", needStepUp(auth.PermAdmin), s.issueACME)
 
 	// Audit (admin)
 	s.handle("GET /audit", need(auth.PermAdmin), s.listAudit)
