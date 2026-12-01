@@ -2,8 +2,11 @@ package cluster
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"net/netip"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -247,5 +250,64 @@ func TestNoNewAddressBeforeExchange(t *testing.T) {
 	n.applyDHCPPolicy()
 	if owned() != 50 || !n.DHCPReady() {
 		t.Fatalf("own share not back after the exchange: %d", owned())
+	}
+}
+
+// A witness lease within the margin the primary keeps before its end
+// would make a single late renewal cost the role.
+func TestLeaseAboveMargin(t *testing.T) {
+	st := DefaultSettings()
+	if errs := st.Validate(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	st.FailCount, st.LeaseMs = 2, 3000 // 3 heartbeats: the margin itself
+	if st.Validate()["leaseMs"] == "" {
+		t.Fatal("lease within the margin accepted")
+	}
+	// Saved by an older version: raised, the other settings are kept.
+	n := idleNode(t, nil)
+	st.FailbackDelaySec = 42
+	if err := n.d.DB.PutSetting(context.Background(), SettingsKey, st); err != nil {
+		t.Fatal(err)
+	}
+	n.loadSettings(context.Background())
+	if got := n.Settings(); got.LeaseMs != 5000 || got.FailbackDelaySec != 42 {
+		t.Fatalf("settings: %+v", got)
+	}
+}
+
+// After losing its primary, a node waits long enough for that primary to
+// have stepped down (if it held the role with us as only quorum) before
+// asking the witness: never two primaries.
+func TestElectionWaitsForFormerPrimary(t *testing.T) {
+	n := idleNode(t, nil) // heartbeat 1 s, 3 failures, preferred primary
+	var mu sync.Mutex
+	calls := 0
+	n.wclient.Transport = rtFunc(func(*http.Request) (*http.Response, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return nil, errors.New("test: no witness")
+	})
+	n.mu.Lock()
+	n.role, n.epoch = proto.RoleSecondary, 3
+	n.lastPrimary = time.Now().Add(-3500 * time.Millisecond) // primary unseen for deadAfter + 0.5 s
+	n.mu.Unlock()
+	n.asFollower(context.Background())
+	mu.Lock()
+	got := calls
+	mu.Unlock()
+	if got != 0 {
+		t.Fatal("candidate before the former primary surely stepped down")
+	}
+	n.mu.Lock()
+	n.lastPrimary = time.Now().Add(-4100 * time.Millisecond)
+	n.mu.Unlock()
+	n.asFollower(context.Background())
+	mu.Lock()
+	got = calls
+	mu.Unlock()
+	if got != 1 {
+		t.Fatalf("no candidacy after the wait: %d", got)
 	}
 }

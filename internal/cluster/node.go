@@ -56,8 +56,8 @@ func (s *Settings) Validate() map[string]string {
 	if s.FailCount < 2 || s.FailCount > 20 {
 		e["failCount"] = "entre 2 et 20"
 	}
-	if s.LeaseMs < 2*s.HeartbeatMs*s.FailCount/2 || s.LeaseMs < 2000 || s.LeaseMs > 60000 {
-		e["leaseMs"] = "entre 2000 et 60000 ms, et au moins le délai de détection"
+	if s.LeaseMs < s.minLeaseMs() || s.LeaseMs > 60000 {
+		e["leaseMs"] = fmt.Sprintf("entre %d et 60000 ms : au moins le délai de détection, et 5 intervalles de heartbeat", s.minLeaseMs())
 	}
 	if s.FailbackMode != "auto" && s.FailbackMode != "manual" {
 		e["failbackMode"] = "auto ou manual"
@@ -69,6 +69,14 @@ func (s *Settings) Validate() map[string]string {
 		e["dhcpMode"] = "load-balancing ou active-passive"
 	}
 	return e
+}
+
+// minLeaseMs is the shortest witness lease: at least the detection delay,
+// and above the margin a primary keeps before its lease ends (leaseMargin,
+// 3 heartbeats) by two renewals, or a single late renewal would make it
+// give up its role.
+func (s *Settings) minLeaseMs() int {
+	return max(2000, s.HeartbeatMs*s.FailCount, 5*s.HeartbeatMs)
 }
 
 // Deps are the parts of the node the cluster drives.
@@ -278,6 +286,11 @@ func (n *Node) loadSettings(ctx context.Context) {
 	st := DefaultSettings()
 	if _, err := n.d.DB.GetSetting(ctx, SettingsKey, &st); err != nil {
 		n.log().Warn("cluster settings", "err", err)
+	}
+	if errs := st.Validate(); len(errs) == 1 && errs["leaseMs"] != "" && st.LeaseMs < st.minLeaseMs() {
+		// Saved by an older version, which allowed a lease within the margin.
+		n.log().Warn("cluster witness lease too short, raised", "leaseMs", st.LeaseMs, "min", st.minLeaseMs())
+		st.LeaseMs = st.minLeaseMs()
 	}
 	if len(st.Validate()) > 0 {
 		st = DefaultSettings()
@@ -616,7 +629,14 @@ func (n *Node) asFollower(ctx context.Context) {
 	if since.IsZero() {
 		since = n.started
 	}
-	wait := n.deadAfter()
+	// The former primary may have kept its role with the peer as only
+	// quorum (witness lease expired: we just followed it): it steps down
+	// once it sees us dead, which takes it up to deadAfter plus one round
+	// of its loop (witness call, interval) plus one interval after its last
+	// contact with us. We saw it alive up to deadAfter after that contact,
+	// one round of ours (an interval) before lastPrimary: waiting 4
+	// intervals from lastPrimary means it is gone before we promote.
+	wait := max(n.deadAfter(), n.leaseMargin()+n.interval())
 	if n.d.Config.PreferredRole != "primary" {
 		wait += 2 * n.interval() // let the preferred primary win when both start together
 	}
