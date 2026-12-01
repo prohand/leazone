@@ -1,11 +1,10 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { interfacesQuery, qk } from "@/api/queries"
 import type { DnsListener, InterfaceType, NetInterface } from "@/api/types"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { DhcpStatusBanner } from "@/components/dhcp"
 import { PageHeader } from "@/components/page-header"
 import { StatusDot } from "@/components/status-dot"
@@ -125,7 +124,7 @@ export default function InterfacesPage() {
   const mutate = toggleDns.mutate
   const mutateDhcp = toggleDhcp.mutate
 
-  const columns = React.useMemo<ColumnDef<NetInterface, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<NetInterface>[]>(
     () => [
       {
         accessorKey: "name",

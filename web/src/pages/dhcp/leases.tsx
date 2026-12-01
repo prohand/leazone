@@ -1,14 +1,13 @@
 import * as React from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { BookmarkPlus, MoreHorizontal, Unplug } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { leasesQuery, qk, scopesQuery, type LeaseFilters } from "@/api/queries"
 import type { Lease, LeaseState } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { LeaseStateBadge } from "@/components/dhcp"
 import { PageHeader } from "@/components/page-header"
 import { Badge } from "@/components/ui/badge"
@@ -155,12 +154,12 @@ export default function LeasesPage() {
   }, [scopeItems])
   const vlanOptions = React.useMemo(() => [...vlanNames.entries()].sort((a, b) => a[0] - b[0]), [vlanNames])
 
-  const columns = React.useMemo<ColumnDef<Lease, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<Lease>[]>(
     () => [
       {
         accessorKey: "ip",
         header: ({ column }) => <SortHeader column={column} title="IP" />,
-        sortingFn: (a, b) => (ipToInt(a.original.ip ?? "") ?? 0) - (ipToInt(b.original.ip ?? "") ?? 0),
+        sortFn: (a, b) => (ipToInt(a.original.ip ?? "") ?? 0) - (ipToInt(b.original.ip ?? "") ?? 0),
         cell: ({ row }) => (
           <div className="flex items-center gap-1.5">
             <span className="font-mono text-sm">{row.original.ip}</span>
@@ -296,7 +295,7 @@ export default function LeasesPage() {
                   </div>
                 )
               },
-            } satisfies ColumnDef<Lease, unknown>,
+            } satisfies ColumnDef<Lease>,
           ]
         : []),
     ],

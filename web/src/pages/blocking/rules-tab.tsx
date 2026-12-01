@@ -1,13 +1,12 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { Loader2, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { blockRulesQuery, qk } from "@/api/queries"
 import type { BlockRule, BlockRuleKind } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { FormError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { Button } from "@/components/ui/button"
@@ -73,7 +72,7 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
     )
   }
 
-  const columns = React.useMemo<ColumnDef<BlockRule, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<BlockRule>[]>(
     () => [
       {
         accessorKey: "domain",
