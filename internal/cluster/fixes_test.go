@@ -311,3 +311,63 @@ func TestElectionWaitsForFormerPrimary(t *testing.T) {
 		t.Fatalf("no candidacy after the wait: %d", got)
 	}
 }
+
+// A node that lost the primary role must stop journaling: a failure to
+// turn it off is retried, not ignored.
+func TestStepDownRetriesStopRecording(t *testing.T) {
+	n := idleNode(t, nil)
+	ctx := context.Background()
+	if err := n.d.Repl.BeginEpoch(ctx, 1, "id-b", "node1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	n.role, n.epoch = proto.RolePrimary, 1
+	n.mu.Unlock()
+	if _, err := n.d.DB.Exec(`CREATE TRIGGER test_fail BEFORE UPDATE ON repl_state WHEN NEW.record = 0
+		BEGIN SELECT RAISE(FAIL, 'disk error (test)'); END`); err != nil {
+		t.Fatal(err)
+	}
+	n.becomeSecondary(ctx, "test")
+	recording := func() bool {
+		var r int
+		n.d.DB.QueryRow(`SELECT record FROM repl_state`).Scan(&r)
+		return r == 1
+	}
+	if !recording() {
+		t.Fatal("test setup: the failure was not simulated")
+	}
+	if _, err := n.d.DB.Exec(`DROP TRIGGER test_fail`); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	n.lastPrimary = time.Now() // no election in this round
+	n.mu.Unlock()
+	n.asFollower(ctx)
+	if recording() {
+		t.Fatal("still journaling after losing the primary role")
+	}
+}
+
+// A manual promotion waits for an election or a handoff in progress.
+func TestPromoteSerializedWithElection(t *testing.T) {
+	n := idleNode(t, nil)
+	n.witnessM = "none"
+	n.promoteMu.Lock() // election in progress
+	done := make(chan error, 1)
+	go func() { done <- n.Promote(context.Background()) }()
+	select {
+	case err := <-done:
+		t.Fatalf("promotion did not wait for the election: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	n.mu.Lock()
+	n.role = proto.RolePrimary // the election won
+	n.mu.Unlock()
+	n.promoteMu.Unlock()
+	if err := <-done; err == nil {
+		t.Fatal("second promotion of a node already primary")
+	}
+	if eps, _ := n.d.Repl.Epochs(context.Background()); len(eps) != 0 {
+		t.Fatalf("extra epoch: %+v", eps)
+	}
+}

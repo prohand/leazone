@@ -178,6 +178,9 @@ type Node struct {
 	// deadline so the DHCPACK path never waits for a slow shipment.
 	shipSem      chan struct{}
 	appliedNotif chan struct{}
+	// recordingOn: turning journaling off failed when the node lost the
+	// primary role (retried by asFollower).
+	recordingOn bool
 	// heardRound: a first heartbeat round has completed, so the node knows
 	// whether its peers are up (and which ones still need a full exchange).
 	heardRound bool
@@ -598,6 +601,19 @@ func (n *Node) decide(ctx context.Context) {
 }
 
 func (n *Node) asFollower(ctx context.Context) {
+	n.mu.Lock()
+	retry, epoch := n.recordingOn && n.role != proto.RolePrimary, n.epoch
+	n.mu.Unlock()
+	if retry {
+		n.writeMu.Lock()
+		n.mu.Lock()
+		still := n.role != proto.RolePrimary
+		n.mu.Unlock()
+		if still {
+			n.stopRecording(ctx, epoch)
+		}
+		n.writeMu.Unlock()
+	}
 	lastEpoch, mySeq := n.position(ctx)
 	known, _ := n.d.Repl.MaxEpoch(ctx)
 	n.mu.Lock()
@@ -686,7 +702,7 @@ func (n *Node) asFollower(ctx context.Context) {
 		n.mu.Lock()
 		n.witness.lastOK, n.witness.reachable = time.Now(), true
 		n.mu.Unlock()
-		n.becomePrimary(ctx, resp.Epoch, n.promoteReason(peerUp))
+		_ = n.becomePrimary(ctx, resp.Epoch, n.promoteReason(peerUp))
 	case "ping":
 		ip := netip.MustParseAddr(strings.TrimPrefix(n.d.Config.Witness, "ping:"))
 		ok := n.d.Pinger != nil && n.d.Pinger.InUse(ctx, ip)
@@ -701,12 +717,12 @@ func (n *Node) asFollower(ctx context.Context) {
 			n.noteBlocked("l'IP témoin " + ip.String() + " ne répond pas (ce nœud est peut-être isolé)")
 			return
 		}
-		n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, n.promoteReason(peerUp))
+		_ = n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, n.promoteReason(peerUp))
 	default:
 		// No witness: only the preferred primary starts as primary, and only
 		// when it sees its peer (both agree). Otherwise: manual promotion.
 		if n.d.Config.PreferredRole == "primary" && peerUp != nil {
-			n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, "démarrage du cluster (sans témoin)")
+			_ = n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, "démarrage du cluster (sans témoin)")
 			return
 		}
 		n.setRole(proto.RoleIsolated)
@@ -745,12 +761,12 @@ func (n *Node) setRole(r proto.Role) {
 
 // becomePrimary starts a new epoch on this node. It waits for any config
 // sync in progress so nothing from the peer is applied afterwards.
-func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) {
+func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) error {
 	n.syncMu.Lock()
 	defer n.syncMu.Unlock()
 	if err := n.d.Repl.BeginEpoch(ctx, epoch, n.d.NodeID, n.d.Config.NodeName, reason); err != nil {
 		n.log().Error("begin epoch", "err", err)
-		return
+		return err
 	}
 	n.mu.Lock()
 	n.role, n.epoch, n.primaryID, n.primaryURL = proto.RolePrimary, epoch, n.d.NodeID, n.d.Config.PublicURL
@@ -767,6 +783,7 @@ func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) {
 		n.d.Audit(ctx, "cluster.primary", n.d.Config.NodeName, map[string]any{"epoch": epoch, "reason": reason})
 	}
 	n.d.ConfigApplied(ctx)
+	return nil
 }
 
 // becomeSecondary stops writing config and releases the VIP.
@@ -784,13 +801,27 @@ func (n *Node) becomeSecondary(ctx context.Context, reason string) {
 	// Writes that started as primary finish while still journaled, then
 	// journaling stops.
 	n.writeMu.Lock()
-	_ = n.d.Repl.SetRecording(ctx, false, epoch)
+	n.stopRecording(ctx, epoch)
 	n.writeMu.Unlock()
 	if was == proto.RolePrimary {
 		n.log().Warn("this node is no longer primary", "reason", reason)
 		if n.d.Audit != nil {
 			n.d.Audit(ctx, "cluster.stepdown", n.d.Config.NodeName, map[string]any{"reason": reason})
 		}
+	}
+}
+
+// stopRecording turns journaling off (n.writeMu held exclusively, or the
+// node not primary). On a failure the node keeps trying at each round
+// (asFollower): a node that is not primary must never journal a local
+// change as if it were one.
+func (n *Node) stopRecording(ctx context.Context, epoch uint64) {
+	err := n.d.Repl.SetRecording(context.WithoutCancel(ctx), false, epoch)
+	n.mu.Lock()
+	n.recordingOn = err != nil
+	n.mu.Unlock()
+	if err != nil {
+		n.log().Error("cannot stop journaling config changes, will retry", "err", err)
 	}
 }
 
@@ -962,8 +993,12 @@ func (n *Node) Failback(ctx context.Context) error {
 // Promote forces this node to become primary (no witness, or when the admin
 // knows the other node is down).
 func (n *Node) Promote(ctx context.Context) error {
+	// Not at the same time as an election or a handoff (one extra epoch,
+	// or a second BeginEpoch on a node already primary).
+	n.promoteMu.Lock()
+	defer n.promoteMu.Unlock()
 	n.mu.Lock()
-	if n.role == proto.RolePrimary {
+	if n.role == proto.RolePrimary || n.handingOff {
 		n.mu.Unlock()
 		return errors.New("ce nœud est déjà primaire")
 	}
@@ -989,11 +1024,9 @@ func (n *Node) Promote(ctx context.Context) error {
 		if !resp.Granted {
 			return errors.New("le témoin refuse : " + resp.Reason)
 		}
-		n.becomePrimary(ctx, resp.Epoch, "promotion manuelle")
-		return nil
+		return n.becomePrimary(ctx, resp.Epoch, "promotion manuelle")
 	}
-	n.becomePrimary(ctx, epoch+1, "promotion manuelle")
-	return nil
+	return n.becomePrimary(ctx, epoch+1, "promotion manuelle")
 }
 
 // ---- DHCP policy ----

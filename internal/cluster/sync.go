@@ -673,7 +673,9 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 		n.witness.lastOK, n.witness.reachable, n.witness.lastErr = sent, true, ""
 		n.mu.Unlock()
 	}
-	n.becomePrimary(context.WithoutCancel(r.Context()), h.Epoch, "retour du primaire d'origine")
+	if err := n.becomePrimary(context.WithoutCancel(r.Context()), h.Epoch, "retour du primaire d'origine"); err != nil {
+		return map[string]string{"error": err.Error()}, http.StatusInternalServerError
+	}
 	return map[string]bool{"ok": true}, http.StatusOK
 }
 
