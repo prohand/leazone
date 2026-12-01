@@ -7,7 +7,7 @@ import { useSession } from "@/hooks/use-session"
 import { errorMessage } from "@/lib/errors"
 import { FullScreenSpinner } from "./spinner"
 
-const AUTH_PAGES = ["/login", "/login/mfa", "/setup-mfa"]
+const AUTH_PAGES = ["/login", "/login/mfa", "/setup-mfa", "/setup"]
 
 /** Only allow internal, non-auth paths as redirect targets. */
 export function safeNext(next: string | null | undefined): string {
@@ -26,6 +26,9 @@ function targetFor(state: SessionStateName, next: string): string {
       return `/login/mfa${q}`
     case "mfa_setup_required":
       return `/setup-mfa${q}`
+    case "setup_required":
+    case "cluster_syncing":
+      return "/setup"
     default:
       return next
   }
@@ -68,7 +71,13 @@ function useAuthRedirectHeld() {
  * Otherwise redirects to the page matching the current state, keeping
  * the originally requested page in `?next=`.
  */
-export function AuthGate({ allow, children }: { allow: SessionStateName; children: React.ReactNode }) {
+export function AuthGate({
+  allow,
+  children,
+}: {
+  allow: SessionStateName | SessionStateName[]
+  children: React.ReactNode
+}) {
   const session = useSession()
   const location = useLocation()
   const [params] = useSearchParams()
@@ -93,7 +102,8 @@ export function AuthGate({ allow, children }: { allow: SessionStateName; childre
   }
 
   const state = session.data.state
-  if (state === allow) return <>{children}</>
+  const allowed = Array.isArray(allow) ? allow : [allow]
+  if (allowed.includes(state)) return <>{children}</>
 
   const next =
     allow === "authenticated" ? safeNext(location.pathname + location.search) : safeNext(params.get("next"))

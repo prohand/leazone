@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"gopkg.in/yaml.v3"
 )
@@ -45,7 +46,7 @@ type Config struct {
 	ClusterListen string   `yaml:"cluster_listen"`
 	ClusterAddr   string   `yaml:"cluster_addr"`  // advertised, e.g. https://192.168.1.2:7443
 	Peers         []string `yaml:"cluster_peers"` // other nodes' cluster_addr
-	Witness       string   `yaml:"witness"`       // https://ip:7443 (container) or ping:IP
+	Witness       string   `yaml:"witness"`       // https://ip:7443 (container) or ping:IP[,IP2...]
 	PreferredRole string   `yaml:"preferred_role"`
 	VIP           string   `yaml:"vip"`           // e.g. 192.168.1.10/24
 	VIPInterface  string   `yaml:"vip_interface"` // e.g. eno1
@@ -68,7 +69,53 @@ type Config struct {
 	// AllowPlainSecrets accepts LEAZONE_ADMIN_PASSWORD etc. as plain env vars.
 	AllowPlainSecrets bool `yaml:"allow_plain_secrets"`
 
+	// Fixed lists the settings set by an environment variable or by
+	// leazone.yaml: they win over the values saved from the web
+	// interface, which shows them read-only. Key: setting name of the
+	// interface (publicUrl, trustedProxies, logLevel, httpListen,
+	// backupPassword, cluster); value: where it comes from.
+	Fixed map[string]string `yaml:"-"`
+
 	parsedProxies []netip.Prefix
+	// dyn holds the public URL and proxies in effect: they can change
+	// while the node runs (web interface).
+	dyn atomic.Pointer[dynamic]
+}
+
+type dynamic struct {
+	publicURL string
+	proxies   []netip.Prefix
+}
+
+// MaxPingWitness is the number of addresses a ping witness may list.
+const MaxPingWitness = 3
+
+// Settings names used in Fixed.
+const (
+	FixedPublicURL      = "publicUrl"
+	FixedTrustedProxies = "trustedProxies"
+	FixedLogLevel       = "logLevel"
+	FixedHTTPListen     = "httpListen"
+	FixedBackupPassword = "backupPassword"
+	FixedCluster        = "cluster"
+)
+
+// yamlFixed maps the keys of leazone.yaml to the settings they fix.
+var yamlFixed = map[string]string{
+	"public_url": FixedPublicURL, "trusted_proxies": FixedTrustedProxies, "log_level": FixedLogLevel,
+	"http_listen": FixedHTTPListen, "node_name": FixedCluster, "cluster_listen": FixedCluster,
+	"cluster_addr": FixedCluster, "cluster_peers": FixedCluster, "witness": FixedCluster,
+	"preferred_role": FixedCluster, "vip": FixedCluster, "vip_interface": FixedCluster,
+}
+
+// envFixed maps environment variables (without LEAZONE_) to the settings they fix.
+var envFixed = map[string]string{
+	"PUBLIC_URL": FixedPublicURL, "TRUSTED_PROXIES": FixedTrustedProxies, "LOG_LEVEL": FixedLogLevel,
+	"HTTP_LISTEN": FixedHTTPListen, "NODE_NAME": FixedCluster, "CLUSTER_LISTEN": FixedCluster,
+	"CLUSTER_ADDR": FixedCluster, "CLUSTER_PEERS": FixedCluster, "WITNESS": FixedCluster,
+	"PREFERRED_ROLE": FixedCluster, "VIP": FixedCluster, "VIP_INTERFACE": FixedCluster,
+	"CLUSTER_KEY_FILE": FixedCluster, "CLUSTER_KEY": FixedCluster,
+	"BACKUP_PASSWORD_FILE": FixedBackupPassword, "BACKUP_PASSWORD": FixedBackupPassword,
 }
 
 // Defaults returns the configuration used inside the Docker image.
@@ -92,6 +139,7 @@ func Defaults() Config {
 // variables, which win over the file.
 func Load(getenv func(string) string) (*Config, error) {
 	c := Defaults()
+	c.Fixed = map[string]string{}
 	if v := getenv("LEAZONE_CONFIG_DIR"); v != "" {
 		c.ConfigDir = v
 	}
@@ -102,8 +150,21 @@ func Load(getenv func(string) string) (*Config, error) {
 		if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("config file %s: %w", path, err)
 		}
+		var keys map[string]any
+		if err := yaml.Unmarshal(b, &keys); err == nil {
+			for k := range keys {
+				if f, ok := yamlFixed[k]; ok {
+					c.Fixed[f] = "leazone.yaml (" + k + ")"
+				}
+			}
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("config file %s: %w", path, err)
+	}
+	for name, f := range envFixed {
+		if getenv("LEAZONE_"+name) != "" {
+			c.Fixed[f] = "LEAZONE_" + name
+		}
 	}
 
 	str := func(name string, dst *string) {
@@ -212,11 +273,11 @@ func (c *Config) validate() error {
 		return fmt.Errorf("LEAZONE_LOG_LEVEL must be debug, info, warn or error (got %q)", c.LogLevel)
 	}
 	if c.PublicURL != "" {
-		u, err := url.Parse(c.PublicURL)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
+		u, err := NormalizePublicURL(c.PublicURL)
+		if err != nil {
 			return fmt.Errorf("LEAZONE_PUBLIC_URL must look like https://leazone.example.lan (got %q)", c.PublicURL)
 		}
-		c.PublicURL = strings.TrimRight(u.Scheme+"://"+u.Host, "/")
+		c.PublicURL = u
 	}
 	if _, _, err := net.SplitHostPort(c.HTTPListen); err != nil {
 		return fmt.Errorf("LEAZONE_HTTP_LISTEN %q: %w", c.HTTPListen, err)
@@ -269,9 +330,15 @@ func (c *Config) validate() error {
 				return fmt.Errorf("LEAZONE_WITNESS %q must look like https://192.168.1.3:7443 (host missing?)", c.Witness)
 			}
 		}
-		if strings.HasPrefix(c.Witness, "ping:") {
-			if _, err := netip.ParseAddr(strings.TrimPrefix(c.Witness, "ping:")); err != nil {
-				return fmt.Errorf("LEAZONE_WITNESS ping: needs an IP address")
+		if list, ok := strings.CutPrefix(c.Witness, "ping:"); ok {
+			parts := strings.Split(list, ",")
+			if len(parts) > MaxPingWitness {
+				return fmt.Errorf("LEAZONE_WITNESS ping: %d addresses at most", MaxPingWitness)
+			}
+			for _, f := range parts {
+				if _, err := netip.ParseAddr(strings.TrimSpace(f)); err != nil {
+					return fmt.Errorf("LEAZONE_WITNESS ping: needs IP addresses (ping:IP or ping:IP1,IP2)")
+				}
 			}
 		}
 	}
@@ -295,8 +362,60 @@ func (c *Config) validate() error {
 // Clustered reports whether HA mode is configured.
 func (c *Config) Clustered() bool { return c.ClusterKey != "" && len(c.Peers) > 0 }
 
-// Proxies returns the parsed trusted proxy networks.
-func (c *Config) Proxies() []netip.Prefix { return c.parsedProxies }
+// Proxies returns the trusted proxy networks in effect.
+func (c *Config) Proxies() []netip.Prefix {
+	if d := c.dyn.Load(); d != nil {
+		return d.proxies
+	}
+	return c.parsedProxies
+}
+
+// Public returns the public URL in effect ("" = none).
+func (c *Config) Public() string {
+	if d := c.dyn.Load(); d != nil {
+		return d.publicURL
+	}
+	return c.PublicURL
+}
+
+// SetDynamic changes the public URL and the trusted proxies while the node
+// runs. A setting fixed by the environment or leazone.yaml keeps its value.
+func (c *Config) SetDynamic(publicURL string, proxies []string) error {
+	d := &dynamic{publicURL: c.PublicURL, proxies: c.parsedProxies}
+	if _, fixed := c.Fixed[FixedPublicURL]; !fixed {
+		u, err := NormalizePublicURL(publicURL)
+		if err != nil {
+			return err
+		}
+		d.publicURL = u
+	}
+	if _, fixed := c.Fixed[FixedTrustedProxies]; !fixed {
+		d.proxies = nil
+		for _, p := range proxies {
+			pfx, err := ParsePrefixOrAddr(p)
+			if err != nil {
+				return fmt.Errorf("proxy %q : %w", p, err)
+			}
+			d.proxies = append(d.proxies, pfx)
+		}
+	}
+	c.dyn.Store(d)
+	return nil
+}
+
+// NormalizePublicURL checks a public URL ("" is accepted) and keeps its
+// scheme and host only.
+func NormalizePublicURL(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", nil
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return "", fmt.Errorf("l'adresse doit ressembler à https://leazone.mondomaine.lan")
+	}
+	return strings.TrimRight(u.Scheme+"://"+u.Host, "/"), nil
+}
 
 // ParsePrefixOrAddr accepts "10.0.0.0/8" or a single address "10.0.0.5".
 func ParsePrefixOrAddr(s string) (netip.Prefix, error) {
@@ -315,3 +434,7 @@ func ParsePrefixOrAddr(s string) (netip.Prefix, error) {
 	a = a.Unmap()
 	return netip.PrefixFrom(a, a.BitLen()), nil
 }
+
+// Revalidate checks the configuration again after settings saved from the
+// web interface were applied to it (cluster of this node).
+func (c *Config) Revalidate() error { return c.validate() }

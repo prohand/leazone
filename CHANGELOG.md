@@ -1,5 +1,34 @@
 # Changements
 
+## 1.2.0 (non publiée)
+
+Tout se règle dans l'interface web : le compose n'a plus besoin de variables ni de secrets.
+
+### Nouveautés
+
+- **Premier démarrage** : la page web crée le compte administrateur (nom et mot de passe choisis). Elle demande le
+  **code d'installation** affiché dans `docker logs leazone` (ou `leazone admin setup-code`) : personne d'autre ne
+  peut créer ce compte. Plus de mot de passe généré dans les journaux.
+- **Paramètres > Général** : adresse publique, reverse proxies de confiance, niveau des journaux (sans
+  redémarrage), port de l'interface web de ce nœud (redémarrage automatique), bouton *Redémarrer Leazone*.
+- **Paramètres > Sauvegarde** : sauvegardes automatiques activées et mot de passe choisi dans l'interface.
+- **Haute disponibilité dans l'interface** : *Cluster > Créer un cluster* (clé générée par Leazone, code d'adhésion,
+  clé du témoin), *Rejoindre un cluster* depuis la page de premier démarrage du second serveur, *Modifier* et
+  *Quitter le cluster*. Un seul fichier compose pour tous les nœuds (`compose/single.yml`).
+- **Témoin par ping : jusqu'à 3 adresses** (`ping:IP1,IP2`, ex : passerelle et NAS). Un nœud se met de côté
+  seulement si aucune ne répond : la panne d'une passerelle ne bloque plus la bascule.
+
+### À savoir avant la mise à jour
+
+- Les variables d'environnement restent prises en compte et passent **avant** l'interface (qui les montre en
+  lecture seule). Au premier démarrage, leurs valeurs (adresse publique, proxies, niveau des journaux, port de
+  l'interface, mot de passe des sauvegardes) sont copiées dans la base : vous pouvez ensuite les retirer.
+- Les clusters montés avec `ha-node1.yml` / `ha-node2.yml` continuent de fonctionner sans changement.
+- `compose/single.yml` ne monte plus le secret `admin_password` (inutile une fois le compte créé).
+  `LEAZONE_ADMIN_PASSWORD_FILE` marche encore pour une installation automatisée.
+- API : nouveaux états de session `setup_required` et `cluster_syncing` ; nouvelles routes `/setup`,
+  `/settings/general`, `/settings/node`, `/cluster/setup`, `/cluster/credentials`, `/system/restart`.
+
 ## 1.1.1
 
 Correction de 64 bugs trouvés par une nouvelle revue complète (DNS, DHCP, haute disponibilité, connexion, API,

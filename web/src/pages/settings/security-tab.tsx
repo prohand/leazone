@@ -183,7 +183,7 @@ export function SecurityTab() {
           <Field
             label="RP ID WebAuthn"
             htmlFor="rpid"
-            help="Nom de domaine utilisé par les passkeys (ex. : leazone.mondomaine.lan). Vide = nom d'hôte de l'URL publique. Un domaine parent (ex. : mondomaine.lan) exige LEAZONE_PUBLIC_URL. Le changer rend les passkeys existantes inutilisables."
+            help="Nom de domaine utilisé par les passkeys (ex. : leazone.mondomaine.lan). Vide = nom d'hôte de l'URL publique. Un domaine parent (ex. : mondomaine.lan) exige l'adresse publique (onglet Général). Le changer rend les passkeys existantes inutilisables."
             error={errors.webauthnRpId}
           >
             <Input

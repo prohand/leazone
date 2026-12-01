@@ -16,7 +16,7 @@ Le plan et les choix techniques sont dans [docs/PLAN.md](docs/PLAN.md).
 
 ---
 
-## Installation (3 commandes)
+## Installation (2 commandes)
 
 Prérequis : un hôte Linux avec Docker et le plugin compose.
 
@@ -25,26 +25,30 @@ git clone https://github.com/prohand/leazone.git && cd leazone
 ```
 
 ```bash
-cp compose/.env.example compose/.env && mkdir -p compose/secrets && touch compose/secrets/admin_password
-```
-
-```bash
-docker compose -f compose/single.yml --env-file compose/.env up -d --build
+docker compose -f compose/single.yml up -d
 ```
 
 Puis :
 
-- Le mot de passe du compte `admin` s'affiche **une seule fois** dans les journaux :
-  ```bash
-  docker logs leazone
-  ```
-  Pour le choisir vous-même, écrivez-le dans `compose/secrets/admin_password` **avant** le premier démarrage.
-- Ouvrez `https://<ip-ou-nom-de-l-hôte>:8443`. Par défaut, ce port répond sur toutes les interfaces de l'hôte (VLAN
-  clients compris) : pour le restreindre, voir « Derrière nginx ».
-- Au premier login, Leazone **impose la configuration du MFA** (passkey ou TOTP) et donne 10 codes de secours. Gardez-les.
+1. Récupérez le **code d'installation** dans les journaux :
+   ```bash
+   docker logs leazone
+   ```
+   (ou `docker exec leazone /leazone admin setup-code`). Un nouveau code est donné à chaque démarrage, tant que le
+   compte administrateur n'existe pas.
+2. Ouvrez `https://<ip-ou-nom-de-l-hôte>:8443` : la page de premier démarrage demande ce code, puis le nom et le
+   **mot de passe du compte administrateur** (au moins 12 caractères). Sans le code, personne d'autre ne peut créer ce
+   compte, même s'il joint le port 8443 avant vous.
+3. Leazone **impose ensuite le MFA** (passkey ou TOTP) et donne 10 codes de secours. Gardez-les.
+4. Tout le reste se règle dans l'interface : *Paramètres > Général* (adresse publique, reverse proxy, port de
+   l'interface, journaux), *Paramètres > Sauvegarde*, *Cluster* (haute disponibilité), *Interfaces*, etc.
 
-> `--build` construit l'image sur place. Pour utiliser l'image publiée (`ghcr.io/prohand/leazone`, amd64 et arm64),
-> retirez `--build`. Vérifier sa signature : voir « Mises à jour ».
+Par défaut, le port 8443 répond sur toutes les interfaces de l'hôte (VLAN clients compris) : pour le restreindre,
+voir « Derrière nginx ».
+
+> `docker compose … up -d --build` construit l'image sur place. Sans `--build`, c'est l'image publiée
+> (`ghcr.io/prohand/leazone`, amd64 et arm64). Vérifier sa signature : voir « Mises à jour ».
+> Réglages facultatifs du compose (image, utilisateur, fuseau horaire) : copiez `compose/.env.example` en `compose/.env`.
 
 ### Ce que fait le fichier compose
 
@@ -55,7 +59,7 @@ Puis :
 | `read_only: true` + tmpfs `/tmp` | Rien n'est écrit hors de `/data`, `/logs` et `/tmp` |
 | `cap_drop: ALL` + `NET_BIND_SERVICE`, `NET_RAW` | Seules les capabilities utiles (ports 53/67, sockets DHCP). `NET_ADMIN` seulement pour l'IP virtuelle (HA) |
 | `no-new-privileges: true` | Aucune élévation de privilèges possible |
-| secret `admin_password` | Le mot de passe initial n'est jamais dans une variable d'environnement |
+| aucun secret, presque aucune variable | Le mot de passe admin se choisit au premier démarrage ; les réglages sont dans l'interface (base chiffrée pour les secrets) |
 
 ### Mode macvlan (alternative à `network_mode: host`)
 
@@ -109,13 +113,13 @@ Gardez cette archive en lieu sûr : elle contient la clé maître qui déchiffre
 Les passkeys exigent **un nom de domaine** et **un certificat de confiance**. Le plus simple : nginx porte
 le certificat de votre PKI et renvoie vers Leazone.
 
-1. Dans `compose/.env` :
-   ```dotenv
-   LEAZONE_PUBLIC_URL=https://leazone.mondomaine.lan
-   LEAZONE_TRUSTED_PROXIES=127.0.0.1          # IP de nginx (ici sur le même hôte)
-   LEAZONE_HTTP_LISTEN=127.0.0.1:8443         # seul nginx joint Leazone
-   ```
-   Par défaut (`:8443`), Leazone écoute sur **toutes** les interfaces de l'hôte (`network_mode: host`), VLAN clients
+1. Dans *Paramètres > Général* :
+   - **Adresse publique** : `https://leazone.mondomaine.lan` ;
+   - **Reverse proxies de confiance** : `127.0.0.1` (IP de nginx, ici sur le même hôte) ;
+   - **Port de l'interface web** (carte « Ce serveur ») : `127.0.0.1:8443`, pour que seul nginx joigne Leazone. Leazone
+     redémarre ; l'interface répond ensuite à travers nginx.
+
+   Par défaut (`8443`), Leazone écoute sur **toutes** les interfaces de l'hôte (`network_mode: host`), VLAN clients
    compris. Avec `127.0.0.1:8443`, l'interface n'est plus joignable qu'à travers nginx. Limitez aussi qui peut
    l'ouvrir : *Paramètres > Sécurité > Réseaux autorisés pour l'interface* (ex : le réseau d'administration).
    Prometheus passe alors aussi par nginx (`https://leazone.mondomaine.lan/metrics`).
@@ -148,9 +152,9 @@ le certificat de votre PKI et renvoie vers Leazone.
        }
    }
    ```
-3. Redémarrez Leazone : `docker compose -f compose/single.yml --env-file compose/.env up -d`.
+3. Rechargez nginx (`nginx -s reload`) et ouvrez `https://leazone.mondomaine.lan`.
 
-Pourquoi `LEAZONE_TRUSTED_PROXIES` : Leazone n'accepte `X-Forwarded-For` **que** de ces adresses. Il connaît ainsi la
+Pourquoi la liste des proxies de confiance : Leazone n'accepte `X-Forwarded-For` **que** de ces adresses. Il connaît ainsi la
 vraie IP du client (blocage après échecs, audit, liste d'IP autorisées) sans qu'un client puisse mentir sur son IP.
 
 **Sans nginx** : importez votre certificat dans *Paramètres > HTTPS*, ou déposez `cert.pem` + `key.pem`
@@ -160,11 +164,10 @@ non valide pour ce nom.
 
 **En HA** : gardez le même nom (et donc les mêmes passkeys) après une bascule. Deux choix :
 
-- nginx vers l'IP virtuelle : laissez `LEAZONE_HTTP_LISTEN=:8443` (l'IP virtuelle change d'hôte, Leazone doit
-  écouter partout) et réglez la liste *Réseaux autorisés pour l'interface* (IP de nginx, réseau d'administration) ;
-- ou chaque nœud n'écoute que sur son IP de gestion, dans `compose/.env` :
-  `NODE1_HTTP_LISTEN=192.168.1.2:8443` et `NODE2_HTTP_LISTEN=192.168.1.3:8443`, et nginx envoie au nœud 1, puis au
-  nœud 2 s'il ne répond pas :
+- nginx vers l'IP virtuelle : laissez le port `8443` (l'IP virtuelle change d'hôte, Leazone doit écouter partout)
+  et réglez la liste *Réseaux autorisés pour l'interface* (IP de nginx, réseau d'administration) ;
+- ou chaque nœud n'écoute que sur son IP de gestion (*Paramètres > Général > Ce serveur*, sur chaque nœud :
+  `192.168.1.2:8443` puis `192.168.1.3:8443`), et nginx envoie au nœud 1, puis au nœud 2 s'il ne répond pas :
   ```nginx
   upstream leazone {
       server 192.168.1.2:8443;
@@ -172,7 +175,7 @@ non valide pour ce nom.
   }
   # puis, dans location / : proxy_pass https://leazone;
   ```
-  `LEAZONE_TRUSTED_PROXIES` : l'IP de nginx (les deux IP de gestion si nginx tourne sur les nœuds eux-mêmes).
+  Proxies de confiance : l'IP de nginx (les deux IP de gestion si nginx tourne sur les nœuds eux-mêmes).
 
 ---
 
@@ -463,21 +466,22 @@ toute modification. Les baux DHCP et les journaux n'y sont pas (les clients reno
 
 **Depuis l'interface** : *Paramètres > Sauvegarde* (admin, revérification passkey/TOTP).
 
-**En ligne de commande** :
+**Sauvegarde automatique** : *Paramètres > Sauvegarde > Sauvegardes automatiques*, activez « Une sauvegarde chaque
+jour » et choisissez le mot de passe. Leazone écrit alors chaque jour `/data/backups/leazone-AAAAMMJJ.yaml` sur chaque
+nœud et garde les 7 derniers.
+
+**En ligne de commande** (avec la sauvegarde automatique activée, son mot de passe est pris par défaut) :
 
 ```bash
-docker exec leazone leazone backup --password-file /run/secrets/backup_password > leazone-backup.yaml
+docker exec leazone leazone backup > leazone-backup.yaml
 ```
 
 ```bash
-docker exec -i leazone leazone restore - --password-file /run/secrets/backup_password < leazone-backup.yaml
+docker exec -i leazone leazone restore - < leazone-backup.yaml
 ```
 
-(`--dry-run` vérifie le fichier et le mot de passe sans rien changer.)
-
-**Sauvegarde automatique** : donnez un mot de passe par `LEAZONE_BACKUP_PASSWORD_FILE` (lignes prêtes, en commentaire,
-dans les fichiers compose). Leazone écrit alors chaque jour `/data/backups/leazone-AAAAMMJJ.yaml` et garde les 7 derniers.
-Avec ce réglage, `--password-file` devient inutile dans les commandes ci-dessus.
+(`--password-file <fichier>` donne un autre mot de passe ; `--dry-run` vérifie le fichier et le mot de passe sans
+rien changer.)
 
 Bon à savoir :
 
@@ -486,7 +490,7 @@ Bon à savoir :
 - Rien de ce qui a été retiré depuis la sauvegarde ne revient : toutes les sessions sont fermées, un compte supprimé
   depuis revient **désactivé** et sans jeton d'API, et un mot de passe changé, un compte désactivé ou un rôle abaissé
   depuis la sauvegarde gardent leur valeur actuelle. Le résultat de la restauration liste ces comptes.
-- Les passkeys restent valables si l'adresse de l'interface (`LEAZONE_PUBLIC_URL`) est la même.
+- Les passkeys restent valables si l'adresse de l'interface (adresse publique) est la même.
 - En HA, restaurez sur le **primaire** : le secondaire reprend tout seul la nouvelle configuration.
 - Une sauvegarde faite par une version plus récente est refusée (mettez Leazone à jour d'abord).
 - Perte du mot de passe = sauvegarde inutilisable. Gardez-le avec vos codes de secours.
@@ -507,35 +511,36 @@ Deux nœuds Leazone (un conteneur par hôte) et un **témoin** sur un 3e hôte (
         IP virtuelle 192.168.1.10 (portée par le primaire)
 ```
 
-1. **Une clé de cluster** (32 octets aléatoires), la même sur les deux nœuds (c'est elle qui authentifie les nœuds
-   entre eux), et la **clé du témoin** qui en est dérivée :
+Tout se fait dans l'interface. La clé de cluster (32 octets aléatoires, elle authentifie les nœuds entre eux) est
+créée par Leazone et ne quitte jamais les nœuds en clair.
+
+1. **Deux serveurs Leazone** : installez Leazone sur l'hôte 1 et l'hôte 2 (« Installation », même compose
+   `compose/single.yml`). Sur l'hôte 1, créez le compte administrateur. Sur l'hôte 2, **ne créez pas de compte** :
+   laissez la page de premier démarrage ouverte.
+   Avec une IP virtuelle : décommentez `- NET_ADMIN` sous `cap_add` dans `compose/single.yml` sur les deux hôtes,
+   puis `docker compose -f compose/single.yml up -d`.
+2. **Hôte 1, page *Cluster* > Créer un cluster** : adresse de ce serveur, adresse du second, témoin (IP du 3e hôte),
+   IP virtuelle (facultatif). Leazone affiche le **code d'adhésion** (pour l'hôte 2) et la **commande du témoin**.
+   Rien ne change encore.
+3. **Le témoin** (hôte 3), dans un clone du dépôt :
    ```bash
-   mkdir -p compose/secrets && openssl rand -base64 32 > compose/secrets/cluster_key && touch compose/secrets/admin_password
+   mkdir -p compose/secrets && echo 'lzw1-…' > compose/secrets/witness_key
    ```
-   ```bash
-   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/compose/secrets/cluster_key:/run/cluster_key:ro" -e LEAZONE_CLUSTER_KEY_FILE=/run/cluster_key ghcr.io/prohand/leazone:latest cluster witness-key > compose/secrets/witness_key
-   ```
-   Copiez `compose/secrets/cluster_key` sur les hôtes 1 et 2 **seulement**, et `compose/secrets/witness_key` sur
-   l'hôte 3 **seulement**. (`leazone cluster gen-key` génère aussi une clé de cluster.)
-2. **Le témoin** (hôte 3) :
    ```bash
    docker compose -f compose/witness.yml up -d
    ```
-3. **La configuration** (identique sur les hôtes 1 et 2) :
-   ```bash
-   cp compose/.env.ha.example compose/.env
-   ```
-   Renseignez `NODE1_IP`, `NODE2_IP`, `LEAZONE_WITNESS=https://<ip-témoin>:7443`, et si vous voulez une IP virtuelle :
-   `LEAZONE_VIP` et `NODE1_VIP_INTERFACE` / `NODE2_VIP_INTERFACE`.
-4. **Les nœuds** :
-   ```bash
-   docker compose -f compose/ha-node1.yml --env-file compose/.env up -d
-   ```
-   ```bash
-   docker compose -f compose/ha-node2.yml --env-file compose/.env up -d
-   ```
-5. Ouvrez l'interface du nœud 1 (ou l'IP virtuelle) : la page **Cluster** montre le primaire, le secondaire et le témoin.
-   Configurez tout sur le primaire : le secondaire reçoit chaque modification, en lecture seule.
+   (la ligne exacte, avec la clé, est dans la fenêtre de l'étape 2 ; bouton *Code d'adhésion et clé du témoin* pour
+   la revoir).
+4. **Hôte 1, *Activer le cluster*** : Leazone redémarre en mode cluster et devient primaire dès que le témoin répond.
+5. **Hôte 2, page de premier démarrage > *Rejoindre un cluster*** : code d'installation (de `docker logs leazone`
+   sur l'hôte 2) et code d'adhésion. L'hôte 2 redémarre, copie toute la configuration et les comptes du primaire,
+   puis affiche la page de connexion : connectez-vous avec le compte de l'hôte 1.
+6. La page **Cluster** montre le primaire, le secondaire et le témoin. Configurez tout sur le primaire (ou l'IP
+   virtuelle) : le secondaire reçoit chaque modification, en lecture seule.
+
+Sur chaque nœud, *Cluster > Réglages de ce nœud* permet de revoir le code d'adhésion, de modifier les adresses, le
+témoin ou l'IP virtuelle (faites le même changement sur l'autre nœud), ou de **quitter le cluster** (le nœud redevient
+seul et garde sa configuration).
 
 Ports à ouvrir entre les hôtes : **TCP 7443** (nœuds ↔ nœuds, nœuds → témoin).
 
@@ -558,22 +563,22 @@ sur l'IP virtuelle 4,3 s après la panne.
 
 ### Le témoin : conteneur ou IP à pinger
 
-| `LEAZONE_WITNESS` | Protection |
+| Témoin | Protection |
 |---|---|
-| `https://<ip>:7443` (conteneur témoin) | **Complète** : jamais deux primaires, et un nœud en retard ne peut pas devenir primaire |
-| `ping:<ip>` (ex : la passerelle) | **Partielle** : protège si un nœud est isolé, mais si seul le lien entre les deux nœuds coupe, les deux peuvent devenir primaires. Le DHCP reste sûr (chaque nœud ne donne que ses propres adresses) ; les modifications faites des deux côtés finissent en conflits |
-| vide | Pas de bascule automatique : bouton *Promouvoir ce nœud* sur la page Cluster |
+| Conteneur témoin (`https://<ip>:7443`) | **Complète** : jamais deux primaires, et un nœud en retard ne peut pas devenir primaire |
+| Ping de 1 à 3 IP (`ping:<ip1>,<ip2>`, ex : la passerelle et un NAS) | **Partielle** : un nœud dont **aucune** IP ne répond se met de côté (une IP en panne ne bloque pas la bascule). Mais si seul le lien entre les deux nœuds coupe, les deux peuvent devenir primaires : pinguer plus d'adresses, ou l'autre nœud, n'y change rien (un ping ne choisit pas entre les deux). Le DHCP reste sûr (chaque nœud ne donne que ses propres adresses) ; les modifications faites des deux côtés finissent en conflits |
+| Aucun | Pas de bascule automatique : bouton *Promouvoir ce nœud* sur la page Cluster |
 
 ### Clé du témoin
 
-Le témoin ne reçoit **pas** la clé de cluster mais une clé dérivée à sens unique (`leazone cluster witness-key`,
-`LEAZONE_WITNESS_KEY_FILE`). Avec elle, il peut accorder le rôle de primaire, mais ni se faire passer pour un nœud,
+Le témoin ne reçoit **pas** la clé de cluster mais une clé dérivée à sens unique (`lzw1-…`, affichée par la page
+Cluster, ou `leazone cluster witness-key` ; fichier `compose/secrets/witness_key`). Avec elle, il peut accorder le rôle de primaire, mais ni se faire passer pour un nœud,
 ni lire la configuration ou les secrets répliqués. Chaque nœud ne parle qu'en son nom : son identité est celle de
 son certificat.
 
-La clé de cluster est étirée par Argon2id (64 Mio, une fois au démarrage) : utilisez 32 octets aléatoires
-(`openssl rand -base64 32` ou `leazone cluster gen-key`). Une clé plus faible est acceptée, avec un avertissement
-dans les journaux.
+La clé de cluster est étirée par Argon2id (64 Mio, une fois au démarrage). Créée par l'interface, elle fait 32 octets
+aléatoires ; elle est rangée dans la base de chaque nœud, chiffrée par sa clé maître (`/data/keys`). Le code
+d'adhésion la contient : ne le partagez pas.
 
 Un témoin installé avant la version 2.0 du protocole de cluster reçoit encore la clé de cluster
 (`LEAZONE_CLUSTER_KEY_FILE`) : il fonctionne, mais affiche un avertissement « SÉCURITÉ ». Pour le passer à la clé
@@ -608,24 +613,27 @@ docker compose -f compose/witness.yml up -d && rm compose/secrets/cluster_key
 
 ### Passkeys et HTTPS en HA
 
-Utilisez **le même nom** pour les deux nœuds (celui de l'IP virtuelle, ou nginx devant l'IP virtuelle) et le même
-`LEAZONE_PUBLIC_URL`. Une passkey est liée à un nom : avec un nom par nœud, elle ne marcherait plus après une bascule.
+Utilisez **le même nom** pour les deux nœuds (celui de l'IP virtuelle, ou nginx devant l'IP virtuelle) : l'adresse
+publique (*Paramètres > Général*) est commune aux deux nœuds. Une passkey est liée à un nom : avec un nom par nœud, elle ne marcherait plus après une bascule.
 Le certificat importé est répliqué (chiffré) sur les deux nœuds.
 
 ### Mise à jour sans coupure
 
 1. Mettez à jour le **secondaire** :
    ```bash
-   docker compose -f compose/ha-node2.yml --env-file compose/.env pull
+   docker compose -f compose/single.yml pull
    ```
    ```bash
-   docker compose -f compose/ha-node2.yml --env-file compose/.env up -d
+   docker compose -f compose/single.yml up -d
    ```
    Pendant que les versions diffèrent, la configuration est **en lecture seule** (bandeau orange) ; DNS, DHCP et baux
    continuent d'être servis et synchronisés.
-2. Mettez à jour le **primaire** de la même façon (`ha-node1.yml`). Le secondaire prend le relais pendant le redémarrage,
-   puis le nœud 1 reprend son rôle.
+2. Mettez à jour le **primaire** de la même façon. Le secondaire prend le relais pendant le redémarrage, puis le
+   nœud 1 reprend son rôle.
 3. Les deux nœuds ont la même version : la configuration redevient modifiable.
+
+(Cluster monté avec l'ancienne méthode : remplacez `compose/single.yml` par `compose/ha-node1.yml` ou
+`compose/ha-node2.yml`, avec `--env-file compose/.env`.)
 
 Deux versions trop éloignées (version majeure différente, ou plus d'une version mineure d'écart) refusent de se
 synchroniser, avec un message clair sur la page Cluster : mettez-les à jour l'une après l'autre.
@@ -637,6 +645,12 @@ quelques secondes où les versions diffèrent, aucun nœud ne peut devenir prima
 refuser ses certificats reste « incompatible » (pas de nouvelle adresse DHCP, pas de prise de rôle), et un primaire
 qui perd le témoin redevient secondaire. La configuration est en lecture seule et l'IP virtuelle peut manquer
 jusqu'à ce que les 3 hôtes soient à jour. Ensuite, passez le témoin à sa propre clé (« Clé du témoin » plus haut).
+
+### Ancienne méthode : réglages par variables
+
+Les clusters montés avant cette version (`compose/ha-node1.yml`, `ha-node2.yml`, `.env.ha.example`, clé dans
+`compose/secrets/cluster_key`) continuent de fonctionner sans rien changer. La page Cluster montre alors les réglages
+en lecture seule (« réglés par le compose ») ; le code d'adhésion et la clé du témoin restent consultables.
 
 ---
 
@@ -677,39 +691,52 @@ docker exec -it leazone leazone admin reset-password <utilisateur>
 docker exec -it leazone leazone admin reset-ui-allowlist
 ```
 
+```bash
+docker exec -it leazone leazone admin setup-code
+```
+
+(`setup-code` : code du premier démarrage, tant que le compte administrateur n'existe pas.)
+
 ---
 
 ## Configuration
 
-Tout se règle par variables d'environnement (prioritaires) ou dans `/config/leazone.yaml`.
+**Tout se règle dans l'interface web.** Le compose n'a besoin d'aucune variable.
 
-| Variable | Défaut | Rôle |
-|---|---|---|
-| `LEAZONE_PUBLIC_URL` | vide | URL tapée dans le navigateur (`https://…`) |
-| `LEAZONE_TRUSTED_PROXIES` | vide | IP/réseaux des reverse proxies de confiance |
-| `LEAZONE_HTTP_LISTEN` | `:8443` | Adresse de l'interface web / API |
-| `LEAZONE_DNS_PORT` | `53` | Port du serveur DNS (à changer seulement pour des tests) |
-| `LEAZONE_DHCP_PORT` | `67` | Port du serveur DHCP (les clients sont joints sur ce port + 1) |
-| `LEAZONE_ADMIN_USER` | `admin` | Nom du premier compte |
-| `LEAZONE_ADMIN_PASSWORD_FILE` | vide | Fichier (secret Docker) du mot de passe initial |
-| `LEAZONE_BACKUP_PASSWORD_FILE` | vide | Mot de passe des sauvegardes automatiques et de `leazone backup/restore` |
-| `LEAZONE_CLUSTER_KEY_FILE` | vide | Clé de cluster (nœuds HA seulement, 32 octets aléatoires) |
-| `LEAZONE_WITNESS_KEY_FILE` | vide | Clé du témoin (`leazone witness` seulement, voir « Clé du témoin ») |
-| `LEAZONE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
-| `LEAZONE_LOG_FORMAT` | `text` | Format de `docker logs` : `text` ou `json` |
-| `LEAZONE_DATA_DIR` / `LEAZONE_LOG_DIR` / `LEAZONE_CONFIG_DIR` | `/data` `/logs` `/config` | Dossiers |
+| Réglage | Où |
+|---|---|
+| Compte administrateur | Page de premier démarrage (code d'installation de `docker logs leazone`) |
+| Adresse publique, reverse proxies de confiance, niveau des journaux | *Paramètres > Général* (communs aux nœuds d'un cluster, sans redémarrage) |
+| Port de l'interface web | *Paramètres > Général > Ce serveur* (propre à chaque nœud, redémarrage automatique) |
+| Sauvegardes automatiques et leur mot de passe | *Paramètres > Sauvegarde* |
+| Haute disponibilité (clé de cluster, adresses, témoin, IP virtuelle) | *Cluster* (propre à chaque nœud) |
 
-Les secrets ne se passent **que** par fichier (`LEAZONE_*_FILE`). Une variable secrète en clair est refusée,
-sauf `LEAZONE_ALLOW_PLAIN_SECRETS=true` (déconseillé).
+Les réglages communs sont dans la base (répliquée en HA) ; ceux d'un nœud restent dans sa base, jamais copiés.
+Les secrets (mot de passe des sauvegardes, clé de cluster) y sont chiffrés.
 
-Exemple de `leazone.yaml` :
+Variables encore utiles (facultatives, dans `compose/.env`) : `LEAZONE_IMAGE`, `LEAZONE_UID` / `LEAZONE_GID`, `TZ`.
 
-```yaml
-public_url: https://leazone.mondomaine.lan
-trusted_proxies: [127.0.0.1]
-http_listen: ":8443"
-log_level: info
-```
+**Variables de secours ou d'automatisation** : elles passent **avant** l'interface, qui montre alors le réglage en
+lecture seule (« réglé par LEAZONE_… »).
+
+| Variable | Rôle |
+|---|---|
+| `LEAZONE_HTTP_LISTEN` | Adresse de l'interface (ex : `:9443`), si le port réglé dans l'interface ne marche pas |
+| `LEAZONE_PUBLIC_URL`, `LEAZONE_TRUSTED_PROXIES`, `LEAZONE_LOG_LEVEL` | Comme *Paramètres > Général* |
+| `LEAZONE_ADMIN_USER` + `LEAZONE_ADMIN_PASSWORD_FILE` | Créer le premier compte sans la page de premier démarrage (installation automatisée) |
+| `LEAZONE_BACKUP_PASSWORD_FILE` | Mot de passe des sauvegardes automatiques |
+| `LEAZONE_CLUSTER_*`, `LEAZONE_WITNESS`, `LEAZONE_VIP*`, `LEAZONE_NODE_NAME` | Ancienne méthode de HA (voir plus haut) |
+| `LEAZONE_WITNESS_KEY_FILE` | Clé du témoin (conteneur `leazone witness` seulement) |
+| `LEAZONE_LOG_FORMAT` | Format de `docker logs` : `text` (défaut) ou `json` |
+| `LEAZONE_DNS_PORT` / `LEAZONE_DHCP_PORT` | Ports DNS et DHCP (tests seulement) |
+| `LEAZONE_DATA_DIR` / `LEAZONE_LOG_DIR` / `LEAZONE_CONFIG_DIR` | Dossiers (`/data`, `/logs`, `/config`) |
+
+Les secrets ne se passent **que** par fichier (`LEAZONE_*_FILE`). Les mêmes réglages peuvent aussi être écrits dans
+`/config/leazone.yaml` (`public_url`, `trusted_proxies`, `http_listen`, `log_level`…), avec la même priorité.
+
+**Mise à jour d'une installation qui utilisait ces variables** : elles restent prises en compte. Au premier démarrage
+de cette version, Leazone copie leurs valeurs dans la base : vous pouvez ensuite les retirer de `compose/.env` sans
+rien perdre.
 
 ---
 
@@ -726,24 +753,24 @@ cosign verify ghcr.io/prohand/leazone:1.2.3 --certificate-identity-regexp '^http
 Cette vérification n'accepte que les images signées par le workflow de publication lancé depuis `main` ou depuis un
 tag de version : une image construite depuis une autre branche est refusée.
 
-Pour suivre les correctifs sans changer de version mineure, mettez `LEAZONE_IMAGE=ghcr.io/prohand/leazone:1.2` dans `.env`.
+Pour suivre les correctifs sans changer de version mineure, mettez `LEAZONE_IMAGE=ghcr.io/prohand/leazone:1.2` dans `compose/.env`.
 
 Au démarrage, Leazone met la base à jour tout seul, **après** en avoir fait une copie dans `/data/backups/`
 (5 dernières gardées).
 
 ```bash
-docker compose -f compose/single.yml --env-file compose/.env pull
+docker compose -f compose/single.yml pull
 ```
 
 ```bash
-docker compose -f compose/single.yml --env-file compose/.env up -d
+docker compose -f compose/single.yml up -d
 ```
 
 Revenir à une version précédente : avec la **nouvelle** image, nœud arrêté, ramenez la base au schéma attendu par
 l'ancienne version (`leazone version` affiche le schéma), puis lancez l'ancienne image :
 
 ```bash
-docker compose -f compose/single.yml --env-file compose/.env run --rm leazone migrate down --to 1
+docker compose -f compose/single.yml run --rm leazone migrate down --to 1
 ```
 
 En HA, suivez « Mise à jour sans coupure » plus haut.
@@ -760,7 +787,13 @@ docker run --rm -v leazone_leazone-data:/d -v leazone_leazone-logs:/l alpine cho
 ```
 
 **« le port de l'interface web … est déjà utilisé »**
-Un autre service écoute sur 8443. Changez `LEAZONE_HTTP_LISTEN` (ex : `:9443`).
+Un autre service écoute sur ce port. Ajoutez `LEAZONE_HTTP_LISTEN=:9443` dans `compose/.env`, relancez
+(`docker compose -f compose/single.yml up -d`), puis réglez le port voulu dans *Paramètres > Général > Ce serveur*
+et retirez la variable.
+
+**Je n'ai plus le code d'installation**
+`docker exec leazone /leazone admin setup-code`, ou redémarrez le conteneur : un nouveau code s'affiche dans
+`docker logs leazone`.
 
 **Port 53 déjà pris (systemd-resolved, dnsmasq…)**
 La page *Interfaces* affiche l'erreur en rouge sous l'interface concernée (« le port 53 est déjà utilisé sur … »).
@@ -808,18 +841,21 @@ Les noms locaux répondent à tous. Pour les noms externes, ajoutez le réseau d
 **Les passkeys sont refusées ou le bouton est grisé**
 - Ouvrez l'interface par un **nom de domaine**, pas par une IP.
 - Le certificat doit être **de confiance** pour le navigateur (pas l'auto-signé).
-- Derrière nginx : `LEAZONE_PUBLIC_URL` doit être exactement l'URL du navigateur, et `LEAZONE_TRUSTED_PROXIES` l'IP de nginx.
-- Avec `LEAZONE_PUBLIC_URL`, les passkeys ne marchent qu'à cette adresse exacte.
-- Si vous avez réglé un RP ID (*Paramètres > Sécurité*) : sans `LEAZONE_PUBLIC_URL`, le nom du navigateur doit être
-  exactement ce domaine ; pour un sous-domaine (RP ID parent), réglez `LEAZONE_PUBLIC_URL` sur l'adresse de l'interface.
+- Derrière nginx (*Paramètres > Général*) : l'adresse publique doit être exactement l'URL du navigateur, et les
+  proxies de confiance l'IP de nginx.
+- Avec une adresse publique, les passkeys ne marchent qu'à cette adresse exacte.
+- Si vous avez réglé un RP ID (*Paramètres > Sécurité*) : sans adresse publique, le nom du navigateur doit être
+  exactement ce domaine ; pour un sous-domaine (RP ID parent), réglez l'adresse publique sur l'adresse de l'interface.
 - Une passkey est liée au nom : si vous changez de nom, il faut en enregistrer une nouvelle.
 
 **Le cluster ne se forme pas (page Cluster : nœud « hors ligne »)**
 - TCP 7443 doit être ouvert entre les nœuds et vers le témoin (`nc -vz <ip> 7443`).
-- La clé de cluster doit être **identique** sur les deux nœuds, et le témoin doit avoir la clé du témoin qui en
-  est dérivée (sinon : « certificat de cluster refusé »). Les 3 hôtes doivent avoir le même protocole de cluster
-  (`leazone version`).
-- `LEAZONE_CLUSTER_ADDR` / `NODEx_IP` : l'adresse que l'**autre** nœud utilise pour joindre celui-ci.
+- La clé de cluster doit être **identique** sur les deux nœuds (même code d'adhésion), et le témoin doit avoir la
+  clé du témoin qui en est dérivée (sinon : « certificat de cluster refusé »). Les 3 hôtes doivent avoir le même
+  protocole de cluster (`leazone version`).
+- *Cluster > Réglages de ce nœud* : « Ce serveur » est l'adresse que l'**autre** nœud utilise pour joindre celui-ci.
+- Le second nœud reste sur « Synchronisation… » : il attend le primaire. Vérifiez que le cluster est **activé** sur
+  le premier nœud et que le témoin répond.
 
 **Un nœud reste « isolé »**
 Il ne voit ni le primaire ni le droit de devenir primaire (témoin injoignable, ou données en retard). Vérifiez le
@@ -838,7 +874,7 @@ C'est normal : modifiez sur le primaire (lien dans le bandeau), ou passez par l'
 pas sur un binaire de l'hôte : tout utilisateur qui pourrait l'exécuter recevrait ces capabilities avec sa propre
 configuration. Hors image, `setcap` retire donc le droit d'exécution aux « autres » (droits 0750 au plus). Quoi qu'il
 arrive, Leazone ne retire jamais de l'interface une adresse principale de l'hôte qu'il n'a pas ajoutée : une
-`LEAZONE_VIP` égale à l'adresse de l'hôte est refusée (erreur sur la page Cluster).
+IP virtuelle égale à l'adresse de l'hôte est refusée (erreur sur la page Cluster).
 
 ---
 

@@ -79,6 +79,8 @@ func (s *Server) registerRoutes() {
 	s.registerModuleRoutes()
 	s.registerObserveRoutes()
 	s.registerBackupRoutes()
+	s.registerSetupRoutes()
+	s.registerSystemRoutes()
 
 	// Unknown API paths answer JSON 404 instead of the SPA.
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

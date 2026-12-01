@@ -76,6 +76,146 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** First start state (no account yet) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description setup_required: create the first admin account (POST /setup/admin) or join a cluster (POST /setup/join), with the setup code printed in the logs (docker logs). cluster_syncing: this node joined a cluster and waits for the accounts of the primary. done: accounts exist. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            state: "setup_required" | "cluster_syncing" | "done";
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/setup/admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the first admin account (first start only, setup code required)
+         * @description The setup code is printed once per start in the logs (docker logs leazone), or by `leazone admin setup-code`. Wrong codes count like wrong passwords (rate limited per client). Returns the new session: the MFA setup comes next.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        code: string;
+                        username: string;
+                        password: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Account created, session started */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SessionState"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+                429: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/setup/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join a cluster with the join code of the first node (first start only, setup code required). The node restarts. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        code: string;
+                        /** @description lzj1-... shown on the first node */
+                        joinCode: string;
+                        nodeName?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Saved; the node restarts and synchronizes with the primary */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            address?: string;
+                            peer?: string;
+                        };
+                    };
+                };
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+                429: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -785,6 +925,20 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Unknown passkey */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Last second factor while the policy requires MFA */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         options?: never;
@@ -1235,7 +1389,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create a user (admin). If password is empty, a temporary one is generated and returned once. */
+        /** Create a user (admin, step-up required). If password is empty, a temporary one is generated and returned once. */
         post: {
             parameters: {
                 query?: never;
@@ -1420,6 +1574,139 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/general": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** General settings (admin). `fixed` lists the settings set by an environment variable or leazone.yaml (read-only). */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralSettings"];
+                    };
+                };
+            };
+        };
+        /** Update the general settings, shared by the nodes (admin, step-up). Missing fields are kept. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        publicUrl?: string;
+                        trustedProxies?: string[];
+                        /** @enum {string} */
+                        logLevel?: "debug" | "info" | "warn" | "error";
+                        autoBackup?: boolean;
+                        /** @description empty = keep the saved password */
+                        backupPassword?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneralSettings"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the address of the web interface of this node (admin, step-up). The node restarts. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description 8443, :8443 or 192.168.1.2:8443 */
+                        httpListen: string;
+                    };
+                };
+            };
+            responses: {
+                200: components["responses"]["Restarting"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart this node (admin, step-up) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: components["responses"]["Restarting"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/security": {
         parameters: {
             query?: never;
@@ -1555,9 +1842,11 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description Larger values are capped to 500 */
                     limit?: number;
+                    /** @description nextCursor of the previous page (422 when malformed) */
                     cursor?: string;
-                    /** @description Search in actor, action, target */
+                    /** @description Search in actor, action, target, IP */
                     q?: string;
                     /** @description Action prefix, e.g. auth. */
                     action?: string;
@@ -3087,6 +3376,134 @@ export interface paths {
                         "application/json": components["schemas"]["ClusterView"];
                     };
                 };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** High availability setup of this node (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClusterSetup"];
+                    };
+                };
+            };
+        };
+        /** Change the high availability setup of this node (admin, step-up). The cluster key is kept. The node restarts. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ClusterSetupRequest"];
+                };
+            };
+            responses: {
+                200: components["responses"]["Restarting"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        /** Create a cluster with this node as the first node (admin, step-up). Returns the join code of the other node and the witness key. The cluster starts with the next restart (POST /system/restart), once the witness runs. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ClusterSetupRequest"];
+                };
+            };
+            responses: {
+                /** @description Saved; in effect after the next restart */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClusterCredentials"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        /** Leave the cluster (admin, step-up). This node becomes a single node and keeps its configuration. It restarts. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: components["responses"]["Restarting"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Join code of the other node and witness key (admin, step-up). Secrets. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClusterCredentials"];
+                    };
+                };
+                422: components["responses"]["Problem"];
             };
         };
         put?: never;
@@ -4840,15 +5257,77 @@ export interface components {
             /** @description Show the warning banner */
             selfSignedCertificate?: boolean;
         };
+        GeneralSettings: {
+            publicUrl: string;
+            trustedProxies: string[];
+            logLevel: string;
+            autoBackup: boolean;
+            backupPasswordSet: boolean;
+            /** @description Address of the web interface of this node */
+            httpListen: string;
+            nodeName: string;
+            /** @description Setting name (publicUrl, trustedProxies, logLevel, httpListen, backupPassword, cluster) -> environment variable or file that sets it */
+            fixed: {
+                [key: string]: string;
+            };
+        };
+        ClusterSetupView: {
+            nodeName: string;
+            address: string;
+            peer: string;
+            port: number;
+            witness: string;
+            vip: string;
+            vipInterface: string;
+            /** @enum {string} */
+            preferredRole: "primary" | "secondary";
+        };
+        ClusterSetup: {
+            /** @enum {string} */
+            mode: "none" | "ui" | "env";
+            fixedBy?: string;
+            settings?: components["schemas"]["ClusterSetupView"];
+            addresses: {
+                ip: string;
+                interface: string;
+                prefix: string;
+            }[];
+            hostname: string;
+            /** @description The container may manage a virtual IP (NET_ADMIN) */
+            netAdmin: boolean;
+            /** @description Cluster created, in effect after the next restart */
+            pending: boolean;
+        };
+        ClusterSetupRequest: {
+            nodeName?: string;
+            /** @description IP of this node */
+            address: string;
+            /** @description IP of the other node */
+            peer: string;
+            /** @description empty, ping:IP1[,IP2,IP3] (connected while one answers), or the IP of a witness container (https://IP:7443) */
+            witness?: string;
+            /** @description virtual IP (IPv4), optional */
+            vip?: string;
+            /** @enum {string} */
+            preferredRole?: "primary" | "secondary";
+        };
+        ClusterCredentials: {
+            /** @description To paste on the other node (first start page). Contains the cluster key. */
+            joinCode: string;
+            witnessKey: string;
+            peer: string;
+        };
         SessionState: {
             /**
              * @description anonymous: not logged in.
+             *     setup_required: first start, no account yet (see /setup).
+             *     cluster_syncing: this node joined a cluster and waits for the accounts of the primary.
              *     mfa_required: password OK, a second factor is needed (see mfaMethods).
              *     mfa_setup_required: the user must enroll a MFA method (see allowedMfaMethods) before using the UI.
              *     authenticated: full access according to role.
              * @enum {string}
              */
-            state: "anonymous" | "mfa_required" | "mfa_setup_required" | "authenticated";
+            state: "anonymous" | "setup_required" | "cluster_syncing" | "mfa_required" | "mfa_setup_required" | "authenticated";
             csrfToken?: string;
             user?: {
                 id?: string;
@@ -4973,6 +5452,8 @@ export interface components {
             id?: string;
             /** Format: date-time */
             ts?: string;
+            /** @description Node that wrote the entry (cluster) */
+            nodeId?: string;
             actor?: string;
             ip?: string;
             /** @example auth.login.success */
@@ -5750,6 +6231,17 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Saved; the node restarts in about one second */
+        Restarting: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    restarting: boolean;
+                };
             };
         };
     };

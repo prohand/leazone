@@ -14,6 +14,8 @@ export const qk = {
   tokens: ["me", "tokens"] as const,
   users: ["users"] as const,
   securitySettings: ["settings", "security"] as const,
+  generalSettings: ["settings", "general"] as const,
+  clusterSetup: ["cluster", "setup"] as const,
   tls: ["settings", "tls"] as const,
   audit: (q: string, action: string) => ["audit", q, action] as const,
   interfaces: ["interfaces"] as const,
@@ -73,6 +75,16 @@ export const systemInfoQuery = queryOptions({
   queryKey: qk.systemInfo,
   queryFn: () => api.get("/system/info"),
   staleTime: 5 * 60_000,
+})
+
+export const generalSettingsQuery = queryOptions({
+  queryKey: qk.generalSettings,
+  queryFn: () => api.get("/settings/general"),
+})
+
+export const clusterSetupQuery = queryOptions({
+  queryKey: qk.clusterSetup,
+  queryFn: () => api.get("/cluster/setup"),
 })
 
 export const meQuery = queryOptions({

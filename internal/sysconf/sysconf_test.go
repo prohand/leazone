@@ -1,0 +1,142 @@
+package sysconf
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/netip"
+	"path/filepath"
+	"testing"
+
+	"github.com/prohand/leazone/internal/config"
+	"github.com/prohand/leazone/internal/netif"
+	"github.com/prohand/leazone/internal/secrets"
+	"github.com/prohand/leazone/internal/store"
+)
+
+func newManager(t *testing.T, env map[string]string, cidr string) *Manager {
+	t.Helper()
+	dir := t.TempDir()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	db, err := store.Open(filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := db.Migrate(context.Background(), dir, log); err != nil {
+		t.Fatal(err)
+	}
+	box, _ := secrets.NewBox(secrets.NewDEK())
+	master, _ := secrets.NewBox(secrets.NewDEK())
+	cfg, err := config.Load(func(k string) string {
+		if k == "LEAZONE_CONFIG_DIR" {
+			return dir
+		}
+		return env[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ifs := []netif.Interface{{Name: "eth0", Addresses: []netif.Address{{Prefix: netip.MustParsePrefix(cidr)}}}}
+	return &Manager{DB: db, Box: box, Master: master, Cfg: cfg, Log: log, Ifaces: func() []netif.Interface { return ifs }}
+}
+
+// A cluster saved from the interface becomes the cluster configuration of
+// the node at the next start.
+func TestApplyNodeCluster(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t, nil, "192.168.1.2/24")
+	if _, err := m.CreateCluster(ctx, ClusterRequest{NodeName: "dns1", Address: "192.168.1.2", Peer: "192.168.1.3",
+		Witness: "ping:192.168.1.1", VIP: "192.168.1.10"}); err != nil {
+		t.Fatal(err)
+	}
+	if m.Cfg.Clustered() {
+		t.Fatal("cluster in effect before the restart")
+	}
+	if err := m.SetHTTPListen(ctx, ":9443"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyNode(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := m.Cfg
+	if !c.Clustered() || c.NodeName != "dns1" || c.ClusterAddr != "https://192.168.1.2:7443" || c.ClusterListen != "192.168.1.2:7443" ||
+		len(c.Peers) != 1 || c.Peers[0] != "https://192.168.1.3:7443" || c.Witness != "ping:192.168.1.1" ||
+		c.VIP != "192.168.1.10/24" || c.VIPInterface != "eth0" || c.PreferredRole != "primary" || c.HTTPListen != ":9443" {
+		t.Fatalf("config: %+v", c)
+	}
+	if _, err := m.CreateCluster(ctx, ClusterRequest{Address: "192.168.1.2", Peer: "192.168.1.3"}); err == nil {
+		t.Fatal("second cluster accepted")
+	}
+}
+
+// Settings set by the environment win, and the interface cannot change them.
+func TestEnvironmentWins(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t, map[string]string{"LEAZONE_HTTP_LISTEN": ":8443", "LEAZONE_PUBLIC_URL": "https://a.lan",
+		"LEAZONE_NODE_NAME": "n1"}, "192.168.1.2/24")
+	if err := m.SetHTTPListen(ctx, ":9443"); err == nil {
+		t.Fatal("fixed listen address changed")
+	}
+	if _, err := m.SetGeneral(ctx, GeneralUpdate{PublicURL: ptr("https://b.lan")}); err == nil {
+		t.Fatal("fixed public URL changed")
+	}
+	if _, err := m.CreateCluster(ctx, ClusterRequest{Address: "192.168.1.2", Peer: "192.168.1.3"}); err == nil {
+		t.Fatal("cluster created while LEAZONE_NODE_NAME is set")
+	}
+	if err := m.Cfg.SetDynamic("https://b.lan", nil); err != nil || m.Cfg.Public() != "https://a.lan" {
+		t.Fatalf("dynamic public URL over the environment: %q %v", m.Cfg.Public(), err)
+	}
+}
+
+func TestJoinCodeErrors(t *testing.T) {
+	for _, code := range []string{"", "abc", "lzj1-", "lzj1-!!!", "lzj1-e30"} {
+		if _, err := decodeJoinCode(code); err == nil {
+			t.Errorf("%q accepted", code)
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// Variables of an older install are kept in the database.
+func TestAdoptEnvironment(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t, map[string]string{"LEAZONE_HTTP_LISTEN": "127.0.0.1:8443", "LEAZONE_PUBLIC_URL": "https://a.lan",
+		"LEAZONE_TRUSTED_PROXIES": "127.0.0.1"}, "192.168.1.2/24")
+	if err := m.AdoptEnvironment(ctx); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := m.General(ctx)
+	n, _ := m.Node(ctx)
+	if g.PublicURL != "https://a.lan" || len(g.TrustedProxies) != 1 || n.HTTPListen != "127.0.0.1:8443" {
+		t.Fatalf("adopted: %+v %+v", g, n)
+	}
+	// Once only: a value changed in the interface is not overwritten.
+	g.PublicURL = "https://b.lan"
+	_ = m.DB.PutSetting(ctx, GeneralKey, g)
+	_ = m.AdoptEnvironment(ctx)
+	if g2, _ := m.General(ctx); g2.PublicURL != "https://b.lan" {
+		t.Fatalf("overwritten: %q", g2.PublicURL)
+	}
+}
+
+func TestNormalizeWitness(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                "",
+		"192.168.1.4":                     "https://192.168.1.4:7443",
+		"ping:192.168.1.1":                "ping:192.168.1.1",
+		"ping:192.168.1.1, 192.168.1.254": "ping:192.168.1.1,192.168.1.254",
+		"ping:192.168.1.1,192.168.1.1":    "ping:192.168.1.1",
+		"https://192.168.1.4":             "https://192.168.1.4:7443",
+	} {
+		if got, msg := normalizeWitness(in); got != want || msg != "" {
+			t.Errorf("%q: got %q %q, want %q", in, got, msg, want)
+		}
+	}
+	for _, bad := range []string{"ping:", "ping:x", "ping:1.1.1.1,2.2.2.2,3.3.3.3,4.4.4.4", "nope"} {
+		if _, msg := normalizeWitness(bad); msg == "" {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

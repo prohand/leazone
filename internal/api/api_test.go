@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -44,6 +45,7 @@ import (
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
+	"github.com/prohand/leazone/internal/sysconf"
 	"github.com/prohand/leazone/internal/tlsmgr"
 )
 
@@ -68,6 +70,8 @@ type harness struct {
 	blocking *blocking.Manager
 	stats    *stats.Recorder
 	qlog     *querylog.Log
+	sys      *sysconf.Manager
+	restarts atomic.Int32
 }
 
 // fakeIfaces is a static interface source.
@@ -127,8 +131,11 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	svc.Argon = auth.Argon2Params{Memory: 1024, Time: 1, Threads: 1, KeyLen: 32}
 	h := &harness{t: t, auth: svc}
 	svc.Now = func() time.Time { return time.Now().Add(h.clock) }
-	if _, err := svc.CreateUser(ctx, "admin", auth.RoleAdmin, adminPass); err != nil {
-		t.Fatal(err)
+	// env "_setup": first start (no account, this setup code).
+	if env["_setup"] == "" {
+		if _, err := svc.CreateUser(ctx, "admin", auth.RoleAdmin, adminPass); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h.audit = audit.New(db, "node-test", log)
 	h.audit.SetKey(box)
@@ -176,7 +183,9 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(h.dhcp.Server.Close)
-	h.srv = New(Deps{Config: cfg, DB: db, Auth: svc, Audit: h.audit, TLS: tm, DNS: h.dns, DHCP: h.dhcp, Blocking: h.blocking, Stats: h.stats, QueryLog: h.qlog, Log: log,
+	h.sys = &sysconf.Manager{DB: db, Box: box, Master: master, Cfg: cfg, Log: log,
+		Ifaces: func() []netif.Interface { return h.ifaces.list }}
+	h.srv = New(Deps{Sys: h.sys, Restart: func() { h.restarts.Add(1) }, SetupCode: env["_setup"], Config: cfg, DB: db, Auth: svc, Audit: h.audit, TLS: tm, DNS: h.dns, DHCP: h.dhcp, Blocking: h.blocking, Stats: h.stats, QueryLog: h.qlog, Log: log,
 		Backup: &backup.Service{DB: db, Repl: rs, Box: box, Node: "node-test", Time: 1, MemoryKiB: 64,
 			WrapDEK: func(dek []byte) string { return master.Seal(dek, "dek") }},
 		AfterRestore: func(ctx context.Context) {

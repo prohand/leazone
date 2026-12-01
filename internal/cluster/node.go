@@ -704,8 +704,7 @@ func (n *Node) asFollower(ctx context.Context) {
 		n.mu.Unlock()
 		_ = n.becomePrimary(ctx, resp.Epoch, n.promoteReason(peerUp))
 	case "ping":
-		ip := netip.MustParseAddr(strings.TrimPrefix(n.d.Config.Witness, "ping:"))
-		ok := n.d.Pinger != nil && n.d.Pinger.InUse(ctx, ip)
+		ok := n.pingWitness(ctx)
 		n.mu.Lock()
 		n.witness.reachable = ok
 		if ok {
@@ -714,7 +713,7 @@ func (n *Node) asFollower(ctx context.Context) {
 		n.mu.Unlock()
 		if !ok {
 			n.setRole(proto.RoleIsolated)
-			n.noteBlocked("l'IP témoin " + ip.String() + " ne répond pas (ce nœud est peut-être isolé)")
+			n.noteBlocked("aucune IP témoin ne répond (" + strings.TrimPrefix(n.d.Config.Witness, "ping:") + ") : ce nœud est peut-être isolé")
 			return
 		}
 		_ = n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, n.promoteReason(peerUp))
@@ -727,6 +726,45 @@ func (n *Node) asFollower(ctx context.Context) {
 		}
 		n.setRole(proto.RoleIsolated)
 	}
+}
+
+// WitnessPingAddrs returns the addresses of a ping witness
+// ("ping:IP1,IP2"); nil when one of them is not an IP.
+func WitnessPingAddrs(w string) []netip.Addr {
+	list, ok := strings.CutPrefix(w, "ping:")
+	if !ok {
+		return nil
+	}
+	var out []netip.Addr
+	for _, f := range strings.Split(list, ",") {
+		a, err := netip.ParseAddr(strings.TrimSpace(f))
+		if err != nil {
+			return nil
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// pingWitness pings the witness addresses at the same time: the node is
+// connected when at least one answers (one target down, a rebooting
+// gateway for example, does not isolate it).
+func (n *Node) pingWitness(ctx context.Context) bool {
+	if n.d.Pinger == nil {
+		return false
+	}
+	addrs := WitnessPingAddrs(n.d.Config.Witness)
+	res := make(chan bool, len(addrs))
+	for _, a := range addrs {
+		go func() { res <- n.d.Pinger.InUse(ctx, a) }()
+	}
+	ok := false
+	for range addrs {
+		if <-res {
+			ok = true
+		}
+	}
+	return ok
 }
 
 // noteBlocked logs why the node cannot promote, once per reason.
@@ -874,8 +912,7 @@ func (n *Node) asPrimary(ctx context.Context) {
 			return
 		}
 	case "ping":
-		ip := netip.MustParseAddr(strings.TrimPrefix(n.d.Config.Witness, "ping:"))
-		ok := n.d.Pinger != nil && n.d.Pinger.InUse(ctx, ip)
+		ok := n.pingWitness(ctx)
 		n.mu.Lock()
 		n.witness.reachable = ok
 		if ok {

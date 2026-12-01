@@ -44,6 +44,7 @@ import (
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
+	"github.com/prohand/leazone/internal/sysconf"
 	"github.com/prohand/leazone/internal/tlsmgr"
 	"github.com/prohand/leazone/internal/version"
 	"github.com/prohand/leazone/internal/vip"
@@ -65,11 +66,33 @@ type Node struct {
 	backup       *backup.Service
 	afterRestore func(context.Context)
 	writable     func() (done func(), err error) // nil on a single node
+
+	sys *sysconf.Manager
+	// setupCode is asked by the first start page while no account exists.
+	setupCode string
 }
 
-// Run starts the node and blocks until ctx is cancelled.
-func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
+// ErrRestart is returned by Run when the node stopped to start again with
+// new settings (saved from the web interface).
+var ErrRestart = errors.New("restart requested")
+
+// Run starts the node and blocks until ctx is cancelled. It returns
+// ErrRestart when the web interface asked for a restart.
+func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) {
 	log.Info("starting Leazone", "version", version.Version, "commit", version.Commit, "schema", store.LatestSchema())
+	ctx, stopRun := context.WithCancel(ctx)
+	defer stopRun()
+	var restarting atomic.Bool
+	restart := func() {
+		log.Info("restarting to apply the new settings")
+		restarting.Store(true)
+		stopRun()
+	}
+	defer func() {
+		if err == nil && restarting.Load() {
+			err = ErrRestart
+		}
+	}()
 
 	if err := checkWritable(cfg.DataDir); err != nil {
 		return err
@@ -86,6 +109,16 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		return err
 	}
 	defer n.db.Close()
+
+	// Settings saved from the web interface (this node, then shared ones).
+	n.sys = &sysconf.Manager{DB: n.db, Box: n.box, Master: n.master, Cfg: cfg, Log: log,
+		HasCap: func(name string) bool { return caps.Current().Has(name) }}
+	if err := n.sys.ApplyNode(ctx); err != nil {
+		return fmt.Errorf("réglages de ce nœud : %w", err)
+	}
+	if err := n.sys.ApplyGeneral(ctx); err != nil {
+		return fmt.Errorf("réglages généraux : %w", err)
+	}
 
 	nodeID, err := n.db.Meta(ctx, "node_id")
 	if err != nil {
@@ -112,6 +145,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if err := n.repl.SetRecording(ctx, !cfg.Clustered(), replEpoch); err != nil {
 		return err
 	}
+	if err := n.sys.AdoptEnvironment(ctx); err != nil {
+		log.Warn("environment settings not saved in the database", "err", err)
+	}
 
 	if n.auth, err = auth.NewService(ctx, n.db, n.box, log); err != nil {
 		return err
@@ -131,6 +167,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	// DNS: interface watcher, engine and manager.
 	watcher := netif.NewWatcher(log)
 	go watcher.Run(ctx)
+	n.sys.Ifaces = watcher.Interfaces
 	engine := dnssrv.New(log, cfg.DNSPort)
 	var node *cluster.Node
 	dm := dnsmgr.New(dnsconf.New(n.db), engine, watcher, log)
@@ -227,6 +264,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	// reloadAll applies a configuration changed from outside the API
 	// (replication, restore).
 	reloadAll := func(ctx context.Context) {
+		if err := n.sys.ApplyGeneral(ctx); err != nil {
+			log.Warn("reload general settings", "err", err)
+		}
 		if err := n.auth.ReloadSettings(ctx); err != nil {
 			log.Warn("reload security settings", "err", err)
 		}
@@ -288,12 +328,12 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 
 	srv := api.New(api.Deps{Config: cfg, DB: n.db, Auth: n.auth, Audit: n.audit, TLS: tm, DNS: dm, DHCP: hm, Cluster: node,
 		Blocking: bm, Stats: rec, QueryLog: qlog, Backup: n.backup, AfterRestore: reloadAll,
-		Log: log, UI: web.Dist(), Spec: spec})
+		Log: log, UI: web.Dist(), Spec: spec, Sys: n.sys, Restart: restart, SetupCode: n.setupCode})
 
 	ln, err := net.Listen("tcp", cfg.HTTPListen)
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
-			return fmt.Errorf("le port de l'interface web %s est déjà utilisé sur cet hôte : changez LEAZONE_HTTP_LISTEN (ex : :9443) ou arrêtez le service qui l'occupe", cfg.HTTPListen)
+			return fmt.Errorf("le port de l'interface web %s est déjà utilisé sur cet hôte : arrêtez le service qui l'occupe, ou choisissez un autre port avec LEAZONE_HTTP_LISTEN (ex : :9443)", cfg.HTTPListen)
 		}
 		if errors.Is(err, syscall.EACCES) {
 			return fmt.Errorf("pas le droit d'écouter sur %s : ajoutez la capability NET_BIND_SERVICE ou utilisez un port >= 1024", cfg.HTTPListen)
@@ -306,7 +346,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	go n.autoBackups(ctx)
 	go n.housekeeping(ctx)
 	n.ready.Store(true)
-	log.Info("web interface ready", "listen", cfg.HTTPListen, "publicUrl", cfg.PublicURL)
+	log.Info("web interface ready", "listen", cfg.HTTPListen, "publicUrl", cfg.Public())
 	err = srv.ListenAndServe(ctx, ln)
 	log.Info("stopped")
 	return err
@@ -406,18 +446,33 @@ func hostVLANs(w *netif.Watcher) func() []string {
 	}
 }
 
-// firstStart creates the admin account on an empty database. The password
-// comes from LEAZONE_ADMIN_PASSWORD_FILE or is generated and printed once.
+// firstStart prepares the first start on an empty database. Without
+// LEAZONE_ADMIN_PASSWORD_FILE, the web interface asks for the first admin
+// account: a setup code printed here (docker logs) protects that page.
 func (n *Node) firstStart(ctx context.Context) error {
 	count, err := n.auth.UserCount(ctx)
 	if err != nil || count > 0 {
 		return err
 	}
-	pw, generated := n.cfg.AdminPassword, false
-	if pw == "" {
-		pw, generated = ids.Password(20), true
+	if n.cfg.AdminPassword == "" {
+		if n.cfg.Clustered() {
+			// Accounts come from the primary.
+			n.log.Info("no account yet: waiting for the configuration of the cluster primary")
+			return nil
+		}
+		n.setupCode = setupCode()
+		// Printed on stdout only (docker logs), never written to the log file.
+		fmt.Fprintf(os.Stdout, "\n"+
+			"╔══════════════════════════════════════════════════════════════╗\n"+
+			"║  Premier démarrage de Leazone                                ║\n"+
+			"║  Ouvrez https://<ip-du-serveur>:%-29s║\n"+
+			"║  Code d'installation : %-38s║\n"+
+			"║  Il est demandé pour créer le compte administrateur.         ║\n"+
+			"║  Un nouveau code est donné à chaque démarrage.               ║\n"+
+			"╚══════════════════════════════════════════════════════════════╝\n\n", httpPort(n.cfg.HTTPListen), n.setupCode)
+		return nil
 	}
-	u, err := n.auth.CreateUser(ctx, n.cfg.AdminUser, auth.RoleAdmin, pw)
+	u, err := n.auth.CreateUser(ctx, n.cfg.AdminUser, auth.RoleAdmin, n.cfg.AdminPassword)
 	if err != nil {
 		var verr auth.ErrValidation
 		if errors.As(err, &verr) {
@@ -427,19 +482,22 @@ func (n *Node) firstStart(ctx context.Context) error {
 	}
 	n.audit.Record(ctx, audit.Entry{Actor: "system", Action: "user.create", Target: u.Username,
 		Details: map[string]any{"role": "admin", "firstStart": true}})
-	if generated {
-		// Printed on stdout only (docker logs), never written to the log file.
-		fmt.Fprintf(os.Stdout, "\n"+
-			"╔══════════════════════════════════════════════════════════════╗\n"+
-			"║  Premier démarrage de Leazone                                ║\n"+
-			"║  Compte : %-51s║\n"+
-			"║  Mot de passe : %-45s║\n"+
-			"║  Il ne sera plus affiché. Le MFA sera demandé à la connexion.║\n"+
-			"╚══════════════════════════════════════════════════════════════╝\n\n", u.Username, pw)
-	} else {
-		n.log.Info("initial admin account created from secret file", "user", u.Username)
-	}
+	n.log.Info("initial admin account created from secret file", "user", u.Username)
 	return nil
+}
+
+// setupCode returns a code such as "K7QM-2XVD-9HTA" (60 bits).
+func setupCode() string {
+	c := strings.ToUpper(ids.Random(8))[:12]
+	return c[:4] + "-" + c[4:8] + "-" + c[8:]
+}
+
+// httpPort returns the port of a listen address (":8443" -> "8443").
+func httpPort(listen string) string {
+	if _, p, err := net.SplitHostPort(listen); err == nil {
+		return p
+	}
+	return listen
 }
 
 func (n *Node) housekeeping(ctx context.Context) {
@@ -470,13 +528,12 @@ func (n *Node) housekeeping(ctx context.Context) {
 // autoBackups writes a daily backup in /data/backups when a backup
 // password is configured.
 func (n *Node) autoBackups(ctx context.Context) {
-	if n.cfg.BackupPass == "" {
-		return
-	}
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		if path, err := n.backup.Auto(ctx, n.cfg.DataDir, n.cfg.BackupPass); err != nil {
+		if pw := n.sys.BackupPassword(ctx); pw == "" {
+			// Off (Paramètres > Sauvegarde): checked again every hour.
+		} else if path, err := n.backup.Auto(ctx, n.cfg.DataDir, pw); err != nil {
 			n.log.Warn("automatic backup failed", "err", err)
 		} else if path != "" {
 			n.log.Info("automatic backup written", "file", path)
@@ -529,10 +586,10 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 	case "backup":
 		pw := req.Args["password"]
 		if pw == "" {
-			pw = n.cfg.BackupPass
+			pw = n.sys.BackupPassword(ctx)
 		}
 		if pw == "" {
-			return control.Response{Message: "mot de passe requis : --password-file, ou LEAZONE_BACKUP_PASSWORD_FILE"}
+			return control.Response{Message: "mot de passe requis : --password-file, ou sauvegardes automatiques activées dans Paramètres > Sauvegarde"}
 		}
 		data, err := n.backup.Create(ctx, pw)
 		if err != nil {
@@ -543,7 +600,7 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 	case "restore":
 		pw := req.Args["password"]
 		if pw == "" {
-			pw = n.cfg.BackupPass
+			pw = n.sys.BackupPassword(ctx)
 		}
 		dry := req.Args["dryRun"] == "true"
 		if !dry && n.writable != nil {
@@ -572,6 +629,14 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 			msg += "\nComptes : " + sum + "."
 		}
 		return control.Response{OK: true, Message: msg}
+	case "setup-code":
+		if n.setupCode == "" {
+			return control.Response{Message: "pas de code : le compte administrateur existe déjà"}
+		}
+		if c, err := n.auth.UserCount(ctx); err != nil || c > 0 {
+			return control.Response{Message: "pas de code : le compte administrateur existe déjà"}
+		}
+		return control.Response{OK: true, Message: "Code d'installation : " + n.setupCode}
 	case "reset-ui-allowlist":
 		sec := n.auth.Security()
 		sec.UIAllowedNetworks = nil
@@ -587,8 +652,8 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 
 func tlsNames(cfg *config.Config) []string {
 	var names []string
-	if cfg.PublicURL != "" {
-		if u, err := url.Parse(cfg.PublicURL); err == nil {
+	if pub := cfg.Public(); pub != "" {
+		if u, err := url.Parse(pub); err == nil {
 			names = append(names, u.Hostname())
 		}
 	}
