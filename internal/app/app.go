@@ -323,7 +323,19 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	if node != nil {
 		n.writable = node.BeginWrite
 	}
-	// Renew the self-signed HTTPS certificate while running (primary only).
+	// Renew the self-signed or Let's Encrypt HTTPS certificate while running
+	// (primary only).
+	tm.OnACME = func(ctx context.Context, names []string, err error) {
+		e := audit.Entry{Actor: "system", Action: "tls.acme.issue", Target: "https", Result: audit.Success,
+			Details: map[string]any{"names": names}}
+		if err != nil {
+			e.Result, e.Details["error"] = audit.Failure, err.Error()
+		} else {
+			info := tm.Info()
+			e.Details["notAfter"], e.Details["fingerprint"] = info.NotAfter, info.Fingerprint
+		}
+		n.audit.Record(ctx, e)
+	}
 	go tm.Run(ctx, n.writable)
 
 	srv := api.New(api.Deps{Config: cfg, DB: n.db, Auth: n.auth, Audit: n.audit, TLS: tm, DNS: dm, DHCP: hm, Cluster: node,

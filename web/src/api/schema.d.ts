@@ -1831,6 +1831,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/tls/acme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Let's Encrypt settings (no secret), progress and DNS providers (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AcmeView"];
+                    };
+                };
+            };
+        };
+        /**
+         * Save the Let's Encrypt settings (admin, step-up required)
+         * @description An empty secret keeps the saved one when the provider does not change.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AcmeInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AcmeView"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/tls/acme/issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request a Let's Encrypt certificate now, in the background (admin, step-up required)
+         * @description Follow the progress with GET /settings/tls/acme. 409 when a request is already running or nothing is set.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Started */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AcmeView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audit": {
         parameters: {
             query?: never;
@@ -5439,7 +5541,7 @@ export interface components {
         };
         TlsInfo: {
             /** @enum {string} */
-            source?: "selfsigned" | "import" | "file";
+            source?: "selfsigned" | "import" | "file" | "acme";
             subject?: string;
             dnsNames?: string[];
             /** Format: date-time */
@@ -5447,6 +5549,81 @@ export interface components {
             /** Format: date-time */
             notAfter?: string;
             fingerprintSha256?: string;
+        };
+        AcmeProviderField: {
+            name?: string;
+            title?: string;
+            /** @description Never shown again once saved */
+            secret?: boolean;
+            choices?: string[];
+        };
+        AcmeProvider: {
+            /** @example ovh */
+            name?: string;
+            /** @example OVHcloud */
+            title?: string;
+            help?: string;
+            fields?: components["schemas"]["AcmeProviderField"][];
+        };
+        AcmeSettings: {
+            /** @description DNS provider of the DNS-01 challenge (empty: not set) */
+            provider?: string;
+            /**
+             * @description Public DNS zone managed at the provider
+             * @example example.org
+             */
+            zone?: string;
+            /** @description Names of the certificate, all in the zone ("*." allowed) */
+            names?: string[];
+            /** @description ACME directory (Let's Encrypt production by default) */
+            directory?: string;
+            /** @description Maximum wait for the DNS publication, seconds (0: depends on the provider) */
+            maxWait?: number;
+            /** @description Non-secret fields of the provider */
+            params?: {
+                [key: string]: string;
+            };
+            credentialsSaved?: boolean;
+        };
+        AcmeInput: {
+            provider: string;
+            zone: string;
+            names: string[];
+            directory?: string;
+            maxWait?: number;
+            credentials?: {
+                [key: string]: string;
+            };
+        };
+        AcmeStatus: {
+            running?: boolean;
+            /**
+             * @description Current step, or the one that failed
+             * @enum {string}
+             */
+            step?: "account" | "order" | "dns" | "propagation" | "validation" | "issue";
+            stepInfo?: string;
+            /**
+             * Format: date-time
+             * @description End of the current wait
+             */
+            stepUntil?: string;
+            /** Format: date-time */
+            lastAttempt?: string;
+            /** Format: date-time */
+            lastSuccess?: string;
+            lastError?: string;
+        };
+        AcmeView: {
+            settings?: components["schemas"]["AcmeSettings"];
+            status?: components["schemas"]["AcmeStatus"];
+            providers?: components["schemas"]["AcmeProvider"][];
+            /** @description Let's Encrypt production directory */
+            production?: string;
+            /** @description Let's Encrypt staging directory (tests) */
+            staging?: string;
+            /** @description The certificate is given as files in /data/tls: Let's Encrypt cannot be used */
+            fileManaged?: boolean;
         };
         AuditEntry: {
             id?: string;

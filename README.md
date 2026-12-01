@@ -162,6 +162,30 @@ dans `/data/tls/` puis redémarrez. Le certificat auto-signé créé au premier 
 Avec un certificat importé, Leazone envoie l'en-tête HSTS (1 an) : le navigateur n'acceptera plus de certificat
 non valide pour ce nom.
 
+### Certificat Let's Encrypt (sans nginx)
+
+Leazone peut obtenir lui-même un certificat Let's Encrypt, avec le **défi DNS** (même méthode que mirador-stack) :
+il pose un enregistrement TXT `_acme-challenge` chez votre fournisseur DNS par son API. Le serveur **n'a pas besoin
+d'être joignable depuis Internet** : il suffit d'un nom dans une zone publique et d'un accès HTTPS sortant.
+
+1. *Paramètres > HTTPS > Let's Encrypt* : fournisseur DNS (deSEC, Cloudflare, OVHcloud, Gandi, Infomaniak ou CSC),
+   zone (ex. `exemple.fr`), noms du certificat (ex. `dhcpdns01.exemple.fr`, un par ligne, `*.exemple.fr` accepté)
+   et identifiants de l'API, limités au plus juste :
+   - deSEC : jeton avec une règle sur `_acme-challenge.<nom>` ;
+   - Cloudflare : jeton « Zone › DNS › Modifier » sur cette zone seulement ;
+   - OVHcloud : clés créées sur la page `createToken` de l'API, droits GET/POST/DELETE sur `/domain/zone/<zone>/*` ;
+   - Gandi : jeton d'accès personnel limité au domaine ;
+   - Infomaniak : jeton `domain:read` et `dns:write` ;
+   - CSC (Domain Manager) : clé d'API et jeton Bearer, sans approbation manuelle (publication lente : jusqu'à 20 min).
+2. Premier essai conseillé avec l'annuaire *staging* (certificat de test, non reconnu), puis *Let's Encrypt*.
+3. *Obtenir le certificat* : l'avancement s'affiche étape par étape (1 à 5 minutes). Rechargez ensuite la page.
+
+Les secrets sont stockés chiffrés et ne sont jamais réaffichés. Le certificat est **renouvelé automatiquement**
+30 jours avant l'échéance (nouvel essai toutes les 6 h en cas d'échec, visible dans le journal d'audit). Leazone
+vérifie lui-même la publication DNS auprès des serveurs de la zone (port 53 sortant) ; sans cet accès, il attend un
+délai fixe. En HA, seul le primaire fait la demande, et le certificat est copié sur l'autre nœud : mettez les deux
+nœuds à jour avant de l'utiliser. Un certificat déposé dans `/data/tls/` reste prioritaire.
+
 **En HA** : gardez le même nom (et donc les mêmes passkeys) après une bascule. Deux choix :
 
 - nginx vers l'IP virtuelle : laissez le port `8443` (l'IP virtuelle change d'hôte, Leazone doit écouter partout)

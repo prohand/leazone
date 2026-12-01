@@ -19,6 +19,9 @@ export type ApiToken = S["ApiToken"]
 export type User = S["User"]
 export type SecuritySettings = S["SecuritySettings"]
 export type TlsInfo = S["TlsInfo"]
+export type AcmeView = S["AcmeView"]
+export type AcmeProvider = S["AcmeProvider"]
+export type AcmeStatus = S["AcmeStatus"]
 export type AuditEntry = S["AuditEntry"]
 
 // ---- Phase 2: interfaces and DNS ----

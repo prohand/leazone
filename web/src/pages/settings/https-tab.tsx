@@ -6,6 +6,7 @@ import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { TlsInfo } from "@/api/types"
 import { CopyButton } from "@/components/copy-button"
+import { AcmeCard } from "./acme-card"
 import { BlockSpinner } from "@/components/spinner"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -20,6 +21,7 @@ const sourceLabel: Record<NonNullable<TlsInfo["source"]>, string> = {
   selfsigned: "Auto-signé",
   import: "Importé depuis l'interface",
   file: "Fichier (/data/tls)",
+  acme: "Let's Encrypt (renouvelé automatiquement)",
 }
 
 function daysLeft(notAfter?: string) {
@@ -46,6 +48,7 @@ export function HttpsTab() {
           )}
         </CardContent>
       </Card>
+      <AcmeCard />
       <ImportCard />
     </div>
   )

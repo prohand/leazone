@@ -726,6 +726,40 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TlsInfo" }
 
+  /settings/tls/acme:
+    get:
+      summary: Let's Encrypt settings (no secret), progress and DNS providers (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AcmeView" }
+    put:
+      summary: Save the Let's Encrypt settings (admin, step-up required)
+      description: An empty secret keeps the saved one when the provider does not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AcmeInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AcmeView" }
+  /settings/tls/acme/issue:
+    post:
+      summary: Request a Let's Encrypt certificate now, in the background (admin, step-up required)
+      description: Follow the progress with GET /settings/tls/acme. 409 when a request is already running or nothing is set.
+      responses:
+        "202":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AcmeView" }
+
   /audit:
     get:
       summary: Audit log (admin), newest first
@@ -2189,12 +2223,71 @@ components:
     TlsInfo:
       type: object
       properties:
-        source: { type: string, enum: [selfsigned, import, file] }
+        source: { type: string, enum: [selfsigned, import, file, acme] }
         subject: { type: string }
         dnsNames: { type: array, items: { type: string } }
         notBefore: { type: string, format: date-time }
         notAfter: { type: string, format: date-time }
         fingerprintSha256: { type: string }
+
+    AcmeProviderField:
+      type: object
+      properties:
+        name: { type: string }
+        title: { type: string }
+        secret: { type: boolean, description: "Never shown again once saved" }
+        choices: { type: array, items: { type: string } }
+
+    AcmeProvider:
+      type: object
+      properties:
+        name: { type: string, example: ovh }
+        title: { type: string, example: OVHcloud }
+        help: { type: string }
+        fields: { type: array, items: { $ref: "#/components/schemas/AcmeProviderField" } }
+
+    AcmeSettings:
+      type: object
+      properties:
+        provider: { type: string, description: "DNS provider of the DNS-01 challenge (empty: not set)" }
+        zone: { type: string, example: example.org, description: "Public DNS zone managed at the provider" }
+        names: { type: array, items: { type: string }, description: "Names of the certificate, all in the zone (\"*.\" allowed)" }
+        directory: { type: string, description: "ACME directory (Let's Encrypt production by default)" }
+        maxWait: { type: integer, description: "Maximum wait for the DNS publication, seconds (0: depends on the provider)" }
+        params: { type: object, additionalProperties: { type: string }, description: "Non-secret fields of the provider" }
+        credentialsSaved: { type: boolean }
+
+    AcmeInput:
+      type: object
+      required: [provider, zone, names]
+      properties:
+        provider: { type: string }
+        zone: { type: string }
+        names: { type: array, items: { type: string } }
+        directory: { type: string }
+        maxWait: { type: integer }
+        credentials: { type: object, additionalProperties: { type: string } }
+
+    AcmeStatus:
+      type: object
+      properties:
+        running: { type: boolean }
+        step: { type: string, enum: [account, order, dns, propagation, validation, issue], description: "Current step, or the one that failed" }
+        stepInfo: { type: string }
+        stepUntil: { type: string, format: date-time, description: "End of the current wait" }
+        lastAttempt: { type: string, format: date-time }
+        lastSuccess: { type: string, format: date-time }
+        lastError: { type: string }
+
+    AcmeView:
+      type: object
+      properties:
+        settings: { $ref: "#/components/schemas/AcmeSettings" }
+        status: { $ref: "#/components/schemas/AcmeStatus" }
+        providers: { type: array, items: { $ref: "#/components/schemas/AcmeProvider" } }
+        production: { type: string, description: "Let's Encrypt production directory" }
+        staging: { type: string, description: "Let's Encrypt staging directory (tests)" }
+        fileManaged: { type: boolean, description: "The certificate is given as files in /data/tls: Let's Encrypt cannot be used" }
 
     AuditEntry:
       type: object

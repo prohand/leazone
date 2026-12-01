@@ -1,5 +1,22 @@
 # Changements
 
+## 1.3.0
+
+### Nouveautés
+
+- **Certificat Let's Encrypt** (*Paramètres > HTTPS*), comme dans mirador-stack : défi DNS chez deSEC,
+  Cloudflare, OVHcloud, Gandi, Infomaniak ou CSC. Le serveur n'a pas besoin d'être joignable depuis Internet.
+  Avancement étape par étape, renouvellement automatique 30 jours avant l'échéance, secrets chiffrés, demande et
+  résultat dans le journal d'audit. En HA, seul le primaire fait la demande ; le certificat est répliqué.
+- Migration `0006_acme` : nouvelle source de certificat `acme` (retour arrière : `leazone migrate down --to 5`
+  supprime le certificat Let's Encrypt, un certificat auto-signé est recréé).
+
+### Corrections
+
+- Interface web : après une mise à jour de Leazone, un onglet resté ouvert affichait « Unexpected Application
+  Error! error loading dynamically imported module » en changeant de page (fichier de l'ancienne version). La page
+  se recharge maintenant toute seule une fois ; sinon un message clair propose de la recharger.
+
 ## 1.2.1
 
 Nettoyage après le passage de la haute disponibilité dans l'interface.
