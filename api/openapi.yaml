@@ -12,7 +12,8 @@ info:
         its owner has no second factor that the security policy requires, and revoked when the owner's role changes.
 
     Errors use RFC 9457 `application/problem+json`. The `type` field is stable:
-      - `urn:leazone:unauthenticated` (401)
+      - `urn:leazone:unauthenticated` (401) -> no valid session or token: log in again
+      - `urn:leazone:bad-credentials` (401) -> wrong password, TOTP or recovery code, or refused passkey (the session, if any, is kept)
       - `urn:leazone:forbidden` (403)
       - `urn:leazone:step-up-required` (403) -> re-verify with passkey/TOTP, see /auth/step-up/*
       - `urn:leazone:mfa-required` (403) -> session is not fully authenticated

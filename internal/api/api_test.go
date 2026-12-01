@@ -322,7 +322,7 @@ func TestLoginWithTOTPAndRecovery(t *testing.T) {
 	if code := c.do("POST", "/api/v1/me/totp/setup", nil, &setup); code != 200 || setup.Secret == "" {
 		t.Fatalf("totp setup: %d", code)
 	}
-	c.expect("POST", "/api/v1/me/totp/confirm", map[string]string{"code": "000000"}, 401, TUnauthenticated)
+	c.expect("POST", "/api/v1/me/totp/confirm", map[string]string{"code": "000000"}, 401, TBadCredentials)
 	code := totpCode(t, setup.Secret, time.Now())
 	var enroll struct {
 		Session       stateResp `json:"session"`
@@ -352,7 +352,7 @@ func TestLoginWithTOTPAndRecovery(t *testing.T) {
 	if st.State != "mfa_required" || !contains(st.MFAMethods, "totp") || !contains(st.MFAMethods, "recovery") {
 		t.Fatalf("second login: %+v", st)
 	}
-	c2.expect("POST", "/api/v1/auth/mfa/totp", map[string]string{"code": code}, 401, TUnauthenticated)
+	c2.expect("POST", "/api/v1/auth/mfa/totp", map[string]string{"code": code}, 401, TBadCredentials)
 	h.clock = 31 * time.Second
 	next := totpCode(t, setup.Secret, time.Now().Add(h.clock))
 	var ok stateResp
@@ -368,14 +368,14 @@ func TestLoginWithTOTPAndRecovery(t *testing.T) {
 	}
 	c4 := h.client()
 	c4.login("admin", adminPass)
-	c4.expect("POST", "/api/v1/auth/mfa/recovery", map[string]string{"code": enroll.RecoveryCodes[0]}, 401, TUnauthenticated)
+	c4.expect("POST", "/api/v1/auth/mfa/recovery", map[string]string{"code": enroll.RecoveryCodes[0]}, 401, TBadCredentials)
 }
 
 func TestLoginLockout(t *testing.T) {
 	h := newHarness(t, nil)
 	c := h.client()
 	for i := 0; i < 5; i++ {
-		c.expect("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "nope nope nope"}, 401, TUnauthenticated)
+		c.expect("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "nope nope nope"}, 401, TBadCredentials)
 	}
 	var p problemResp
 	if s := c.do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": adminPass}, &p); s != 429 || p.RetryAfter < 1 {
@@ -437,7 +437,7 @@ func TestPasskeys(t *testing.T) {
 	evil.creds = sa.creds
 	c4 := h.client()
 	c4.do("POST", "/api/v1/auth/passkey/begin", nil, &begin)
-	c4.expect("POST", "/api/v1/auth/passkey/finish", map[string]any{"ceremonyId": begin.CeremonyID, "credential": evil.get(begin.Options)}, 401, TUnauthenticated)
+	c4.expect("POST", "/api/v1/auth/passkey/finish", map[string]any{"ceremonyId": begin.CeremonyID, "credential": evil.get(begin.Options)}, 401, TBadCredentials)
 
 	// Sensitive action: needs a fresh step-up after 5 minutes.
 	var list struct {

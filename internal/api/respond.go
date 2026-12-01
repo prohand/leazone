@@ -29,6 +29,7 @@ type Problem struct {
 // Stable problem types (documented in api/openapi.yaml).
 const (
 	TUnauthenticated = "urn:leazone:unauthenticated"
+	TBadCredentials  = "urn:leazone:bad-credentials"
 	TForbidden       = "urn:leazone:forbidden"
 	TStepUp          = "urn:leazone:step-up-required"
 	TMFARequired     = "urn:leazone:mfa-required"
@@ -44,6 +45,7 @@ const (
 
 var titles = map[string]string{
 	TUnauthenticated: "Non connecté",
+	TBadCredentials:  "Identifiants ou code refusés",
 	TForbidden:       "Accès refusé",
 	TStepUp:          "Confirmation d'identité requise",
 	TMFARequired:     "Second facteur requis",
@@ -107,9 +109,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeProblem(w, Problem{Type: TRateLimited, Status: http.StatusTooManyRequests, Detail: err.Error(), RetryAfter: 2})
 	case errors.Is(err, store.ErrNotFound):
 		problem(w, http.StatusNotFound, TNotFound, "")
-	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, auth.ErrBadCode),
-		errors.Is(err, auth.ErrPasskeyRefused), errors.Is(err, auth.ErrBadToken), errors.Is(err, auth.ErrUserDisabled),
-		errors.Is(err, auth.ErrNoSession):
+	case errors.Is(err, auth.ErrInvalidCredentials), errors.Is(err, auth.ErrBadCode), errors.Is(err, auth.ErrPasskeyRefused):
+		// A refused password, code or passkey: distinct from a missing session.
+		problem(w, http.StatusUnauthorized, TBadCredentials, err.Error())
+	case errors.Is(err, auth.ErrBadToken), errors.Is(err, auth.ErrUserDisabled), errors.Is(err, auth.ErrNoSession):
 		problem(w, http.StatusUnauthorized, TUnauthenticated, err.Error())
 	case errors.Is(err, auth.ErrCeremony), errors.Is(err, auth.ErrTOTPNoSetup), errors.Is(err, errBadRequest):
 		problem(w, http.StatusBadRequest, TBadRequest, err.Error())

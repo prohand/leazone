@@ -66,7 +66,7 @@ func TestMFACounterSurvivesPasswordLogin(t *testing.T) {
 		if st := c.login("admin", adminPass); st.State != "mfa_required" {
 			t.Fatalf("login %d: %s", i, st.State)
 		}
-		c.expect("POST", "/api/v1/auth/mfa/totp", map[string]string{"code": "000000"}, 401, TUnauthenticated)
+		c.expect("POST", "/api/v1/auth/mfa/totp", map[string]string{"code": "000000"}, 401, TBadCredentials)
 	}
 	c := h.client()
 	c.login("admin", adminPass)
@@ -284,4 +284,20 @@ func TestAuditLimitAndUnknownPasskey(t *testing.T) {
 		t.Fatalf("limit=1000: %d, %d items", s, len(page.Items))
 	}
 	c.expect("DELETE", "/api/v1/me/passkeys/inconnue", nil, 404, TNotFound)
+}
+
+// A refused password, code or passkey has its own problem type: the UI
+// tells it from a lost session without reading the message.
+func TestBadCredentialsType(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, err := range []error{auth.ErrInvalidCredentials, auth.ErrBadCode, auth.ErrPasskeyRefused} {
+		w := httptest.NewRecorder()
+		h.srv.fail(w, httptest.NewRequest("POST", "/api/v1/auth/login", nil), err)
+		if w.Code != 401 || !strings.Contains(w.Body.String(), TBadCredentials) || !strings.Contains(w.Body.String(), err.Error()) {
+			t.Fatalf("%v: %d %q", err, w.Code, w.Body.String())
+		}
+	}
+	c := h.client()
+	c.expect("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "nope nope nope"}, 401, TBadCredentials)
+	c.expect("GET", "/api/v1/me", nil, 401, TUnauthenticated)
 }
