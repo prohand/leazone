@@ -1,21 +1,13 @@
 # Leazone - witness (tie-breaker), on a THIRD host (small VM, NAS, Raspberry Pi).
 # It needs the WITNESS key (not the cluster key) and must be reachable on TCP
 # 7443 from both nodes. It stores almost nothing (who is primary, epoch).
-# The witness key is derived from the cluster key on a node; it lets the
-# witness grant the primary lease but never act as a node.
+# The witness key lets it grant the primary role, never act as a node.
 #
-#   # on node 1 (or anywhere the cluster key is), then copy the file to this host:
-#   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/compose/secrets/cluster_key:/run/cluster_key:ro" \
-#     -e LEAZONE_CLUSTER_KEY_FILE=/run/cluster_key ghcr.io/prohand/leazone:latest cluster witness-key > witness_key
-#   # on this host:
-#   mkdir -p compose/secrets && mv witness_key compose/secrets/witness_key
+# Get the key on the first node: page Cluster > Créer un cluster (or the
+# button "Code d'adhésion et clé du témoin"), then on this host:
+#
+#   mkdir -p compose/secrets && echo 'lzw1-...' > compose/secrets/witness_key
 #   docker compose -f compose/witness.yml up -d
-#
-# Do not copy the cluster key to this host. Older setups that still pass
-# LEAZONE_CLUSTER_KEY_FILE keep working, with a warning: see the README
-# ("Clé du témoin").
-#
-# Then on the nodes: LEAZONE_WITNESS=https://<witness-ip>:7443
 
 name: leazone-witness
 

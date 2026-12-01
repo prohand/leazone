@@ -1,5 +1,22 @@
 # Changements
 
+## 1.2.1
+
+Nettoyage après le passage de la haute disponibilité dans l'interface.
+
+- Fichiers retirés : `compose/ha-node1.yml`, `compose/ha-node2.yml` et `compose/.env.ha.example`. Tous les nœuds
+  utilisent `compose/single.yml` ; le cluster se crée dans la page *Cluster*.
+- `compose/witness.yml` et le README décrivent seulement la méthode par l'interface.
+- Les variables `LEAZONE_CLUSTER_*`, `LEAZONE_WITNESS`, `LEAZONE_VIP*`… restent lues (installation automatisée) :
+  un cluster déjà réglé par variables continue de fonctionner si vous gardez votre propre fichier compose.
+
+### Dépendances (propositions Dependabot)
+
+- Go : `prometheus/client_golang` 1.25.0, `fxamacker/cbor` 2.10.0.
+- Interface web : `react-router` 8, `vite` 8, `@vitejs/plugin-react` 6, `@simplewebauthn/browser` 14,
+  `@tanstack/react-table` 9 (tableaux adaptés à la nouvelle API : tri et recherche inchangés).
+- GitHub Actions : nouvelles versions majeures (checkout, setup-go, setup-node, actions Docker, cosign).
+
 ## 1.2.0
 
 Tout se règle dans l'interface web : le compose n'a plus besoin de variables ni de secrets.

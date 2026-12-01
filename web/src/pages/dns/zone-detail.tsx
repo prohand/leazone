@@ -1,14 +1,13 @@
 import * as React from "react"
 import { Link, useNavigate, useParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { ColumnDef, SortingFn } from "@tanstack/react-table"
 import { ArrowLeft, Download, Globe, Lock, Pencil, Plus, Settings2, ShieldCheck, Trash2, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { api, isApiError, ProblemType } from "@/api/client"
 import { qk, recordsQuery, zoneQuery } from "@/api/queries"
 import type { DnsRecord, RecordType } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef, type SortingFn } from "@/components/data-table"
 import { EmptyState } from "@/components/empty-state"
 import { BlockSpinner } from "@/components/spinner"
 import { Badge } from "@/components/ui/badge"
@@ -72,12 +71,12 @@ export default function ZoneDetailPage() {
     }
   }
 
-  const columns = React.useMemo<ColumnDef<DnsRecord, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<DnsRecord>[]>(
     () => [
       {
         id: "name",
         accessorFn: (r) => `${r.name ?? ""} ${r.fqdn ?? ""}`,
-        sortingFn: nameSort,
+        sortFn: nameSort,
         header: ({ column }) => <SortHeader column={column} title="Nom" />,
         // Long names are cut (full name in the title); on narrow screens the value goes under the name.
         cell: ({ row }) => (

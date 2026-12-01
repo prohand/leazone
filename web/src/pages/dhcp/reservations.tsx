@@ -1,14 +1,13 @@
 import * as React from "react"
 import { useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { BookmarkCheck, Pencil, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk, reservationsQuery, scopesQuery } from "@/api/queries"
 import type { Reservation } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
@@ -55,12 +54,12 @@ export default function ReservationsPage() {
     },
   })
 
-  const columns = React.useMemo<ColumnDef<Reservation, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<Reservation>[]>(
     () => [
       {
         accessorKey: "ip",
         header: ({ column }) => <SortHeader column={column} title="IP" />,
-        sortingFn: (a, b) => (ipToInt(a.original.ip) ?? 0) - (ipToInt(b.original.ip) ?? 0),
+        sortFn: (a, b) => (ipToInt(a.original.ip) ?? 0) - (ipToInt(b.original.ip) ?? 0),
         cell: ({ row }) => <span className="font-mono text-sm">{row.original.ip}</span>,
       },
       {
@@ -131,7 +130,7 @@ export default function ReservationsPage() {
                   </Button>
                 </div>
               ),
-            } satisfies ColumnDef<Reservation, unknown>,
+            } satisfies ColumnDef<Reservation>,
           ]
         : []),
     ],

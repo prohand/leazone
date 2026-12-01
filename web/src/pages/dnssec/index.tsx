@@ -1,11 +1,10 @@
 import * as React from "react"
 import { Link, useNavigate } from "react-router"
 import { useQuery } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { ShieldCheck } from "lucide-react"
 import { dnssecZonesQuery } from "@/api/queries"
 import type { DnssecZone } from "@/api/types"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
 import { Badge } from "@/components/ui/badge"
@@ -24,7 +23,7 @@ export default function DnssecPage() {
   const modules = useModules()
   const user = useCurrentUser()
 
-  const columns = React.useMemo<ColumnDef<DnssecZone, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<DnssecZone>[]>(
     () => [
       {
         accessorKey: "name",

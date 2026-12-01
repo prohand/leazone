@@ -1,14 +1,13 @@
 import * as React from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { BookmarkCheck, MoreHorizontal, Network, Pencil, Plus, Timer, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk, scopesQuery } from "@/api/queries"
 import type { Scope } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { DhcpStatusBanner, ModeBadge, ScopeUsageLine } from "@/components/dhcp"
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
@@ -84,7 +83,7 @@ export default function ScopesPage() {
   const pendingId = toggle.isPending ? toggle.variables?.s.id : undefined
   const mutateToggle = toggle.mutate
 
-  const columns = React.useMemo<ColumnDef<Scope, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<Scope>[]>(
     () => [
       {
         accessorKey: "name",
@@ -95,7 +94,7 @@ export default function ScopesPage() {
         id: "vlan",
         accessorFn: (s) => (s.vlanId == null ? "" : `${s.vlanId} ${s.vlanName ?? ""}`),
         // Scopes without a VLAN go last.
-        sortingFn: (a, b) => (a.original.vlanId ?? 10000) - (b.original.vlanId ?? 10000),
+        sortFn: (a, b) => (a.original.vlanId ?? 10000) - (b.original.vlanId ?? 10000),
         header: ({ column }) => <SortHeader column={column} title="VLAN" />,
         cell: ({ row }) =>
           row.original.vlanId == null ? (

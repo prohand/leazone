@@ -1,13 +1,12 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { ListPlus, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { blockListsQuery, qk } from "@/api/queries"
 import type { BlockList } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { EmptyState } from "@/components/empty-state"
 import { WriteGuard } from "@/components/read-only"
 import { Badge } from "@/components/ui/badge"
@@ -61,13 +60,13 @@ export function ListsTab() {
     },
   })
 
-  const columns = React.useMemo<ColumnDef<BlockList, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<BlockList>[]>(
     () => [
       {
         id: "name",
         accessorFn: (l) => `${l.name} ${l.url}`,
         header: ({ column }) => <SortHeader column={column} title="Nom" />,
-        sortingFn: (a, b) => a.original.name.localeCompare(b.original.name, "fr"),
+        sortFn: (a, b) => a.original.name.localeCompare(b.original.name, "fr"),
         cell: ({ row }) => (
           <div className={cn("min-w-0 space-y-0.5", row.original.enabled === false && "opacity-60")}>
             <div className="font-medium">{row.original.name}</div>

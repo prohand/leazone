@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -72,13 +74,26 @@ type testNode struct {
 	dek    []byte
 }
 
+// freeAddr returns a free local address for a cluster port. The port is
+// taken below the ephemeral range (Linux: 32768 and up): a node restarted
+// on its address must find it free, and an ephemeral port released here
+// can be reused at once as the source port of an outgoing connection (the
+// peer dialing this very address can even connect to itself), which made
+// the restart fail with "address already in use".
 func freeAddr(t *testing.T) string {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		port := 20000 + rand.IntN(12000)
+		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			continue
+		}
+		addr := ln.Addr().String()
+		ln.Close()
+		return addr
 	}
-	defer ln.Close()
-	return ln.Addr().String()
+	t.Fatal("no free port below the ephemeral range")
+	return ""
 }
 
 type harness struct {

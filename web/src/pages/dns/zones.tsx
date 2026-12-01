@@ -1,11 +1,10 @@
 import * as React from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { useQuery } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { Globe, Plus, SearchCheck } from "lucide-react"
 import { zonesQuery } from "@/api/queries"
 import type { Zone } from "@/api/types"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { useDnsLookup } from "@/components/dns-lookup"
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
@@ -41,7 +40,7 @@ export default function ZonesPage() {
     }
   }, [params, setParams, canConfig])
 
-  const columns = React.useMemo<ColumnDef<Zone, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<Zone>[]>(
     () => [
       {
         accessorKey: "name",

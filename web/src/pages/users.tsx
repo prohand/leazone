@@ -1,13 +1,12 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { ColumnDef } from "@tanstack/react-table"
 import { Fingerprint, Loader2, MoreHorizontal, Smartphone, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { Role, User } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader } from "@/components/data-table"
+import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { LoadError } from "@/components/form-field"
 import { PageHeader } from "@/components/page-header"
 import { RoleBadge } from "@/components/role-badge"
@@ -95,7 +94,7 @@ export default function UsersPage() {
   })
 
   const mutateUpdate = update.mutate
-  const columns = React.useMemo<ColumnDef<User, unknown>[]>(
+  const columns = React.useMemo<ColumnDef<User>[]>(
     () => [
       {
         accessorKey: "username",
@@ -116,7 +115,6 @@ export default function UsersPage() {
         accessorKey: "role",
         header: ({ column }) => <SortHeader column={column} title="Rôle" />,
         cell: ({ row }) => row.original.role && <RoleBadge role={row.original.role} />,
-        filterFn: "equals",
       },
       {
         id: "mfa",

@@ -1,14 +1,22 @@
 import * as React from "react"
 import {
+  columnFilteringFeature,
+  createFilteredRowModel,
+  createSortedRowModel,
   flexRender,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-  useReactTable,
+  globalFilteringFeature,
+  metaHelper,
+  rowSortingFeature,
+  sortFn_alphanumeric,
+  sortFn_basic,
+  sortFn_datetime,
+  sortFn_text,
+  tableFeatures,
+  useTable,
   type Column,
-  type ColumnDef,
+  type ColumnDef as TanstackColumnDef,
   type FilterFn,
-  type RowData,
+  type SortFn,
   type SortingState,
 } from "@tanstack/react-table"
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react"
@@ -18,16 +26,32 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
 
-declare module "@tanstack/react-table" {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  interface ColumnMeta<TData extends RowData, TValue> {
-    /** Classes added to the column's header and cells, e.g. "hidden sm:table-cell" to hide it on small screens. */
-    className?: string
-  }
+/** Extra settings of a column. */
+type ColumnMetaInfo = {
+  /** Classes added to the column's header and cells, e.g. "hidden sm:table-cell" to hide it on small screens. */
+  className?: string
 }
 
+/** Features of every table of the application: sorting and the search box. */
+const features = tableFeatures({
+  columnFilteringFeature,
+  globalFilteringFeature,
+  rowSortingFeature,
+  filteredRowModel: createFilteredRowModel(),
+  sortedRowModel: createSortedRowModel(),
+  sortFns: { alphanumeric: sortFn_alphanumeric, basic: sortFn_basic, datetime: sortFn_datetime, text: sortFn_text },
+  columnMeta: metaHelper<ColumnMetaInfo>(),
+})
+type Features = typeof features
+
+/** Column of a DataTable. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ColumnDef<T extends object> = TanstackColumnDef<Features, T, any>
+/** Custom sort of a DataTable column (`sortFn`). */
+export type SortingFn<T extends object> = SortFn<Features, T>
+
 /** Sortable column header. */
-export function SortHeader<T>({ column, title }: { column: Column<T, unknown>; title: string }) {
+export function SortHeader<T extends object>({ column, title }: { column: Column<Features, T, unknown>; title: string }) {
   const dir = column.getIsSorted()
   const Icon = dir === "asc" ? ArrowUp : dir === "desc" ? ArrowDown : ArrowUpDown
   return (
@@ -46,13 +70,14 @@ export function SortHeader<T>({ column, title }: { column: Column<T, unknown>; t
 
 // Case and accent insensitive "contains".
 const normalize = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
-const containsFilter: FilterFn<unknown> = (row, columnId, value: string) => {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const containsFilter: FilterFn<Features, any> = (row, columnId, value: string) => {
   const v = row.getValue(columnId)
   if (v === null || v === undefined) return false
   return normalize(String(v)).includes(normalize(value))
 }
 
-export function DataTable<T>({
+export function DataTable<T extends object>({
   columns,
   data,
   loading,
@@ -68,7 +93,7 @@ export function DataTable<T>({
   onSearchChange,
   searchAutoFocus,
 }: {
-  columns: ColumnDef<T, unknown>[]
+  columns: ColumnDef<T>[]
   data: T[] | undefined
   loading?: boolean
   searchPlaceholder?: string
@@ -91,21 +116,19 @@ export function DataTable<T>({
   const globalFilter = search ?? ownFilter
   const setGlobalFilter = (v: string) => (onSearchChange ? onSearchChange(v) : setOwnFilter(v))
 
-  const table = useReactTable<T>({
+  const table = useTable({
+    features,
     data: data ?? [],
     columns,
     state: { sorting, globalFilter },
     onSortingChange: setSorting,
     onGlobalFilterChange: (u) => setGlobalFilter(String((typeof u === "function" ? u(globalFilter) : u) ?? "")),
-    globalFilterFn: containsFilter as FilterFn<T>,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getRowId,
+    globalFilterFn: containsFilter,
+    getRowId: getRowId ? (row: T) => getRowId(row) : undefined,
   })
 
   const rows = table.getRowModel().rows
-  const colCount = table.getVisibleLeafColumns().length
+  const colCount = table.getAllLeafColumns().length
 
   return (
     <div className="space-y-3">
@@ -170,7 +193,7 @@ export function DataTable<T>({
                       : undefined
                   }
                 >
-                  {row.getVisibleCells().map((cell) => (
+                  {row.getAllCells().map((cell) => (
                     <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}>
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </TableCell>
