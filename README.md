@@ -46,8 +46,12 @@ Puis :
 Par défaut, le port 8443 répond sur toutes les interfaces de l'hôte (VLAN clients compris) : pour le restreindre,
 voir « Derrière nginx ».
 
-> `docker compose … up -d --build` construit l'image sur place. Sans `--build`, c'est l'image publiée
-> (`ghcr.io/prohand/leazone`, amd64 et arm64). Vérifier sa signature : voir « Mises à jour ».
+> Le compose utilise l'image publiée (`ghcr.io/prohand/leazone`, amd64 et arm64). Vérifier sa signature : voir
+> « Mises à jour ». Pour construire l'image sur place, ajoutez le fichier `compose/single.build.yml`
+> (`compose/witness.build.yml` pour le témoin) :
+> `docker compose -f compose/single.yml -f compose/single.build.yml up -d --build`. Il est à part exprès : un
+> service avec `build:` est vu comme une image locale par les outils de mise à jour (Arcane…), qui ne signalent
+> alors plus les nouvelles versions.
 > Réglages facultatifs du compose (image, utilisateur, fuseau horaire) : copiez `compose/.env.example` en `compose/.env`.
 
 ### Ce que fait le fichier compose

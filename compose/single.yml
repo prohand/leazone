@@ -16,9 +16,10 @@ name: leazone
 services:
   leazone:
     image: ${LEAZONE_IMAGE:-ghcr.io/prohand/leazone:latest}
-    # Used by "docker compose build" (or "up --build") when you build locally.
-    build:
-      context: ..
+    # No "build:" here: update checkers (Arcane...) take a service with
+    # "build:" for a local image and never look for updates of the published
+    # one. To build the image yourself, add compose/single.build.yml:
+    #   docker compose -f compose/single.yml -f compose/single.build.yml up -d --build
     container_name: leazone
     restart: unless-stopped
     network_mode: host
