@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -224,12 +225,19 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		stopLog()
 		qlog.Wait()
 	}()
+	// The statistics of the last 24 hours survive a restart (saved every minute below).
+	restoreStats(ctx, rec, qlog, log)
 	engine.SetObserver(func(qi *dnssrv.QueryInfo) {
 		failed := qi.Rcode == dns.RcodeServerFailure || qi.Source == dnssrv.SourceError
 		client := qi.Client.String()
-		rec.Record(stats.Query{Time: qi.Time, Client: client, Name: qi.Name, Source: qi.Source, Failed: failed})
+		qtype, rcode := dns.TypeToString[qi.Type], dns.RcodeToString[qi.Rcode]
+		if qtype == "" {
+			qtype = "TYPE" + strconv.Itoa(int(qi.Type))
+		}
+		rec.Record(stats.Query{Time: qi.Time, Client: client, Name: qi.Name, Source: qi.Source, Failed: failed,
+			Type: qtype, Rcode: rcode, Latency: qi.Latency})
 		qlog.AddDNS(querylog.DNSEntry{Time: qi.Time, Client: client, Name: strings.TrimSuffix(strings.ToLower(qi.Name), "."),
-			Type: dns.TypeToString[qi.Type], Rcode: dns.RcodeToString[qi.Rcode], Source: qi.Source,
+			Type: dns.TypeToString[qi.Type], Rcode: rcode, Source: qi.Source,
 			LatencyMs: float64(qi.Latency.Microseconds()) / 1000, Answer: qi.Answer})
 	})
 
@@ -240,6 +248,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	}
 	dhcpEngine.NodeID = nodeID
 	dhcpEngine.OnEvent = func(ev dhcpsrv.Event) {
+		rec.RecordDHCP(ev.Time, ev.Kind)
 		qlog.AddDHCP(querylog.DHCPEntry{Time: ev.Time, Event: ev.Kind, MAC: ev.MAC, IP: ev.IP, Hostname: ev.Hostname,
 			ScopeID: ev.ScopeID, ScopeName: ev.ScopeName, Interface: ev.Interface, Relay: ev.Relay, Detail: ev.Detail})
 	}
@@ -260,6 +269,11 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		return fmt.Errorf("DHCP: %w", err)
 	}
 	go hm.Run(ctx)
+
+	// Hourly statistics: saved every minute, and once more on the way out
+	// (this defer runs before the one that closes the log database).
+	stopStats := saveStatsEvery(logCtx, time.Minute, rec, qlog, dhcpEngine, log)
+	defer stopStats()
 
 	// reloadAll applies a configuration changed from outside the API
 	// (replication, restore).

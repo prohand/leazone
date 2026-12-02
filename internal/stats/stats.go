@@ -1,10 +1,15 @@
-// Package stats keeps the DNS statistics of the dashboard in memory: a
-// one-hour series (10-second buckets) and 24 hourly buckets with the top
-// domains, clients and blocked domains. Maps are bounded, so memory stays
-// small whatever the traffic.
+// Package stats keeps the DNS and DHCP statistics in memory: a one-hour
+// series (10-second buckets) for the dashboard and 24 hourly buckets
+// (Hour) with counters by origin, response code and query type, a latency
+// histogram, DHCP event counts, scope usage and the top domains, clients
+// and blocked domains. Maps are bounded, so memory stays small whatever the
+// traffic. The hours are saved by the caller (Hours, Restore) and turned
+// into reports over longer periods by Aggregate.
 package stats
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -21,11 +26,107 @@ const (
 
 // Query is what the DNS server reports for each answer.
 type Query struct {
-	Time   time.Time
-	Client string
-	Name   string
-	Source string // local, cache, forwarder, blocked, refused, error
-	Failed bool   // SERVFAIL or error
+	Time    time.Time
+	Client  string
+	Name    string
+	Source  string // local, cache, forwarder, blocked, refused, error
+	Failed  bool   // SERVFAIL or error
+	Type    string // A, AAAA... (empty: not counted)
+	Rcode   string // NOERROR, NXDOMAIN... (empty: not counted)
+	Latency time.Duration
+}
+
+// smallCapacity bounds the maps of a few known keys (origins, response
+// codes, query types, DHCP events, scopes) against odd input.
+const smallCapacity = 64
+
+// LatencyBounds are the upper bounds (milliseconds) of the latency
+// histogram buckets; the last bucket holds everything slower.
+var LatencyBounds = []float64{0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000}
+
+// ScopeUse is the usage of a DHCP scope (last snapshot of the hour).
+type ScopeUse struct {
+	Size int `json:"s"`
+	Used int `json:"u"`
+}
+
+// Hour is one hourly bucket, also the form saved to the database (short
+// JSON names: one row per hour, kept for months).
+type Hour struct {
+	Start   int64  `json:"t"` // unix seconds, multiple of 3600
+	Queries uint64 `json:"q"`
+	Cached  uint64 `json:"c"`
+	Blocked uint64 `json:"b"`
+	Failed  uint64 `json:"f"`
+	// Sources counts the answers by origin (local, cache, forwarder...).
+	Sources map[string]uint64 `json:"src,omitempty"`
+	Rcodes  map[string]uint64 `json:"rc,omitempty"`
+	Types   map[string]uint64 `json:"qt,omitempty"`
+	// Latency is the histogram over LatencyBounds (+1 overflow bucket).
+	Latency      []uint64            `json:"lat,omitempty"`
+	Domains      map[string]uint64   `json:"dom,omitempty"`
+	Clients      map[string]uint64   `json:"cli,omitempty"`
+	BlockedNames map[string]uint64   `json:"blk,omitempty"`
+	DHCP         map[string]uint64   `json:"dhcp,omitempty"`
+	Scopes       map[string]ScopeUse `json:"sc,omitempty"`
+}
+
+func newHour(start int64) *Hour {
+	return &Hour{Start: start, Sources: map[string]uint64{}, Rcodes: map[string]uint64{}, Types: map[string]uint64{},
+		Latency: make([]uint64, len(LatencyBounds)+1), Domains: map[string]uint64{}, Clients: map[string]uint64{},
+		BlockedNames: map[string]uint64{}, DHCP: map[string]uint64{}, Scopes: map[string]ScopeUse{}}
+}
+
+// fill gives the nil maps of a decoded hour their empty value.
+func (h *Hour) fill() {
+	for _, m := range []*map[string]uint64{&h.Sources, &h.Rcodes, &h.Types, &h.Domains, &h.Clients, &h.BlockedNames, &h.DHCP} {
+		if *m == nil {
+			*m = map[string]uint64{}
+		}
+	}
+	if h.Scopes == nil {
+		h.Scopes = map[string]ScopeUse{}
+	}
+	if len(h.Latency) != len(LatencyBounds)+1 {
+		h.Latency = make([]uint64, len(LatencyBounds)+1)
+	}
+}
+
+// Copy returns a deep copy of the hour.
+func (h *Hour) Copy() Hour {
+	c := *h
+	c.Sources, c.Rcodes, c.Types = maps.Clone(h.Sources), maps.Clone(h.Rcodes), maps.Clone(h.Types)
+	c.Domains, c.Clients, c.BlockedNames = maps.Clone(h.Domains), maps.Clone(h.Clients), maps.Clone(h.BlockedNames)
+	c.DHCP, c.Scopes, c.Latency = maps.Clone(h.DHCP), maps.Clone(h.Scopes), slices.Clone(h.Latency)
+	return c
+}
+
+// Trimmed returns the hour to save: the top lists cut to n entries, or
+// left out when names is false (DNS query log turned off: no domain or
+// client name is kept on disk).
+func (h Hour) Trimmed(n int, names bool) Hour {
+	cut := func(m map[string]uint64) map[string]uint64 {
+		if !names {
+			return nil
+		}
+		out := map[string]uint64{}
+		for _, c := range top(m, n) {
+			out[c.Name] = c.Count
+		}
+		return out
+	}
+	h.Domains, h.Clients, h.BlockedNames = cut(h.Domains), cut(h.Clients), cut(h.BlockedNames)
+	return h
+}
+
+func latencyBucket(d time.Duration) int {
+	ms := float64(d.Microseconds()) / 1000
+	for i, b := range LatencyBounds {
+		if ms <= b {
+			return i
+		}
+	}
+	return len(LatencyBounds)
 }
 
 type slot struct {
@@ -33,17 +134,11 @@ type slot struct {
 	queries, cached, blocked uint64
 }
 
-type hourly struct {
-	start                            int64
-	queries, cached, blocked, failed uint64
-	domains, clients, blockedNames   map[string]uint64
-}
-
 // Recorder aggregates queries. It is safe for concurrent use.
 type Recorder struct {
 	mu     sync.Mutex
 	series [seriesLen]slot
-	hours  [hours]*hourly
+	hours  [hours]*Hour
 	start  time.Time
 	Now    func() time.Time
 }
@@ -70,40 +165,138 @@ func (r *Recorder) Record(q Query) {
 		*s = slot{start: bs}
 	}
 	s.queries++
-	h := r.hours[(hs/3600)%hours]
-	if h != nil && h.start > hs {
+	h := r.hourAt(hs)
+	if h == nil {
 		return
 	}
-	if h == nil || h.start != hs {
-		h = &hourly{start: hs, domains: map[string]uint64{}, clients: map[string]uint64{}, blockedNames: map[string]uint64{}}
-		r.hours[(hs/3600)%hours] = h
-	}
-	h.queries++
+	h.Queries++
 	switch q.Source {
 	case "cache":
 		s.cached++
-		h.cached++
+		h.Cached++
 	case "blocked":
 		s.blocked++
-		h.blocked++
-		bump(h.blockedNames, name)
+		h.Blocked++
+		bump(h.BlockedNames, name, topCapacity)
 	}
 	if q.Failed {
-		h.failed++
+		h.Failed++
 	}
+	if q.Source != "" {
+		bump(h.Sources, q.Source, smallCapacity)
+	}
+	if q.Rcode != "" {
+		bump(h.Rcodes, q.Rcode, smallCapacity)
+	}
+	if q.Type != "" {
+		bump(h.Types, q.Type, smallCapacity)
+	}
+	h.Latency[latencyBucket(q.Latency)]++
 	if name != "" {
-		bump(h.domains, name)
+		bump(h.Domains, name, topCapacity)
 	}
 	if q.Client != "" {
-		bump(h.clients, q.Client)
+		bump(h.Clients, q.Client, topCapacity)
+	}
+}
+
+// hourAt returns the bucket of the hour starting at hs, created when
+// needed; nil for an hour older than the one in its slot (r.mu held).
+func (r *Recorder) hourAt(hs int64) *Hour {
+	i := (hs / 3600) % hours
+	h := r.hours[i]
+	if h != nil && h.Start > hs {
+		return nil
+	}
+	if h == nil || h.Start != hs {
+		h = newHour(hs)
+		r.hours[i] = h
+	}
+	return h
+}
+
+// RecordDHCP counts a DHCP event (offer, ack, nak, release, decline,
+// expire, ignored).
+func (r *Recorder) RecordDHCP(t time.Time, kind string) {
+	sec := t.Unix()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if h := r.hourAt(sec - sec%3600); h != nil {
+		bump(h.DHCP, kind, smallCapacity)
+	}
+}
+
+// SetScopes records the usage of the DHCP scopes in the current hour (the
+// last snapshot of an hour is kept).
+func (r *Recorder) SetScopes(t time.Time, use map[string]ScopeUse) {
+	sec := t.Unix()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := r.hourAt(sec - sec%3600)
+	if h == nil {
+		return
+	}
+	h.Scopes = map[string]ScopeUse{}
+	for id, u := range use {
+		if len(h.Scopes) >= smallCapacity*16 {
+			break
+		}
+		h.Scopes[id] = u
+	}
+}
+
+// Hours returns a copy of the hourly buckets that start at or after since
+// (unix seconds), oldest first.
+func (r *Recorder) Hours(since int64) []Hour {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Hour
+	for _, h := range r.hours {
+		if h != nil && h.Start >= since {
+			out = append(out, h.Copy())
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
+	return out
+}
+
+// ForgetNames empties the top lists (domains, clients, blocked domains) of
+// every hour, counters kept: used when the logs are purged.
+func (r *Recorder) ForgetNames() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, h := range r.hours {
+		if h != nil {
+			h.Domains, h.Clients, h.BlockedNames = map[string]uint64{}, map[string]uint64{}, map[string]uint64{}
+		}
+	}
+}
+
+// Restore puts saved hours back (after a restart): the hours of the last
+// 24 hours, when their slot is empty or holds an older hour.
+func (r *Recorder) Restore(list []Hour) {
+	now := r.Now().Unix()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, h := range list {
+		if h.Start%3600 != 0 || now-h.Start >= hours*3600 || h.Start > now {
+			continue
+		}
+		i := (h.Start / 3600) % hours
+		if cur := r.hours[i]; cur != nil && cur.Start >= h.Start {
+			continue
+		}
+		c := h.Copy()
+		c.fill()
+		r.hours[i] = &c
 	}
 }
 
 // bump increments a bounded counter map. When it is full, prune drops at
 // least half of the entries, so the O(n) pass runs at most once every n/2
 // new keys: O(1) amortized per call, whatever the traffic.
-func bump(m map[string]uint64, k string) {
-	if _, ok := m[k]; !ok && len(m) >= topCapacity {
+func bump(m map[string]uint64, k string, capacity int) {
+	if _, ok := m[k]; !ok && len(m) >= capacity {
 		prune(m)
 	}
 	m[k]++
@@ -185,6 +378,11 @@ type Summary struct {
 	TopDomains   []Count `json:"topDomains"`
 	TopClients   []Count `json:"topClients"`
 	TopBlocked   []Count `json:"topBlocked"`
+	// NXDomain24h counts the NXDOMAIN answers; LatencyP50Ms and
+	// LatencyP95Ms are estimated from the histogram (24 h).
+	NXDomain24h  uint64  `json:"nxdomain24h"`
+	LatencyP50Ms float64 `json:"latencyP50Ms"`
+	LatencyP95Ms float64 `json:"latencyP95Ms"`
 }
 
 // Summary computes the dashboard numbers (n entries per top list).
@@ -229,17 +427,21 @@ func (r *Recorder) Summary(n int) Summary {
 		out.CacheHitRate = float64(int(float64(hourC)/float64(hourQ)*1000+0.5)) / 10
 	}
 	doms, clis, blk := map[string]uint64{}, map[string]uint64{}, map[string]uint64{}
+	lat := make([]uint64, len(LatencyBounds)+1)
 	for _, h := range r.hours {
-		if h == nil || now-h.start >= 24*3600 {
+		if h == nil || now-h.Start >= 24*3600 {
 			continue
 		}
-		out.Queries24h += h.queries
-		out.Blocked24h += h.blocked
-		out.Failed24h += h.failed
-		merge(doms, h.domains)
-		merge(clis, h.clients)
-		merge(blk, h.blockedNames)
+		out.Queries24h += h.Queries
+		out.Blocked24h += h.Blocked
+		out.Failed24h += h.Failed
+		out.NXDomain24h += h.Rcodes["NXDOMAIN"]
+		addHist(lat, h.Latency)
+		merge(doms, h.Domains)
+		merge(clis, h.Clients)
+		merge(blk, h.BlockedNames)
 	}
+	out.LatencyP50Ms, out.LatencyP95Ms = Percentile(lat, 0.5), Percentile(lat, 0.95)
 	out.TopDomains, out.TopClients, out.TopBlocked = top(doms, n), top(clis, n), top(blk, n)
 	return out
 }

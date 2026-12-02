@@ -1817,6 +1817,24 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Dashboard" }
+  /stats:
+    get:
+      summary: Statistics of this node over a period (any role)
+      description: >
+        Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the
+        hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight
+        in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query
+        log is on (otherwise names are kept 24 hours in memory only).
+      parameters:
+        - { name: period, in: query, schema: { type: string, enum: ["24h", "7d", "30d", "90d"], default: "24h" } }
+        - { name: utcOffset, in: query, description: "Minutes east of UTC (e.g. 60 for UTC+1), for daily buckets", schema: { type: integer, minimum: -840, maximum: 840, default: 0 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+        "422": { $ref: "#/components/responses/Problem" }
   /events:
     get:
       summary: Server-sent events (text/event-stream). Event "dashboard" every 2 s (Dashboard JSON), "leases" when DHCP leases change (no body), "ping" every 15 s.
@@ -2911,6 +2929,7 @@ components:
         generatedAt: { type: string, format: date-time }
         node: { type: string }
         uptimeSeconds: { type: integer }
+        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> host name of its active DHCP lease" }
         dns:
           type: object
           properties:
@@ -2932,6 +2951,9 @@ components:
             topDomains: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
             topClients: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
             topBlocked: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
+            nxdomain24h: { type: integer }
+            latencyP50Ms: { type: number, description: "Median answer time over 24 h (estimated from a histogram)" }
+            latencyP95Ms: { type: number }
         dhcp:
           type: object
           properties:
@@ -2966,6 +2988,109 @@ components:
             blocked: { type: integer }
             queries: { type: integer }
             paused: { type: boolean }
+
+    Stats:
+      type: object
+      properties:
+        node: { type: string }
+        period: { type: string, enum: ["24h", "7d", "30d", "90d"] }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        bucketSeconds: { type: integer, description: "3600 or 86400" }
+        since: { type: [string, "null"], format: date-time, description: "Start of the oldest hour with data in the period" }
+        retentionDays: { type: integer }
+        names: { type: boolean, description: "false: the DNS query log is off, top lists only cover the last 24 h" }
+        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> host name of its active DHCP lease" }
+        dns:
+          type: object
+          properties:
+            queries: { type: integer }
+            cached: { type: integer }
+            local: { type: integer }
+            forwarded: { type: integer }
+            blocked: { type: integer }
+            refused: { type: integer }
+            failed: { type: integer, description: "SERVFAIL or error" }
+            nxdomain: { type: integer }
+            servfail: { type: integer }
+            peakQps: { type: number, description: "Average rate of the busiest hour" }
+            peakAt: { type: [string, "null"], format: date-time }
+            latencyP50Ms: { type: number }
+            latencyP95Ms: { type: number }
+            series:
+              type: array
+              items:
+                type: object
+                properties:
+                  t: { type: string, format: date-time }
+                  queries: { type: integer }
+                  cached: { type: integer }
+                  local: { type: integer }
+                  forwarded: { type: integer }
+                  blocked: { type: integer }
+                  other: { type: integer, description: "Refused and errors" }
+                  nxdomain: { type: integer }
+                  servfail: { type: integer }
+                  latencyP50Ms: { type: number }
+                  latencyP95Ms: { type: number }
+            rcodes: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
+            types: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
+            topDomains: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
+            topClients: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
+            topBlocked: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
+        dhcp:
+          type: object
+          properties:
+            totals: { $ref: "#/components/schemas/DhcpCounts" }
+            series:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/DhcpCounts"
+                  - type: object
+                    properties:
+                      t: { type: string, format: date-time }
+            scopes:
+              type: array
+              description: "Usage history by scope id (highest usage of each bucket; null without snapshot)"
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  series:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        t: { type: string, format: date-time }
+                        size: { type: [integer, "null"] }
+                        used: { type: [integer, "null"] }
+        scopes:
+          type: array
+          description: "DHCP scopes now"
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              network: { type: string }
+              vlanId: { type: [integer, "null"] }
+              size: { type: integer }
+              used: { type: integer }
+              percent: { type: number }
+              alertThreshold: { type: integer }
+              alert: { type: boolean }
+
+    DhcpCounts:
+      type: object
+      properties:
+        offer: { type: integer }
+        ack: { type: integer }
+        nak: { type: integer }
+        release: { type: integer }
+        decline: { type: integer }
+        expire: { type: integer }
+        ignored: { type: integer }
 
     TopCount:
       type: object

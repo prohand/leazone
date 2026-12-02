@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query"
 import { api } from "./client"
+import type { StatsPeriod } from "./types"
 
 /* Shared query keys / options. Pages use these with useQuery. */
 
@@ -48,6 +49,7 @@ export const qk = {
   dnssecZones: ["dnssec", "zones"] as const,
   dnssecZone: (id: string) => ["dnssec", "zones", id] as const,
   dashboard: ["dashboard"] as const,
+  stats: (period: string) => ["stats", period] as const,
   logs: ["logs"] as const,
   dnsLogs: (f: object) => ["logs", "dns", f] as const,
   dhcpLogs: (f: object) => ["logs", "dhcp", f] as const,
@@ -266,6 +268,14 @@ export const dashboardQuery = queryOptions({
   queryKey: qk.dashboard,
   queryFn: () => api.get("/dashboard"),
 })
+
+/** Statistics of this node over a period; daily buckets start at local midnight. */
+export const statsQuery = (period: StatsPeriod) =>
+  queryOptions({
+    queryKey: qk.stats(period),
+    queryFn: () => api.get("/stats", { query: { period, utcOffset: -new Date().getTimezoneOffset() } }),
+    refetchInterval: 60_000,
+  })
 
 export const logStatusQuery = queryOptions({
   queryKey: qk.logStatus,

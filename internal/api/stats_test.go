@@ -1,0 +1,95 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/prohand/leazone/internal/auth"
+	"github.com/prohand/leazone/internal/stats"
+)
+
+func TestStatsEndpoint(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	if _, err := h.auth.CreateUser(t.Context(), "lecteur", auth.RoleReadonly, adminPass); err != nil {
+		t.Fatal(err)
+	}
+	ro := h.client()
+	ro.login("lecteur", adminPass)
+
+	now := time.Now()
+	// In memory: this hour.
+	for i := 0; i < 10; i++ {
+		h.stats.Record(stats.Query{Time: now, Client: "192.168.20.5", Name: "www.example.com.", Source: "cache", Type: "A", Rcode: "NOERROR", Latency: time.Millisecond})
+	}
+	h.stats.Record(stats.Query{Time: now, Client: "192.168.20.6", Name: "nope.lan.", Source: "local", Type: "AAAA", Rcode: "NXDOMAIN"})
+	h.stats.RecordDHCP(now, "ack")
+	// Saved: three days ago (not in memory).
+	old := now.Add(-72 * time.Hour).Unix()
+	old -= old % 3600
+	b, _ := json.Marshal(stats.Hour{Start: old, Queries: 500, Sources: map[string]uint64{"forwarder": 500}, Domains: map[string]uint64{"old.example": 500}})
+	if err := h.qlog.SaveStatsHours(context.Background(), map[int64][]byte{old: b}); err != nil {
+		t.Fatal(err)
+	}
+
+	type resp struct {
+		Period        string
+		BucketSeconds int
+		RetentionDays int
+		Names         bool
+		DNS           struct {
+			Queries, Cached, Local, Forwarded, NXDomain uint64
+			Series                                      []struct{ Queries uint64 }
+			Types                                       []struct{ Name string }
+			TopDomains                                  []struct{ Name string }
+		}
+		DHCP struct{ Totals struct{ Ack uint64 } }
+	}
+	var r24 resp
+	if s := ro.do("GET", "/api/v1/stats", nil, &r24); s != 200 {
+		t.Fatalf("stats: %d", s)
+	}
+	if r24.Period != "24h" || r24.BucketSeconds != 3600 || len(r24.DNS.Series) != 24 || r24.RetentionDays != 90 || !r24.Names {
+		t.Fatalf("24h: %+v", r24)
+	}
+	if r24.DNS.Queries != 11 || r24.DNS.Cached != 10 || r24.DNS.NXDomain != 1 || r24.DNS.Forwarded != 0 || r24.DHCP.Totals.Ack != 1 {
+		t.Fatalf("24h totals: %+v", r24.DNS)
+	}
+	var r7 resp
+	if s := c.do("GET", "/api/v1/stats?period=7d&utcOffset=60", nil, &r7); s != 200 {
+		t.Fatalf("stats 7d: %d", s)
+	}
+	if len(r7.DNS.Series) != 168 || r7.DNS.Queries != 511 || r7.DNS.Forwarded != 500 || r7.DNS.TopDomains[0].Name != "old.example" {
+		t.Fatalf("7d: %+v", r7.DNS)
+	}
+	var r30 resp
+	if s := c.do("GET", "/api/v1/stats?period=30d&utcOffset=60", nil, &r30); s != 200 || r30.BucketSeconds != 86400 || len(r30.DNS.Series) != 30 || r30.DNS.Queries != 511 {
+		t.Fatalf("30d: %d %+v", s, r30)
+	}
+	for _, q := range []string{"period=1y", "utcOffset=abc", "utcOffset=9999"} {
+		if s := c.do("GET", "/api/v1/stats?"+q, nil, nil); s != 400 && s != 422 {
+			t.Fatalf("%s: %d", q, s)
+		}
+	}
+}
+
+func TestStatsRange(t *testing.T) {
+	now := time.Date(2026, 11, 26, 23, 30, 0, 0, time.UTC)
+	from, to, b := statsRange(now, "24h", 0)
+	if b != time.Hour || !to.Equal(time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)) || to.Sub(from) != 24*time.Hour {
+		t.Fatalf("24h: %v %v", from, to)
+	}
+	// 23:30 UTC is 00:30 the next day at UTC+1: the last day bucket is the
+	// 27th, starting at 23:00 UTC.
+	from, to, b = statsRange(now, "30d", 60)
+	if b != 24*time.Hour || !to.Equal(time.Date(2026, 11, 27, 23, 0, 0, 0, time.UTC)) || to.Sub(from) != 30*24*time.Hour {
+		t.Fatalf("30d: %v %v", from, to)
+	}
+	// West of UTC.
+	_, to, _ = statsRange(now, "90d", -300)
+	if !to.Equal(time.Date(2026, 11, 27, 5, 0, 0, 0, time.UTC)) {
+		t.Fatalf("90d west: %v", to)
+	}
+}

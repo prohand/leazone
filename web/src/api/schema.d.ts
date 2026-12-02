@@ -4954,6 +4954,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Statistics of this node over a period (any role)
+         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only).
+         */
+        get: {
+            parameters: {
+                query?: {
+                    period?: "24h" | "7d" | "30d" | "90d";
+                    /** @description Minutes east of UTC (e.g. 60 for UTC+1), for daily buckets */
+                    utcOffset?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Stats"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -6344,6 +6388,10 @@ export interface components {
             generatedAt?: string;
             node?: string;
             uptimeSeconds?: number;
+            /** @description Top client address -> host name of its active DHCP lease */
+            clientNames?: {
+                [key: string]: string;
+            };
             dns?: {
                 /** @description Queries per second over the last minute */
                 qps?: number;
@@ -6363,6 +6411,10 @@ export interface components {
                 topDomains?: components["schemas"]["TopCount"][];
                 topClients?: components["schemas"]["TopCount"][];
                 topBlocked?: components["schemas"]["TopCount"][];
+                nxdomain24h?: number;
+                /** @description Median answer time over 24 h (estimated from a histogram) */
+                latencyP50Ms?: number;
+                latencyP95Ms?: number;
             };
             dhcp?: {
                 activeLeases?: number;
@@ -6394,6 +6446,105 @@ export interface components {
                 queries?: number;
                 paused?: boolean;
             } | null;
+        };
+        Stats: {
+            node?: string;
+            /** @enum {string} */
+            period?: "24h" | "7d" | "30d" | "90d";
+            /** Format: date-time */
+            from?: string;
+            /** Format: date-time */
+            to?: string;
+            /** @description 3600 or 86400 */
+            bucketSeconds?: number;
+            /**
+             * Format: date-time
+             * @description Start of the oldest hour with data in the period
+             */
+            since?: string | null;
+            retentionDays?: number;
+            /** @description false: the DNS query log is off, top lists only cover the last 24 h */
+            names?: boolean;
+            /** @description Top client address -> host name of its active DHCP lease */
+            clientNames?: {
+                [key: string]: string;
+            };
+            dns?: {
+                queries?: number;
+                cached?: number;
+                local?: number;
+                forwarded?: number;
+                blocked?: number;
+                refused?: number;
+                /** @description SERVFAIL or error */
+                failed?: number;
+                nxdomain?: number;
+                servfail?: number;
+                /** @description Average rate of the busiest hour */
+                peakQps?: number;
+                /** Format: date-time */
+                peakAt?: string | null;
+                latencyP50Ms?: number;
+                latencyP95Ms?: number;
+                series?: {
+                    /** Format: date-time */
+                    t?: string;
+                    queries?: number;
+                    cached?: number;
+                    local?: number;
+                    forwarded?: number;
+                    blocked?: number;
+                    /** @description Refused and errors */
+                    other?: number;
+                    nxdomain?: number;
+                    servfail?: number;
+                    latencyP50Ms?: number;
+                    latencyP95Ms?: number;
+                }[];
+                rcodes?: components["schemas"]["TopCount"][];
+                types?: components["schemas"]["TopCount"][];
+                topDomains?: components["schemas"]["TopCount"][];
+                topClients?: components["schemas"]["TopCount"][];
+                topBlocked?: components["schemas"]["TopCount"][];
+            };
+            dhcp?: {
+                totals?: components["schemas"]["DhcpCounts"];
+                series?: (components["schemas"]["DhcpCounts"] & {
+                    /** Format: date-time */
+                    t?: string;
+                })[];
+                /** @description Usage history by scope id (highest usage of each bucket; null without snapshot) */
+                scopes?: {
+                    id?: string;
+                    series?: {
+                        /** Format: date-time */
+                        t?: string;
+                        size?: number | null;
+                        used?: number | null;
+                    }[];
+                }[];
+            };
+            /** @description DHCP scopes now */
+            scopes?: {
+                id?: string;
+                name?: string;
+                network?: string;
+                vlanId?: number | null;
+                size?: number;
+                used?: number;
+                percent?: number;
+                alertThreshold?: number;
+                alert?: boolean;
+            }[];
+        };
+        DhcpCounts: {
+            offer?: number;
+            ack?: number;
+            nak?: number;
+            release?: number;
+            decline?: number;
+            expire?: number;
+            ignored?: number;
         };
         TopCount: {
             name?: string;

@@ -433,8 +433,25 @@ Option séparée (*Paramètres > Modules*). Leazone vérifie lui-même la chaîn
 
 ### Tableau de bord
 
-Mis à jour en direct (toutes les 2 s) : requêtes/s, taux de cache, top domaines, top clients, domaines bloqués,
-remplissage de chaque étendue DHCP, état de la HA. Ce sont les chiffres **du nœud affiché**.
+Mis à jour en direct (toutes les 2 s) : requêtes/s, taux de cache, temps de réponse (médiane et 95 %), part de
+NXDOMAIN, top domaines, top clients (avec le nom de leur bail DHCP), domaines bloqués, remplissage de chaque étendue
+DHCP, état de la HA. Ce sont les chiffres **du nœud affiché**. Les chiffres sur 24 h survivent à un redémarrage.
+
+### Statistiques (page *Statistiques*)
+
+L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou par jour pour 30 et 90 jours) :
+
+| Onglet | Contenu |
+|---|---|
+| DNS | Requêtes par origine de la réponse (cache, zones locales, redirecteurs, bloquées, erreurs), heure de pointe, codes de réponse (NXDOMAIN, SERVFAIL…), types de requêtes, temps de réponse (médiane et 95 %), top domaines, clients et bloqués |
+| DHCP | Événements par type (offres, attributions, refus, conflits, libérations, expirations, ignorés), remplissage de chaque étendue dans le temps et son maximum |
+
+- Un résumé par heure est enregistré dans `/data/logs.db` (une ligne par heure, chaque minute), gardé **90 jours**,
+  quelle que soit la rétention des journaux. C'est **par nœud**, comme les journaux.
+- Les classements gardent 100 noms par heure. Si la journalisation DNS est désactivée, aucun nom de domaine ou de
+  client n'est enregistré : les classements ne couvrent alors que les dernières 24 h (en mémoire).
+- *Vider les journaux* efface aussi ces statistiques.
+- Bouton *Exporter CSV* (séparateur `;`, virgule décimale). API : `GET /api/v1/stats?period=7d`.
 
 ### Journaux (page *Journaux*)
 

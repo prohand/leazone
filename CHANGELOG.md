@@ -1,5 +1,24 @@
 # Changements
 
+## Prochaine version
+
+### Nouveautés
+
+- **Page *Statistiques*** : historique DNS et DHCP du nœud sur 24 h, 7, 30 ou 90 jours.
+  - DNS : requêtes par origine de la réponse, heure de pointe, codes de réponse, types de requêtes, temps de réponse
+    (médiane et 95 %), top domaines, clients (avec le nom du bail DHCP) et bloqués.
+  - DHCP : événements par type et remplissage de chaque étendue dans le temps.
+  - Export CSV. API : `GET /stats`.
+  - Un résumé par heure est gardé 90 jours dans `/data/logs.db`. Sans journalisation DNS, aucun nom n'y est écrit.
+- **Tableau de bord** : temps de réponse (médiane et 95 % sur 24 h), part de NXDOMAIN, nom du bail DHCP des top
+  clients, lien vers les statistiques. Les chiffres sur 24 h ne repartent plus de zéro après un redémarrage.
+
+### CI et publication
+
+- CI plus rapide : jobs en parallèle, image construite une seule fois avec cache, un seul run par commit, run en
+  cours annulé par un nouveau push.
+- Publication : l'image est construite pendant les tests, puis publiée depuis le cache.
+
 ## 1.3.2
 
 ### Corrections

@@ -1,0 +1,179 @@
+import type { Stats } from "@/api/types"
+import { Donut, TimeChart, colorClass, type ChartColor, type ChartSeries } from "@/components/time-chart"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { fmtInt, fmtOneDecimal } from "@/lib/logs"
+import { cn } from "@/lib/utils"
+import { Kpi, ShareBars, TopList, fmtCompact, ms, ratio, share, when } from "./common"
+
+const rcodeColor: Record<string, ChartColor> = { NOERROR: 3, NXDOMAIN: 2, SERVFAIL: 5, REFUSED: 4 }
+
+export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
+  const d = s?.dns
+  const q = d?.queries ?? 0
+  const bucket = s?.bucketSeconds ?? 3600
+  const hours = s ? (new Date(s.to ?? "").getTime() - new Date(s.from ?? "").getTime()) / 1000 : 0
+  const hasBlocked = (d?.blocked ?? 0) > 0 || (d?.topBlocked?.length ?? 0) > 0
+  const origin: ChartSeries[] = [
+    { key: "cached", label: "Cache", color: 3 },
+    { key: "local", label: "Zones locales", color: 1 },
+    { key: "forwarded", label: "Redirecteurs", color: 4 },
+    ...(hasBlocked ? [{ key: "blocked", label: "Bloquées", color: 2 as const }] : []),
+    { key: "other", label: "Refusées / erreurs", color: 5 },
+  ]
+  const nxPct = ratio(d?.nxdomain, q)
+  const failPct = ratio(d?.failed, q)
+  const logsPeriod = s?.period === "24h" ? "24h" : "7d"
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-3 xl:grid-cols-6" data-testid="dns-kpis">
+        <Kpi
+          title="Requêtes"
+          value={fmtCompact.format(q)}
+          hint={hours > 0 ? `${fmtOneDecimal.format(q / hours)} /s en moyenne` : undefined}
+          loading={loading}
+        />
+        <Kpi
+          title="Pic horaire"
+          value={d?.peakAt ? `${fmtOneDecimal.format(d.peakQps ?? 0)} /s` : "—"}
+          hint={d?.peakAt ? `heure du ${when(d.peakAt)}` : "pas de données"}
+          loading={loading}
+        />
+        <Kpi
+          title="Taux de cache"
+          value={share(d?.cached, q)}
+          hint={q ? `local ${share(d?.local, q)} · redirecteurs ${share(d?.forwarded, q)}` : undefined}
+          loading={loading}
+        />
+        <Kpi
+          title="NXDOMAIN"
+          value={share(d?.nxdomain, q)}
+          hint={`${fmtInt.format(d?.nxdomain ?? 0)} noms inexistants`}
+          tone={nxPct >= 10 ? "warning" : undefined}
+          loading={loading}
+        />
+        <Kpi
+          title="Échecs"
+          value={share(d?.failed, q)}
+          hint={`${fmtInt.format(d?.servfail ?? 0)} SERVFAIL`}
+          tone={failPct >= 5 ? "alert" : failPct >= 1 ? "warning" : undefined}
+          loading={loading}
+        />
+        <Kpi title="Temps de réponse" value={ms(d?.latencyP50Ms)} hint={d?.latencyP95Ms ? `médiane · 95 % sous ${ms(d.latencyP95Ms)}` : "médiane"} loading={loading} />
+      </div>
+
+      <Card className="gap-4" data-testid="dns-origin-chart">
+        <CardHeader>
+          <CardTitle>Requêtes par origine de la réponse</CardTitle>
+          <CardDescription>Une valeur par {bucket >= 86400 ? "jour" : "heure"}. Survol ou flèches du clavier pour le détail.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {s && (
+            <TimeChart
+              points={d?.series ?? []}
+              series={origin}
+              bucketSeconds={bucket}
+              mode={bucket >= 86400 ? "bars" : "area"}
+              height={260}
+              label="Requêtes DNS par origine de la réponse"
+              showTotal
+            />
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="min-w-0 gap-4" data-testid="dns-rcodes">
+          <CardHeader>
+            <CardTitle className="text-base">Codes de réponse</CardTitle>
+            <CardDescription>Sur la période</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-6">
+            <Donut
+              total={fmtCompact.format(q)}
+              caption="requêtes"
+              parts={(d?.rcodes ?? []).map((r) => ({ label: r.name ?? "", value: r.count ?? 0, color: rcodeColor[r.name ?? ""] ?? 1 }))}
+            />
+            <ul className="min-w-40 flex-1 space-y-1.5 text-sm">
+              {(d?.rcodes ?? []).slice(0, 6).map((r) => (
+                <li key={r.name} className="flex items-center gap-2">
+                  <span className={cn("size-2.5 shrink-0 rounded-[3px]", colorClass[rcodeColor[r.name ?? ""] ?? 1].bg)} aria-hidden />
+                  <span className="flex-1 font-mono text-xs">{r.name}</span>
+                  <span className="text-xs tabular-nums">{share(r.count, q)}</span>
+                </li>
+              ))}
+              {(d?.rcodes?.length ?? 0) === 0 && <li className="text-muted-foreground">Rien sur cette période.</li>}
+            </ul>
+          </CardContent>
+        </Card>
+        <Card className="min-w-0 gap-4" data-testid="dns-types">
+          <CardHeader>
+            <CardTitle className="text-base">Types de requêtes</CardTitle>
+            <CardDescription>Sur la période</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ShareBars items={d?.types} total={q} />
+          </CardContent>
+        </Card>
+        <Card className="min-w-0 gap-4" data-testid="dns-latency">
+          <CardHeader>
+            <CardTitle className="text-base">Temps de réponse</CardTitle>
+            <CardDescription>Médiane et 95 % des réponses, toutes origines</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {s && (
+              <TimeChart
+                points={(d?.series ?? []).map((p) => ({
+                  t: p.t,
+                  p50: p.queries ? p.latencyP50Ms : null,
+                  p95: p.queries ? p.latencyP95Ms : null,
+                }))}
+                series={[
+                  { key: "p50", label: "Médiane", color: 1 },
+                  { key: "p95", label: "95 %", color: 2 },
+                ]}
+                bucketSeconds={bucket}
+                mode="lines"
+                height={170}
+                format={(v) => ms(v)}
+                axisFormat={(v) => `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ms`}
+                decimals
+                label="Temps de réponse DNS"
+              />
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className={cn("grid gap-4", hasBlocked ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
+        <TopList
+          testId="stats-top-domains"
+          title="Top domaines"
+          items={d?.topDomains}
+          total={q}
+          linkOf={(t) => `/logs?tab=dns&period=${logsPeriod}&q=${encodeURIComponent(t.name ?? "")}`}
+        />
+        <TopList
+          testId="stats-top-clients"
+          title="Top clients"
+          description="Avec le nom du bail DHCP actif"
+          items={d?.topClients}
+          total={q}
+          barClass="bg-series-4"
+          sub={(t) => s?.clientNames?.[t.name ?? ""]}
+          linkOf={(t) => `/logs?tab=dns&period=${logsPeriod}&client=${encodeURIComponent(t.name ?? "")}`}
+        />
+        {hasBlocked && (
+          <TopList
+            testId="stats-top-blocked"
+            title="Top bloqués"
+            items={d?.topBlocked}
+            total={d?.blocked ?? 0}
+            barClass="bg-series-2"
+            linkOf={(t) => `/logs?tab=dns&period=${logsPeriod}&source=blocked&q=${encodeURIComponent(t.name ?? "")}`}
+          />
+        )}
+      </div>
+    </div>
+  )
+}

@@ -19,6 +19,7 @@ import (
 
 func (s *Server) registerObserveRoutes() {
 	s.handle("GET /dashboard", need(auth.PermRead), s.getDashboard)
+	s.handle("GET /stats", need(auth.PermRead), s.getStats)
 	s.handle("GET /events", need(auth.PermRead), s.events)
 	s.handle("GET /logs/dns", need(auth.PermRead), s.dnsLog)
 	s.handle("GET /logs/dhcp", need(auth.PermRead), s.dhcpLog)
@@ -49,7 +50,10 @@ type dashboard struct {
 	Node          string        `json:"node"`
 	UptimeSeconds int64         `json:"uptimeSeconds"`
 	DNS           stats.Summary `json:"dns"`
-	DHCP          struct {
+	// ClientNames maps the top clients to the host name of their active
+	// DHCP lease.
+	ClientNames map[string]string `json:"clientNames"`
+	DHCP        struct {
 		ActiveLeases int         `json:"activeLeases"`
 		Scopes       []dashScope `json:"scopes"`
 	} `json:"dhcp"`
@@ -74,7 +78,9 @@ func (s *Server) buildDashboard(ctx context.Context) (*dashboard, error) {
 		d.DNS = s.stats.Summary(10)
 	}
 	d.DHCP.Scopes = []dashScope{}
+	d.ClientNames = map[string]string{}
 	if s.dhcp != nil {
+		d.ClientNames = s.leaseNames(d.DNS.TopClients)
 		scopes, err := s.dhcp.Conf.Scopes(ctx)
 		if err != nil {
 			return nil, err
@@ -111,6 +117,26 @@ func (s *Server) buildDashboard(ctx context.Context) (*dashboard, error) {
 		}{st.Percent, st.Blocked, st.Queries, st.Paused}
 	}
 	return d, nil
+}
+
+// leaseNames maps the given clients to the host name of their active DHCP
+// lease (clients without one are left out).
+func (s *Server) leaseNames(clients []stats.Count) map[string]string {
+	out := map[string]string{}
+	if s.dhcp == nil || len(clients) == 0 {
+		return out
+	}
+	want := map[string]bool{}
+	for _, c := range clients {
+		want[c.Name] = true
+	}
+	now := time.Now()
+	for _, l := range s.dhcp.Engine.Leases() {
+		if ip := l.IP.String(); want[ip] && l.Hostname != "" && l.Active(now) {
+			out[ip] = l.Hostname
+		}
+	}
+	return out
 }
 
 func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request) {
@@ -294,6 +320,10 @@ func (s *Server) purgeLogs(w http.ResponseWriter, r *http.Request) {
 	if err := s.qlog.Purge(r.Context()); err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if s.stats != nil {
+		// The statistics in memory would save the names again.
+		s.stats.ForgetNames()
 	}
 	s.record(r, "logs.purge", s.cfg.NodeName, audit.Success, nil)
 	s.logStatus(w, r)

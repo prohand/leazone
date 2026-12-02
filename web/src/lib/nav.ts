@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react"
 import {
   BookmarkCheck,
+  ChartColumn,
   EthernetPort,
   Forward,
   Globe,
@@ -36,6 +37,7 @@ export const navGroups: NavGroup[] = [
     label: "Vue d'ensemble",
     items: [
       { title: "Tableau de bord", path: "/", icon: LayoutDashboard, keywords: ["accueil", "dashboard"] },
+      { title: "Statistiques", path: "/stats", icon: ChartColumn, keywords: ["graphiques", "historique", "NXDOMAIN", "latence", "top", "remplissage"] },
       { title: "Interfaces", path: "/interfaces", icon: EthernetPort, keywords: ["réseau", "carte"] },
       { title: "VLAN", path: "/vlans", icon: Layers },
     ],

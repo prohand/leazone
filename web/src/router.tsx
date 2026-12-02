@@ -13,6 +13,7 @@ const LoginMfaPage = React.lazy(() => import("@/pages/login-mfa"))
 const SetupMfaPage = React.lazy(() => import("@/pages/setup-mfa"))
 const SetupPage = React.lazy(() => import("@/pages/setup"))
 const DashboardPage = React.lazy(() => import("@/pages/dashboard"))
+const StatsPage = React.lazy(() => import("@/pages/stats"))
 const AccountPage = React.lazy(() => import("@/pages/account"))
 const UsersPage = React.lazy(() => import("@/pages/users"))
 const SettingsPage = React.lazy(() => import("@/pages/settings"))
@@ -57,6 +58,7 @@ export const router = createBrowserRouter([
         ),
         children: [
           { index: true, element: <DashboardPage /> },
+          { path: "/stats", element: <StatsPage /> },
           { path: "/interfaces", element: <InterfacesPage /> },
           { path: "/vlans", element: <VlansPage /> },
           { path: "/dns/zones", element: <ZonesPage /> },

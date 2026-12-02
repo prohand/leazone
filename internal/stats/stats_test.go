@@ -47,8 +47,8 @@ func TestBoundedMaps(t *testing.T) {
 		r.Record(Query{Time: now, Client: "10.0.0.1", Name: fmt.Sprintf("n%d.example", i)})
 	}
 	h := r.hours[(now.Unix()-now.Unix()%3600)/3600%hours]
-	if len(h.domains) > topCapacity {
-		t.Fatalf("map grew to %d", len(h.domains))
+	if len(h.Domains) > topCapacity {
+		t.Fatalf("map grew to %d", len(h.Domains))
 	}
 }
 
@@ -64,7 +64,7 @@ func TestBumpAmortized(t *testing.T) {
 	before := prunes.Load()
 	n := 4 * topCapacity
 	for i := 0; i < n; i++ {
-		bump(m, fmt.Sprintf("new%d", i))
+		bump(m, fmt.Sprintf("new%d", i), topCapacity)
 		if len(m) > topCapacity {
 			t.Fatalf("map grew to %d", len(m))
 		}

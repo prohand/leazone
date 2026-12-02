@@ -8,6 +8,7 @@ import {
   DatabaseZap,
   Gauge,
   HeartPulse,
+  Hourglass,
   ShieldBan,
   Timer,
   TriangleAlert,
@@ -69,16 +70,23 @@ export default function DashboardPage() {
         </Alert>
       )}
       <ListenerAlert />
-      <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-5" : "lg:grid-cols-4")} data-testid="kpis">
+      <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
         <Kpi title="Requêtes/s" icon={Gauge} value={d ? fmtOneDecimal.format(d.dns?.qps ?? 0) : undefined} hint="sur la dernière minute" />
         <Kpi
           title="Requêtes 24 h"
           icon={Activity}
           value={d ? fmtInt.format(d.dns?.queries24h ?? 0) : undefined}
-          hint={d?.dns?.failed24h ? `dont ${fmtInt.format(d.dns.failed24h)} en échec` : "dernières 24 heures"}
+          hint={queriesHint(d)}
           tone={(d?.dns?.failed24h ?? 0) > 0 ? "warning" : undefined}
         />
         <Kpi title="Taux de cache" icon={DatabaseZap} value={d ? formatPct(d.dns?.cacheHitRate) : undefined} hint="réponses depuis le cache (1 h)" />
+        <Kpi
+          title="Temps de réponse"
+          icon={Hourglass}
+          value={d ? latency(d.dns?.latencyP50Ms) : undefined}
+          hint={d?.dns?.latencyP95Ms ? `médiane 24 h · 95 % sous ${latency(d.dns.latencyP95Ms)}` : "médiane sur 24 h"}
+          to="/stats"
+        />
         {blocking && (
           <Kpi title="Bloquées 24 h" icon={ShieldBan} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint="publicités et traqueurs" to="/blocking" />
         )}
@@ -92,9 +100,14 @@ export default function DashboardPage() {
       </div>
 
       <Card className="mt-6 gap-4" data-testid="queries-chart">
-        <CardHeader>
-          <CardTitle>Requêtes DNS (dernière heure)</CardTitle>
-          <CardDescription>Une valeur par minute.</CardDescription>
+        <CardHeader className="flex flex-row items-start justify-between gap-2">
+          <div className="space-y-1.5">
+            <CardTitle>Requêtes DNS (dernière heure)</CardTitle>
+            <CardDescription>Une valeur par minute.</CardDescription>
+          </div>
+          <Link to="/stats" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+            Statistiques détaillées <ArrowRight className="size-4" />
+          </Link>
         </CardHeader>
         <CardContent>
           {d ? (
@@ -121,6 +134,7 @@ export default function DashboardPage() {
           testId="top-clients"
           title="Top clients (24 h)"
           items={d?.dns?.topClients}
+          sub={(t) => d?.clientNames?.[t.name ?? ""]}
           mono
           linkOf={(t) => `/logs?tab=dns&period=24h&client=${encodeURIComponent(t.name ?? "")}`}
           linkLabel={(t) => `Voir les requêtes de ${t.name}`}
@@ -162,6 +176,22 @@ function scopeTone(s: DashboardScope) {
   if (s.alert) return "alert"
   if (s.alert === false && tone === "alert") return "warning"
   return tone
+}
+
+/** "Requêtes 24 h" hint: failures and NXDOMAIN share. */
+function queriesHint(d?: Dashboard): string {
+  const dns = d?.dns
+  if (!dns) return ""
+  const parts: string[] = []
+  if (dns.failed24h) parts.push(`${fmtInt.format(dns.failed24h)} en échec`)
+  if (dns.queries24h && dns.nxdomain24h) parts.push(`${formatPct((dns.nxdomain24h / dns.queries24h) * 100)} NXDOMAIN`)
+  return parts.length ? `dont ${parts.join(" · ")}` : "dernières 24 heures"
+}
+
+/** Milliseconds: "0,3 ms", "4,5 ms", "38 ms" ("—" without data). */
+function latency(v?: number): string {
+  if (!v || v <= 0) return "—"
+  return `${v.toLocaleString("fr-FR", { maximumFractionDigits: v < 1 ? 2 : v < 10 ? 1 : 0 })} ms`
 }
 
 function scopesHint(d: Dashboard): string {
@@ -237,9 +267,12 @@ function TopCard({
   barClass = "bg-series-1",
   loading,
   testId,
+  sub,
 }: {
   title: string
   items?: TopCount[]
+  /** Text after the name (e.g. the DHCP host name of a client). */
+  sub?: (t: TopCount) => string | undefined
   linkOf: (t: TopCount) => string
   linkLabel: (t: TopCount) => string
   mono?: boolean
@@ -274,8 +307,11 @@ function TopCard({
                 >
                   <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
                   <span className="min-w-0 flex-1">
-                    <span className={cn("block truncate", mono && "font-mono text-xs")} title={t.name}>
-                      {t.name}
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className={cn(sub?.(t) ? "shrink-0" : "truncate", mono && "font-mono text-xs")} title={t.name}>
+                        {t.name}
+                      </span>
+                      {sub?.(t) && <span className="truncate text-xs text-muted-foreground">{sub(t)}</span>}
                     </span>
                     <span className="mt-0.5 block h-1 w-full rounded-full bg-muted" aria-hidden>
                       <span className={cn("block h-1 rounded-full", barClass)} style={{ width: `${((t.count ?? 0) / max) * 100}%` }} />
