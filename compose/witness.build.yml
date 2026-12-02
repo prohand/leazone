@@ -1,0 +1,9 @@
+# Build the witness image from these sources instead of pulling the
+# published one (add it after compose/witness.yml):
+#
+#   docker compose -f compose/witness.yml -f compose/witness.build.yml up -d --build
+
+services:
+  witness:
+    build:
+      context: ..

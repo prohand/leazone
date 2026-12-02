@@ -1,0 +1,12 @@
+# Build the Leazone image from these sources instead of pulling the
+# published one (add it after compose/single.yml):
+#
+#   docker compose -f compose/single.yml -f compose/single.build.yml up -d --build
+#
+# Kept apart: with "build:" in the main file, update checkers (Arcane...)
+# would never report the updates of ghcr.io/prohand/leazone.
+
+services:
+  leazone:
+    build:
+      context: ..

@@ -1,5 +1,15 @@
 # Changements
 
+## Prochaine version
+
+### Corrections
+
+- **Arcane (et autres outils de mise à jour) ne signalaient pas les nouvelles versions.** `compose/single.yml` et
+  `compose/witness.yml` contenaient `build:` en plus de `image:` : Arcane prend un tel service pour une image
+  construite sur place et ne vérifie jamais le registre. `build:` passe dans des fichiers à part
+  (`compose/single.build.yml`, `compose/witness.build.yml`), à ajouter seulement pour construire l'image soi-même.
+  Installations existantes : retirez les lignes `build:` et `context: ..` de votre fichier compose.
+
 ## 1.4.1
 
 ### Dépendances

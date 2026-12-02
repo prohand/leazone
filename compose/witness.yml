@@ -14,8 +14,8 @@ name: leazone-witness
 services:
   witness:
     image: ${LEAZONE_IMAGE:-ghcr.io/prohand/leazone:latest}
-    build:
-      context: ..
+    # No "build:" (see compose/single.yml). To build the image yourself:
+    #   docker compose -f compose/witness.yml -f compose/witness.build.yml up -d --build
     container_name: leazone-witness
     command: ["witness"]
     restart: unless-stopped
