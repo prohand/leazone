@@ -69,6 +69,45 @@ type Hour struct {
 	BlockedNames map[string]uint64   `json:"blk,omitempty"`
 	DHCP         map[string]uint64   `json:"dhcp,omitempty"`
 	Scopes       map[string]ScopeUse `json:"sc,omitempty"`
+	// Fwd: health checks of each forwarder (one sample per minute), by id.
+	Fwd map[string]FwdUse `json:"fw,omitempty"`
+	// HA: cluster samples of this node (one per minute); nil on a single node.
+	HA *HAUse `json:"ha,omitempty"`
+}
+
+// FwdUse sums the health samples of a forwarder over an hour.
+type FwdUse struct {
+	N  int     `json:"n"`  // samples
+	Up int     `json:"up"` // healthy samples
+	Ms float64 `json:"ms"` // sum of the latencies of the healthy samples
+}
+
+// HAUse sums the cluster samples of a node over an hour (one per minute);
+// Leases and Total are the last snapshot of the hour.
+type HAUse struct {
+	N       int `json:"n"`
+	Primary int `json:"p"`    // samples where this node was primary
+	PeerUp  int `json:"peer"` // samples where every peer was online
+	Witness int `json:"w"`    // samples where the witness was reachable
+	// PW: samples where this node was primary and reached the witness (a
+	// secondary does not contact a witness container: only the samples
+	// taken as primary measure it).
+	PW     int `json:"pw"`
+	Leases int `json:"l"`  // active leases last given or renewed by this node
+	Total  int `json:"lt"` // active leases in all
+}
+
+// FwdSample is one health check result of a forwarder.
+type FwdSample struct {
+	ID        string
+	Healthy   bool
+	LatencyMs float64
+}
+
+// HASample is the cluster state of this node at one moment.
+type HASample struct {
+	Primary, PeerUp, Witness bool
+	Leases, Total            int
 }
 
 func newHour(start int64) *Hour {
@@ -98,6 +137,11 @@ func (h *Hour) Copy() Hour {
 	c.Sources, c.Rcodes, c.Types = maps.Clone(h.Sources), maps.Clone(h.Rcodes), maps.Clone(h.Types)
 	c.Domains, c.Clients, c.BlockedNames = maps.Clone(h.Domains), maps.Clone(h.Clients), maps.Clone(h.BlockedNames)
 	c.DHCP, c.Scopes, c.Latency = maps.Clone(h.DHCP), maps.Clone(h.Scopes), slices.Clone(h.Latency)
+	c.Fwd = maps.Clone(h.Fwd)
+	if h.HA != nil {
+		ha := *h.HA
+		c.HA = &ha
+	}
 	return c
 }
 
@@ -245,6 +289,60 @@ func (r *Recorder) SetScopes(t time.Time, use map[string]ScopeUse) {
 	}
 }
 
+// SampleForwarders adds one health sample of each forwarder to the current hour.
+func (r *Recorder) SampleForwarders(t time.Time, list []FwdSample) {
+	sec := t.Unix()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := r.hourAt(sec - sec%3600)
+	if h == nil {
+		return
+	}
+	if h.Fwd == nil {
+		h.Fwd = map[string]FwdUse{}
+	}
+	for _, f := range list {
+		u, ok := h.Fwd[f.ID]
+		if !ok && len(h.Fwd) >= smallCapacity {
+			continue
+		}
+		u.N++
+		if f.Healthy {
+			u.Up++
+			u.Ms += f.LatencyMs
+		}
+		h.Fwd[f.ID] = u
+	}
+}
+
+// SampleHA adds one cluster sample of this node to the current hour.
+func (r *Recorder) SampleHA(t time.Time, s HASample) {
+	sec := t.Unix()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := r.hourAt(sec - sec%3600)
+	if h == nil {
+		return
+	}
+	if h.HA == nil {
+		h.HA = &HAUse{}
+	}
+	h.HA.N++
+	if s.Primary {
+		h.HA.Primary++
+	}
+	if s.PeerUp {
+		h.HA.PeerUp++
+	}
+	if s.Witness {
+		h.HA.Witness++
+		if s.Primary {
+			h.HA.PW++
+		}
+	}
+	h.HA.Leases, h.HA.Total = s.Leases, s.Total
+}
+
 // Hours returns a copy of the hourly buckets that start at or after since
 // (unix seconds), oldest first.
 func (r *Recorder) Hours(since int64) []Hour {
@@ -380,7 +478,9 @@ type Summary struct {
 	TopBlocked   []Count `json:"topBlocked"`
 	// NXDomain24h counts the NXDOMAIN answers; LatencyP50Ms and
 	// LatencyP95Ms are estimated from the histogram (24 h).
-	NXDomain24h  uint64  `json:"nxdomain24h"`
+	NXDomain24h uint64 `json:"nxdomain24h"`
+	// Types24h counts the queries by type (most frequent first).
+	Types24h     []Count `json:"types24h"`
 	LatencyP50Ms float64 `json:"latencyP50Ms"`
 	LatencyP95Ms float64 `json:"latencyP95Ms"`
 }
@@ -428,6 +528,7 @@ func (r *Recorder) Summary(n int) Summary {
 	}
 	doms, clis, blk := map[string]uint64{}, map[string]uint64{}, map[string]uint64{}
 	lat := make([]uint64, len(LatencyBounds)+1)
+	types := map[string]uint64{}
 	for _, h := range r.hours {
 		if h == nil || now-h.Start >= 24*3600 {
 			continue
@@ -437,11 +538,13 @@ func (r *Recorder) Summary(n int) Summary {
 		out.Failed24h += h.Failed
 		out.NXDomain24h += h.Rcodes["NXDOMAIN"]
 		addHist(lat, h.Latency)
+		merge(types, h.Types)
 		merge(doms, h.Domains)
 		merge(clis, h.Clients)
 		merge(blk, h.BlockedNames)
 	}
 	out.LatencyP50Ms, out.LatencyP95Ms = Percentile(lat, 0.5), Percentile(lat, 0.95)
+	out.Types24h = top(types, 12)
 	out.TopDomains, out.TopClients, out.TopBlocked = top(doms, n), top(clis, n), top(blk, n)
 	return out
 }

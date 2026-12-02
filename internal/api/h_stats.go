@@ -1,11 +1,14 @@
 package api
 
 import (
-	"encoding/json"
+	"context"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
+	"github.com/prohand/leazone/internal/cluster"
+	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/stats"
@@ -26,6 +29,13 @@ type statsResp struct {
 	stats.Report
 	Node   string `json:"node"`
 	Period string `json:"period"`
+	// Scope is "all" (every node of the cluster), "self" or a node id.
+	Scope string `json:"scope"`
+	// Cluster: this node is in a cluster (the node choice applies).
+	Cluster bool `json:"cluster"`
+	// Nodes lists the nodes of the cluster and whether their statistics
+	// are in the report.
+	Nodes []statsNode `json:"nodes"`
 	// RetentionDays is how long the hourly statistics are kept.
 	RetentionDays int `json:"retentionDays"`
 	// Names is false when the DNS query log is off: no domain or client
@@ -37,6 +47,25 @@ type statsResp struct {
 	// Scopes are the DHCP scopes now (names, current usage); their history
 	// is in dhcp.scopes, by id.
 	Scopes []dashScope `json:"scopes"`
+	// HA: cluster samples of each included node; Failovers: the changes of
+	// primary in the period (newest first).
+	HA        []haNode           `json:"ha"`
+	Failovers []proto.EpochStart `json:"failovers"`
+}
+
+type statsNode struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Self     bool   `json:"self"`
+	Included bool   `json:"included"`
+	Error    string `json:"error,omitempty"`
+}
+
+type haNode struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Self bool   `json:"self"`
+	stats.HAReport
 }
 
 // statsRange returns the period [from, to) and its bucket size. Daily
@@ -76,30 +105,90 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, errs)
 		return
 	}
+	scope := q.Get("node")
+	if scope == "" {
+		scope = "all"
+	}
 	ctx := r.Context()
 	from, to, bucket := statsRange(time.Now(), period, off)
-	var saved []stats.Hour
+	self, err := s.localStatsHours(ctx, from.Unix(), to.Unix())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	names := true
 	if s.qlog != nil {
-		rows, err := s.qlog.StatsHours(ctx, from.Unix(), to.Unix())
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		for _, b := range rows {
-			var h stats.Hour
-			if json.Unmarshal(b, &h) == nil {
-				saved = append(saved, h)
-			}
-		}
 		names = s.qlog.Settings().DNSQueries
 	}
-	var mem []stats.Hour
-	if s.stats != nil {
-		mem = s.stats.Hours(from.Unix())
+	out := statsResp{Node: s.cfg.NodeName, Period: period, Scope: scope, Nodes: []statsNode{},
+		RetentionDays: int(querylog.StatsRetention / (24 * time.Hour)), Names: names, ClientNames: map[string]string{},
+		Scopes: []dashScope{}, HA: []haNode{}, Failovers: []proto.EpochStart{}}
+	selfNode := statsNode{Name: s.cfg.NodeName, Self: true}
+	type part struct {
+		node  statsNode
+		hours []stats.Hour
 	}
-	out := statsResp{Report: stats.Aggregate(stats.Merge(saved, mem), from, to, bucket, 20), Node: s.cfg.NodeName, Period: period,
-		RetentionDays: int(querylog.StatsRetention / (24 * time.Hour)), Names: names, ClientNames: map[string]string{}, Scopes: []dashScope{}}
+	var parts []part
+	if s.cluster == nil {
+		out.Scope = "self"
+		parts = []part{{selfNode, self}}
+	} else {
+		out.Cluster = true
+		v := s.cluster.Status(ctx)
+		for _, n := range v.Nodes {
+			if n.Self {
+				selfNode.ID, selfNode.Name = n.ID, n.Name
+			}
+		}
+		for _, e := range v.History {
+			if !e.At.Before(from) && e.At.Before(to) {
+				out.Failovers = append(out.Failovers, e)
+			}
+		}
+		sort.Slice(out.Failovers, func(i, j int) bool { return out.Failovers[i].At.After(out.Failovers[j].At) })
+		if scope == "all" || scope == "self" || scope == selfNode.ID {
+			parts = append(parts, part{selfNode, self})
+		}
+		known := scope == "all" || scope == "self" || scope == selfNode.ID
+		var peers []cluster.PeerHours
+		if scope != "self" && scope != selfNode.ID {
+			peers = s.cluster.PeerStats(ctx, from.Unix(), to.Unix())
+		}
+		for _, p := range peers {
+			if scope != "all" && scope != p.ID {
+				continue
+			}
+			known = true
+			n := statsNode{ID: p.ID, Name: p.Name, Error: p.Err}
+			if p.Err == "" {
+				parts = append(parts, part{n, p.Hours})
+			} else {
+				parts = append(parts, part{n, nil})
+			}
+		}
+		if !known {
+			s.fail(w, r, dnsconf.Validation{"node": "nœud inconnu"})
+			return
+		}
+	}
+	var lists [][]stats.Hour
+	var included []statsNode
+	for i := range parts {
+		p := &parts[i]
+		p.node.Included = p.node.Error == ""
+		out.Nodes = append(out.Nodes, p.node)
+		if p.node.Included {
+			lists = append(lists, p.hours)
+			included = append(included, p.node)
+		}
+	}
+	if out.Cluster {
+		for i, rep := range stats.AggregateHANodes(lists, from, to, bucket) {
+			n := included[i]
+			out.HA = append(out.HA, haNode{ID: n.ID, Name: n.Name, Self: n.Self, HAReport: rep})
+		}
+	}
+	out.Report = stats.Aggregate(stats.Sum(lists...), from, to, bucket, 20)
 	if s.dhcp != nil {
 		out.ClientNames = s.leaseNames(out.DNS.TopClients)
 		scopes, err := s.dhcp.Conf.Scopes(ctx)
@@ -115,4 +204,16 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// localStatsHours returns the hours of this node in [from, to).
+func (s *Server) localStatsHours(ctx context.Context, from, to int64) ([]stats.Hour, error) {
+	var rows [][]byte
+	if s.qlog != nil {
+		var err error
+		if rows, err = s.qlog.StatsHours(ctx, from, to); err != nil {
+			return nil, err
+		}
+	}
+	return stats.Local(rows, s.stats, from, to), nil
 }

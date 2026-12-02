@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
-import { defaultPort, formatLatency, protocolLabel } from "@/lib/dns"
+import { formatLatency, forwarderTarget, protocolLabel } from "@/lib/dns"
 import { errorMessage } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -28,13 +28,6 @@ import { ForwarderDialog } from "./forwarder-dialog"
 function inputOf(f: Forwarder, patch: Partial<ForwarderInput> = {}): ForwarderInput {
   const { id: _id, health: _health, ...rest } = f
   return { ...rest, protocol: f.protocol ?? "udp", ...patch }
-}
-
-function target(f: Forwarder) {
-  if (f.protocol === "doh") return f.dohUrl ?? ""
-  const port = f.port ?? defaultPort[f.protocol ?? "udp"]
-  const addr = f.address?.includes(":") ? `[${f.address}]` : (f.address ?? "")
-  return `${addr}:${port}`
 }
 
 function Health({ f }: { f: Forwarder }) {
@@ -98,8 +91,8 @@ function ForwarderRow({
             <Badge variant="outline" className="font-mono">
               {protocolLabel[f.protocol ?? "udp"]}
             </Badge>
-            <span className="truncate font-mono text-sm" title={target(f)}>
-              {target(f)}
+            <span className="truncate font-mono text-sm" title={forwarderTarget(f)}>
+              {forwarderTarget(f)}
             </span>
             {f.protocol === "doh" && f.address && (
               <span className="text-xs text-muted-foreground">via {f.address}</span>
@@ -124,7 +117,7 @@ function ForwarderRow({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap">
-        <Button variant="outline" size="sm" onClick={onTest} disabled={testing} aria-label={`Tester ${target(f)}`}>
+        <Button variant="outline" size="sm" onClick={onTest} disabled={testing} aria-label={`Tester ${forwarderTarget(f)}`}>
           {testing ? <Loader2 className="animate-spin" /> : <FlaskConical />} Tester
         </Button>
         {canEdit && (
@@ -134,27 +127,27 @@ function ForwarderRow({
               checked={f.enabled !== false}
               disabled={busy}
               onCheckedChange={onToggle}
-              aria-label={f.enabled === false ? `Activer ${target(f)}` : `Désactiver ${target(f)}`}
+              aria-label={f.enabled === false ? `Activer ${forwarderTarget(f)}` : `Désactiver ${forwarderTarget(f)}`}
             />
-            <Button variant="ghost" size="icon-sm" aria-label={`Monter ${target(f)}`} disabled={busy || index === 0} onClick={() => onMove(-1)}>
+            <Button variant="ghost" size="icon-sm" aria-label={`Monter ${forwarderTarget(f)}`} disabled={busy || index === 0} onClick={() => onMove(-1)}>
               <ArrowUp />
             </Button>
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={`Descendre ${target(f)}`}
+              aria-label={`Descendre ${forwarderTarget(f)}`}
               disabled={busy || index === count - 1}
               onClick={() => onMove(1)}
             >
               <ArrowDown />
             </Button>
-            <Button variant="ghost" size="icon-sm" aria-label={`Modifier ${target(f)}`} onClick={onEdit}>
+            <Button variant="ghost" size="icon-sm" aria-label={`Modifier ${forwarderTarget(f)}`} onClick={onEdit}>
               <Pencil />
             </Button>
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={`Supprimer ${target(f)}`}
+              aria-label={`Supprimer ${forwarderTarget(f)}`}
               className="text-muted-foreground hover:text-destructive"
               onClick={onDelete}
             >
@@ -207,10 +200,10 @@ export default function ForwardersPage() {
     onSuccess: (r, f) => {
       const answers = (r.answers ?? []).slice(0, 3).join("\n")
       if (r.ok)
-        toast.success(`${target(f)} répond en ${formatLatency(r.latencyMs)}`, {
+        toast.success(`${forwarderTarget(f)} répond en ${formatLatency(r.latencyMs)}`, {
           description: answers || r.rcode,
         })
-      else toast.error(`${target(f)} ne répond pas`, { description: r.error || r.rcode })
+      else toast.error(`${forwarderTarget(f)} ne répond pas`, { description: r.error || r.rcode })
       void qc.invalidateQueries({ queryKey: qk.forwarders })
     },
   })
@@ -348,7 +341,7 @@ export default function ForwardersPage() {
           title="Supprimer ce redirecteur ?"
           description={
             <>
-              <span className="font-mono">{target(deleting)}</span>
+              <span className="font-mono">{forwarderTarget(deleting)}</span>
               {deleting.domain ? ` pour ${deleting.domain}` : ""} ne sera plus utilisé.
             </>
           }

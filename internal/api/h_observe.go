@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -57,18 +58,54 @@ type dashboard struct {
 		ActiveLeases int         `json:"activeLeases"`
 		Scopes       []dashScope `json:"scopes"`
 	} `json:"dhcp"`
-	HA *struct {
-		Role             string `json:"role"`
-		PeerOnline       bool   `json:"peerOnline"`
-		WitnessReachable bool   `json:"witnessReachable"`
-		Gaps             int    `json:"gaps"`
-	} `json:"ha"`
-	Blocking *struct {
+	HA *dashHA `json:"ha"`
+	// Forwarders: health now and over the last 24 hours.
+	Forwarders []dashForwarder `json:"forwarders"`
+	Blocking   *struct {
 		Percent float64 `json:"percent"`
 		Blocked uint64  `json:"blocked"`
 		Queries uint64  `json:"queries"`
 		Paused  bool    `json:"paused"`
 	} `json:"blocking"`
+}
+
+type dashHA struct {
+	Role             string `json:"role"`
+	PeerOnline       bool   `json:"peerOnline"`
+	WitnessReachable bool   `json:"witnessReachable"`
+	Gaps             int    `json:"gaps"`
+	// WitnessMode: container, ping or none.
+	WitnessMode string `json:"witnessMode"`
+	// WitnessChecked: this node has contacted the witness (a secondary
+	// does not contact a witness container until it needs the role).
+	WitnessChecked bool `json:"witnessChecked"`
+	// LastSync: last change applied from the primary (on a secondary) or
+	// last one a peer applied (on the primary).
+	LastSync *time.Time `json:"lastSync"`
+	Nodes    []dashNode `json:"nodes"`
+	// UnknownLeases: active leases given before the version that records
+	// the serving node.
+	UnknownLeases int `json:"unknownLeases"`
+}
+
+type dashNode struct {
+	Name   string `json:"name"`
+	Role   string `json:"role"`
+	Online bool   `json:"online"`
+	Self   bool   `json:"self"`
+	// Leases: active leases last given or renewed by this node.
+	Leases int `json:"leases"`
+}
+
+type dashForwarder struct {
+	ID          string           `json:"id"`
+	Healthy     bool             `json:"healthy"`
+	LatencyMs   float64          `json:"latencyMs"`
+	Error       string           `json:"error"`
+	LastCheckAt *time.Time       `json:"lastCheckAt"`
+	UpPct24h    *float64         `json:"upPct24h"`
+	AvgMs24h    *float64         `json:"avgMs24h"`
+	Series      []stats.FwdPoint `json:"series"`
 }
 
 func (s *Server) buildDashboard(ctx context.Context) (*dashboard, error) {
@@ -95,17 +132,52 @@ func (s *Server) buildDashboard(ctx context.Context) (*dashboard, error) {
 	}
 	if s.cluster != nil {
 		v := s.cluster.Status(ctx)
-		d.HA = &struct {
-			Role             string `json:"role"`
-			PeerOnline       bool   `json:"peerOnline"`
-			WitnessReachable bool   `json:"witnessReachable"`
-			Gaps             int    `json:"gaps"`
-		}{Role: string(v.Role), WitnessReachable: v.Witness.Reachable, Gaps: len(v.Gaps)}
+		d.HA = &dashHA{Role: string(v.Role), WitnessReachable: v.Witness.Reachable, Gaps: len(v.Gaps), WitnessMode: v.Witness.Mode,
+			WitnessChecked: v.Witness.LastOK != nil || v.Witness.Error != "", Nodes: []dashNode{}}
+		owned := map[string]int{}
+		if s.dhcp != nil {
+			now := time.Now()
+			for _, l := range s.dhcp.Engine.Leases() {
+				if l.Active(now) {
+					owned[l.Owner]++
+				}
+			}
+		}
+		ids := map[string]bool{}
 		for _, n := range v.Nodes {
 			if !n.Self && n.Online {
 				d.HA.PeerOnline = true
 			}
+			if n.LastSync != nil && (d.HA.LastSync == nil || n.LastSync.After(*d.HA.LastSync)) {
+				d.HA.LastSync = n.LastSync
+			}
+			ids[n.ID] = true
+			d.HA.Nodes = append(d.HA.Nodes, dashNode{Name: n.Name, Role: string(n.Role), Online: n.Online, Self: n.Self, Leases: owned[n.ID]})
 		}
+		for id, c := range owned {
+			if !ids[id] {
+				d.HA.UnknownLeases += c
+			}
+		}
+	}
+	d.Forwarders = []dashForwarder{}
+	if s.dns != nil {
+		var hist map[string]stats.FwdReport
+		if s.stats != nil {
+			hist = map[string]stats.FwdReport{}
+			for _, f := range s.stats.Forwarders24h() {
+				hist[f.ID] = f
+			}
+		}
+		for _, h := range s.dns.Engine.Health() {
+			f := dashForwarder{ID: h.ID, Healthy: h.Healthy, LatencyMs: h.LastLatencyMs, Error: h.LastError, LastCheckAt: h.LastCheckAt,
+				Series: []stats.FwdPoint{}}
+			if r, ok := hist[h.ID]; ok {
+				f.UpPct24h, f.AvgMs24h, f.Series = r.UpPct, r.AvgMs, r.Series
+			}
+			d.Forwarders = append(d.Forwarders, f)
+		}
+		sort.Slice(d.Forwarders, func(i, j int) bool { return d.Forwarders[i].ID < d.Forwarders[j].ID })
 	}
 	if s.blocking != nil && s.blocking.Engine.Enabled() {
 		st := s.blocking.Engine.Status(0)

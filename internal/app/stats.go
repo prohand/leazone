@@ -7,10 +7,48 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prohand/leazone/internal/cluster"
+	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/stats"
 )
+
+// haSample is the cluster state of this node now: role, peers and witness
+// reachable, active leases (all, and last given or renewed by this node).
+func haSample(ctx context.Context, n *cluster.Node, dhcp *dhcpsrv.Engine, nodeID string, now time.Time) stats.HASample {
+	v := n.Status(ctx)
+	s := stats.HASample{Primary: v.Role == proto.RolePrimary, Witness: v.Witness.Reachable, PeerUp: true}
+	peers := 0
+	for _, nv := range v.Nodes {
+		if !nv.Self {
+			peers++
+			s.PeerUp = s.PeerUp && nv.Online
+		}
+	}
+	s.PeerUp = s.PeerUp && peers > 0
+	if dhcp != nil {
+		for _, l := range dhcp.Leases() {
+			if l.Active(now) {
+				s.Total++
+				if l.Owner == nodeID {
+					s.Leases++
+				}
+			}
+		}
+	}
+	return s
+}
+
+// localStatsHours returns the hours of this node in [from, to): the saved
+// ones, replaced by those in memory (more recent).
+func localStatsHours(ctx context.Context, rec *stats.Recorder, qlog *querylog.Log, from, to int64) ([]stats.Hour, error) {
+	rows, err := qlog.StatsHours(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return stats.Local(rows, rec, from, to), nil
+}
 
 // statsTopKept is the length of each top list saved per hour.
 const statsTopKept = 100
@@ -61,7 +99,10 @@ func saveStats(ctx context.Context, rec *stats.Recorder, qlog *querylog.Log, dhc
 
 // saveStatsEvery saves the statistics every interval until ctx is done.
 // The returned function stops it and saves one last time.
-func saveStatsEvery(ctx context.Context, every time.Duration, rec *stats.Recorder, qlog *querylog.Log, dhcp *dhcpsrv.Engine, log *slog.Logger) func() {
+// sample (if not nil) runs before each save, to record the state of the
+// forwarders and of the cluster.
+func saveStatsEvery(ctx context.Context, every time.Duration, rec *stats.Recorder, qlog *querylog.Log, dhcp *dhcpsrv.Engine,
+	sample func(time.Time), log *slog.Logger) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -73,7 +114,10 @@ func saveStatsEvery(ctx context.Context, every time.Duration, rec *stats.Recorde
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
+			case now := <-t.C:
+				if sample != nil {
+					sample(now)
+				}
 				saveStats(ctx, rec, qlog, dhcp, log)
 			}
 		}

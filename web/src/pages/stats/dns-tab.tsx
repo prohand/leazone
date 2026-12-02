@@ -3,6 +3,7 @@ import { Donut, TimeChart, colorClass, type ChartColor, type ChartSeries } from 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { fmtInt, fmtOneDecimal } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import { ForwarderHealth } from "@/components/forwarder-health"
 import { Kpi, ShareBars, TopList, fmtCompact, ms, ratio, share, when } from "./common"
 
 const rcodeColor: Record<string, ChartColor> = { NOERROR: 3, NXDOMAIN: 2, SERVFAIL: 5, REFUSED: 4 }
@@ -112,7 +113,11 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
             <CardDescription>Sur la période</CardDescription>
           </CardHeader>
           <CardContent>
-            <ShareBars items={d?.types} total={q} />
+            <ShareBars
+              items={d?.types}
+              total={q}
+              linkOf={(t) => `/logs?tab=dns&period=${logsPeriod}&type=${encodeURIComponent(t.name ?? "")}`}
+            />
           </CardContent>
         </Card>
         <Card className="min-w-0 gap-4" data-testid="dns-latency">
@@ -141,6 +146,25 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
                 label="Temps de réponse DNS"
               />
             )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card className="min-w-0 gap-4" data-testid="dns-types-chart">
+          <CardHeader>
+            <CardTitle className="text-base">Requêtes par type</CardTitle>
+            <CardDescription>Les types les plus fréquents, une valeur par {bucket >= 86400 ? "jour" : "heure"}.</CardDescription>
+          </CardHeader>
+          <CardContent>{s && <TypesChart s={s} />}</CardContent>
+        </Card>
+        <Card className="min-w-0 gap-4" data-testid="dns-forwarders">
+          <CardHeader>
+            <CardTitle className="text-base">Redirecteurs</CardTitle>
+            <CardDescription>Relevé chaque minute : disponibilité et temps de la dernière réponse.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ForwarderHealth rows={d?.forwarders ?? []} periodLabel={bucket >= 86400 ? "Par jour" : "Par heure"} />
           </CardContent>
         </Card>
       </div>
@@ -175,5 +199,36 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         )}
       </div>
     </div>
+  )
+}
+
+/** Queries by type over time: the 4 most frequent types, the rest as "Autres". */
+function TypesChart({ s }: { s: Stats }) {
+  const names = (s.dns?.typeNames ?? []).filter((n) => n !== "OTHER")
+  const shown = names.slice(0, 4)
+  const series: ChartSeries[] = shown.map((n, i) => ({ key: n, label: n, color: ([1, 3, 4, 2] as ChartColor[])[i] }))
+  const points = (s.dns?.typeSeries ?? []).map((p) => {
+    const out: Record<string, unknown> = { t: p.t }
+    let other = 0
+    for (const [k, v] of Object.entries(p.counts ?? {})) {
+      if (shown.includes(k)) out[k] = v
+      else other += v
+    }
+    for (const k of shown) out[k] ??= 0
+    out.other = other
+    return out
+  })
+  if (names.length > shown.length || (s.dns?.typeNames ?? []).includes("OTHER")) series.push({ key: "other", label: "Autres", color: 5 })
+  if (series.length === 0) return <p className="text-sm text-muted-foreground">Rien sur cette période.</p>
+  return (
+    <TimeChart
+      points={points}
+      series={series}
+      bucketSeconds={s.bucketSeconds ?? 3600}
+      mode={(s.bucketSeconds ?? 3600) >= 86400 ? "bars" : "area"}
+      height={220}
+      label="Requêtes DNS par type"
+      showTotal
+    />
   )
 }

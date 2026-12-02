@@ -171,6 +171,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	n.sys.Ifaces = watcher.Interfaces
 	engine := dnssrv.New(log, cfg.DNSPort)
 	var node *cluster.Node
+	// The statistics sampler (another goroutine) reads the node once set.
+	var clusterNode atomic.Pointer[cluster.Node]
 	dm := dnsmgr.New(dnsconf.New(n.db), engine, watcher, log)
 	dm.DB, dm.DNSSEC = n.db, dnssec.NewStore(n.db, n.box)
 	dm.BeginWrite = func() (func(), error) {
@@ -272,7 +274,17 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 
 	// Hourly statistics: saved every minute, and once more on the way out
 	// (this defer runs before the one that closes the log database).
-	stopStats := saveStatsEvery(logCtx, time.Minute, rec, qlog, dhcpEngine, log)
+	sample := func(now time.Time) {
+		var fw []stats.FwdSample
+		for _, h := range engine.Health() {
+			fw = append(fw, stats.FwdSample{ID: h.ID, Healthy: h.Healthy, LatencyMs: h.LastLatencyMs})
+		}
+		rec.SampleForwarders(now, fw)
+		if cn := clusterNode.Load(); cn != nil {
+			rec.SampleHA(now, haSample(ctx, cn, dhcpEngine, nodeID, now))
+		}
+	}
+	stopStats := saveStatsEvery(logCtx, time.Minute, rec, qlog, dhcpEngine, sample, log)
 	defer stopStats()
 
 	// reloadAll applies a configuration changed from outside the API
@@ -318,9 +330,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 			deps.Pinger = p
 		}
 		deps.ConfigApplied = reloadAll
+		deps.StatsHours = func(ctx context.Context, from, to int64) ([]stats.Hour, error) {
+			return localStatsHours(ctx, rec, qlog, from, to)
+		}
 		if node, err = cluster.New(deps); err != nil {
 			return fmt.Errorf("cluster: %w", err)
 		}
+		clusterNode.Store(node)
 		if err := node.Start(ctx); err != nil {
 			return fmt.Errorf("cluster: %w", err)
 		}

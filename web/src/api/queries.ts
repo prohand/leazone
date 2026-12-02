@@ -49,7 +49,7 @@ export const qk = {
   dnssecZones: ["dnssec", "zones"] as const,
   dnssecZone: (id: string) => ["dnssec", "zones", id] as const,
   dashboard: ["dashboard"] as const,
-  stats: (period: string) => ["stats", period] as const,
+  stats: (period: string, node: string) => ["stats", period, node] as const,
   logs: ["logs"] as const,
   dnsLogs: (f: object) => ["logs", "dns", f] as const,
   dhcpLogs: (f: object) => ["logs", "dhcp", f] as const,
@@ -270,10 +270,10 @@ export const dashboardQuery = queryOptions({
 })
 
 /** Statistics of this node over a period; daily buckets start at local midnight. */
-export const statsQuery = (period: StatsPeriod) =>
+export const statsQuery = (period: StatsPeriod, node = "all") =>
   queryOptions({
-    queryKey: qk.stats(period),
-    queryFn: () => api.get("/stats", { query: { period, utcOffset: -new Date().getTimezoneOffset() } }),
+    queryKey: qk.stats(period, node),
+    queryFn: () => api.get("/stats", { query: { period, node, utcOffset: -new Date().getTimezoneOffset() } }),
     refetchInterval: 60_000,
   })
 

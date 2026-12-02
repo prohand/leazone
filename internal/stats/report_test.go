@@ -179,3 +179,92 @@ func TestMerge(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 }
+
+func TestSamplesAndSum(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 30, 0, 0, time.UTC)
+	r := New()
+	r.Now = func() time.Time { return now }
+	for i := 0; i < 4; i++ {
+		r.SampleForwarders(now, []FwdSample{{ID: "q9", Healthy: true, LatencyMs: 10}, {ID: "isp", Healthy: i%2 == 0, LatencyMs: 40}})
+		r.SampleHA(now, HASample{Primary: i < 3, PeerUp: true, Witness: i != 0, Leases: 10 + i, Total: 20})
+	}
+	r.Record(Query{Time: now, Name: "a.lan", Source: "local", Type: "A"})
+	h := r.Hours(0)[0]
+	if h.Fwd["q9"] != (FwdUse{N: 4, Up: 4, Ms: 40}) || h.Fwd["isp"].Up != 2 || h.HA.N != 4 || h.HA.Primary != 3 || h.HA.Leases != 13 {
+		t.Fatalf("samples %+v %+v", h.Fwd, h.HA)
+	}
+	// Copy does not share the HA samples.
+	h.HA.N = 99
+	if r.Hours(0)[0].HA.N != 4 {
+		t.Fatal("HA shared")
+	}
+
+	fw := r.Forwarders24h()
+	if len(fw) != 2 || fw[0].ID != "isp" || *fw[0].UpPct != 50 || *fw[1].AvgMs != 10 || len(fw[1].Series) != 24 || fw[1].Series[23].AvgMs == nil {
+		t.Fatalf("forwarders 24h %+v", fw)
+	}
+
+	// A second node: counters added, scopes = highest, HA dropped.
+	other := newHour(h.Start)
+	other.Queries, other.Sources["local"], other.Types["AAAA"] = 5, 5, 5
+	other.Scopes["s1"] = ScopeUse{Size: 50, Used: 30}
+	other.Fwd = map[string]FwdUse{"q9": {N: 2, Up: 2, Ms: 30}}
+	mine := r.Hours(0)[0]
+	mine.Scopes["s1"] = ScopeUse{Size: 50, Used: 20}
+	sum := Sum([]Hour{mine}, []Hour{*other})
+	if len(sum) != 1 || sum[0].Queries != 6 || sum[0].Types["AAAA"] != 5 || sum[0].Scopes["s1"].Used != 30 || sum[0].Fwd["q9"].N != 6 || sum[0].HA != nil {
+		t.Fatalf("sum %+v", sum)
+	}
+
+	rep := Aggregate(sum, now.Add(-30*time.Minute), now.Add(30*time.Minute), time.Hour, 5)
+	if len(rep.DNS.TypeNames) != 2 || rep.DNS.TypeSeries[0].Counts["AAAA"] != 5 || rep.DNS.TypeSeries[0].Counts["A"] != 1 {
+		t.Fatalf("types %+v %+v", rep.DNS.TypeNames, rep.DNS.TypeSeries)
+	}
+	if len(rep.DNS.Forwarders) != 2 || *rep.DNS.Forwarders[1].AvgMs != 11.67 {
+		t.Fatalf("forwarders %+v", rep.DNS.Forwarders[1])
+	}
+
+	ha := AggregateHA(r.Hours(0), now.Add(-30*time.Minute), now.Add(30*time.Minute), time.Hour)
+	// Witness: 2 of the 3 samples taken as primary (i = 1, 2).
+	if ha.Samples != 4 || *ha.PrimaryPct != 75 || *ha.WitnessPct != 66.7 || ha.PW != 2 || ha.Primary != 3 || *ha.Series[0].Leases != 13 || *ha.Series[0].Total != 20 {
+		t.Fatalf("ha %+v", ha)
+	}
+}
+
+func TestTypeSeriesOther(t *testing.T) {
+	h := newHour(0)
+	for i, k := range []string{"A", "AAAA", "HTTPS", "PTR", "SRV", "TXT", "MX", "NS"} {
+		h.Types[k] = uint64(100 - i)
+	}
+	rep := Aggregate([]Hour{*h}, time.Unix(0, 0), time.Unix(3600, 0), time.Hour, 5)
+	if len(rep.DNS.TypeNames) != 7 || rep.DNS.TypeNames[6] != "OTHER" || rep.DNS.TypeSeries[0].Counts["OTHER"] != 94+93 {
+		t.Fatalf("%+v %+v", rep.DNS.TypeNames, rep.DNS.TypeSeries[0])
+	}
+}
+
+// A node that was down took no sample: its share of time as primary drops,
+// the other node's does not exceed 100 %.
+func TestAggregateHANodesDownNode(t *testing.T) {
+	var a, b []Hour
+	for i := 0; i < 4; i++ {
+		start := int64(i) * 3600
+		hb := newHour(start)
+		hb.HA = &HAUse{N: 60}
+		if i == 2 { // node a down for this hour: b primary
+			hb.HA.Primary = 60
+		} else {
+			ha := newHour(start)
+			ha.HA = &HAUse{N: 60, Primary: 60, PeerUp: 60, Witness: 60, PW: 60}
+			a = append(a, *ha)
+			hb.HA.PeerUp = 60
+		}
+		b = append(b, *hb)
+	}
+	r := AggregateHANodes([][]Hour{a, b}, time.Unix(0, 0), time.Unix(4*3600, 0), 4*time.Hour)
+	if *r[0].PrimaryPct != 75 || *r[1].PrimaryPct != 25 || *r[0].Series[0].PrimaryPct+*r[1].Series[0].PrimaryPct != 100 {
+		t.Fatalf("a %v b %v", *r[0].PrimaryPct, *r[1].PrimaryPct)
+	}
+	if *r[1].PeerUpPct != 75 || *r[1].WitnessPct != 0 || *r[0].WitnessPct != 100 {
+		t.Fatalf("peer/witness %+v %+v", r[0], r[1])
+	}
+}

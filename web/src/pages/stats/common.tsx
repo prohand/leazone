@@ -133,22 +133,41 @@ export function TopList({
   )
 }
 
-/** Horizontal bars with percentages (query types...). */
-export function ShareBars({ items, total, max = 8 }: { items?: TopCount[]; total: number; max?: number }) {
+/** Horizontal bars with percentages (query types...); each line may link to the logs. */
+export function ShareBars({ items, total, max = 8, linkOf }: { items?: TopCount[]; total: number; max?: number; linkOf?: (t: TopCount) => string }) {
   const list = (items ?? []).slice(0, max)
   const top = Math.max(1, ...list.map((t) => t.count ?? 0))
   if (list.length === 0) return <p className="text-sm text-muted-foreground">Rien sur cette période.</p>
   return (
-    <ul className="space-y-2">
-      {list.map((t) => (
-        <li key={t.name} className="flex items-center gap-3 text-sm">
-          <span className="w-16 shrink-0 font-mono text-xs">{t.name}</span>
-          <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-            <span className="block h-2 rounded-full bg-series-1" style={{ width: `${((t.count ?? 0) / top) * 100}%` }} />
-          </span>
-          <span className="w-14 shrink-0 text-right text-xs tabular-nums">{share(t.count, total)}</span>
-        </li>
-      ))}
+    <ul className="-mx-2 space-y-0.5">
+      {list.map((t) => {
+        const line = (
+          <>
+            <span className="w-16 shrink-0 font-mono text-xs">{t.name}</span>
+            <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+              <span className="block h-2 rounded-full bg-series-1" style={{ width: `${((t.count ?? 0) / top) * 100}%` }} />
+            </span>
+            <span className="w-16 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmtCompact.format(t.count ?? 0)}</span>
+            <span className="w-12 shrink-0 text-right text-xs tabular-nums">{share(t.count, total)}</span>
+          </>
+        )
+        const cls = "flex items-center gap-3 rounded-md px-2 py-1 text-sm"
+        return (
+          <li key={t.name}>
+            {linkOf ? (
+              <Link
+                to={linkOf(t)}
+                className={cn(cls, "transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none")}
+                aria-label={`Voir les requêtes ${t.name} dans les journaux`}
+              >
+                {line}
+              </Link>
+            ) : (
+              <div className={cls}>{line}</div>
+            )}
+          </li>
+        )
+      })}
     </ul>
   )
 }

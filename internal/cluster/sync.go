@@ -109,6 +109,7 @@ func (n *Node) serve(ctx context.Context) error {
 	j("POST /cluster/v1/handoff", n.hHandoff)
 	j("POST /cluster/v1/reapply", n.hReapply)
 	j("POST /cluster/v1/reapply-batch", n.hReapplyBatch)
+	j("GET /cluster/v1/stats", n.hStats)
 	j("POST /cluster/v1/resync", func(*http.Request) (any, int) {
 		n.mu.Lock()
 		n.forceResync = true

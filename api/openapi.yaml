@@ -1828,6 +1828,7 @@ paths:
       parameters:
         - { name: period, in: query, schema: { type: string, enum: ["24h", "7d", "30d", "90d"], default: "24h" } }
         - { name: utcOffset, in: query, description: "Minutes east of UTC (e.g. 60 for UTC+1), for daily buckets", schema: { type: integer, minimum: -840, maximum: 840, default: 0 } }
+        - { name: node, in: query, description: "In a cluster: all (every node, added up), self, or a node id. A peer that cannot be read is listed in nodes with an error.", schema: { type: string, default: all } }
       responses:
         "200":
           description: OK
@@ -2952,6 +2953,7 @@ components:
             topClients: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
             topBlocked: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
             nxdomain24h: { type: integer }
+            types24h: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
             latencyP50Ms: { type: number, description: "Median answer time over 24 h (estimated from a histogram)" }
             latencyP95Ms: { type: number }
         dhcp:
@@ -2980,6 +2982,41 @@ components:
             peerOnline: { type: boolean }
             witnessReachable: { type: boolean }
             gaps: { type: integer }
+            witnessMode: { type: string, enum: [container, ping, none] }
+            witnessChecked: { type: boolean, description: "This node has contacted the witness (a secondary does not, with a witness container)" }
+            lastSync: { type: [string, "null"], format: date-time }
+            unknownLeases: { type: integer, description: "Active leases without serving node (given by an older version)" }
+            nodes:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: { type: string }
+                  role: { type: string }
+                  online: { type: boolean }
+                  self: { type: boolean }
+                  leases: { type: integer, description: "Active leases last given or renewed by this node" }
+        forwarders:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              healthy: { type: boolean }
+              latencyMs: { type: number }
+              error: { type: string }
+              lastCheckAt: { type: [string, "null"], format: date-time }
+              upPct24h: { type: [number, "null"] }
+              avgMs24h: { type: [number, "null"] }
+              series:
+                type: array
+                description: "Last 24 hours, one point per hour"
+                items:
+                  type: object
+                  properties:
+                    t: { type: string, format: date-time }
+                    upPct: { type: [number, "null"] }
+                    avgMs: { type: [number, "null"] }
         blocking:
           type: [object, "null"]
           description: "null when the module is off"
@@ -3038,6 +3075,15 @@ components:
             topDomains: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
             topClients: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
             topBlocked: { type: array, items: { $ref: "#/components/schemas/TopCount" } }
+            typeNames: { type: array, items: { type: string }, description: "Most frequent query types (OTHER: the others), in order" }
+            typeSeries:
+              type: array
+              items:
+                type: object
+                properties:
+                  t: { type: string, format: date-time }
+                  counts: { type: object, additionalProperties: { type: integer } }
+            forwarders: { type: array, items: { $ref: "#/components/schemas/ForwarderHistory" } }
         dhcp:
           type: object
           properties:
@@ -3065,6 +3111,55 @@ components:
                         t: { type: string, format: date-time }
                         size: { type: [integer, "null"] }
                         used: { type: [integer, "null"] }
+        scope: { type: string, description: "all, self or a node id" }
+        cluster: { type: boolean }
+        nodes:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              self: { type: boolean }
+              included: { type: boolean }
+              error: { type: string }
+        ha:
+          type: array
+          description: "Cluster samples (one per minute) of each included node"
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              self: { type: boolean }
+              samples: { type: integer }
+              primaryPct: { type: [number, "null"] }
+              peerUpPct: { type: [number, "null"] }
+              witnessPct: { type: [number, "null"], description: "Share of the samples taken as primary where the witness answered" }
+              primary: { type: integer, description: "Samples taken as primary" }
+              pw: { type: integer, description: "Samples taken as primary where the witness answered" }
+              series:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    t: { type: string, format: date-time }
+                    primaryPct: { type: [number, "null"] }
+                    peerUpPct: { type: [number, "null"] }
+                    witnessPct: { type: [number, "null"] }
+                    leases: { type: [integer, "null"], description: "Active leases last given or renewed by this node" }
+                    total: { type: [integer, "null"] }
+        failovers:
+          type: array
+          description: "Changes of primary in the period, newest first"
+          items:
+            type: object
+            properties:
+              epoch: { type: integer }
+              nodeId: { type: string }
+              name: { type: string }
+              at: { type: string, format: date-time }
+              reason: { type: string }
         scopes:
           type: array
           description: "DHCP scopes now"
@@ -3080,6 +3175,23 @@ components:
               percent: { type: number }
               alertThreshold: { type: integer }
               alert: { type: boolean }
+
+    ForwarderHistory:
+      type: object
+      description: "Health samples of a forwarder (one per minute: last answer time, or failure)"
+      properties:
+        id: { type: string }
+        samples: { type: integer }
+        upPct: { type: [number, "null"] }
+        avgMs: { type: [number, "null"] }
+        series:
+          type: array
+          items:
+            type: object
+            properties:
+              t: { type: string, format: date-time }
+              upPct: { type: [number, "null"] }
+              avgMs: { type: [number, "null"] }
 
     DhcpCounts:
       type: object

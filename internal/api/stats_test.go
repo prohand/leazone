@@ -26,6 +26,7 @@ func TestStatsEndpoint(t *testing.T) {
 	}
 	h.stats.Record(stats.Query{Time: now, Client: "192.168.20.6", Name: "nope.lan.", Source: "local", Type: "AAAA", Rcode: "NXDOMAIN"})
 	h.stats.RecordDHCP(now, "ack")
+	h.stats.SampleForwarders(now, []stats.FwdSample{{ID: "fw1", Healthy: true, LatencyMs: 12}})
 	// Saved: three days ago (not in memory).
 	old := now.Add(-72 * time.Hour).Unix()
 	old -= old % 3600
@@ -36,6 +37,10 @@ func TestStatsEndpoint(t *testing.T) {
 
 	type resp struct {
 		Period        string
+		Scope         string
+		Cluster       bool
+		Nodes         []struct{ Self, Included bool }
+		HA            []any
 		BucketSeconds int
 		RetentionDays int
 		Names         bool
@@ -44,6 +49,12 @@ func TestStatsEndpoint(t *testing.T) {
 			Series                                      []struct{ Queries uint64 }
 			Types                                       []struct{ Name string }
 			TopDomains                                  []struct{ Name string }
+			TypeNames                                   []string
+			TypeSeries                                  []struct{ Counts map[string]uint64 }
+			Forwarders                                  []struct {
+				ID    string
+				AvgMs *float64
+			}
 		}
 		DHCP struct{ Totals struct{ Ack uint64 } }
 	}
@@ -53,6 +64,12 @@ func TestStatsEndpoint(t *testing.T) {
 	}
 	if r24.Period != "24h" || r24.BucketSeconds != 3600 || len(r24.DNS.Series) != 24 || r24.RetentionDays != 90 || !r24.Names {
 		t.Fatalf("24h: %+v", r24)
+	}
+	if r24.Scope != "self" || r24.Cluster || len(r24.Nodes) != 1 || !r24.Nodes[0].Self || !r24.Nodes[0].Included || len(r24.HA) != 0 {
+		t.Fatalf("single node: %+v", r24)
+	}
+	if len(r24.DNS.TypeNames) != 2 || r24.DNS.TypeSeries[23].Counts["AAAA"] != 1 || len(r24.DNS.Forwarders) != 1 || *r24.DNS.Forwarders[0].AvgMs != 12 {
+		t.Fatalf("types / forwarders: %+v", r24.DNS)
 	}
 	if r24.DNS.Queries != 11 || r24.DNS.Cached != 10 || r24.DNS.NXDomain != 1 || r24.DNS.Forwarded != 0 || r24.DHCP.Totals.Ack != 1 {
 		t.Fatalf("24h totals: %+v", r24.DNS)
