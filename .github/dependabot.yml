@@ -1,5 +1,7 @@
 # Weekly update proposals (pull requests) for pinned dependencies:
 # GitHub Actions (pinned by commit SHA), base images, Go modules, web UI.
+# Minor and patch updates are grouped (one pull request per ecosystem, so one
+# CI run); major updates keep their own pull request.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -14,13 +16,22 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]
 
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
+    groups:
+      go-minor:
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /web
     schedule:
       interval: weekly
+    groups:
+      npm-minor:
+        update-types: [minor, patch]

@@ -7,11 +7,12 @@
 #  - image size < 40 MB
 #
 # Usage: test/integration/phase1.sh
-# Env:   GO_IMAGE / NODE_IMAGE to use a registry mirror, KEEP=1 to keep containers.
+# Env:   LEAZONE_TEST_IMAGE to test an image already built (no build),
+#        GO_IMAGE / NODE_IMAGE to use a registry mirror, KEEP=1 to keep containers.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-IMG=leazone:phase1-test
+IMG=${LEAZONE_TEST_IMAGE:-leazone:phase1-test}
 NAME=leazone-phase1
 PORT=844          # privileged port on purpose: proves NET_BIND_SERVICE works as UID 1000
 WORK=$(mktemp -d)
@@ -26,11 +27,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "== build"
-args=()
-[ -n "${GO_IMAGE:-}" ] && args+=(--build-arg GO_IMAGE="$GO_IMAGE")
-[ -n "${NODE_IMAGE:-}" ] && args+=(--build-arg NODE_IMAGE="$NODE_IMAGE")
-docker build --network host -q "${args[@]}" --build-arg VERSION=0.1.0-test -t $IMG . >/dev/null
+if [ -n "${LEAZONE_TEST_IMAGE:-}" ]; then
+  echo "== image $IMG (already built)"
+else
+  echo "== build"
+  args=()
+  [ -n "${GO_IMAGE:-}" ] && args+=(--build-arg GO_IMAGE="$GO_IMAGE")
+  [ -n "${NODE_IMAGE:-}" ] && args+=(--build-arg NODE_IMAGE="$NODE_IMAGE")
+  docker build --network host -q "${args[@]}" --build-arg VERSION=0.1.0-test -t "$IMG" . >/dev/null
+fi
 size=$(docker image inspect $IMG -f '{{.Size}}')
 mb=$((size/1024/1024))
 [ "$mb" -lt 40 ] && ok "image size ${mb} MB < 40 MB" || ko "image size ${mb} MB >= 40 MB"

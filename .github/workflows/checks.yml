@@ -1,0 +1,82 @@
+name: Checks
+
+# Reusable workflow: web UI, Go tests and known vulnerabilities, as three
+# parallel jobs. Called by ci.yml and release.yml (one definition for both).
+#
+# Actions are pinned by full commit SHA (tag in the comment); Dependabot
+# (.github/dependabot.yml) proposes the updates.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web UI (types and build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # "npm run build" also runs the type checks (tsc --noEmit, app and node configs).
+      - name: Build web UI
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+  go:
+    name: Go (format, vet, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only this job saves the Go cache (modules + build cache of the race
+      # tests): the other jobs use cache: false so they never save it first.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The tests do not need the built web UI (web/dist/.gitkeep is enough to embed).
+      - name: gofmt
+        run: |
+          bad=$(gofmt -l ./cmd ./internal ./api ./web ./test)
+          if [ -n "$bad" ]; then
+            echo "::error::Files not formatted with gofmt:"
+            echo "$bad"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./... && go vet -tags integration ./test/integration/
+      - name: go test (race)
+        run: go test -race -count=1 ./...
+
+  vulns:
+    name: Known vulnerabilities (Go and npm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: npm audit (runtime dependencies, high and critical)
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high
