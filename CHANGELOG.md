@@ -1,5 +1,13 @@
 # Changements
 
+## 1.4.1
+
+### Dépendances
+
+- Interface web : vite 8.4.0, lucide-react 1.84.0 (icônes vérifiées sur les pages).
+- Dependabot ne propose plus les versions majeures de TypeScript (7 est incompatible avec `openapi-typescript`, qui
+  génère les types de l'API) ni de `@types/node` (le build tourne sous Node 22).
+
 ## 1.4.0
 
 ### Nouveautés
