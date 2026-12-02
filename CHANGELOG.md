@@ -1,6 +1,6 @@
 # Changements
 
-## Prochaine version
+## 1.4.0
 
 ### Nouveautés
 
