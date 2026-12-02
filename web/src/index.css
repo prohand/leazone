@@ -38,6 +38,8 @@
   --series-1: #257de0;
   --series-2: #f47230;
   --series-3: #00b894;
+  --series-4: #8b5cf6;
+  --series-5: #e11d48;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -79,6 +81,8 @@
   --series-1: #338ced;
   --series-2: #e76624;
   --series-3: #00a888;
+  --series-4: #9d7af7;
+  --series-5: #f43f5e;
   --sidebar: oklch(0.175 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -125,6 +129,8 @@
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
   --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);

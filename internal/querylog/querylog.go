@@ -116,7 +116,15 @@ CREATE TABLE IF NOT EXISTS dhcp_events (
     detail     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS dhcp_events_ts ON dhcp_events(ts);
+CREATE TABLE IF NOT EXISTS stats_hours (
+    hour INTEGER PRIMARY KEY, -- unix seconds of the hour start
+    data BLOB NOT NULL        -- JSON of stats.Hour
+);
 `
+
+// StatsRetention is how long the hourly statistics are kept, whatever the
+// retention of the logs (one small row per hour).
+const StatsRetention = 90 * 24 * time.Hour
 
 // Log is the log database with its background writer.
 type Log struct {
@@ -325,9 +333,50 @@ func (l *Log) size() int64 {
 	return (pages - free) * size
 }
 
+// SaveStatsHours writes hourly statistics (hour start in unix seconds ->
+// JSON), replacing the rows of the same hours.
+func (l *Log) SaveStatsHours(ctx context.Context, rows map[int64][]byte) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	tx, err := l.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for h, data := range rows {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats_hours(hour, data) VALUES (?, ?)`, h, data); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// StatsHours returns the saved hourly statistics of [from, to) (unix
+// seconds), oldest first.
+func (l *Log) StatsHours(ctx context.Context, from, to int64) ([][]byte, error) {
+	rows, err := l.db.QueryContext(ctx, `SELECT data FROM stats_hours WHERE hour >= ? AND hour < ? ORDER BY hour`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out [][]byte
+	for rows.Next() {
+		var b []byte
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
 // Cleanup removes entries older than the retention, then the oldest ones
 // while the file is over its maximum size.
 func (l *Log) Cleanup(ctx context.Context) {
+	if _, err := l.db.ExecContext(ctx, `DELETE FROM stats_hours WHERE hour < ?`, l.Now().Add(-StatsRetention).Unix()); err != nil {
+		l.log.Warn("statistics cleanup", "err", err)
+	}
 	st := l.Settings()
 	cut := l.Now().Add(-time.Duration(st.RetentionDays) * 24 * time.Hour).UnixMilli()
 	for _, t := range []string{"dns_queries", "dhcp_events"} {
@@ -352,10 +401,11 @@ func (l *Log) Cleanup(ctx context.Context) {
 	_, _ = l.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 }
 
-// Purge empties both logs.
+// Purge empties both logs and the saved statistics (they hold domain and
+// client names too).
 func (l *Log) Purge(ctx context.Context) error {
 	l.Flush()
-	for _, t := range []string{"dns_queries", "dhcp_events"} {
+	for _, t := range []string{"dns_queries", "dhcp_events", "stats_hours"} {
 		if _, err := l.db.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err
 		}

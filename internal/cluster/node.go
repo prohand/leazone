@@ -24,6 +24,7 @@ import (
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/secrets"
+	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
 	"github.com/prohand/leazone/internal/version"
 	"github.com/prohand/leazone/internal/vip"
@@ -98,6 +99,9 @@ type Deps struct {
 	Pinger interface {
 		InUse(ctx context.Context, ip netip.Addr) bool
 	}
+	// StatsHours returns the hourly statistics of this node in [from, to)
+	// (unix seconds), for the cluster-wide statistics of the peers.
+	StatsHours func(ctx context.Context, from, to int64) ([]stats.Hour, error)
 }
 
 type peer struct {

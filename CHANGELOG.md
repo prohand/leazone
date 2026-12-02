@@ -1,5 +1,36 @@
 # Changements
 
+## 1.4.0
+
+### Nouveautés
+
+- **Page *Statistiques*** : historique DNS et DHCP du nœud sur 24 h, 7, 30 ou 90 jours.
+  - DNS : requêtes par origine de la réponse, heure de pointe, codes de réponse, types de requêtes, temps de réponse
+    (médiane et 95 %), top domaines, clients (avec le nom du bail DHCP) et bloqués.
+  - DHCP : événements par type et remplissage de chaque étendue dans le temps.
+  - Types de requêtes : part, évolution dans le temps, lien vers les journaux filtrés par type.
+  - Redirecteurs : disponibilité et temps de réponse de chacun (relevé chaque minute).
+  - Onglet *Haute disponibilité* (en cluster) : bascules, temps passé primaire, pair et témoin joignables, baux
+    servis par chaque nœud.
+  - En cluster, vue **tout le cluster** (les deux nœuds additionnés) ou d'un seul nœud.
+  - Export CSV. API : `GET /stats` (`period`, `node`).
+  - Un résumé par heure est gardé 90 jours dans `/data/logs.db`. Sans journalisation DNS, aucun nom n'y est écrit.
+- **Tableau de bord** : temps de réponse (médiane et 95 % sur 24 h), part de NXDOMAIN, types de requêtes, carte
+  *Redirecteurs* (état, disponibilité et latence sur 24 h), carte HA enrichie (dernière synchro, baux servis par
+  chaque nœud), nom du bail DHCP des top clients, lien vers les statistiques. Les chiffres sur 24 h ne repartent plus
+  de zéro après un redémarrage.
+
+### Corrections
+
+- Tableau de bord : un nœud **secondaire** avec un témoin conteneur affichait « Témoin injoignable » alors qu'il ne
+  contacte pas le témoin (seul le primaire le fait). Il affiche maintenant « Témoin suivi par le primaire ».
+
+### CI et publication
+
+- CI plus rapide : jobs en parallèle, image construite une seule fois avec cache, un seul run par commit, run en
+  cours annulé par un nouveau push.
+- Publication : l'image est construite pendant les tests, puis publiée depuis le cache.
+
 ## 1.3.2
 
 ### Corrections

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -170,6 +171,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	n.sys.Ifaces = watcher.Interfaces
 	engine := dnssrv.New(log, cfg.DNSPort)
 	var node *cluster.Node
+	// The statistics sampler (another goroutine) reads the node once set.
+	var clusterNode atomic.Pointer[cluster.Node]
 	dm := dnsmgr.New(dnsconf.New(n.db), engine, watcher, log)
 	dm.DB, dm.DNSSEC = n.db, dnssec.NewStore(n.db, n.box)
 	dm.BeginWrite = func() (func(), error) {
@@ -224,12 +227,19 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		stopLog()
 		qlog.Wait()
 	}()
+	// The statistics of the last 24 hours survive a restart (saved every minute below).
+	restoreStats(ctx, rec, qlog, log)
 	engine.SetObserver(func(qi *dnssrv.QueryInfo) {
 		failed := qi.Rcode == dns.RcodeServerFailure || qi.Source == dnssrv.SourceError
 		client := qi.Client.String()
-		rec.Record(stats.Query{Time: qi.Time, Client: client, Name: qi.Name, Source: qi.Source, Failed: failed})
+		qtype, rcode := dns.TypeToString[qi.Type], dns.RcodeToString[qi.Rcode]
+		if qtype == "" {
+			qtype = "TYPE" + strconv.Itoa(int(qi.Type))
+		}
+		rec.Record(stats.Query{Time: qi.Time, Client: client, Name: qi.Name, Source: qi.Source, Failed: failed,
+			Type: qtype, Rcode: rcode, Latency: qi.Latency})
 		qlog.AddDNS(querylog.DNSEntry{Time: qi.Time, Client: client, Name: strings.TrimSuffix(strings.ToLower(qi.Name), "."),
-			Type: dns.TypeToString[qi.Type], Rcode: dns.RcodeToString[qi.Rcode], Source: qi.Source,
+			Type: dns.TypeToString[qi.Type], Rcode: rcode, Source: qi.Source,
 			LatencyMs: float64(qi.Latency.Microseconds()) / 1000, Answer: qi.Answer})
 	})
 
@@ -240,6 +250,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	}
 	dhcpEngine.NodeID = nodeID
 	dhcpEngine.OnEvent = func(ev dhcpsrv.Event) {
+		rec.RecordDHCP(ev.Time, ev.Kind)
 		qlog.AddDHCP(querylog.DHCPEntry{Time: ev.Time, Event: ev.Kind, MAC: ev.MAC, IP: ev.IP, Hostname: ev.Hostname,
 			ScopeID: ev.ScopeID, ScopeName: ev.ScopeName, Interface: ev.Interface, Relay: ev.Relay, Detail: ev.Detail})
 	}
@@ -260,6 +271,21 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		return fmt.Errorf("DHCP: %w", err)
 	}
 	go hm.Run(ctx)
+
+	// Hourly statistics: saved every minute, and once more on the way out
+	// (this defer runs before the one that closes the log database).
+	sample := func(now time.Time) {
+		var fw []stats.FwdSample
+		for _, h := range engine.Health() {
+			fw = append(fw, stats.FwdSample{ID: h.ID, Healthy: h.Healthy, LatencyMs: h.LastLatencyMs})
+		}
+		rec.SampleForwarders(now, fw)
+		if cn := clusterNode.Load(); cn != nil {
+			rec.SampleHA(now, haSample(ctx, cn, dhcpEngine, nodeID, now))
+		}
+	}
+	stopStats := saveStatsEvery(logCtx, time.Minute, rec, qlog, dhcpEngine, sample, log)
+	defer stopStats()
 
 	// reloadAll applies a configuration changed from outside the API
 	// (replication, restore).
@@ -304,9 +330,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 			deps.Pinger = p
 		}
 		deps.ConfigApplied = reloadAll
+		deps.StatsHours = func(ctx context.Context, from, to int64) ([]stats.Hour, error) {
+			return localStatsHours(ctx, rec, qlog, from, to)
+		}
 		if node, err = cluster.New(deps); err != nil {
 			return fmt.Errorf("cluster: %w", err)
 		}
+		clusterNode.Store(node)
 		if err := node.Start(ctx); err != nil {
 			return fmt.Errorf("cluster: %w", err)
 		}

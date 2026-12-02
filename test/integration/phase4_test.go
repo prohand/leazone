@@ -98,6 +98,7 @@ func waitVIP(t *testing.T, zone string, d time.Duration) {
 	}
 	t.Fatalf("the virtual IP %s does not answer DNS for %s", vip, zone)
 }
+
 var mgmtIP = map[string]string{"lzha1": "10.88.1.11", "lzha2": "10.88.2.12"}
 
 func (e *haEnv) cleanup() {

@@ -378,8 +378,10 @@ func TestIsolatedPrimaryStepsDownAndLostChangeBecomesConflict(t *testing.T) {
 	if _, err := n1.db.Exec(`INSERT INTO vlans(id, vlan_id, name, created_at, updated_at) VALUES ('lost', 3999, 'lost', 1, 1)`); err != nil {
 		t.Fatal(err)
 	}
-	// node1 steps down (no quorum), node2 is promoted by the witness.
-	h.waitRole(n2, proto.RolePrimary, 6*time.Second)
+	// node1 steps down (no quorum), node2 is promoted by the witness. It
+	// takes about 3 s (node1's witness lease must expire first); the margin
+	// covers a loaded CI runner (race detector, packages in parallel).
+	h.waitRole(n2, proto.RolePrimary, 15*time.Second)
 	if n1.node.IsPrimary() {
 		t.Fatal("isolated primary kept its role")
 	}

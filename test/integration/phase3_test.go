@@ -251,7 +251,7 @@ func TestPhase3DHCP(t *testing.T) {
 	var leases struct {
 		Items []struct {
 			IP, State, CircuitID, RemoteID, GIAddr string
-			DNSName                                 *string
+			DNSName                                *string
 		}
 	}
 	a.do("GET", "/api/v1/dhcp/leases", nil, &leases)

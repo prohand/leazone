@@ -1,78 +1,90 @@
 name: CI
 
+# Runs on every branch push. Pull requests from this repository are already
+# tested by the push of their branch: the pull_request run only does the work
+# for pull requests from forks (its jobs show as skipped otherwise), so each
+# commit is tested once, not twice.
+# A new push cancels the run still in progress on the same branch (not on main).
+# Changes to Markdown files and docs/ only do not start the CI.
+#
+# All jobs run in parallel:
+#   checks      web UI, Go tests, known vulnerabilities (checks.yml)
+#   multiarch   image build check for amd64 + arm64 (not pushed)
+#   integration amd64 image built once (GitHub Actions cache), then the
+#               phase 1 script and the Docker scenarios on that same image
+#
+# Actions are pinned by full commit SHA (tag in the comment); Dependabot
+# (.github/dependabot.yml) proposes the updates.
+
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: ["**"]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# Actions are pinned by full commit SHA (tag in the comment); Dependabot
-# (.github/dependabot.yml) proposes the updates.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Build web UI
-        working-directory: web
-        run: |
-          npm ci
-          npx tsc --noEmit
-          npm run build
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Go vet and tests
-        run: |
-          test -z "$(gofmt -l ./cmd ./internal ./api ./web)"
-          go vet ./...
-          go test -race -count=1 ./...
+  checks:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    uses: ./.github/workflows/checks.yml
 
-  vulns:
-    name: Known vulnerabilities (Go and npm)
+  multiarch:
+    name: Image amd64 + arm64 (build check, not pushed)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: govulncheck
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          "$(go env GOPATH)/bin/govulncheck" ./...
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - name: npm audit (runtime dependencies, high and critical)
-        working-directory: web
-        run: npm audit --omit=dev --audit-level=high
-
-  docker:
-    runs-on: ubuntu-latest
-    needs: test
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # QEMU: the last Dockerfile stage runs the arm64 binary once.
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Multi-arch build check (amd64 + arm64, not pushed)
-        run: docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=0.0.0-ci .
+      - name: Build amd64 + arm64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=0.0.0-ci
+          cache-from: type=gha,scope=multiarch
+          cache-to: type=gha,scope=multiarch,mode=max
+
+  integration:
+    name: Docker integration tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      LEAZONE_TEST_IMAGE: leazone:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Built once here; the phase 1 script and the Go scenarios reuse it.
+      - name: Build the amd64 image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.LEAZONE_TEST_IMAGE }}
+          build-args: VERSION=0.1.0-test
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,scope=amd64,mode=max
+      # cache: false: the Go cache is saved by the "go" job of checks.yml only.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: Phase 1 integration test (image, non-root, read-only, capabilities)
         run: test/integration/phase1.sh
       - name: Independent DNSSEC validator image (BIND delv)
@@ -81,4 +93,4 @@ jobs:
         env:
           # Pinned by digest (multi-arch index).
           BUSYBOX_IMAGE: busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
-        run: sudo -E env "PATH=$PATH" LEAZONE_TEST_IMAGE=leazone:phase1-test BUSYBOX_IMAGE="$BUSYBOX_IMAGE" go test -tags integration -count=1 -v -timeout 30m ./test/integration/
+        run: sudo -E env "PATH=$PATH" LEAZONE_TEST_IMAGE="$LEAZONE_TEST_IMAGE" BUSYBOX_IMAGE="$BUSYBOX_IMAGE" go test -tags integration -count=1 -v -timeout 30m ./test/integration/

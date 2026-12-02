@@ -1,4 +1,4 @@
-import type { ForwarderProtocol, InterfaceType, RecordType } from "@/api/types"
+import type { Forwarder, ForwarderProtocol, InterfaceType, RecordType } from "@/api/types"
 
 /** "86400" -> "1 jour", "5400" -> "1 h 30 min". */
 export function humanDuration(seconds: number): string {
@@ -64,6 +64,14 @@ export const protocolLongLabel: Record<ForwarderProtocol, string> = {
 }
 
 export const defaultPort: Record<ForwarderProtocol, number> = { udp: 53, tcp: 53, dot: 853, doh: 443 }
+
+/** Address of a forwarder: "9.9.9.9:853", "[2620:fe::fe]:53" or its DoH URL. */
+export function forwarderTarget(f: Forwarder): string {
+  if (f.protocol === "doh") return f.dohUrl ?? ""
+  const port = f.port ?? defaultPort[f.protocol ?? "udp"]
+  const addr = f.address?.includes(":") ? `[${f.address}]` : (f.address ?? "")
+  return `${addr}:${port}`
+}
 
 export function formatLatency(ms: number | undefined | null): string {
   if (ms === undefined || ms === null || !Number.isFinite(ms)) return ""

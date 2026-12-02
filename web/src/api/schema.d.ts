@@ -4954,6 +4954,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Statistics of this node over a period (any role)
+         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only).
+         */
+        get: {
+            parameters: {
+                query?: {
+                    period?: "24h" | "7d" | "30d" | "90d";
+                    /** @description Minutes east of UTC (e.g. 60 for UTC+1), for daily buckets */
+                    utcOffset?: number;
+                    /** @description In a cluster: all (every node, added up), self, or a node id. A peer that cannot be read is listed in nodes with an error. */
+                    node?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Stats"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -6344,6 +6390,10 @@ export interface components {
             generatedAt?: string;
             node?: string;
             uptimeSeconds?: number;
+            /** @description Top client address -> host name of its active DHCP lease */
+            clientNames?: {
+                [key: string]: string;
+            };
             dns?: {
                 /** @description Queries per second over the last minute */
                 qps?: number;
@@ -6363,6 +6413,11 @@ export interface components {
                 topDomains?: components["schemas"]["TopCount"][];
                 topClients?: components["schemas"]["TopCount"][];
                 topBlocked?: components["schemas"]["TopCount"][];
+                nxdomain24h?: number;
+                types24h?: components["schemas"]["TopCount"][];
+                /** @description Median answer time over 24 h (estimated from a histogram) */
+                latencyP50Ms?: number;
+                latencyP95Ms?: number;
             };
             dhcp?: {
                 activeLeases?: number;
@@ -6386,7 +6441,40 @@ export interface components {
                 peerOnline?: boolean;
                 witnessReachable?: boolean;
                 gaps?: number;
+                /** @enum {string} */
+                witnessMode?: "container" | "ping" | "none";
+                /** @description This node has contacted the witness (a secondary does not, with a witness container) */
+                witnessChecked?: boolean;
+                /** Format: date-time */
+                lastSync?: string | null;
+                /** @description Active leases without serving node (given by an older version) */
+                unknownLeases?: number;
+                nodes?: {
+                    name?: string;
+                    role?: string;
+                    online?: boolean;
+                    self?: boolean;
+                    /** @description Active leases last given or renewed by this node */
+                    leases?: number;
+                }[];
             } | null;
+            forwarders?: {
+                id?: string;
+                healthy?: boolean;
+                latencyMs?: number;
+                error?: string;
+                /** Format: date-time */
+                lastCheckAt?: string | null;
+                upPct24h?: number | null;
+                avgMs24h?: number | null;
+                /** @description Last 24 hours, one point per hour */
+                series?: {
+                    /** Format: date-time */
+                    t?: string;
+                    upPct?: number | null;
+                    avgMs?: number | null;
+                }[];
+            }[];
             /** @description null when the module is off */
             blocking?: {
                 percent?: number;
@@ -6394,6 +6482,172 @@ export interface components {
                 queries?: number;
                 paused?: boolean;
             } | null;
+        };
+        Stats: {
+            node?: string;
+            /** @enum {string} */
+            period?: "24h" | "7d" | "30d" | "90d";
+            /** Format: date-time */
+            from?: string;
+            /** Format: date-time */
+            to?: string;
+            /** @description 3600 or 86400 */
+            bucketSeconds?: number;
+            /**
+             * Format: date-time
+             * @description Start of the oldest hour with data in the period
+             */
+            since?: string | null;
+            retentionDays?: number;
+            /** @description false: the DNS query log is off, top lists only cover the last 24 h */
+            names?: boolean;
+            /** @description Top client address -> host name of its active DHCP lease */
+            clientNames?: {
+                [key: string]: string;
+            };
+            dns?: {
+                queries?: number;
+                cached?: number;
+                local?: number;
+                forwarded?: number;
+                blocked?: number;
+                refused?: number;
+                /** @description SERVFAIL or error */
+                failed?: number;
+                nxdomain?: number;
+                servfail?: number;
+                /** @description Average rate of the busiest hour */
+                peakQps?: number;
+                /** Format: date-time */
+                peakAt?: string | null;
+                latencyP50Ms?: number;
+                latencyP95Ms?: number;
+                series?: {
+                    /** Format: date-time */
+                    t?: string;
+                    queries?: number;
+                    cached?: number;
+                    local?: number;
+                    forwarded?: number;
+                    blocked?: number;
+                    /** @description Refused and errors */
+                    other?: number;
+                    nxdomain?: number;
+                    servfail?: number;
+                    latencyP50Ms?: number;
+                    latencyP95Ms?: number;
+                }[];
+                rcodes?: components["schemas"]["TopCount"][];
+                types?: components["schemas"]["TopCount"][];
+                topDomains?: components["schemas"]["TopCount"][];
+                topClients?: components["schemas"]["TopCount"][];
+                topBlocked?: components["schemas"]["TopCount"][];
+                /** @description Most frequent query types (OTHER: the others), in order */
+                typeNames?: string[];
+                typeSeries?: {
+                    /** Format: date-time */
+                    t?: string;
+                    counts?: {
+                        [key: string]: number;
+                    };
+                }[];
+                forwarders?: components["schemas"]["ForwarderHistory"][];
+            };
+            dhcp?: {
+                totals?: components["schemas"]["DhcpCounts"];
+                series?: (components["schemas"]["DhcpCounts"] & {
+                    /** Format: date-time */
+                    t?: string;
+                })[];
+                /** @description Usage history by scope id (highest usage of each bucket; null without snapshot) */
+                scopes?: {
+                    id?: string;
+                    series?: {
+                        /** Format: date-time */
+                        t?: string;
+                        size?: number | null;
+                        used?: number | null;
+                    }[];
+                }[];
+            };
+            /** @description all, self or a node id */
+            scope?: string;
+            cluster?: boolean;
+            nodes?: {
+                id?: string;
+                name?: string;
+                self?: boolean;
+                included?: boolean;
+                error?: string;
+            }[];
+            /** @description Cluster samples (one per minute) of each included node */
+            ha?: {
+                id?: string;
+                name?: string;
+                self?: boolean;
+                samples?: number;
+                primaryPct?: number | null;
+                peerUpPct?: number | null;
+                /** @description Share of the samples taken as primary where the witness answered */
+                witnessPct?: number | null;
+                /** @description Samples taken as primary */
+                primary?: number;
+                /** @description Samples taken as primary where the witness answered */
+                pw?: number;
+                series?: {
+                    /** Format: date-time */
+                    t?: string;
+                    primaryPct?: number | null;
+                    peerUpPct?: number | null;
+                    witnessPct?: number | null;
+                    /** @description Active leases last given or renewed by this node */
+                    leases?: number | null;
+                    total?: number | null;
+                }[];
+            }[];
+            /** @description Changes of primary in the period, newest first */
+            failovers?: {
+                epoch?: number;
+                nodeId?: string;
+                name?: string;
+                /** Format: date-time */
+                at?: string;
+                reason?: string;
+            }[];
+            /** @description DHCP scopes now */
+            scopes?: {
+                id?: string;
+                name?: string;
+                network?: string;
+                vlanId?: number | null;
+                size?: number;
+                used?: number;
+                percent?: number;
+                alertThreshold?: number;
+                alert?: boolean;
+            }[];
+        };
+        /** @description Health samples of a forwarder (one per minute: last answer time, or failure) */
+        ForwarderHistory: {
+            id?: string;
+            samples?: number;
+            upPct?: number | null;
+            avgMs?: number | null;
+            series?: {
+                /** Format: date-time */
+                t?: string;
+                upPct?: number | null;
+                avgMs?: number | null;
+            }[];
+        };
+        DhcpCounts: {
+            offer?: number;
+            ack?: number;
+            nak?: number;
+            release?: number;
+            decline?: number;
+            expire?: number;
+            ignored?: number;
         };
         TopCount: {
             name?: string;

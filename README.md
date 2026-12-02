@@ -433,8 +433,33 @@ Option séparée (*Paramètres > Modules*). Leazone vérifie lui-même la chaîn
 
 ### Tableau de bord
 
-Mis à jour en direct (toutes les 2 s) : requêtes/s, taux de cache, top domaines, top clients, domaines bloqués,
-remplissage de chaque étendue DHCP, état de la HA. Ce sont les chiffres **du nœud affiché**.
+Mis à jour en direct (toutes les 2 s) : requêtes/s, taux de cache, temps de réponse (médiane et 95 %), part de
+NXDOMAIN, top domaines, top clients (avec le nom de leur bail DHCP), domaines bloqués, types de requêtes, état et
+latence de chaque redirecteur, remplissage de chaque étendue DHCP, état de la HA (pair, témoin, dernière synchro,
+baux servis par chaque nœud). Ce sont les chiffres **du nœud affiché**. Les chiffres sur 24 h survivent à un
+redémarrage.
+
+### Statistiques (page *Statistiques*)
+
+L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou par jour pour 30 et 90 jours) :
+
+| Onglet | Contenu |
+|---|---|
+| DNS | Requêtes par origine de la réponse (cache, zones locales, redirecteurs, bloquées, erreurs), heure de pointe, codes de réponse (NXDOMAIN, SERVFAIL…), types de requêtes (part et évolution), temps de réponse (médiane et 95 %), disponibilité et latence de chaque redirecteur, top domaines, clients et bloqués |
+| DHCP | Événements par type (offres, attributions, refus, conflits, libérations, expirations, ignorés), remplissage de chaque étendue dans le temps et son maximum |
+| Haute disponibilité (en cluster) | Bascules (date, nouveau primaire, raison), temps passé primaire par nœud, pair et témoin joignables, baux servis par chaque nœud (partage 50/50) |
+
+- Un résumé par heure est enregistré dans `/data/logs.db` (une ligne par heure, chaque minute), gardé **90 jours**,
+  quelle que soit la rétention des journaux. Il est stocké **par nœud**, comme les journaux.
+- En cluster, la page montre par défaut **tout le cluster** : le nœud affiché demande ses chiffres à l'autre nœud
+  (port de cluster, mTLS) et les additionne. Le choix d'un seul nœud reste possible. Un nœud injoignable est signalé
+  et laissé de côté.
+- Redirecteurs et HA : un relevé par minute (temps de la dernière réponse du redirecteur ; rôle, pair, témoin et baux
+  pour la HA). Avec un témoin conteneur, seul le primaire le contacte : « témoin joignable » est mesuré par lui.
+- Les classements gardent 100 noms par heure. Si la journalisation DNS est désactivée, aucun nom de domaine ou de
+  client n'est enregistré : les classements ne couvrent alors que les dernières 24 h (en mémoire).
+- *Vider les journaux* efface aussi ces statistiques.
+- Bouton *Exporter CSV* (séparateur `;`, virgule décimale). API : `GET /api/v1/stats?period=7d`.
 
 ### Journaux (page *Journaux*)
 

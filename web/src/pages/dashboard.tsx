@@ -8,6 +8,7 @@ import {
   DatabaseZap,
   Gauge,
   HeartPulse,
+  Hourglass,
   ShieldBan,
   Timer,
   TriangleAlert,
@@ -15,9 +16,10 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { dnsStatusQuery, meQuery, systemInfoQuery } from "@/api/queries"
-import type { Dashboard, DashboardBlocking, DashboardHa, DashboardScope, TopCount } from "@/api/types"
+import type { Dashboard, DashboardBlocking, DashboardForwarder, DashboardHa, DashboardScope, TopCount } from "@/api/types"
 import { ClusterRoleBadge } from "@/components/cluster"
 import { UsageBar, usageTone, usageToneClass } from "@/components/dhcp"
+import { ForwarderHealth } from "@/components/forwarder-health"
 import { PageHeader } from "@/components/page-header"
 import { QueryChart } from "@/components/query-chart"
 import { StatusDot } from "@/components/status-dot"
@@ -69,16 +71,23 @@ export default function DashboardPage() {
         </Alert>
       )}
       <ListenerAlert />
-      <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-5" : "lg:grid-cols-4")} data-testid="kpis">
+      <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
         <Kpi title="Requêtes/s" icon={Gauge} value={d ? fmtOneDecimal.format(d.dns?.qps ?? 0) : undefined} hint="sur la dernière minute" />
         <Kpi
           title="Requêtes 24 h"
           icon={Activity}
           value={d ? fmtInt.format(d.dns?.queries24h ?? 0) : undefined}
-          hint={d?.dns?.failed24h ? `dont ${fmtInt.format(d.dns.failed24h)} en échec` : "dernières 24 heures"}
+          hint={queriesHint(d)}
           tone={(d?.dns?.failed24h ?? 0) > 0 ? "warning" : undefined}
         />
         <Kpi title="Taux de cache" icon={DatabaseZap} value={d ? formatPct(d.dns?.cacheHitRate) : undefined} hint="réponses depuis le cache (1 h)" />
+        <Kpi
+          title="Temps de réponse"
+          icon={Hourglass}
+          value={d ? latency(d.dns?.latencyP50Ms) : undefined}
+          hint={d?.dns?.latencyP95Ms ? `médiane 24 h · 95 % sous ${latency(d.dns.latencyP95Ms)}` : "médiane sur 24 h"}
+          to="/stats"
+        />
         {blocking && (
           <Kpi title="Bloquées 24 h" icon={ShieldBan} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint="publicités et traqueurs" to="/blocking" />
         )}
@@ -92,9 +101,14 @@ export default function DashboardPage() {
       </div>
 
       <Card className="mt-6 gap-4" data-testid="queries-chart">
-        <CardHeader>
-          <CardTitle>Requêtes DNS (dernière heure)</CardTitle>
-          <CardDescription>Une valeur par minute.</CardDescription>
+        <CardHeader className="flex flex-row items-start justify-between gap-2">
+          <div className="space-y-1.5">
+            <CardTitle>Requêtes DNS (dernière heure)</CardTitle>
+            <CardDescription>Une valeur par minute.</CardDescription>
+          </div>
+          <Link to="/stats" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+            Statistiques détaillées <ArrowRight className="size-4" />
+          </Link>
         </CardHeader>
         <CardContent>
           {d ? (
@@ -121,6 +135,7 @@ export default function DashboardPage() {
           testId="top-clients"
           title="Top clients (24 h)"
           items={d?.dns?.topClients}
+          sub={(t) => d?.clientNames?.[t.name ?? ""]}
           mono
           linkOf={(t) => `/logs?tab=dns&period=24h&client=${encodeURIComponent(t.name ?? "")}`}
           linkLabel={(t) => `Voir les requêtes de ${t.name}`}
@@ -138,6 +153,11 @@ export default function DashboardPage() {
             loading={!d}
           />
         )}
+      </div>
+
+      <div className={cn("mt-6 grid gap-4", (d?.forwarders?.length ?? 0) > 0 && "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
+        <TypesCard items={d?.dns?.types24h} total={d?.dns?.queries24h ?? 0} loading={!d} />
+        {(d?.forwarders?.length ?? 0) > 0 && <ForwardersCard list={d?.forwarders ?? []} />}
       </div>
 
       {/* The scopes take the whole width when there is nothing beside them (no HA, no blocking). */}
@@ -162,6 +182,22 @@ function scopeTone(s: DashboardScope) {
   if (s.alert) return "alert"
   if (s.alert === false && tone === "alert") return "warning"
   return tone
+}
+
+/** "Requêtes 24 h" hint: failures and NXDOMAIN share. */
+function queriesHint(d?: Dashboard): string {
+  const dns = d?.dns
+  if (!dns) return ""
+  const parts: string[] = []
+  if (dns.failed24h) parts.push(`${fmtInt.format(dns.failed24h)} en échec`)
+  if (dns.queries24h && dns.nxdomain24h) parts.push(`${formatPct((dns.nxdomain24h / dns.queries24h) * 100)} NXDOMAIN`)
+  return parts.length ? `dont ${parts.join(" · ")}` : "dernières 24 heures"
+}
+
+/** Milliseconds: "0,3 ms", "4,5 ms", "38 ms" ("—" without data). */
+function latency(v?: number): string {
+  if (!v || v <= 0) return "—"
+  return `${v.toLocaleString("fr-FR", { maximumFractionDigits: v < 1 ? 2 : v < 10 ? 1 : 0 })} ms`
 }
 
 function scopesHint(d: Dashboard): string {
@@ -237,9 +273,12 @@ function TopCard({
   barClass = "bg-series-1",
   loading,
   testId,
+  sub,
 }: {
   title: string
   items?: TopCount[]
+  /** Text after the name (e.g. the DHCP host name of a client). */
+  sub?: (t: TopCount) => string | undefined
   linkOf: (t: TopCount) => string
   linkLabel: (t: TopCount) => string
   mono?: boolean
@@ -274,8 +313,11 @@ function TopCard({
                 >
                   <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
                   <span className="min-w-0 flex-1">
-                    <span className={cn("block truncate", mono && "font-mono text-xs")} title={t.name}>
-                      {t.name}
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className={cn(sub?.(t) ? "shrink-0" : "truncate", mono && "font-mono text-xs")} title={t.name}>
+                        {t.name}
+                      </span>
+                      {sub?.(t) && <span className="truncate text-xs text-muted-foreground">{sub(t)}</span>}
                     </span>
                     <span className="mt-0.5 block h-1 w-full rounded-full bg-muted" aria-hidden>
                       <span className={cn("block h-1 rounded-full", barClass)} style={{ width: `${((t.count ?? 0) / max) * 100}%` }} />
@@ -355,6 +397,10 @@ function ScopesCard({ scopes, loading }: { scopes?: DashboardScope[]; loading: b
 
 function HaCard({ ha }: { ha: DashboardHa }) {
   const gaps = ha.gaps ?? 0
+  const nodes = ha.nodes ?? []
+  const unknown = ha.unknownLeases ?? 0
+  const total = nodes.reduce((a, n) => a + (n.leases ?? 0), 0) + unknown
+  const splitLabel = `Baux actifs : ${nodes.map((n) => `${n.name} ${n.leases ?? 0}`).join(", ")}${unknown ? `, sans nœud connu ${unknown}` : ""}`
   return (
     <Link to="/cluster" data-testid="ha-card" className="block rounded-xl focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
       <Card className="gap-3 transition-colors hover:bg-muted/40">
@@ -369,16 +415,119 @@ function HaCard({ ha }: { ha: DashboardHa }) {
             <li>
               <StatusDot tone={ha.peerOnline ? "ok" : "error"} label={ha.peerOnline ? "Autre nœud en ligne" : "Autre nœud hors ligne"} />
             </li>
-            <li>
-              <StatusDot tone={ha.witnessReachable ? "ok" : "error"} label={ha.witnessReachable ? "Témoin joignable" : "Témoin injoignable"} />
-            </li>
+            {ha.witnessMode !== "none" && (
+              <li>
+                {ha.witnessChecked || ha.role === "primary" ? (
+                  <StatusDot tone={ha.witnessReachable ? "ok" : "error"} label={ha.witnessReachable ? "Témoin joignable" : "Témoin injoignable"} />
+                ) : (
+                  // A secondary does not contact a witness container: nothing to report here.
+                  <StatusDot tone="off" label="Témoin suivi par le primaire" />
+                )}
+              </li>
+            )}
             <li className={cn(gaps > 0 && "text-warning")}>
               <StatusDot tone={gaps > 0 ? "warning" : "ok"} label={gaps === 0 ? "Aucun écart" : `${gaps} écart${gaps > 1 ? "s" : ""}`} />
             </li>
+            {ha.lastSync && <li className="pl-4 text-xs text-muted-foreground">Dernière synchro {sinceLabel(ha.lastSync)}</li>}
           </ul>
+          {total > 0 && (
+            <div className="mt-3 space-y-1" data-testid="ha-split">
+              <div className="text-xs text-muted-foreground">Baux actifs servis par nœud</div>
+              <div className="flex h-5 overflow-hidden rounded-md text-[11px] font-medium text-white" role="img" aria-label={splitLabel}>
+                {nodes.map((n, i) =>
+                  n.leases ? (
+                    <div
+                      key={n.name ?? i}
+                      className={cn("flex min-w-0 items-center justify-center truncate px-1", i % 2 === 0 ? "bg-series-1" : "bg-series-4")}
+                      style={{ width: `${((n.leases ?? 0) / total) * 100}%` }}
+                      title={`${n.name} : ${n.leases}`}
+                    >
+                      {n.name} · {fmtInt.format(n.leases ?? 0)}
+                    </div>
+                  ) : null,
+                )}
+                {unknown > 0 && (
+                  <div className="flex items-center justify-center bg-muted-foreground/40 px-1" style={{ width: `${(unknown / total) * 100}%` }} title="Baux donnés par une version précédente">
+                    ?
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
     </Link>
+  )
+}
+
+const relTime = new Intl.RelativeTimeFormat("fr-FR", { numeric: "auto" })
+function sinceLabel(t: string): string {
+  const s = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000))
+  if (s < 60) return relTime.format(-s, "second")
+  if (s < 3600) return relTime.format(-Math.round(s / 60), "minute")
+  if (s < 86400) return relTime.format(-Math.round(s / 3600), "hour")
+  return relTime.format(-Math.round(s / 86400), "day")
+}
+
+/** Query types over 24 h, each one a link to the logs filtered on it. */
+function TypesCard({ items, total, loading }: { items?: TopCount[]; total: number; loading: boolean }) {
+  const list = (items ?? []).slice(0, 8)
+  const max = Math.max(1, ...list.map((t) => t.count ?? 0))
+  return (
+    <Card className="min-w-0 gap-3" data-testid="types-card">
+      <CardHeader>
+        <CardTitle className="text-base">Types de requêtes (24 h)</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <Skeleton className="h-24 w-full" />
+        ) : list.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Rien pour l'instant.</p>
+        ) : (
+          <ul className="-mx-2 space-y-0.5">
+            {list.map((t) => (
+              <li key={t.name}>
+                <Link
+                  to={`/logs?tab=dns&period=24h&type=${encodeURIComponent(t.name ?? "")}`}
+                  aria-label={`Voir les requêtes ${t.name} (${fmtInt.format(t.count ?? 0)})`}
+                  className="flex items-center gap-3 rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  <span className="w-14 shrink-0 font-mono text-xs">{t.name}</span>
+                  <span className="h-1.5 flex-1 rounded-full bg-muted" aria-hidden>
+                    <span className="block h-1.5 rounded-full bg-series-1" style={{ width: `${((t.count ?? 0) / max) * 100}%` }} />
+                  </span>
+                  <span className="w-14 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmtInt.format(t.count ?? 0)}</span>
+                  <span className="w-12 shrink-0 text-right text-xs tabular-nums">{total ? formatPct(((t.count ?? 0) / total) * 100) : "—"}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function ForwardersCard({ list }: { list: DashboardForwarder[] }) {
+  return (
+    <Card className="min-w-0 gap-3" data-testid="forwarders-card">
+      <CardHeader className="flex flex-row items-start justify-between gap-2">
+        <div className="space-y-1.5">
+          <CardTitle className="text-base">Redirecteurs</CardTitle>
+          <CardDescription>État maintenant ; disponibilité et temps de réponse sur 24 h.</CardDescription>
+        </div>
+        <Link to="/dns/forwarders" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+          Redirecteurs <ArrowRight className="size-4" />
+        </Link>
+      </CardHeader>
+      <CardContent>
+        <ForwarderHealth
+          live
+          periodLabel="24 h"
+          rows={list.map((f) => ({ ...f, upPct: f.upPct24h, avgMs: f.avgMs24h }))}
+        />
+      </CardContent>
+    </Card>
   )
 }
 

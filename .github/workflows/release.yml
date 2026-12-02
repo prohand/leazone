@@ -5,7 +5,7 @@ name: Release
 # run by hand from main (Actions > Release > Run workflow): the run then also
 # creates the tag on the current commit of main.
 # Only commits of main are published: a tag on another branch, or a manual run
-# from another branch, is refused. The tests run first, and the publishing job
+# from another branch, is refused. The checks pass first, and the publishing job
 # uses the "release" environment (approval by the reviewers set on GitHub).
 # Tags: 1.2.3, 1.2 and latest (only when this version is the highest
 # released one: a fix published for an older branch does not move latest
@@ -13,6 +13,11 @@ name: Release
 # with cosign (keyless, GitHub OIDC).
 # The image is pushed by digest only, checked (size) and signed, and only
 # then given its tags: a tag never points to an unchecked, unsigned image.
+#
+# Speed: the checks (checks.yml, same as the CI) and a first build of the
+# image (job "build": no push, no permission, filled into the GitHub Actions
+# cache) run in parallel. The publishing job then builds again with the very
+# same inputs from that cache: it mostly pushes, adds the SBOM and provenance.
 #
 # Actions are pinned by full commit SHA (tag in the comment); Dependabot
 # (.github/dependabot.yml) proposes the updates.
@@ -40,6 +45,7 @@ jobs:
   guard:
     name: Check version and source commit
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.v.outputs.version }}
       date: ${{ steps.v.outputs.date }}
@@ -99,38 +105,44 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
-  test:
-    name: Tests
+  checks:
+    needs: guard
+    uses: ./.github/workflows/checks.yml
+
+  build:
+    name: Build image (cache only, not pushed)
     runs-on: ubuntu-latest
     needs: guard
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Same context, platforms and build-args as the publishing job below, so
+      # that job finds every layer in the cache.
+      - name: Build amd64 + arm64 into the cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Build web UI
-        working-directory: web
-        run: |
-          npm ci
-          npx tsc --noEmit
-          npm run build
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Go vet and tests
-        run: |
-          test -z "$(gofmt -l ./cmd ./internal ./api ./web)"
-          go vet ./...
-          go test -race -count=1 ./...
+          context: .
+          platforms: linux/amd64,linux/arm64
+          sbom: false
+          provenance: false
+          build-args: |
+            VERSION=${{ needs.guard.outputs.version }}
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ needs.guard.outputs.date }}
+          cache-from: |
+            type=gha,scope=release
+            type=gha,scope=multiarch
+          cache-to: type=gha,scope=release,mode=max
 
   image:
     runs-on: ubuntu-latest
-    needs: [guard, test]
+    needs: [guard, checks, build]
     environment: release
+    timeout-minutes: 30
     permissions:
       contents: write   # tag and GitHub release
       packages: write   # push to ghcr.io
@@ -179,8 +191,8 @@ jobs:
             VERSION=${{ needs.guard.outputs.version }}
             COMMIT=${{ github.sha }}
             BUILD_DATE=${{ needs.guard.outputs.date }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Filled by the "build" job; nothing written back (saves the export).
+          cache-from: type=gha,scope=release
 
       - name: Image size < 40 MB (amd64)
         env:
