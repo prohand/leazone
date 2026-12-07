@@ -528,7 +528,7 @@ func (s *Server) testForwarder(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.dns.Engine.TestForwarder(r.Context(), *f))
+	writeJSON(w, http.StatusOK, s.dns.Engine.TestSavedForwarder(r.Context(), *f))
 }
 
 func fwdLabel(f *dnsconf.Forwarder) string {

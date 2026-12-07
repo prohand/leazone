@@ -139,6 +139,56 @@ func (u *link) record(err error, latency time.Duration) {
 	}
 }
 
+// Background probes: the health of an upstream comes from real traffic,
+// but a backup one only gets traffic when those before it fail, so a single
+// failure would stay on screen forever. Probes keep it current.
+const (
+	probeDownEvery = 30 * time.Second // upstream in failure: retry soon
+	probeIdleEvery = 5 * time.Minute  // healthy but no recent traffic
+)
+
+// needsProbe reports whether the health of this upstream is stale.
+func (u *link) needsProbe(now time.Time) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.lastCheck.IsZero() {
+		return true
+	}
+	age := now.Sub(u.lastCheck)
+	if u.failures > 0 {
+		return age >= probeDownEvery
+	}
+	return age >= probeIdleEvery
+}
+
+// probeQuery is the query used by tests and probes: ". NS", always answered.
+func probeQuery() *dns.Msg {
+	q := new(dns.Msg)
+	q.SetQuestion(".", dns.TypeNS)
+	q.SetEdns0(ednsSize, false)
+	return q
+}
+
+// probeErr turns a probe answer into the error recorded for the upstream.
+func probeErr(r *dns.Msg, err error) error {
+	if err == nil && r.Rcode == dns.RcodeRefused {
+		return errors.New("le serveur a refusé la requête (REFUSED)")
+	}
+	return err
+}
+
+// enabled returns every enabled upstream (global and conditional).
+func (f *forwarders) enabled() []*upstream {
+	if f == nil {
+		return nil
+	}
+	out := append([]*upstream(nil), f.global...)
+	for _, g := range f.conditional {
+		out = append(out, g...)
+	}
+	return out
+}
+
 func (u *upstream) health() Health {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -386,8 +436,10 @@ func (f *forwarders) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, *upstre
 		if err == nil && r.Rcode == dns.RcodeRefused {
 			err = errors.New("le serveur a refusé la requête (REFUSED)")
 		}
-		if !errors.Is(err, context.Canceled) {
-			u.record(err, time.Since(start)) // a cancelled query says nothing of the upstream
+		// A query cut short by the caller or by the overall budget (earlier
+		// upstreams used it up) says nothing of this upstream.
+		if err == nil || ctx.Err() == nil {
+			u.record(err, time.Since(start))
 		}
 		if err != nil {
 			lastErr = err
