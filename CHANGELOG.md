@@ -1,5 +1,16 @@
 # Changements
 
+## 1.4.3
+
+### Corrections
+
+- **Redirecteur de secours affiché « en panne » alors qu'il fonctionne.** L'état d'un redirecteur ne venait que du
+  trafic réel ; un redirecteur de secours n'en reçoit que si ceux d'avant échouent, donc un seul échec passé restait
+  affiché pour toujours. Leazone vérifie maintenant lui-même les redirecteurs actifs (toutes les 30 s s'ils sont en
+  échec, toutes les 5 min sinon), et le bouton « Tester » met à jour l'état affiché.
+- Un redirecteur n'est plus compté en échec quand c'est le délai total de la requête, épuisé par les redirecteurs
+  précédents, qui l'a coupé.
+
 ## 1.4.2
 
 ### Corrections

@@ -200,8 +200,8 @@ func (m *Manager) applyListeners(ctx context.Context, st dnsconf.Settings) error
 	return nil
 }
 
-// Run retries failed listeners, renews signatures and maintains DNSSEC
-// keys until ctx is done.
+// Run retries failed listeners, keeps the forwarders' health current,
+// renews signatures and maintains DNSSEC keys until ctx is done.
 func (m *Manager) Run(ctx context.Context) {
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
@@ -213,6 +213,7 @@ func (m *Manager) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			m.Engine.Retry()
+			go m.Engine.ProbeForwarders(ctx)
 			reload := m.Engine.NeedsResign(time.Now())
 			if time.Since(lastMaintain) > 5*time.Minute {
 				lastMaintain = time.Now()

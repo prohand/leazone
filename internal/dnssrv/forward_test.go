@@ -119,3 +119,36 @@ func TestListenerStopRightAfterStart(t *testing.T) {
 		ln.Close()
 	}
 }
+
+// A backup forwarder only gets traffic when the first one fails: a past
+// failure must not stay on screen. The probe and the "Tester" button of a
+// saved forwarder both refresh its health.
+func TestBackupForwarderHealthRefreshed(t *testing.T) {
+	good := startUDPTCP(t, &upstreamHandler{ip: "10.0.0.1"})
+	e := New(quiet, 0)
+	f1 := fwd("f1", "", "udp", "127.0.0.1", good)
+	f2 := fwd("f2", "", "udp", "127.0.0.1", good)
+	e.Load(nil, nil, []*dnsconf.Forwarder{f1, f2}, dnsconf.DefaultSettings())
+	backup := e.st.Load().fwd.all["f2"]
+
+	// An old failure of the backup, long ago.
+	backup.record(context.DeadlineExceeded, 0)
+	backup.mu.Lock()
+	backup.lastCheck = time.Now().Add(-time.Hour)
+	backup.mu.Unlock()
+	if e.Health()["f2"].Healthy {
+		t.Fatal("setup: the backup should be in failure")
+	}
+	e.ProbeForwarders(context.Background())
+	if h := e.Health()["f2"]; !h.Healthy || h.LastError != "" {
+		t.Fatalf("probe did not refresh the backup: %+v", h)
+	}
+
+	backup.record(context.DeadlineExceeded, 0)
+	if r := e.TestSavedForwarder(context.Background(), *f2); !r.OK {
+		t.Fatalf("test failed: %+v", r)
+	}
+	if h := e.Health()["f2"]; !h.Healthy {
+		t.Fatalf("test did not refresh the health: %+v", h)
+	}
+}

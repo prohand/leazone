@@ -96,6 +96,8 @@ type Engine struct {
 	perCli   map[netip.Addr]int
 	tcp      *connLimits
 
+	probing atomic.Bool // a ProbeForwarders call is running
+
 	queries, local, forwarded, refused, failed, blocked, bogus, limited atomic.Uint64
 }
 
@@ -583,11 +585,52 @@ func (e *Engine) FlushCache(name string) int {
 func (e *Engine) TestForwarder(ctx context.Context, f dnsconf.Forwarder) TestResult {
 	u := newUpstream(f, e.roots)
 	defer u.close()
-	q := new(dns.Msg)
-	q.SetQuestion(".", dns.TypeNS)
-	q.SetEdns0(ednsSize, false)
+	return testUpstream(ctx, u, false)
+}
+
+// TestSavedForwarder tests a saved forwarder. When it is the one in use,
+// the test goes through its live connections and its result updates the
+// health shown in the interface.
+func (e *Engine) TestSavedForwarder(ctx context.Context, f dnsconf.Forwarder) TestResult {
+	if u := e.st.Load().fwd.all[f.ID]; u != nil && sameUpstream(u.cfg, f) {
+		return testUpstream(ctx, u, true)
+	}
+	return e.TestForwarder(ctx, f)
+}
+
+// ProbeForwarders checks the enabled forwarders whose health is stale
+// (see needsProbe), in parallel. It returns once every probe is done; a
+// call while another one runs returns at once.
+func (e *Engine) ProbeForwarders(ctx context.Context) {
+	if !e.probing.CompareAndSwap(false, true) {
+		return
+	}
+	defer e.probing.Store(false)
+	now := time.Now()
+	var wg sync.WaitGroup
+	for _, u := range e.st.Load().fwd.enabled() {
+		if !u.needsProbe(now) {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			start := time.Now()
+			r, err := u.exchange(ctx, probeQuery())
+			if ctx.Err() == nil {
+				u.record(probeErr(r, err), time.Since(start))
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func testUpstream(ctx context.Context, u *upstream, record bool) TestResult {
 	start := time.Now()
-	r, err := u.exchange(ctx, q)
+	r, err := u.exchange(ctx, probeQuery())
+	if record && ctx.Err() == nil {
+		u.record(probeErr(r, err), time.Since(start))
+	}
 	res := TestResult{LatencyMs: float64(time.Since(start).Microseconds()) / 1000, Answers: []string{}}
 	if err != nil {
 		res.Error = humanError(err)
