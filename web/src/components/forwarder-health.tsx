@@ -63,6 +63,12 @@ export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRo
                   </div>
                   <div className={cn("text-xs text-muted-foreground", live && "pl-4")}>
                     {f ? protocolLabel[f.protocol ?? "udp"] : ""}
+                    {f?.protocol === "doh" && f.address ? (
+                      <>
+                        {" · via "}
+                        <span className="font-mono">{f.address}</span>
+                      </>
+                    ) : null}
                     {f?.domain ? ` · pour ${f.domain.replace(/\.$/, "")}` : ""}
                     {f && f.enabled === false ? " · désactivé" : ""}
                   </div>
