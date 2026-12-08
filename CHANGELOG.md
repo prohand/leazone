@@ -1,5 +1,23 @@
 # Changements
 
+## 1.4.4
+
+### Nouveautés
+
+- **Journal DNS : filtre « Alias (CNAME) »**. Il garde les requêtes dont la première réponse est un CNAME, quel que
+  soit le type demandé. Le filtre « Type » sur CNAME restait presque toujours vide : les clients demandent A, AAAA
+  ou HTTPS, et le CNAME arrive dans la réponse. API : `GET /logs/dns?cname=true`.
+- Journal DNS : « Type » devient **« Type demandé »** (colonne et filtre). Petites bulles d'aide « ? » sur
+  « Type demandé », « Première réponse » et le nouveau filtre.
+- Santé des redirecteurs (tableau de bord et statistiques) : un redirecteur DoH affiche son **IP de bootstrap**
+  (« DoH · via 192.0.2.10 ») : deux redirecteurs avec la même URL se distinguent.
+
+### Corrections
+
+- **Baux : le tableau dépassait à droite** et cachait le menu « … » des actions. Le nom DNS passe sous le nom
+  d'hôte (une colonne de moins, toujours cherchable), les noms trop longs sont coupés (nom complet au survol), et
+  le nom du VLAN n'est plus répété quand il est identique à celui de l'étendue.
+
 ## 1.4.3
 
 ### Corrections

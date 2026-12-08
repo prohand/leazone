@@ -31,6 +31,12 @@ import { formatDateTime, formatRelativeShort } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 const leaseKey = (l: Lease) => `${l.scopeId}/${l.ip}`
+
+/** VLAN name, left out when it repeats the scope name ("IOT2 / VLAN 20 · IOT2"). */
+function vlanNameIfNew(names: Map<number, string>, id?: number | null, scopeName?: string) {
+  const n = id != null ? names.get(id) : undefined
+  return n && n.trim().toLowerCase() !== (scopeName ?? "").trim().toLowerCase() ? n : undefined
+}
 const isLive = (l: Lease) => l.state === "bound" || l.state === "offered"
 
 function Option82({ l }: { l: Lease }) {
@@ -182,7 +188,7 @@ export default function LeasesPage() {
           <div>
             <span className="font-mono text-xs">{row.original.mac || "—"}</span>
             {row.original.clientId && (
-              <span className="block max-w-40 truncate font-mono text-xs text-muted-foreground" title={`Identifiant client : ${row.original.clientId}`}>
+              <span className="block max-w-36 truncate font-mono text-xs text-muted-foreground" title={`Identifiant client : ${row.original.clientId}`}>
                 id {row.original.clientId}
               </span>
             )}
@@ -191,9 +197,29 @@ export default function LeasesPage() {
       },
       {
         id: "hostname",
-        accessorFn: (l) => l.hostname ?? "",
+        // The DNS name is shown (and searched) under the host name: one column less.
+        accessorFn: (l) => `${l.hostname ?? ""} ${l.dnsName ?? ""}`,
         header: ({ column }) => <SortHeader column={column} title="Nom d'hôte" />,
-        cell: ({ row }) => (row.original.hostname ? <span>{row.original.hostname}</span> : <span className="text-muted-foreground">—</span>),
+        cell: ({ row }) => {
+          const { hostname, dnsName } = row.original
+          const dns = dnsName?.replace(/\.$/, "")
+          return (
+            <div className="max-w-44">
+              {hostname ? (
+                <span className="block truncate" title={hostname}>
+                  {hostname}
+                </span>
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
+              {dns && (
+                <span className="block truncate font-mono text-xs text-muted-foreground" title={`Nom DNS : ${dns}`}>
+                  {dns}
+                </span>
+              )}
+            </div>
+          )
+        },
       },
       {
         id: "state",
@@ -209,7 +235,7 @@ export default function LeasesPage() {
           <div className="text-sm">
             <span>{row.original.scopeName || "—"}</span>
             <span className="block text-xs text-muted-foreground">
-              {vlanLabel(row.original.vlanId, row.original.vlanId != null ? vlanNames.get(row.original.vlanId) : undefined)}
+              {vlanLabel(row.original.vlanId, vlanNameIfNew(vlanNames, row.original.vlanId, row.original.scopeName))}
             </span>
           </div>
         ),
@@ -263,18 +289,6 @@ export default function LeasesPage() {
             <Option82 l={row.original} />
           </div>
         ),
-      },
-      {
-        id: "dnsName",
-        accessorFn: (l) => l.dnsName ?? "",
-        header: "Nom DNS",
-        enableSorting: false,
-        cell: ({ row }) =>
-          row.original.dnsName ? (
-            <span className="font-mono text-xs">{row.original.dnsName.replace(/\.$/, "")}</span>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          ),
       },
       ...(canWrite
         ? [
