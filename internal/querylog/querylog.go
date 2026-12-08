@@ -459,10 +459,13 @@ func (l *Log) Status(ctx context.Context) (Status, error) {
 // DNSFilter selects DNS entries.
 type DNSFilter struct {
 	Q, Type, Rcode, Source string
-	Client                 netip.Prefix // invalid = any
-	From, To               time.Time
-	Before                 int64
-	Limit                  int
+	// CNAME keeps the queries whose first answer is an alias (CNAME),
+	// whatever the type asked.
+	CNAME    bool
+	Client   netip.Prefix // invalid = any
+	From, To time.Time
+	Before   int64
+	Limit    int
 }
 
 // DNS returns entries, newest first, and the cursor of the next page.
@@ -478,6 +481,11 @@ func (l *Log) DNS(ctx context.Context, f DNSFilter) ([]DNSEntry, *int64, error) 
 			where = append(where, col+" = ?")
 			args = append(args, v)
 		}
+	}
+	if f.CNAME {
+		// The type is written before the answer only when it differs from
+		// the type asked (see dnssrv), hence the second case.
+		where = append(where, `(answer LIKE 'CNAME %' OR (qtype = 'CNAME' AND answer <> ''))`)
 	}
 	if f.Client.IsValid() {
 		if f.Client.IsSingleIP() {

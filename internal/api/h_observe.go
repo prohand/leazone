@@ -297,6 +297,7 @@ func parseTime(v string) (time.Time, error) {
 func (s *Server) dnsLog(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := querylog.DNSFilter{Q: q.Get("q"), Type: q.Get("type"), Rcode: q.Get("rcode"), Source: q.Get("source")}
+	f.CNAME, _ = strconv.ParseBool(q.Get("cname"))
 	errs := dnsconf.Validation{}
 	if c := strings.TrimSpace(q.Get("client")); c != "" {
 		p, err := config.ParsePrefixOrAddr(c)

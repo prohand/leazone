@@ -5,6 +5,7 @@ import { api, type ApiResponse } from "@/api/client"
 import { logSettingsQuery, qk } from "@/api/queries"
 import type { DnsLogEntry } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { HelpTip } from "@/components/help-tip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -42,6 +43,7 @@ export function DnsTab() {
     type: params.get("type") ?? "",
     rcode: params.get("rcode") ?? "",
     source: params.get("source") ?? "",
+    cname: params.get("cname") === "1",
     period,
     from: period === "custom" ? from : "",
     to: period === "custom" ? to : "",
@@ -60,6 +62,7 @@ export function DnsTab() {
           type: filters.type || undefined,
           rcode: filters.rcode || undefined,
           source: (filters.source || undefined) as DnsLogEntry["source"],
+          cname: filters.cname || undefined,
           ...periodRange(period, from, to),
           before: pageParam,
           limit: 100,
@@ -106,7 +109,7 @@ export function DnsTab() {
           mono
           validate={validClient}
         />
-        <UrlSelect name="type" params={params} setParam={setParam} label="Type" allLabel="Tous types" options={queryTypes.map((t) => ({ value: t, label: t }))} />
+        <UrlSelect name="type" params={params} setParam={setParam} label="Type demandé" allLabel="Tous types demandés" options={queryTypes.map((t) => ({ value: t, label: t }))} />
         <UrlSelect
           name="rcode"
           params={params}
@@ -124,6 +127,13 @@ export function DnsTab() {
           options={dnsSources.map((s) => ({ value: s, label: dnsSourceLabel[s] }))}
         />
         <PeriodFilter params={params} setParam={setParam} />
+        <div className="col-span-2 flex items-center gap-2">
+          <Switch id="dns-cname" checked={filters.cname} onCheckedChange={(v) => setParam({ cname: v ? "1" : undefined })} />
+          <Label htmlFor="dns-cname" className="font-normal whitespace-nowrap">
+            Alias (CNAME)
+          </Label>
+          <HelpTip label="Aide : filtre Alias (CNAME)">{cnameHelp}</HelpTip>
+        </div>
         <div className="flex items-center gap-2 sm:ml-auto">
           <Switch id="dns-live" checked={live} onCheckedChange={(v) => setParam({ live: v ? "1" : undefined })} />
           <Label htmlFor="dns-live" className="font-normal whitespace-nowrap">
@@ -146,11 +156,19 @@ export function DnsTab() {
               <TableHead>Heure</TableHead>
               <TableHead>Client</TableHead>
               <TableHead>Nom</TableHead>
-              <TableHead>Type</TableHead>
+              <TableHead>
+                <span className="inline-flex items-center gap-1">
+                  Type demandé <HelpTip label="Aide : type demandé">{typeHelp}</HelpTip>
+                </span>
+              </TableHead>
               <TableHead>Réponse</TableHead>
               <TableHead>Source</TableHead>
               <TableHead className="text-right">Latence</TableHead>
-              <TableHead>Première réponse</TableHead>
+              <TableHead>
+                <span className="inline-flex items-center gap-1">
+                  Première réponse <HelpTip label="Aide : première réponse">{answerHelp}</HelpTip>
+                </span>
+              </TableHead>
               <TableHead>
                 <span className="sr-only">Actions</span>
               </TableHead>
@@ -196,6 +214,25 @@ export function DnsTab() {
     </div>
   )
 }
+
+const typeHelp = (
+  <>
+    Le type que le client a demandé (A, AAAA, HTTPS…), pas celui de la réponse. Un navigateur demande souvent A, AAAA et
+    HTTPS pour chaque site.
+  </>
+)
+const answerHelp = (
+  <>
+    Le premier enregistrement renvoyé. Son type est écrit devant quand il diffère du type demandé : « CNAME … » veut dire
+    que le nom est un alias vers un autre nom.
+  </>
+)
+const cnameHelp = (
+  <>
+    Montre les requêtes dont la réponse commence par un alias (CNAME), quel que soit le type demandé. Les clients demandent
+    rarement un CNAME eux-mêmes : le filtre « Type demandé » sur CNAME est donc presque toujours vide.
+  </>
+)
 
 const validClient = (v: string) =>
   isIPOrCidr(v) ? null : "Adresse IP ou réseau non valide (ex. : 192.168.1.10 ou 192.168.1.0/24)."

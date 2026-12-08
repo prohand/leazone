@@ -96,3 +96,32 @@ func TestRetentionAndFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCNAMEFilter(t *testing.T) {
+	l, err := Open(filepath.Join(t.TempDir(), "logs.db"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, e := range []DNSEntry{
+		{Name: "alias.example.", Type: "HTTPS", Answer: "CNAME target.example."}, // alias, other type asked
+		{Name: "alias.example.", Type: "A", Answer: "CNAME target.example."},     // alias
+		{Name: "direct.example.", Type: "CNAME", Answer: "target.example."},      // CNAME asked: no prefix
+		{Name: "plain.example.", Type: "A", Answer: "192.0.2.1"},                 // no alias
+		{Name: "none.example.", Type: "CNAME", Answer: ""},                       // CNAME asked, no answer
+		{Name: "svc.example.", Type: "HTTPS", Answer: `1 . alpn="h3,h2"`},        // HTTPS, no alias
+	} {
+		e.Time, e.Client, e.Rcode, e.Source = now, "192.0.2.10", "NOERROR", "forwarder"
+		l.AddDNS(e)
+	}
+	l.Flush()
+	ctx := context.Background()
+	items, _, err := l.DNS(ctx, DNSFilter{CNAME: true, Limit: 20})
+	if err != nil || len(items) != 3 {
+		t.Fatalf("cname: %d %v", len(items), err)
+	}
+	items, _, err = l.DNS(ctx, DNSFilter{CNAME: true, Type: "https", Limit: 20})
+	if err != nil || len(items) != 1 || items[0].Name != "alias.example." {
+		t.Fatalf("cname + type: %+v %v", items, err)
+	}
+}

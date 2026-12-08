@@ -1855,6 +1855,7 @@ paths:
         - { name: type, in: query, schema: { type: string }, description: "A, AAAA, MX..." }
         - { name: rcode, in: query, schema: { type: string }, description: "NOERROR, NXDOMAIN, SERVFAIL, REFUSED" }
         - { name: source, in: query, schema: { type: string, enum: [local, cache, forwarder, blocked, refused, error] } }
+        - { name: cname, in: query, schema: { type: boolean }, description: "Only queries whose first answer is an alias (CNAME)" }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
         - { name: before, in: query, schema: { type: integer }, description: "Cursor: id of the last item of the previous page" }
@@ -3217,7 +3218,7 @@ components:
         time: { type: string, format: date-time }
         client: { type: string }
         name: { type: string }
-        type: { type: string }
+        type: { type: string, description: "Type asked by the client (QTYPE)" }
         rcode: { type: string }
         source: { type: string, enum: [local, cache, forwarder, blocked, refused, error] }
         latencyMs: { type: number }

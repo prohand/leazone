@@ -5056,6 +5056,8 @@ export interface paths {
                     /** @description NOERROR, NXDOMAIN, SERVFAIL, REFUSED */
                     rcode?: string;
                     source?: "local" | "cache" | "forwarder" | "blocked" | "refused" | "error";
+                    /** @description Only queries whose first answer is an alias (CNAME) */
+                    cname?: boolean;
                     from?: string;
                     to?: string;
                     /** @description Cursor: id of the last item of the previous page */
@@ -6659,6 +6661,7 @@ export interface components {
             time?: string;
             client?: string;
             name?: string;
+            /** @description Type asked by the client (QTYPE) */
             type?: string;
             rcode?: string;
             /** @enum {string} */
