@@ -98,7 +98,11 @@ type Engine struct {
 
 	probing atomic.Bool // a ProbeForwarders call is running
 
-	queries, local, forwarded, refused, failed, blocked, bogus, limited atomic.Uint64
+	// Dynamic updates: TSIG keys, signatures seen, what applies them.
+	tsig    tsigState
+	updater Updater
+
+	queries, local, forwarded, refused, failed, blocked, bogus, limited, updates atomic.Uint64
 }
 
 // Abuse limits.
@@ -238,6 +242,10 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 			m.Truncated = true
 			_ = w.WriteMsg(m)
 		}
+		return
+	}
+	if r.Opcode == dns.OpcodeUpdate {
+		e.serveUpdate(w, r, client)
 		return
 	}
 	start := time.Now()
@@ -652,6 +660,7 @@ type Stats struct {
 	Queries, Local, Forwarded, Refused, Failed uint64
 	Blocked, Bogus                             uint64
 	Limited                                    uint64 // dropped or refused by the abuse limits
+	Updates                                    uint64 // dynamic updates received (RFC 2136)
 	CacheEntries                               int
 	CacheHits, CacheMisses                     uint64
 }
@@ -660,7 +669,7 @@ type Stats struct {
 func (e *Engine) Stats() Stats {
 	return Stats{Queries: e.queries.Load(), Local: e.local.Load(), Forwarded: e.forwarded.Load(),
 		Refused: e.refused.Load(), Failed: e.failed.Load(),
-		Blocked: e.blocked.Load(), Bogus: e.bogus.Load(), Limited: e.limited.Load(), CacheEntries: e.cache.len(),
+		Blocked: e.blocked.Load(), Bogus: e.bogus.Load(), Limited: e.limited.Load(), Updates: e.updates.Load(), CacheEntries: e.cache.len(),
 		CacheHits: e.cache.hits.Load(), CacheMisses: e.cache.misses.Load()}
 }
 
@@ -751,7 +760,8 @@ func (e *Engine) start(l *listener) {
 			e.log.Error("DNS listen failed", "addr", hostport, "proto", "udp", "err", l.udpErr)
 		} else {
 			l.udpErr = ""
-			l.udp = &dns.Server{PacketConn: pc, Handler: e, UDPSize: ednsSize}
+			l.udp = &dns.Server{PacketConn: pc, Handler: e, UDPSize: ednsSize, TsigProvider: e.TsigProvider(),
+				MsgAcceptFunc: AcceptMsg}
 			l.udpDone = make(chan struct{})
 			go serve(e.log, l.udp, l.udpDone)
 		}
@@ -763,7 +773,8 @@ func (e *Engine) start(l *listener) {
 			e.log.Error("DNS listen failed", "addr", hostport, "proto", "tcp", "err", l.tcpErr)
 		} else {
 			l.tcpErr = ""
-			l.tcp = &dns.Server{Listener: e.tcp.wrap(ln), Handler: e, ReadTimeout: 5 * time.Second, IdleTimeout: func() time.Duration { return 10 * time.Second }}
+			l.tcp = &dns.Server{Listener: e.tcp.wrap(ln), Handler: e, ReadTimeout: 5 * time.Second, IdleTimeout: func() time.Duration { return 10 * time.Second },
+				TsigProvider: e.TsigProvider(), MsgAcceptFunc: AcceptMsg}
 			l.tcpDone = make(chan struct{})
 			go serve(e.log, l.tcp, l.tcpDone)
 		}

@@ -28,6 +28,7 @@ export const qk = {
   zone: (id: string) => ["dns", "zones", id] as const,
   records: (id: string) => ["dns", "zones", id, "records"] as const,
   forwarders: ["dns", "forwarders"] as const,
+  tsigKeys: ["dns", "tsig-keys"] as const,
   vlans: ["vlans"] as const,
   dhcp: ["dhcp"] as const,
   dhcpStatus: ["dhcp", "status"] as const,

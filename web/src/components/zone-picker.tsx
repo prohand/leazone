@@ -1,0 +1,51 @@
+import { useQuery } from "@tanstack/react-query"
+import { zonesQuery } from "@/api/queries"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
+import { BlockSpinner } from "./spinner"
+
+/** Checkbox list of the DNS zones (ids in `value`). */
+export function ZonePicker({
+  id,
+  value,
+  onChange,
+  invalid,
+}: {
+  id: string
+  value: string[]
+  onChange: (ids: string[]) => void
+  invalid?: boolean
+}) {
+  const zones = useQuery(zonesQuery)
+  const items = zones.data?.items ?? []
+  if (zones.isPending) return <BlockSpinner />
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">Aucune zone DNS. Créez d'abord une zone.</p>
+  const toggle = (zid: string, on: boolean) => onChange(on ? [...value, zid] : value.filter((v) => v !== zid))
+  return (
+    <div
+      id={id}
+      role="group"
+      aria-invalid={invalid || undefined}
+      className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3 aria-invalid:border-destructive"
+    >
+      {items.map((z) => {
+        const zid = z.id ?? ""
+        return (
+          <div key={zid} className="flex items-center gap-2">
+            <Checkbox id={`${id}-${zid}`} checked={value.includes(zid)} onCheckedChange={(v) => toggle(zid, v === true)} />
+            <Label htmlFor={`${id}-${zid}`} className="font-mono text-sm font-normal">
+              {z.name}
+            </Label>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Names of the zones of a list of ids ("zone supprimée" for a missing one). */
+export function useZoneNames() {
+  const zones = useQuery(zonesQuery)
+  const byId = new Map((zones.data?.items ?? []).map((z) => [z.id ?? "", z.name ?? ""]))
+  return (ids: string[] | null | undefined) => (ids ?? []).map((id) => byId.get(id) ?? "zone supprimée")
+}

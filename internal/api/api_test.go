@@ -40,6 +40,7 @@ import (
 	"github.com/prohand/leazone/internal/dnsmgr"
 	"github.com/prohand/leazone/internal/dnssec"
 	"github.com/prohand/leazone/internal/dnssrv"
+	"github.com/prohand/leazone/internal/dnsupdate"
 	"github.com/prohand/leazone/internal/netif"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/secrets"
@@ -161,6 +162,7 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	h.dnsPort = freePort(t)
 	h.dns = dnsmgr.New(dnsconf.New(db), dnssrv.New(log, h.dnsPort), h.ifaces, log)
 	h.dns.DB, h.dns.DNSSEC = db, dnssec.NewStore(db, box)
+	h.dns.TSIG = dnsupdate.NewStore(db, box, h.dns.Store)
 	h.blocking = blocking.NewManager(db, blocking.NewEngine(), dir, log)
 	h.dns.Engine.SetBlocker(h.blocking.Engine)
 	h.stats = stats.New()

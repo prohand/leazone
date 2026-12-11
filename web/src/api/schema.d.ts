@@ -1279,7 +1279,12 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create an API token, secret returned once (step-up required as for POST /me/passkeys/begin) */
+        /**
+         * Create an API token, secret returned once (step-up required as for POST /me/passkeys/begin)
+         * @description With `zones`, the token is limited to those DNS zones: it can only list them
+         *     (GET /dns/zones), read them and their records, export, import and change their
+         *     records. Every other route answers 403, whatever the owner's role.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -1295,6 +1300,8 @@ export interface paths {
                         scope: "read" | "write";
                         /** Format: date-time */
                         expiresAt?: string | null;
+                        /** @description Zone ids the token is limited to; null or absent = not limited. An empty list is refused. */
+                        zones?: string[] | null;
                     };
                 };
             };
@@ -2614,6 +2621,143 @@ export interface paths {
                 path: {
                     id: string;
                     rid: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/tsig-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** TSIG keys of the dynamic updates (admin). Secrets are never returned. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["TsigKey"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a TSIG key (admin, step-up required). The secret is generated and returned once.
+         * @description A signed dynamic update (RFC 2136, e.g. nsupdate, cert-manager rfc2136, external-dns,
+         *     acme.sh dns_nsupdate) may then change the manual records of the key's zones, limited
+         *     to `names` and `types` when given. Unsigned updates are always refused; on a cluster
+         *     only the primary accepts them.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TsigKeyInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            item?: components["schemas"]["TsigKey"];
+                            /** @description Base64 secret, shown once */
+                            secret?: string;
+                        };
+                    };
+                };
+                403: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/tsig-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the zones, names and types of a TSIG key (admin). Name, algorithm and secret do not change. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TsigKeyInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TsigKey"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Delete a TSIG key (admin, step-up required) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
                 };
                 cookie?: never;
             };
@@ -5619,6 +5763,8 @@ export interface components {
             prefix?: string;
             /** @enum {string} */
             scope?: "read" | "write";
+            /** @description Zone ids the token is limited to (null = every zone) */
+            zones?: string[] | null;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -5880,7 +6026,7 @@ export interface components {
             soa?: components["schemas"]["Soa"];
         };
         /** @enum {string} */
-        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS";
+        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS" | "CAA" | "HTTPS" | "SVCB";
         Record: {
             id?: string;
             /**
@@ -5918,6 +6064,11 @@ export interface components {
          *       MX: { preference, exchange }
          *       TXT: { text }  (long text is split in 255-byte strings automatically)
          *       SRV: { priority, weight, port, target }
+         *       CAA: { flags (0 or 128), tag (issue, issuewild, iodef), value }
+         *       SVCB / HTTPS: { priority (0 = alias mode), target ("." = the owner name), params }
+         *         params: "key=value" separated by spaces, keys mandatory, alpn, no-default-alpn
+         *         (no value), port, ipv4hint, ech (base64), ipv6hint, dohpath; e.g. "alpn=h2,h3 port=8443".
+         *         No params in alias mode.
          *     Host names may be relative to the zone (mail) or absolute (mail.maison.lan.).
          */
         RecordData: {
@@ -5930,6 +6081,56 @@ export interface components {
             priority?: number;
             weight?: number;
             port?: number;
+            flags?: number;
+            /** @enum {string} */
+            tag?: "issue" | "issuewild" | "iodef";
+            /** @example letsencrypt.org */
+            value?: string;
+            /** @example alpn=h2,h3 port=8443 */
+            params?: string;
+        };
+        /** @enum {string} */
+        TsigAlgorithm: "hmac-sha256" | "hmac-sha512";
+        TsigKey: {
+            id?: string;
+            /**
+             * @description Key name (without the final dot)
+             * @example cert-manager
+             */
+            name?: string;
+            algorithm?: components["schemas"]["TsigAlgorithm"];
+            /** @description Zone ids the key may change */
+            zones?: string[];
+            /** @description Name patterns relative to the zone (* = any characters); empty = every name */
+            names?: string[];
+            /** @description Record types; empty = every type */
+            types?: components["schemas"]["RecordType"][];
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        TsigKeyInput: {
+            /**
+             * @description Read at creation only
+             * @example cert-manager
+             */
+            name?: string;
+            algorithm?: components["schemas"]["TsigAlgorithm"];
+            zones: string[];
+            /**
+             * @example [
+             *       "_acme-challenge",
+             *       "_acme-challenge.*"
+             *     ]
+             */
+            names?: string[];
+            /**
+             * @example [
+             *       "TXT"
+             *     ]
+             */
+            types?: components["schemas"]["RecordType"][];
         };
         /** @enum {string} */
         ForwarderProtocol: "udp" | "tcp" | "dot" | "doh";

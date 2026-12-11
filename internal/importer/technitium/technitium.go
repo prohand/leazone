@@ -343,6 +343,15 @@ func (r tRecord) key() string {
 		val = r.str("text")
 	case "SRV":
 		val = r.str("priority") + " " + r.str("weight") + " " + r.str("port") + " " + r.str("target")
+	case "CAA":
+		val = r.str("flags") + " " + strings.ToLower(r.str("tag")) + " " + r.str("value")
+	case "SVCB", "HTTPS":
+		// Priority and target only: enough to tell the records of a name apart.
+		target := r.str("svcTargetName")
+		if target == "" {
+			target = "."
+		}
+		val = r.str("svcPriority") + " " + target
 	default:
 		return ""
 	}
@@ -387,6 +396,12 @@ func rrKey(rr dns.RR) string {
 		return recordKey(name, "TXT", strings.Join(raw, ""))
 	case *dns.SRV:
 		return recordKey(name, "SRV", fmt.Sprintf("%d %d %d %s", v.Priority, v.Weight, v.Port, v.Target))
+	case *dns.CAA:
+		return recordKey(name, "CAA", fmt.Sprintf("%d %s %s", v.Flag, strings.ToLower(v.Tag), v.Value))
+	case *dns.SVCB:
+		return recordKey(name, "SVCB", fmt.Sprintf("%d %s", v.Priority, v.Target))
+	case *dns.HTTPS:
+		return recordKey(name, "HTTPS", fmt.Sprintf("%d %s", v.Priority, v.Target))
 	}
 	return ""
 }
@@ -465,7 +480,7 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		}
 		lines = append(lines, rr.String())
 		switch rr.Header().Rrtype {
-		case 1, 28, 5, 15, 16, 33, 12, 2: // A AAAA CNAME MX TXT SRV PTR NS
+		case 1, 28, 5, 15, 16, 33, 12, 2, 257, 64, 65: // A AAAA CNAME MX TXT SRV PTR NS CAA SVCB HTTPS
 			n++
 		}
 	}

@@ -17,6 +17,7 @@ import { errorMessage, toastError } from "@/lib/errors"
 import { isCidr, isIP, lines } from "@/lib/net"
 import { WriteGuard } from "@/components/read-only"
 import { CacheFlushForm } from "@/pages/dns/cache-flush"
+import { TsigKeysCard } from "./tsig-keys-card"
 
 type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl"
 type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string }
@@ -54,6 +55,9 @@ export function DnsTab() {
       {/* The cache flush above is local to the node; the settings are replicated config. */}
       <WriteGuard block>
         <DnsSettingsForm />
+      </WriteGuard>
+      <WriteGuard block>
+        <TsigKeysCard />
       </WriteGuard>
     </div>
   )

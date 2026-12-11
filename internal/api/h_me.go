@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -338,13 +339,14 @@ type tokenResp struct {
 	Name       string     `json:"name"`
 	Prefix     string     `json:"prefix"`
 	Scope      string     `json:"scope"`
+	Zones      []string   `json:"zones"` // null = every zone
 	CreatedAt  time.Time  `json:"createdAt"`
 	ExpiresAt  *time.Time `json:"expiresAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
 }
 
 func toToken(t *auth.APIToken) tokenResp {
-	return tokenResp{t.ID, t.Name, t.Prefix, t.Scope, t.CreatedAt, t.ExpiresAt, t.LastUsedAt}
+	return tokenResp{t.ID, t.Name, t.Prefix, t.Scope, t.Zones, t.CreatedAt, t.ExpiresAt, t.LastUsedAt}
 }
 
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
@@ -365,18 +367,55 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		Name      string     `json:"name"`
 		Scope     string     `json:"scope"`
 		ExpiresAt *time.Time `json:"expiresAt"`
+		Zones     []string   `json:"zones"` // null = every zone
 	}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	plain, t, err := s.auth.CreateToken(r.Context(), current(r).User.ID, in.Name, in.Scope, in.ExpiresAt)
+	zones, err := s.checkTokenZones(r, in.Zones)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.record(r, "token.create", current(r).User.Username, audit.Success, map[string]any{"name": t.Name, "scope": t.Scope})
+	plain, t, err := s.auth.CreateZoneToken(r.Context(), current(r).User.ID, in.Name, in.Scope, in.ExpiresAt, zones)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	details := map[string]any{"name": t.Name, "scope": t.Scope}
+	if zones != nil {
+		details["zones"] = zones
+	}
+	s.record(r, "token.create", current(r).User.Username, audit.Success, details)
 	writeJSON(w, http.StatusCreated, map[string]any{"token": plain, "item": toToken(t)})
+}
+
+// checkTokenZones checks the zones a new token is limited to (ids, without
+// duplicates). nil stays nil: a token for every zone.
+func (s *Server) checkTokenZones(r *http.Request, in []string) ([]string, error) {
+	if in == nil {
+		return nil, nil
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, id := range in {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if s.dns == nil {
+			return nil, auth.ErrValidation{"zones": "zone inconnue"}
+		}
+		if _, err := s.dns.Store.Zone(r.Context(), id); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, auth.ErrValidation{"zones": "zone inconnue : " + id}
+			}
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
