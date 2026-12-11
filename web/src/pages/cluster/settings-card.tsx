@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { useWritable } from "@/hooks/use-cluster"
 import { fieldError, formError } from "@/lib/errors"
-import { formatDuration } from "@/lib/format"
+import { formatDuration, LOCALE } from "@/lib/format"
 
 type Form = {
   heartbeatMs: string
@@ -41,7 +41,7 @@ function toForm(s: ClusterSettings): Form {
 const int = (v: string) => (/^\d+$/.test(v.trim()) ? Number(v) : NaN)
 
 /** Seconds with at most one decimal, French style: 3 -> "3", 1.5 -> "1,5". */
-const secs = (ms: number) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 }).format(ms / 1000)
+const secs = (ms: number) => new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 }).format(ms / 1000)
 
 function validate(f: Form): Record<string, string> {
   const e: Record<string, string> = {}

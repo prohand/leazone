@@ -6,7 +6,7 @@ import { clusterSetupQuery, qk } from "@/api/queries"
 import type { ClusterCredentials, ClusterSetup, ClusterSetupRequest } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CopyButton } from "@/components/copy-button"
-import { Field } from "@/components/form-field"
+import { Field, LoadError } from "@/components/form-field"
 import { RestartOverlay } from "@/components/restart-wait"
 import { BlockSpinner } from "@/components/spinner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { errorMessage, fieldError, toastError } from "@/lib/errors"
+import { fieldError, toastError } from "@/lib/errors"
 
 type WitnessKind = "none" | "container" | "ping"
 
@@ -66,7 +66,7 @@ export function CreateClusterCard() {
   const [cred, setCred] = React.useState<ClusterCredentials | null>(null)
 
   if (info.isPending) return <BlockSpinner />
-  if (info.isError) return <p className="text-sm text-destructive">{errorMessage(info.error)}</p>
+  if (info.isError) return <LoadError error={info.error} onRetry={() => void info.refetch()} retrying={info.isFetching} />
   const setup = info.data
   if (setup.pending) return <PendingClusterCard />
 

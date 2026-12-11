@@ -24,7 +24,6 @@ import { Switch } from "@/components/ui/switch"
 import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, fmtInt, scopeInputOf } from "@/lib/dhcp"
-import { errorMessage } from "@/lib/errors"
 import { ScopeDialog } from "./scope-dialog"
 
 /** "192.168.20.100 – 192.168.20.199" -> ".100 – .199" when both share the first three octets. */
@@ -88,7 +87,25 @@ export default function ScopesPage() {
       {
         accessorKey: "name",
         header: ({ column }) => <SortHeader column={column} title="Nom" />,
-        cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
+        cell: ({ row }) => (
+          <div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium">{row.original.name}</span>
+              {row.original.enabled === false && (
+                <Badge variant="outline" className="border-warning/50 text-warning" title="Leazone ne répond plus aux clients de ce réseau.">
+                  désactivée
+                </Badge>
+              )}
+              {row.original.knownClientsOnly && (
+                <Badge variant="outline" title="Seuls les appareils réservés reçoivent une adresse.">
+                  clients connus
+                </Badge>
+              )}
+            </div>
+            {/* Narrow screens: the network column is hidden, the network goes here. */}
+            <span className="block font-mono text-xs text-muted-foreground @lg:hidden">{row.original.network}</span>
+          </div>
+        ),
       },
       {
         id: "vlan",
@@ -96,6 +113,7 @@ export default function ScopesPage() {
         // Scopes without a VLAN go last.
         sortFn: (a, b) => (a.original.vlanId ?? 10000) - (b.original.vlanId ?? 10000),
         header: ({ column }) => <SortHeader column={column} title="VLAN" />,
+        meta: { className: "hidden @xl:table-cell" },
         cell: ({ row }) =>
           row.original.vlanId == null ? (
             <span className="text-sm text-muted-foreground">—</span>
@@ -108,6 +126,7 @@ export default function ScopesPage() {
       {
         accessorKey: "network",
         header: "Réseau",
+        meta: { className: "hidden @lg:table-cell" },
         cell: ({ row }) => <span className="font-mono text-sm">{row.original.network}</span>,
       },
       {
@@ -115,6 +134,7 @@ export default function ScopesPage() {
         accessorFn: (s) => `${s.rangeStart} ${s.rangeEnd}`,
         header: "Plage",
         enableSorting: false,
+        meta: { className: "hidden @4xl:table-cell" },
         cell: ({ row }) => (
           <span
             className="font-mono text-xs whitespace-nowrap text-muted-foreground"
@@ -129,6 +149,7 @@ export default function ScopesPage() {
         accessorFn: (s) => s.mode ?? "none",
         header: ({ column }) => <SortHeader column={column} title="Mode" />,
         enableGlobalFilter: false,
+        meta: { className: "hidden @2xl:table-cell" },
         cell: ({ row }) => <ModeBadge mode={row.original.mode} />,
       },
       {
@@ -136,6 +157,7 @@ export default function ScopesPage() {
         accessorFn: (s) => s.usage?.percent ?? 0,
         header: ({ column }) => <SortHeader column={column} title="Remplissage" />,
         enableGlobalFilter: false,
+        meta: { className: "hidden @md:table-cell" },
         cell: ({ row }) => <ScopeUsageLine usage={row.original.usage} compact />,
       },
       {
@@ -143,6 +165,7 @@ export default function ScopesPage() {
         accessorFn: (s) => s.usage?.activeLeases ?? 0,
         header: ({ column }) => <SortHeader column={column} title="Baux actifs" />,
         enableGlobalFilter: false,
+        meta: { className: "hidden @3xl:table-cell" },
         cell: ({ getValue }) => <span className="tabular-nums">{fmtInt.format(getValue() as number)}</span>,
       },
       {
@@ -224,7 +247,7 @@ export default function ScopesPage() {
         actions={
           perms.allowed("config.write") && (
             <WriteGuard>
-              <Button onClick={() => setEditing({ scope: null })}>
+              <Button onClick={() => setEditing({ scope: null })} data-shortcut="new" aria-keyshortcuts="n">
                 <Plus /> Nouvelle étendue
               </Button>
             </WriteGuard>
@@ -232,7 +255,6 @@ export default function ScopesPage() {
         }
       />
       <DhcpStatusBanner />
-      {list.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(list.error)}</p>}
       {empty ? (
         <EmptyState
           icon={Network}
@@ -247,19 +269,24 @@ export default function ScopesPage() {
           }
         />
       ) : (
-        <DataTable
-          columns={columns}
-          data={list.data?.items}
-          loading={list.isPending}
-          getRowId={(s) => s.id ?? s.name ?? ""}
-          searchPlaceholder="Rechercher une étendue, un réseau…"
-          initialSorting={[{ id: "vlan", desc: false }]}
-          empty="Aucune étendue."
-          onRowClick={(s) =>
-            canConfig ? setEditing({ scope: s }) : navigate(`/dhcp/leases?scope=${encodeURIComponent(s.id ?? "")}`)
-          }
-          rowClassName={(s) => (s.enabled === false ? "opacity-60" : undefined)}
-        />
+        // Container queries: secondary columns appear when the table has room (no sideways scroll on phones).
+        <div className="@container">
+          <DataTable
+            columns={columns}
+            data={list.data?.items}
+            loading={list.isPending}
+            error={list.error}
+            onRetry={() => void list.refetch()}
+            retrying={list.isFetching}
+            getRowId={(s) => s.id ?? s.name ?? ""}
+            searchPlaceholder="Rechercher une étendue, un réseau…"
+            initialSorting={[{ id: "vlan", desc: false }]}
+            empty="Aucune étendue."
+            onRowClick={(s) =>
+              canConfig ? setEditing({ scope: s }) : navigate(`/dhcp/leases?scope=${encodeURIComponent(s.id ?? "")}`)
+            }
+          />
+        </div>
       )}
 
       <ScopeDialog

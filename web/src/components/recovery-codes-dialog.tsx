@@ -12,11 +12,12 @@ import {
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import { CopyButton } from "./copy-button"
+import { LOCALE } from "@/lib/format"
 
 function download(codes: string[]) {
   const text =
     "Leazone - codes de secours\n" +
-    `Créés le ${new Date().toLocaleString("fr-FR")}\n` +
+    `Créés le ${new Date().toLocaleString(LOCALE)}\n` +
     "Chaque code ne marche qu'une seule fois.\n\n" +
     codes.join("\n") +
     "\n"

@@ -6,7 +6,7 @@ import { api } from "@/api/client"
 import { blockListsQuery, qk } from "@/api/queries"
 import type { BlockList } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
+import { ActionsHeader, DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { EmptyState } from "@/components/empty-state"
 import { WriteGuard } from "@/components/read-only"
 import { Badge } from "@/components/ui/badge"
@@ -14,9 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { safeUrl, usePermissions } from "@/hooks/use-cluster"
 import { fmtInt, formatLabel } from "@/lib/blocking"
-import { errorMessage } from "@/lib/errors"
-import { formatDateTime, formatRelative } from "@/lib/format"
-import { cn } from "@/lib/utils"
+import { formatDateTime, formatRelative, LOCALE } from "@/lib/format"
 import { ListDialog } from "./list-dialog"
 
 export function ListsTab() {
@@ -66,10 +64,13 @@ export function ListsTab() {
         id: "name",
         accessorFn: (l) => `${l.name} ${l.url}`,
         header: ({ column }) => <SortHeader column={column} title="Nom" />,
-        sortFn: (a, b) => a.original.name.localeCompare(b.original.name, "fr"),
+        sortFn: (a, b) => a.original.name.localeCompare(b.original.name, LOCALE),
         cell: ({ row }) => (
-          <div className={cn("min-w-0 space-y-0.5", row.original.enabled === false && "opacity-60")}>
-            <div className="font-medium">{row.original.name}</div>
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{row.original.name}</span>
+              {row.original.enabled === false && <Badge variant="outline">désactivée</Badge>}
+            </div>
             <a
               href={safeUrl(row.original.url) || undefined}
               target="_blank"
@@ -118,11 +119,12 @@ export function ListsTab() {
       },
       {
         id: "actions",
+        header: () => <ActionsHeader />,
         enableSorting: false,
         enableGlobalFilter: false,
         cell: ({ row }) => {
           const l = row.original
-          if (!canEdit) return l.enabled === false ? <Badge variant="outline">désactivée</Badge> : null
+          if (!canEdit) return null
           return (
             <div className="flex items-center justify-end gap-1">
               <Switch
@@ -154,7 +156,7 @@ export function ListsTab() {
 
   const addButton = perms.allowed("config.write") && (
     <WriteGuard>
-      <Button onClick={() => setEditing({ list: null })}>
+      <Button onClick={() => setEditing({ list: null })} data-shortcut="new" aria-keyshortcuts="n">
         <Plus /> Ajouter une liste
       </Button>
     </WriteGuard>
@@ -162,7 +164,6 @@ export function ListsTab() {
 
   return (
     <div className="space-y-3">
-      {lists.isError && <p className="text-sm text-destructive">{errorMessage(lists.error)}</p>}
       {!lists.isPending && !lists.isError && items.length === 0 ? (
         <EmptyState
           icon={ListPlus}
@@ -176,6 +177,9 @@ export function ListsTab() {
           columns={columns}
           data={items}
           loading={lists.isPending}
+          error={lists.error}
+          onRetry={() => void lists.refetch()}
+          retrying={lists.isFetching}
           getRowId={(l) => l.id ?? l.url}
           searchPlaceholder="Rechercher une liste…"
           initialSorting={[{ id: "name", desc: false }]}

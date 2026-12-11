@@ -73,9 +73,12 @@ func (s *Server) registerClusterRoutes() {
 	s.handle("POST /cluster/failback", needStepUp(adm), s.clusterFailback)
 	s.handle("POST /cluster/promote", needStepUp(adm), s.clusterPromote)
 	s.handle("GET /cluster/conflicts", need(adm), s.listConflicts)
-	s.handle("POST /cluster/conflicts/{id}/reapply", need(adm), s.reapplyConflict)
-	s.handle("DELETE /cluster/conflicts/{id}", need(adm), s.dismissConflict)
-	s.handle("DELETE /cluster/conflicts", need(adm), s.dismissAllConflicts)
+	// A conflict row is written back as is, in any replicated table (users,
+	// tokens, second factors, security policy): step-up, like reapply-all.
+	// Dismissing drops the only record of a lost change: step-up too.
+	s.handle("POST /cluster/conflicts/{id}/reapply", needStepUp(adm), s.reapplyConflict)
+	s.handle("DELETE /cluster/conflicts/{id}", needStepUp(adm), s.dismissConflict)
+	s.handle("DELETE /cluster/conflicts", needStepUp(adm), s.dismissAllConflicts)
 	s.handle("POST /cluster/conflicts/reapply", needStepUp(adm), s.reapplyAllConflicts)
 }
 

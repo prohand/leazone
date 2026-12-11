@@ -469,7 +469,7 @@ func (s *Service) Authenticate(ctx context.Context, username, password, ip strin
 		return nil, ErrInvalidCredentials
 	}
 	username = name
-	release, err := s.GuardEnter(ctx, ipKey(ip), userKey(username))
+	release, err := s.GuardEnter(ctx, ipKey(ip), userKey(username), userNetKey(username, ip))
 	if err != nil {
 		return nil, err
 	}
@@ -491,12 +491,12 @@ func (s *Service) Authenticate(ctx context.Context, username, password, ip strin
 		s.log.Error("password hash unreadable", "user", username, "err", verr)
 	}
 	if u == nil || !ok || u.Disabled {
-		if err := s.GuardFail(ctx, ipKey(ip), userKey(username)); err != nil {
+		if err := s.GuardFail(ctx, ipKey(ip), userKey(username), userNetKey(username, ip)); err != nil {
 			return nil, err
 		}
 		return nil, ErrInvalidCredentials
 	}
-	if err := s.GuardReset(ctx, userKey(username)); err != nil {
+	if err := s.GuardReset(ctx, userKey(username), userNetKey(username, ip)); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -562,7 +562,14 @@ func ipKey(ip string) string {
 }
 
 func userKey(name string) string { return "user:" + strings.ToLower(name) }
-func mfaKey(name string) string  { return "mfa:" + strings.ToLower(name) }
+
+// userNetKey counts the password failures of one account from one client
+// network (the network of ipKey).
+func userNetKey(name, ip string) string {
+	return userKey(name) + "|" + strings.TrimPrefix(ipKey(ip), "ip:")
+}
+
+func mfaKey(name string) string { return "mfa:" + strings.ToLower(name) }
 
 // UserKey is the per-account password counter (unlocked by the CLI password reset).
 func UserKey(name string) string { return userKey(name) }

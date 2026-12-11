@@ -4,12 +4,14 @@ Serveur **DNS + DHCP** léger, avec haute disponibilité, interface web moderne,
 
 Fonctions :
 
-- **DNS** : zones locales, redirecteurs UDP/TCP/DoT/DoH avec bascule, cache, écoute par interface (jamais sur `0.0.0.0`).
-- **DHCP multi-VLAN** : direct ou par relais, isolation stricte par réseau, option 82, réservations, DNS automatique.
+- **DNS** : zones locales, redirecteurs UDP/TCP/DoT/DoH avec bascule, cache, écoute par interface (jamais sur `0.0.0.0`),
+  mises à jour dynamiques signées TSIG (RFC 2136) pour cert-manager, external-dns, acme.sh.
+- **DHCP multi-VLAN** : direct ou par relais, isolation stricte par réseau, option 82, réservations (import/export
+  CSV), DNS automatique, démarrage réseau PXE (BIOS/UEFI), classes de clients, « clients connus seulement ».
 - **Haute disponibilité** : 2 nœuds + témoin, bascule automatique en quelques secondes, IP virtuelle.
 - **Modules** : blocage des publicités, DNSSEC (signature et validation).
 - **Exploitation** : tableau de bord en direct, journaux des requêtes DNS et du DHCP, métriques Prometheus,
-  sauvegarde/restauration en un fichier, import depuis Technitium.
+  alertes (webhook, ntfy, e-mail, syslog), sauvegarde/restauration en un fichier, import depuis Technitium.
 - **Sécurité** : passkeys, TOTP, rôles, jetons d'API, audit ; conteneur non-root en lecture seule ; image signée.
 
 Le plan et les choix techniques sont dans [docs/PLAN.md](docs/PLAN.md).
@@ -247,13 +249,36 @@ Protections contre les abus (sans réglage) :
 
 ### 2. Zones
 
-- **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS. Le SOA est géré par la zone
+- **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Le SOA est géré par la zone
   (numéro de série mis à jour tout seul).
 - **Zone inverse** : tapez simplement le réseau, ex. `192.168.20.0/24` → `20.168.192.in-addr.arpa`.
 - Import / export au format BIND (fichier `.zone`), pratique pour migrer.
 - Les zones locales répondent à **tous** les clients ; la récursion (noms externes) est limitée aux
   *réseaux autorisés* (par défaut : réseaux privés RFC 1918, loopback, ULA IPv6, lien-local IPv6). Le CGNAT
   (`100.64.0.0/10`) n'y est plus par défaut : ajoutez-le si vos clients sont derrière un CGNAT à vous.
+
+### Mises à jour dynamiques (RFC 2136)
+
+Pour qu'un outil gère lui-même des enregistrements (cert-manager ou acme.sh pour le défi DNS-01, external-dns) :
+
+1. *Paramètres > DNS > Clés TSIG* : **Créer une clé** (hmac-sha256 ou hmac-sha512), choisir les zones permises et,
+   si besoin, les noms (`_acme-challenge.*`) et les types (`TXT`). Le secret n'est affiché **qu'une fois**.
+2. L'outil envoie ses mises à jour au port 53 de Leazone, signées avec cette clé. Exemple :
+
+```bash
+nsupdate -y hmac-sha256:acme:SECRET <<'END'
+server 192.168.1.2
+zone maison.lan
+update add _acme-challenge.www.maison.lan 60 TXT "jeton"
+send
+END
+```
+
+- Une mise à jour sans signature, avec une mauvaise clé, une heure décalée de plus de 5 min ou rejouée est refusée.
+- Seuls les enregistrements ajoutés à la main peuvent changer ; jamais ceux du DHCP, ni le SOA ou les NS de la zone.
+- En HA, seul le primaire accepte les mises à jour (le secondaire répond REFUSED).
+- Variante par l'API : un **jeton d'API limité à des zones** (*Mon compte > Jetons*) ne peut lire et modifier que
+  les enregistrements de ces zones.
 
 ### 3. Redirecteurs
 
@@ -328,6 +353,13 @@ Plage, exclusions, durée du bail, passerelle, DNS, domaine, NTP, options person
 réservations par MAC ou identifiant client, ping avant attribution (option, nécessite `NET_RAW`),
 seuil d'alerte de remplissage (80 % par défaut).
 
+- **Démarrage réseau (PXE)** : serveur de démarrage et fichier de démarrage par étendue, et **classes de clients**
+  (option 60, 77, 93 ou début d'adresse MAC) qui donnent d'autres réglages à certains clients (ex. `undionly.kpxe`
+  pour le BIOS, `ipxe.efi` pour l'UEFI). Bouton **Préréglage PXE**. Ordre : étendue < classe < réservation.
+- **Clients connus seulement** : seuls les appareils qui ont une réservation reçoivent une adresse.
+- **Réservations en CSV** : export, et import avec aperçu ligne par ligne (tout ou rien, 5000 lignes au plus).
+  Bouton **Prochaine IP libre** dans la fenêtre d'une réservation.
+
 ### DNS automatique
 
 Quand un client obtient un bail avec un nom d'hôte, Leazone crée :
@@ -335,7 +367,8 @@ Quand un client obtient un bail avec un nom d'hôte, Leazone crée :
 - un **PTR** dans la zone inverse du réseau (créée automatiquement avec l'étendue).
 
 Ils sont supprimés à la fin du bail. Un enregistrement **manuel** n'est jamais remplacé, et un nom déjà pris par
-un autre client actif n'est pas volé. Le nom d'une réservation passe avant celui envoyé par le client.
+un autre client actif n'est pas volé. Le nom d'une réservation passe avant celui envoyé par le client, et
+reste à elle : un autre client ne peut pas le prendre, même quand l'appareil réservé est éteint.
 Les noms `wpad`, `isatap` et `localhost` ne sont jamais enregistrés pour un client qui les envoie lui-même (un
 poste pourrait se faire passer pour le proxy du réseau) ; une réservation créée par l'admin peut les utiliser.
 
@@ -477,6 +510,15 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 - Rétention réglable : 7 jours et 500 Mo par défaut ; les plus anciens partent en premier.
 - Journalisation DNS désactivable (vie privée, ou très gros trafic). Sous forte charge, des entrées peuvent être
   sautées plutôt que de ralentir le DNS : le compteur « non écrites » l'indique.
+
+### Alertes (*Paramètres > Notifications*)
+
+Canaux : **webhook** (JSON, compatible Slack/Mattermost/Discord), **ntfy**, **e-mail** (SMTP) et **syslog**
+(RFC 5424, UDP ou TCP), plusieurs à la fois, avec un bouton **Tester**. Événements : bascule HA, changement de rôle,
+autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat bientôt expiré, liste de
+blocage pas à jour, sauvegarde en échec. Un message « résolu » suit quand le problème disparaît ; la même alerte
+n'est pas renvoyée avant 30 min (réglable). Les mots de passe et jetons des canaux sont chiffrés et jamais
+réaffichés.
 
 ### Prometheus
 
@@ -694,7 +736,8 @@ jusqu'à ce que les 3 hôtes soient à jour.
   (Google Authenticator, Aegis, Bitwarden…). Règles dans *Paramètres > Sécurité*.
 - **Actions sensibles** (supprimer un utilisateur, changer la sécurité, importer un certificat…) : Leazone redemande
   une passkey ou un code TOTP si la dernière vérification date de plus de 5 minutes.
-- **Blocage** : 5 échecs sur un compte (ou 20 depuis une IP) → blocage 1 min, doublé à chaque nouvel échec (max 1 h).
+- **Blocage** : 5 échecs sur un compte depuis un même réseau, 25 sur un compte au total, ou 20 depuis une IP →
+  blocage 1 min, doublé à chaque nouvel échec (max 1 h). Un inconnu ne bloque donc pas votre compte depuis sa machine.
   Au plus 4 vérifications de mot de passe en même temps (4 par IP) : au-delà, « réessayez dans quelques secondes ».
 - **Ajouter une passkey, un TOTP ou un jeton** demande une confirmation récente : passkey/TOTP, ou le mot de passe
   pour un compte qui n'a encore aucun facteur. Après le passage à « passkey seulement », un compte qui n'a qu'un TOTP

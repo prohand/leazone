@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { errorMessage } from "@/lib/errors"
+import { LoadError } from "@/components/form-field"
 import { formatDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
@@ -122,7 +122,7 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
         ) : list.isPending ? (
           <BlockSpinner />
         ) : list.isError ? (
-          <p className="text-sm text-destructive">{errorMessage(list.error)}</p>
+          <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : items.length === 0 ? (
           <p className="text-sm text-muted-foreground">Aucun conflit.</p>
         ) : (

@@ -4,6 +4,7 @@ import type { Forwarder } from "@/api/types"
 import { Sparkline } from "@/components/time-chart"
 import { forwarderTarget, protocolLabel } from "@/lib/dns"
 import { cn } from "@/lib/utils"
+import { LOCALE } from "@/lib/format"
 
 /*
  * Health of the forwarders: availability and answer time over a period
@@ -21,9 +22,9 @@ export type ForwarderRow = {
   series?: { avgMs?: number | null }[]
 }
 
-const pct = (v?: number | null) => (v === null || v === undefined ? "—" : `${v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %`)
+const pct = (v?: number | null) => (v === null || v === undefined ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })} %`)
 const ms = (v?: number | null) =>
-  v === null || v === undefined || v <= 0 ? "—" : `${v.toLocaleString("fr-FR", { maximumFractionDigits: v < 10 ? 1 : 0 })} ms`
+  v === null || v === undefined || v <= 0 ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: v < 10 ? 1 : 0 })} ms`
 
 export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRow[]; live?: boolean; periodLabel: string }) {
   const fq = useQuery(forwardersQuery)

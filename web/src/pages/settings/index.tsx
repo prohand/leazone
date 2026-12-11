@@ -8,13 +8,22 @@ import { GeneralTab } from "./general-tab"
 import { HttpsTab } from "./https-tab"
 import { ImportTab } from "./import-tab"
 import { ModulesTab } from "./modules-tab"
+import { NotificationsTab } from "./notifications-tab"
 import { SecurityTab } from "./security-tab"
 
 export default function SettingsPage() {
   const [params, setParams] = useSearchParams()
   const t = params.get("tab")
   const tab =
-    t === "security" || t === "https" || t === "dns" || t === "modules" || t === "import" || t === "backup" ? t : "general"
+    t === "security" ||
+    t === "https" ||
+    t === "dns" ||
+    t === "modules" ||
+    t === "notifications" ||
+    t === "import" ||
+    t === "backup"
+      ? t
+      : "general"
   return (
     <>
       <PageHeader title="Paramètres" description="Réglages du serveur. Réservé aux administrateurs." />
@@ -26,6 +35,7 @@ export default function SettingsPage() {
             <TabsTrigger value="https">HTTPS</TabsTrigger>
             <TabsTrigger value="dns">DNS</TabsTrigger>
             <TabsTrigger value="modules">Modules</TabsTrigger>
+            <TabsTrigger value="notifications">Notifications</TabsTrigger>
             <TabsTrigger value="import">Import</TabsTrigger>
             <TabsTrigger value="backup">Sauvegarde</TabsTrigger>
           </TabsList>
@@ -50,6 +60,11 @@ export default function SettingsPage() {
         <TabsContent value="modules" className="mt-4">
           <WriteGuard block>
             <ModulesTab />
+          </WriteGuard>
+        </TabsContent>
+        <TabsContent value="notifications" className="mt-4">
+          <WriteGuard block>
+            <NotificationsTab />
           </WriteGuard>
         </TabsContent>
         <TabsContent value="import" className="mt-4">

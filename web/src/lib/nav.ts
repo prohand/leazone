@@ -65,7 +65,7 @@ export const navGroups: NavGroup[] = [
       { title: "Cluster", path: "/cluster", icon: Server, keywords: ["HA", "haute disponibilité", "témoin"] },
       { title: "Journaux", path: "/logs", icon: ScrollText, keywords: ["audit", "logs", "requêtes", "DHCP", "historique"] },
       { title: "Utilisateurs", path: "/users", icon: Users, adminOnly: true, keywords: ["comptes"] },
-      { title: "Paramètres", path: "/settings", icon: Settings, adminOnly: true, keywords: ["sécurité", "HTTPS", "certificat", "sauvegarde", "restaurer"] },
+      { title: "Paramètres", path: "/settings", icon: Settings, adminOnly: true, keywords: ["sécurité", "HTTPS", "certificat", "sauvegarde", "restaurer", "notifications", "alertes"] },
     ],
   },
 ]

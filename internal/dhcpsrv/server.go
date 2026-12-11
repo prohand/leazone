@@ -63,12 +63,19 @@ func NewServer(e *Engine, port int, log *slog.Logger) *Server {
 }
 
 // admit applies the rate limits to a received request.
+//
+// giaddr is written by the sender: it only gets its own bucket when it names
+// a configured relay, and the receiving interface is always part of the
+// key. Otherwise random giaddr values would fill the key table (new keys
+// are then refused everywhere), escape the interface limit, or drain the
+// bucket of a real relay from another network.
 func (s *Server) admit(p Packet) bool {
 	link := "if:" + strconv.Itoa(p.IfIndex)
-	if gi := ipOf(p.Msg.GatewayIPAddr); gi.IsValid() && !gi.IsUnspecified() {
-		link = "gi:" + gi.String()
+	if gi := ipOf(p.Msg.GatewayIPAddr); gi.IsValid() && !gi.IsUnspecified() && s.Engine.knownRelay(gi) {
+		link += "|gi:" + gi.String()
 	}
-	return s.perLink.Allow(link) && s.perMAC.Allow(string(p.Msg.ClientHWAddr))
+	mac := strconv.Itoa(p.IfIndex) + "|" + string(p.Msg.ClientHWAddr)
+	return s.perLink.Allow(link) && s.perMAC.Allow(mac)
 }
 
 // drop counts a request dropped by the flood protection and warns at most

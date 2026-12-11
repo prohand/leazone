@@ -629,3 +629,39 @@ func TestReapplyAllIsAtomic(t *testing.T) {
 		t.Fatal("not applied")
 	}
 }
+
+// DHCP classes, boot settings, "known clients only" and per-reservation
+// options (migration 0007) are config: journaled and in snapshots.
+func TestDHCPClassesReplicate(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	if err := b.SetRecording(ctx, false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.BeginEpoch(ctx, 1, "A", "node1", "bootstrap"); err != nil {
+		t.Fatal(err)
+	}
+	scope(t, adb, "s1", "LAN")
+	exec(t, adb, `UPDATE dhcp_scopes SET classes = '[{"name":"UEFI","arch":[7]}]', known_clients_only = 1, boot_file = 'pxelinux.0',
+		next_server = '10.0.0.5' WHERE id = 's1'`)
+	exec(t, adb, `INSERT INTO dhcp_reservations(id, scope_id, mac, ip, boot_file, options, created_at, updated_at)
+		VALUES ('r1', 's1', '02:00:00:00:00:01', '10.0.0.10', 'x.efi', '[{"code":150,"type":"ip","value":"10.0.0.6"}]', 1, 1)`)
+	ch, _ := a.ChangesAfter(ctx, 0, 1000)
+	if err := b.Apply(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	sameConfig(t, a, b)
+	if count(bdb, `SELECT COUNT(*) FROM dhcp_scopes WHERE known_clients_only = 1 AND classes LIKE '%UEFI%' AND next_server = '10.0.0.5'`) != 1 ||
+		count(bdb, `SELECT COUNT(*) FROM dhcp_reservations WHERE boot_file = 'x.efi' AND options LIKE '%150%'`) != 1 {
+		t.Fatal("new DHCP columns not replicated")
+	}
+	snap, err := a.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := snap.Tables["dhcp_scopes"]
+	if len(rows) != 1 || rows[0]["classes"] == nil || rows[0]["known_clients_only"] == nil {
+		t.Fatal("classes missing from the snapshot")
+	}
+}

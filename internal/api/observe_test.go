@@ -107,6 +107,18 @@ func TestDashboardAndLogs(t *testing.T) {
 	if s := c.do("PUT", "/api/v1/logs/settings", map[string]any{"dnsQueries": false, "dhcpEvents": true, "retentionDays": 3, "maxSizeMb": 100}, nil); s != 200 {
 		t.Fatalf("settings: %d", s)
 	}
+	// An API token may keep or extend the logs, not erase them (that is a
+	// purge: step-up only).
+	var tk struct{ Token string }
+	if s := c.do("POST", "/api/v1/me/tokens", map[string]string{"name": "auto", "scope": "write"}, &tk); s != 201 {
+		t.Fatalf("token: %d", s)
+	}
+	bot := h.client()
+	bot.token = tk.Token
+	bot.expect("PUT", "/api/v1/logs/settings", map[string]any{"dnsQueries": false, "dhcpEvents": true, "retentionDays": 1, "maxSizeMb": 100}, 403, TForbidden)
+	if s := bot.do("PUT", "/api/v1/logs/settings", map[string]any{"dnsQueries": false, "dhcpEvents": true, "retentionDays": 30, "maxSizeMb": 100}, nil); s != 200 {
+		t.Fatalf("longer retention with a token: %d", s)
+	}
 	h.qlog.AddDNS(querylog.DNSEntry{Time: now, Client: "1.1.1.1", Name: "ignored.example", Source: "cache"})
 	h.qlog.Flush()
 	var st struct{ DNSEntries, DHCPEntries int }

@@ -24,7 +24,7 @@ export function humanDuration(seconds: number): string {
   return parts.join(" ")
 }
 
-export const recordTypes: RecordType[] = ["A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS"]
+export const recordTypes: RecordType[] = ["A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "CAA", "HTTPS", "SVCB"]
 
 export const recordTypeHelp: Record<RecordType, string> = {
   A: "Adresse IPv4 d'un nom.",
@@ -35,9 +35,22 @@ export const recordTypeHelp: Record<RecordType, string> = {
   SRV: "Emplacement d'un service (port et serveur).",
   PTR: "Nom associé à une adresse IP (zone inverse).",
   NS: "Serveur DNS faisant autorité pour un nom.",
+  CAA: "Autorités de certification qui peuvent créer un certificat pour ce nom.",
+  HTTPS: "Comment joindre un site web (protocoles, port, adresses) en une seule requête.",
+  SVCB: "Comme HTTPS, pour un autre service (ex. : DNS chiffré).",
 }
 
-export const lookupTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "SOA"] as const
+/** Tags of a CAA record, with a short French explanation. */
+export const caaTags = [
+  { value: "issue", label: "issue : peut créer des certificats" },
+  { value: "issuewild", label: "issuewild : peut créer des certificats « joker » (*.)" },
+  { value: "iodef", label: "iodef : où signaler une demande refusée" },
+] as const
+
+/** Parameters of SVCB / HTTPS records accepted by the server. */
+export const svcParamKeys = ["mandatory", "alpn", "no-default-alpn", "port", "ipv4hint", "ech", "ipv6hint", "dohpath"]
+
+export const lookupTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "SOA", "CAA", "HTTPS", "SVCB"] as const
 
 export const interfaceTypeLabel: Record<InterfaceType, string> = {
   physical: "Physique",

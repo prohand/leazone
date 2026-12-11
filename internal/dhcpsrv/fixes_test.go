@@ -245,3 +245,13 @@ func TestReservedAddressInConflictLog(t *testing.T) {
 		t.Fatalf("log: %s", out)
 	}
 }
+
+// The host name of a DHCP event is cleaned of control characters.
+func TestEventHostnameCleaned(t *testing.T) {
+	if got := cleanHostname("pc\x1b[31m\nbad\xff" + strings.Repeat("x", 100)); strings.ContainsAny(got, "\x1b\n") || len([]rune(got)) > 64 {
+		t.Fatalf("not cleaned: %q", got)
+	}
+	if got := cleanHostname("iPhone de Léa"); got != "iPhone de Léa" {
+		t.Fatalf("normal name changed: %q", got)
+	}
+}

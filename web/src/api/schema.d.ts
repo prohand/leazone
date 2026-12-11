@@ -1279,7 +1279,12 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create an API token, secret returned once (step-up required as for POST /me/passkeys/begin) */
+        /**
+         * Create an API token, secret returned once (step-up required as for POST /me/passkeys/begin)
+         * @description With `zones`, the token is limited to those DNS zones: it can only list them
+         *     (GET /dns/zones), read them and their records, export, import and change their
+         *     records. Every other route answers 403, whatever the owner's role.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -1295,6 +1300,8 @@ export interface paths {
                         scope: "read" | "write";
                         /** Format: date-time */
                         expiresAt?: string | null;
+                        /** @description Zone ids the token is limited to; null or absent = not limited. An empty list is refused. */
+                        zones?: string[] | null;
                     };
                 };
             };
@@ -1925,6 +1932,120 @@ export interface paths {
                         "application/json": components["schemas"]["AcmeView"];
                     };
                 };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Alert settings (no secret) and the events that can be sent (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NotifyView"];
+                    };
+                };
+            };
+        };
+        /**
+         * Save the alert channels and events (admin, step-up required)
+         * @description The whole list of channels. An empty secret keeps the saved one (same id and type), clearSecret removes it. A channel without a known id is new (the server gives its id). Replicated to the other node, part of the backups. Webhook body (JSON POST): source ("leazone"), event, key, severity (warning, critical, info, resolved), resolved, title, message, node, time, and text / content (summary for Slack, Mattermost, Discord).
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NotifyInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NotifyView"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/notifications/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test message to one saved channel, enabled or not (admin)
+         * @description Works on every node of a cluster. Only saved channels: a saved secret is never sent to an address not saved with it. The result of the delivery is in the answer (ok, error), 422 for an unknown channel.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        channelId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Delivery result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            /** @description Why the delivery failed (French), empty when ok */
+                            error: string;
+                        };
+                    };
+                };
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2633,6 +2754,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dns/tsig-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** TSIG keys of the dynamic updates (admin). Secrets are never returned. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["TsigKey"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a TSIG key (admin, step-up required). The secret is generated and returned once.
+         * @description A signed dynamic update (RFC 2136, e.g. nsupdate, cert-manager rfc2136, external-dns,
+         *     acme.sh dns_nsupdate) may then change the manual records of the key's zones, limited
+         *     to `names` and `types` when given. Unsigned updates are always refused; on a cluster
+         *     only the primary accepts them.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TsigKeyInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            item?: components["schemas"]["TsigKey"];
+                            /** @description Base64 secret, shown once */
+                            secret?: string;
+                        };
+                    };
+                };
+                403: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/tsig-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the zones, names and types of a TSIG key (admin, step-up). Name, algorithm and secret do not change. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TsigKeyInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TsigKey"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Delete a TSIG key (admin, step-up required) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dns/forwarders": {
         parameters: {
             query?: never;
@@ -3151,6 +3409,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dhcp/scopes/{id}/next-free-ip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Propose an address for a new reservation
+         * @description First address of the network outside the dynamic range, else inside it, that is not the gateway, a DNS/NTP
+         *     server, a host address of the cluster, excluded, reserved or leased.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NextFreeIp"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dhcp/reservations": {
         parameters: {
             query?: never;
@@ -3184,7 +3486,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create a reservation (leases.write) */
+        /** Create a reservation (leases.write; boot settings and options need config.write) */
         post: {
             parameters: {
                 query?: never;
@@ -3205,6 +3507,52 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Reservation"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/reservations/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import reservations from a CSV file (leases.write)
+         * @description Header line required; separator ";", "," or tab. Columns (any order): scope (name or id) or network, mac, ip,
+         *     hostname, description, clientId. Lines are checked like single reservations. Nothing is saved when one line has
+         *     an error (all or nothing) or with dryRun=true. A line equal to an existing reservation (same scope, address and
+         *     device) is left as is, or only updates its hostname and description.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReservationImportInput"];
+                };
+            };
+            responses: {
+                /** @description Result per line */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReservationImportResult"];
                     };
                 };
             };
@@ -3816,7 +4164,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Ignore every pending conflict of this node (admin) */
+        /** Ignore every pending conflict of this node (admin, step-up) */
         delete: {
             parameters: {
                 query?: never;
@@ -3902,7 +4250,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply the lost change on the primary (admin) */
+        /** Apply the lost change on the primary (admin, step-up) */
         post: {
             parameters: {
                 query?: never;
@@ -3943,7 +4291,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Ignore a conflict (admin) */
+        /** Ignore a conflict (admin, step-up) */
         delete: {
             parameters: {
                 query?: never;
@@ -5619,6 +5967,8 @@ export interface components {
             prefix?: string;
             /** @enum {string} */
             scope?: "read" | "write";
+            /** @description Zone ids the token is limited to (null = every zone) */
+            zones?: string[] | null;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -5743,6 +6093,82 @@ export interface components {
             staging?: string;
             /** @description The certificate is given as files in /data/tls: Let's Encrypt cannot be used */
             fileManaged?: boolean;
+        };
+        /** @description Alert channel. Only the fields of its type are used. */
+        NotifyChannel: {
+            id: string;
+            /** @enum {string} */
+            type: "webhook" | "ntfy" | "email" | "syslog";
+            name: string;
+            enabled: boolean;
+            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default */
+            url?: string;
+            /** @description webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret) */
+            header?: string;
+            /** @description ntfy topic */
+            topic?: string;
+            /** @description email: SMTP server; syslog: server */
+            host?: string;
+            /** @description email: 587 (starttls), 465 (tls), 25 (none) by default; syslog: 514 */
+            port?: number;
+            /**
+             * @description email
+             * @enum {string}
+             */
+            security?: "starttls" | "tls" | "none";
+            /** @description email: SMTP account (needs starttls or tls) */
+            username?: string;
+            /** @example Leazone <leazone@example.org> */
+            from?: string;
+            to?: string[];
+            /**
+             * @description syslog (RFC 5424; octet counting framing in TCP)
+             * @enum {string}
+             */
+            protocol?: "udp" | "tcp";
+        };
+        NotifyChannelView: components["schemas"]["NotifyChannel"] & {
+            /** @description A secret is saved (webhook header value, ntfy token, SMTP password); never returned */
+            secretSet: boolean;
+        };
+        NotifyChannelInput: components["schemas"]["NotifyChannel"] & {
+            /** @description Webhook header value, ntfy token (or user:password), SMTP password. Empty: keep the saved one */
+            secret?: string;
+            clearSecret?: boolean;
+        };
+        NotifySettings: {
+            channels: components["schemas"]["NotifyChannelView"][];
+            /** @description Event type: sent or not */
+            events: {
+                [key: string]: boolean;
+            };
+            /**
+             * @description Same event (same subject) not sent again within this delay
+             * @default 30
+             */
+            cooldownMinutes: number;
+        };
+        NotifyInput: {
+            channels?: components["schemas"]["NotifyChannelInput"][];
+            /** @description Missing types stay on */
+            events?: {
+                [key: string]: boolean;
+            };
+            /** @description 0 = 30 */
+            cooldownMinutes?: number;
+        };
+        NotifyEventType: {
+            /** @enum {string} */
+            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed";
+            title: string;
+            help: string;
+            /** @description A second message tells when the problem is over */
+            resolves: boolean;
+        };
+        NotifyView: {
+            settings: components["schemas"]["NotifySettings"];
+            /** @description Events, display order */
+            events: components["schemas"]["NotifyEventType"][];
         };
         AuditEntry: {
             id?: string;
@@ -5880,7 +6306,7 @@ export interface components {
             soa?: components["schemas"]["Soa"];
         };
         /** @enum {string} */
-        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS";
+        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS" | "CAA" | "HTTPS" | "SVCB";
         Record: {
             id?: string;
             /**
@@ -5918,6 +6344,11 @@ export interface components {
          *       MX: { preference, exchange }
          *       TXT: { text }  (long text is split in 255-byte strings automatically)
          *       SRV: { priority, weight, port, target }
+         *       CAA: { flags (0 or 128), tag (issue, issuewild, iodef), value }
+         *       SVCB / HTTPS: { priority (0 = alias mode), target ("." = the owner name), params }
+         *         params: "key=value" separated by spaces, keys mandatory, alpn, no-default-alpn
+         *         (no value), port, ipv4hint, ech (base64), ipv6hint, dohpath; e.g. "alpn=h2,h3 port=8443".
+         *         No params in alias mode.
          *     Host names may be relative to the zone (mail) or absolute (mail.maison.lan.).
          */
         RecordData: {
@@ -5930,6 +6361,56 @@ export interface components {
             priority?: number;
             weight?: number;
             port?: number;
+            flags?: number;
+            /** @enum {string} */
+            tag?: "issue" | "issuewild" | "iodef";
+            /** @example letsencrypt.org */
+            value?: string;
+            /** @example alpn=h2,h3 port=8443 */
+            params?: string;
+        };
+        /** @enum {string} */
+        TsigAlgorithm: "hmac-sha256" | "hmac-sha512";
+        TsigKey: {
+            id?: string;
+            /**
+             * @description Key name (without the final dot)
+             * @example cert-manager
+             */
+            name?: string;
+            algorithm?: components["schemas"]["TsigAlgorithm"];
+            /** @description Zone ids the key may change */
+            zones?: string[];
+            /** @description Name patterns relative to the zone (* = any characters); empty = every name */
+            names?: string[];
+            /** @description Record types; empty = every type */
+            types?: components["schemas"]["RecordType"][];
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        TsigKeyInput: {
+            /**
+             * @description Read at creation only
+             * @example cert-manager
+             */
+            name?: string;
+            algorithm?: components["schemas"]["TsigAlgorithm"];
+            zones: string[];
+            /**
+             * @example [
+             *       "_acme-challenge",
+             *       "_acme-challenge.*"
+             *     ]
+             */
+            names?: string[];
+            /**
+             * @example [
+             *       "TXT"
+             *     ]
+             */
+            types?: components["schemas"]["RecordType"][];
         };
         /** @enum {string} */
         ForwarderProtocol: "udp" | "tcp" | "dot" | "doh";
@@ -6029,6 +6510,62 @@ export interface components {
             /** @description ips: comma separated; bool: true/false; hex: e.g. 01:02:0a */
             value: string;
         };
+        /**
+         * @description Clients matching every given criterion get the class settings (boot server, boot file, options replacing
+         *     those of the same code). At least one criterion and one setting.
+         */
+        DhcpClass: {
+            /** @example PXE UEFI x64 */
+            name: string;
+            /** @description Start of option 60, case-insensitive (e.g. PXEClient, HTTPClient) */
+            vendorClass?: string;
+            /** @description One of the option 77 values, case-insensitive (e.g. iPXE) */
+            userClass?: string;
+            /** @description Option 93 (RFC 4578): 0 BIOS, 6 UEFI x86, 7 and 9 UEFI x64, 11 UEFI ARM64, 16 UEFI x64 HTTP, 19 UEFI ARM64 HTTP */
+            arch?: number[];
+            /** @description Start of the MAC address, e.g. 00:11:22 */
+            macPrefix?: string;
+            /** @description Boot server (siaddr) */
+            nextServer?: string;
+            /** @description Boot file name (file field, option 67 when asked for) */
+            bootFile?: string;
+            options?: components["schemas"]["DhcpOption"][];
+        };
+        NextFreeIp: {
+            /** @description null when the network is full */
+            ip?: string | null;
+            /** @description true when only the dynamic range had a free address */
+            inRange?: boolean;
+        };
+        ReservationImportInput: {
+            /** @description File content (UTF-8) */
+            csv: string;
+            /** @description Scope of the lines without scope nor network column */
+            scopeId?: string;
+            /** @default false */
+            dryRun?: boolean;
+        };
+        ReservationImportResult: {
+            dryRun?: boolean;
+            /** @description true when the reservations were saved */
+            applied?: boolean;
+            created?: number;
+            updated?: number;
+            unchanged?: number;
+            errors?: number;
+            lines?: {
+                /** @description Line number in the file (the header is line 1) */
+                line?: number;
+                scopeName?: string;
+                ip?: string;
+                mac?: string;
+                clientId?: string;
+                hostname?: string;
+                /** @enum {string} */
+                action?: "create" | "update" | "unchanged" | "error";
+                error?: string;
+            }[];
+        };
         IpRange: {
             start: string;
             end: string;
@@ -6055,6 +6592,17 @@ export interface components {
             domain?: string;
             ntpServers?: string[];
             options?: components["schemas"]["DhcpOption"][];
+            /** @description Boot server sent in the siaddr field (PXE, TFTP); empty = this server */
+            nextServer?: string;
+            /** @description Boot file name sent in the file field (and option 67 when asked for) */
+            bootFile?: string;
+            /** @description Client classes, in order; the first one matching a client gives its settings instead of the scope's. */
+            classes?: components["schemas"]["DhcpClass"][];
+            /**
+             * @description Only clients with a reservation get an address; others are ignored (event "ignored")
+             * @default false
+             */
+            knownClientsOnly?: boolean;
             /** @description Direct mode: host interface in this network (e.g. eno1.20) */
             interface?: string | null;
             /** @description Relay mode: accept requests relayed with a giaddr in this network */
@@ -6091,6 +6639,12 @@ export interface components {
             ip: string;
             hostname?: string;
             description?: string;
+            /** @description Boot server for this client only (replaces the scope and class value) */
+            nextServer?: string;
+            /** @description Boot file for this client only */
+            bootFile?: string;
+            /** @description Options for this client only, replacing those of the same code */
+            options?: components["schemas"]["DhcpOption"][];
         };
         Reservation: components["schemas"]["ReservationInput"] & {
             id?: string;
@@ -6660,6 +7214,8 @@ export interface components {
             /** Format: date-time */
             time?: string;
             client?: string;
+            /** @description Host name of the client's active DHCP lease (now, not at the time of the query). Absent when the client has no active lease with a host name. */
+            clientName?: string;
             name?: string;
             /** @description Type asked by the client (QTYPE) */
             type?: string;

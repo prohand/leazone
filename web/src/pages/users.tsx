@@ -7,7 +7,6 @@ import { qk } from "@/api/queries"
 import type { Role, User } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
-import { LoadError } from "@/components/form-field"
 import { PageHeader } from "@/components/page-header"
 import { RoleBadge } from "@/components/role-badge"
 import { SecretOnceDialog } from "@/components/secret-once-dialog"
@@ -277,23 +276,23 @@ export default function UsersPage() {
         description="Comptes qui peuvent ouvrir l'interface ou utiliser l'API."
         actions={
           <WriteGuard>
-            <Button onClick={() => setCreating(true)}>
+            <Button onClick={() => setCreating(true)} data-shortcut="new" aria-keyshortcuts="n">
               <UserPlus /> Ajouter un utilisateur
             </Button>
           </WriteGuard>
         }
       />
-      {list.isError && (
-        <LoadError className="mb-3" error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
-      )}
       <DataTable
         columns={columns}
         data={data}
         loading={list.isPending}
+        error={list.error}
+        onRetry={() => void list.refetch()}
+        retrying={list.isFetching}
         getRowId={(u) => u.id ?? u.username ?? ""}
         searchPlaceholder="Rechercher un utilisateur…"
         initialSorting={[{ id: "username", desc: false }]}
-        empty={list.isError ? "Liste indisponible." : "Aucun utilisateur."}
+        empty="Aucun utilisateur."
         toolbar={
           <Select value={roleFilter} onValueChange={(v) => setRoleFilter(v as "all" | Role)}>
             <SelectTrigger className="w-44" aria-label="Filtrer par rôle">

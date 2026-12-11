@@ -241,7 +241,38 @@ func (e *Engine) relayScope(p Packet, gi netip.Addr) *scopeRT {
 		e.log.Debug("DHCP relayed request ignored: sent from a directly served network", "giaddr", gi, "src", p.Src, "scope", s.Name)
 		return nil
 	}
+	// Same for a client of a relayed network: only the relay (its gateway)
+	// sends from there. Without this, a client of VLAN A could forge the
+	// giaddr of VLAN B and drain its pool or squat its DNS names.
+	if p.Src.IsValid() && p.Src != gi && !s.trustsRelay(p.Src) && e.relayedClient(p.Src) {
+		e.log.Debug("DHCP relayed request ignored: sent by a client of a relayed network", "giaddr", gi, "src", p.Src, "scope", s.Name)
+		return nil
+	}
 	return s
+}
+
+// relayedClient reports whether a is a host of a relayed network other than
+// its gateway (the relay).
+func (e *Engine) relayedClient(a netip.Addr) bool {
+	for _, s := range e.ordered {
+		if s.Enabled && s.Relay && s.prefix.Contains(a) && a != s.gateway {
+			return true
+		}
+	}
+	return false
+}
+
+// knownRelay reports whether gi can be the giaddr of a configured relay: in
+// the network of an enabled relayed scope, or listed in its relay agents.
+func (e *Engine) knownRelay(gi netip.Addr) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.ordered {
+		if s.Enabled && s.Relay && (s.prefix.Contains(gi) || s.trustsRelay(gi)) {
+			return true
+		}
+	}
+	return false
 }
 
 // servedDirectly reports whether a is on a network where DHCP answers
@@ -291,19 +322,24 @@ func (e *Engine) localAddr(p Packet, s *scopeRT) netip.Addr {
 
 // Handle processes one request and returns the reply (nil = no answer).
 func (e *Engine) Handle(ctx context.Context, p Packet) *Reply {
-	r := e.handle(ctx, p)
+	r, ignored := e.handle(ctx, p)
 	// The lease must be on disk before the client is told about it.
 	e.persisted(ctx)
 	if e.OnEvent != nil {
-		e.emit(p, r)
+		e.emit(p, r, ignored)
 	}
 	return r
 }
 
-func (e *Engine) handle(ctx context.Context, p Packet) *Reply {
+// unknownClient is the reason logged when a scope serves known clients only.
+const unknownClient = "client inconnu : l'étendue ne sert que les appareils réservés"
+
+// handle processes a request. ignored tells why a request this node
+// should answer got no reply (empty when there is nothing to report).
+func (e *Engine) handle(ctx context.Context, p Packet) (_ *Reply, ignored string) {
 	m := p.Msg
 	if m.OpCode != dhcpv4.OpcodeBootRequest {
-		return nil
+		return nil, ""
 	}
 	mt := m.MessageType()
 	mac := m.ClientHWAddr.String()
@@ -312,7 +348,7 @@ func (e *Engine) handle(ctx context.Context, p Packet) *Reply {
 		// No client identity (hlen 0, no option 61): it could not be told
 		// apart from other such clients or from a declined address.
 		e.log.Debug("DHCP request ignored: no client identity", "type", mt, "giaddr", m.GatewayIPAddr, "ifindex", p.IfIndex)
-		return nil
+		return nil, ""
 	}
 
 	e.mu.Lock()
@@ -327,28 +363,39 @@ func (e *Engine) handle(ctx context.Context, p Packet) *Reply {
 		e.mu.Unlock()
 		e.log.Debug("DHCP request ignored: no scope for this interface/relay", "type", mt, "mac", mac,
 			"giaddr", m.GatewayIPAddr, "ifindex", p.IfIndex)
-		return nil
+		return nil, ""
 	}
 	if !src.IsValid() {
 		e.mu.Unlock()
 		e.log.Warn("DHCP: no local IPv4 address to answer from", "scope", s.Name)
-		return nil
+		return nil, ""
 	}
 	e.mu.Unlock()
 
 	if !e.answers(p, mt, src) {
-		return nil
+		return nil, ""
+	}
+	// Known clients only: no address for a client without a reservation.
+	// Ignored rather than refused (NAK), like "deny unknown-clients": another
+	// server may serve it. Its current lease simply runs out.
+	if s.KnownOnly && s.reservationFor(mac, cid) == nil &&
+		(mt == dhcpv4.MessageTypeDiscover || mt == dhcpv4.MessageTypeRequest) {
+		if sid := ipOf(m.ServerIdentifier()); sid.IsValid() && !sid.IsUnspecified() && sid != src {
+			return nil, "" // it chose another server: nothing to report
+		}
+		e.log.Debug("DHCP request ignored: unknown client", "type", mt, "mac", mac, "scope", s.Name)
+		return nil, unknownClient
 	}
 	switch mt {
 	case dhcpv4.MessageTypeDiscover:
-		return e.discover(ctx, p, s, src, mac, cid)
+		return e.discover(ctx, p, s, src, mac, cid), ""
 	case dhcpv4.MessageTypeRequest:
 		r := e.request(ctx, p, s, src, mac, cid)
 		if r != nil && r.Msg.MessageType() == dhcpv4.MessageTypeAck && e.Sync != nil {
 			// The peer must know the lease before the client uses it.
 			e.Sync(ctx)
 		}
-		return r
+		return r, ""
 	case dhcpv4.MessageTypeDecline:
 		e.decline(ctx, p, s, mac, cid)
 	case dhcpv4.MessageTypeRelease:
@@ -358,11 +405,11 @@ func (e *Engine) handle(ctx context.Context, p Packet) *Reply {
 		// client's network, not any host the sender names.
 		if ci := ipOf(m.ClientIPAddr); ci.IsValid() && !ci.IsUnspecified() && !s.prefix.Contains(ci) {
 			e.log.Debug("DHCP INFORM ignored: client address outside its network", "mac", mac, "ciaddr", ci, "scope", s.Name)
-			return nil
+			return nil, ""
 		}
-		return e.reply(p, s, src, dhcpv4.MessageTypeAck, netip.Addr{}, 0)
+		return e.reply(p, s, src, dhcpv4.MessageTypeAck, netip.Addr{}, 0), ""
 	}
-	return nil
+	return nil, ""
 }
 
 // answers applies the HA rules: in load balancing each client is served
@@ -736,7 +783,16 @@ func (e *Engine) reply(p Packet, s *scopeRT, src netip.Addr, mt dhcpv4.MessageTy
 		if s.Domain != "" {
 			mods = append(mods, dhcpv4.WithOption(dhcpv4.OptDomainName(s.Domain)))
 		}
-		for _, o := range s.Options {
+		boot := s.bootFor(req)
+		if boot.NextServer != "" {
+			if a, err := netip.ParseAddr(boot.NextServer); err == nil {
+				mods = append(mods, dhcpv4.WithServerIP(net.IP(a.AsSlice())))
+			}
+		}
+		if boot.BootFile != "" {
+			mods = append(mods, func(d *dhcpv4.DHCPv4) { d.BootFileName = boot.BootFile })
+		}
+		for _, o := range boot.Options {
 			if b, err := o.Encode(); err == nil {
 				mods = append(mods, dhcpv4.WithOption(dhcpv4.OptGeneric(dhcpv4.GenericOptionCode(o.Code), b)))
 			}

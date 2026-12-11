@@ -1,5 +1,64 @@
 # Changements
 
+## 1.5.0
+
+### Nouveautés
+
+- **Alertes** (*Paramètres > Notifications*) : webhook (compatible Slack/Mattermost/Discord), ntfy, e-mail (SMTP)
+  et syslog. Bascule HA, autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat
+  bientôt expiré, liste de blocage ou sauvegarde en échec ; message « résolu » et délai anti-répétition.
+- **Mises à jour DNS dynamiques signées TSIG (RFC 2136)** pour cert-manager, external-dns, acme.sh, nsupdate :
+  clés par zone, limitables à des noms et des types (*Paramètres > DNS > Clés TSIG*).
+- **Jetons d'API limités à des zones DNS** : ils ne lisent et ne modifient que les enregistrements de ces zones.
+- **Enregistrements CAA, HTTPS et SVCB.**
+- **DHCP : démarrage réseau (PXE)** par étendue, **classes de clients** (options 60, 77, 93, début de MAC) avec
+  préréglages BIOS/UEFI, options par réservation, et mode **« clients connus seulement »**.
+- **Réservations : import/export CSV** (aperçu ligne par ligne, tout ou rien) et bouton **« Prochaine IP libre »**
+  avec alerte si l'adresse est déjà prise.
+- **Baux : export CSV**, et liens « Requêtes DNS de ce client » / « Historique DHCP ».
+- **Journal DNS : nom d'hôte du client** sous son IP, et **« Autoriser ce domaine »** sur les requêtes bloquées.
+- **Tableaux** : pagination (25 à 250 lignes), sélection de lignes et **suppression groupée** (enregistrements DNS,
+  règles de blocage, réservations), message d'erreur avec bouton « Réessayer ».
+- **Confort** : confirmation avant de perdre une saisie, titre d'onglet par page, pleine largeur sur les pages de
+  données, colonnes adaptées aux petits écrans, raccourcis `/` (recherche) et `n` (nouveau), lien « Aller au
+  contenu » et meilleur contraste des lignes désactivées.
+
+### Sécurité
+
+- **Go 1.26.12 et `golang.org/x/net` v0.64.0** : corrige GO-2026-7049, GO-2026-7051 et GO-2026-7052 (net/http).
+- **Import de zone : `$GENERATE` refusé** et import limité à 100 000 enregistrements. Quelques lignes suffisaient
+  à créer des millions d'enregistrements et à saturer la mémoire (import de zone ou depuis Technitium).
+- **DNSSEC : coût de la validation borné** (attaques « KeyTrap » CVE-2023-50387 et CVE-2023-50868) : 4 clés
+  essayées par signature, 8 vérifications par ensemble, 8 NSEC3 par preuve de non-existence.
+- **DHCP relayé : un client d'un réseau relayé ne peut plus se faire passer pour le relais** (faux giaddr) pour
+  vider le pool d'un autre VLAN ou y prendre des noms DNS.
+- **DHCP : limite de débit plus robuste**. Un giaddr inconnu n'a plus son propre compteur (des giaddr au hasard
+  remplissaient la table et bloquaient tout le DHCP), et le compteur d'un relais dépend de l'interface d'arrivée.
+- **DNS dynamique : un client ne peut plus prendre le nom d'une réservation**, même quand l'appareil réservé est
+  éteint. La réservation reprend son nom à un client qui l'avait pris avant.
+- **Cluster : réappliquer ou ignorer un conflit demande une nouvelle vérification (step-up)**, comme « tout
+  réappliquer ». Un conflit peut réécrire des comptes, des jetons ou la politique de sécurité.
+- **Restauration : une sauvegarde de cette installation** (même clé de données) **ne fait plus revenir, actifs, des
+  comptes supprimés depuis**, même quand tous les comptes ont été recréés.
+- Suppression du dernier facteur MFA : deux suppressions en même temps ne peuvent plus retirer les deux derniers.
+- DNS TCP : la limite de connexions par client compte une adresse IPv6 par /64.
+- Journal DHCP : le nom d'hôte envoyé par le client est nettoyé (caractères de contrôle, 64 caractères au plus).
+- Import Technitium : les redirections HTTP ne sont plus suivies (elles renvoyaient le jeton ou le mot de passe).
+- **Bascule HA (témoin conteneur) : une machine qui prend l'adresse du pair** avec un certificat quelconque ne
+  bloque plus la bascule ; le bail du témoin empêche toujours deux primaires.
+- **Blocage des mots de passe par réseau client** : 5 échecs par compte et par réseau, 25 par compte au total. Un
+  inconnu ne peut plus bloquer un compte depuis une seule adresse.
+- **Journaux** : couper la journalisation ou réduire la rétention demande une nouvelle vérification (comme la
+  purge) ; un jeton d'API ne peut plus le faire.
+- Image Docker : Go 1.26.12.
+- Mises à jour DNS : un message avec deux signatures TSIG est refusé (la seconde, non vérifiée, aurait donné les
+  droits d'une autre clé) ; modifier une clé demande une nouvelle vérification ; le cache anti-rejeu est par clé.
+- Réservations : les options et le démarrage réseau d'une réservation demandent le droit de configuration (comme
+  sur une étendue), et sont notés dans l'audit.
+- Exports CSV : une cellule qui commence comme une formule (`=`, `+`, `-`, `@`) est neutralisée.
+- Notifications : un mot de passe ou jeton enregistré ne suit plus un changement d'adresse, de compte ou de
+  chiffrement du canal ; il faut le saisir à nouveau.
+
 ## 1.4.4
 
 ### Nouveautés

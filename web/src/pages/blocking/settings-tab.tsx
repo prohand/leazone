@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { api } from "@/api/client"
 import { blockingSettingsQuery, qk } from "@/api/queries"
 import type { BlockingSettings } from "@/api/types"
-import { Field, FormError } from "@/components/form-field"
+import { Field, FormError, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { BlockSpinner } from "@/components/spinner"
 import { Button } from "@/components/ui/button"
@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
 import { usePermissions } from "@/hooks/use-cluster"
-import { errorMessage, fieldError, formError } from "@/lib/errors"
+import { fieldError, formError } from "@/lib/errors"
 
 type Mode = NonNullable<BlockingSettings["responseMode"]>
 type Form = { responseMode: Mode; refreshHours: string; defaultEnabled: boolean }
@@ -57,7 +57,7 @@ function SettingsForm({ canEdit }: { canEdit: boolean }) {
   })
 
   if (settings.isPending || !form)
-    return settings.isError ? <p className="text-sm text-destructive">{errorMessage(settings.error)}</p> : <BlockSpinner />
+    return settings.isError ? <LoadError error={settings.error} onRetry={() => void settings.refetch()} retrying={settings.isFetching} /> : <BlockSpinner />
 
   const set = (patch: Partial<Form>) => {
     setForm({ ...form, ...patch })

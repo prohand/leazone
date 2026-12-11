@@ -1,7 +1,7 @@
 import * as React from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BookmarkPlus, MoreHorizontal, Unplug } from "lucide-react"
+import { BookmarkPlus, Download, History, MoreHorizontal, SearchCode, Unplug } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { leasesQuery, qk, scopesQuery, type LeaseFilters } from "@/api/queries"
@@ -25,9 +25,9 @@ import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useDebounced } from "@/hooks/use-debounced"
 import { useClusterView, usePermissions } from "@/hooks/use-cluster"
+import { downloadCsv, fileDate } from "@/lib/csv"
 import { ipToInt, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
-import { errorMessage } from "@/lib/errors"
-import { formatDateTime, formatRelativeShort } from "@/lib/format"
+import { formatDateTime, formatRelativeShort, LOCALE } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 const leaseKey = (l: Lease) => `${l.scopeId}/${l.ip}`
@@ -38,6 +38,51 @@ function vlanNameIfNew(names: Map<number, string>, id?: number | null, scopeName
   return n && n.trim().toLowerCase() !== (scopeName ?? "").trim().toLowerCase() ? n : undefined
 }
 const isLive = (l: Lease) => l.state === "bound" || l.state === "offered"
+
+/** "2026-12-11 08:30:00" in local time: sorts well in a spreadsheet. */
+function csvDate(v?: string | null) {
+  if (!v) return ""
+  const d = new Date(v)
+  if (Number.isNaN(d.getTime())) return ""
+  const p = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+/** Same fields as the table search (IP, MAC, names, relay, node). */
+const leaseMatches = (l: Lease, q: string) =>
+  !q ||
+  [l.ip, l.mac, l.clientId, l.hostname, l.dnsName, l.scopeName, l.giaddr, l.circuitId, l.remoteId, l.servedBy]
+    .join(" ")
+    .toLowerCase()
+    .includes(q.trim().toLowerCase())
+
+function exportLeases(items: Lease[], inCluster: boolean) {
+  const header = ["IP", "MAC", "Identifiant client", "Nom d'hôte", "Nom DNS", "État", "Étendue", "VLAN", "Début", "Fin", "Réservé", "Relais", "Circuit-id", "Remote-id"]
+  if (inCluster) header.push("Nœud")
+  const rows = [...items]
+    .sort((a, b) => (a.scopeName ?? "").localeCompare(b.scopeName ?? "") || (ipToInt(a.ip ?? "") ?? 0) - (ipToInt(b.ip ?? "") ?? 0))
+    .map((l) => {
+      const r = [
+        l.ip,
+        l.mac,
+        l.clientId,
+        l.hostname,
+        l.dnsName?.replace(/\.$/, ""),
+        leaseStateLabel[l.state ?? "bound"],
+        l.scopeName,
+        l.vlanId ?? "",
+        csvDate(l.starts),
+        csvDate(l.ends),
+        l.reserved ? "oui" : "non",
+        l.giaddr,
+        l.circuitId,
+        l.remoteId,
+      ]
+      if (inCluster) r.push(l.servedBy)
+      return r
+    })
+  downloadCsv(`leazone-baux-${fileDate()}.csv`, header, rows)
+}
 
 function Option82({ l }: { l: Lease }) {
   if (!l.circuitId && !l.remoteId) return null
@@ -169,13 +214,17 @@ export default function LeasesPage() {
         header: ({ column }) => <SortHeader column={column} title="IP" />,
         sortFn: (a, b) => (ipToInt(a.original.ip ?? "") ?? 0) - (ipToInt(b.original.ip ?? "") ?? 0),
         cell: ({ row }) => (
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono text-sm">{row.original.ip}</span>
-            {row.original.reserved && (
-              <Badge variant="outline" className="border-brand/40 text-brand">
-                réservé
-              </Badge>
-            )}
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-sm">{row.original.ip}</span>
+              {row.original.reserved && (
+                <Badge variant="outline" className="border-brand/40 text-brand">
+                  réservé
+                </Badge>
+              )}
+            </div>
+            {/* Narrow screens: the MAC column is hidden, the MAC goes here. */}
+            {row.original.mac && <span className="block font-mono text-xs text-muted-foreground @lg:hidden">{row.original.mac}</span>}
           </div>
         ),
       },
@@ -184,6 +233,7 @@ export default function LeasesPage() {
         accessorFn: (l) => `${l.mac ?? ""} ${l.clientId ?? ""}`,
         header: "MAC",
         enableSorting: false,
+        meta: { className: "hidden @lg:table-cell" },
         cell: ({ row }) => (
           <div>
             <span className="font-mono text-xs">{row.original.mac || "—"}</span>
@@ -231,6 +281,7 @@ export default function LeasesPage() {
         id: "scope",
         accessorFn: (l) => `${l.scopeName ?? ""} ${l.vlanId ?? ""}`,
         header: ({ column }) => <SortHeader column={column} title="Étendue" />,
+        meta: { className: "hidden @3xl:table-cell" },
         cell: ({ row }) => (
           <div className="text-sm">
             <span>{row.original.scopeName || "—"}</span>
@@ -245,6 +296,7 @@ export default function LeasesPage() {
         accessorFn: (l) => (l.ends ? new Date(l.ends).getTime() : 0),
         header: ({ column }) => <SortHeader column={column} title="Expire" />,
         enableGlobalFilter: false,
+        meta: { className: "hidden @2xl:table-cell" },
         cell: ({ row }) => {
           const l = row.original
           return (
@@ -263,6 +315,7 @@ export default function LeasesPage() {
               id: "servedBy",
               accessorFn: (l) => l.servedBy ?? "",
               header: ({ column }) => <SortHeader column={column} title="Nœud" />,
+              meta: { className: "hidden @5xl:table-cell" },
               cell: ({ row }) =>
                 row.original.servedBy ? (
                   <span className="text-sm whitespace-nowrap" title="Dernier nœud qui a donné ou renouvelé ce bail">
@@ -279,6 +332,7 @@ export default function LeasesPage() {
         accessorFn: (l) => `${l.giaddr ?? ""} ${l.circuitId ?? ""} ${l.remoteId ?? ""}`,
         header: "Relais",
         enableSorting: false,
+        meta: { className: "hidden @4xl:table-cell" },
         cell: ({ row }) => (
           <div>
             {row.original.giaddr ? (
@@ -290,52 +344,57 @@ export default function LeasesPage() {
           </div>
         ),
       },
-      ...(canWrite
-        ? [
-            {
-              id: "actions",
-              header: () => <span className="sr-only">Actions</span>,
-              enableSorting: false,
-              enableGlobalFilter: false,
-              cell: ({ row }) => {
-                const l = row.original
-                // Without a MAC (e.g. a conflict marker) the server cannot turn the lease into a reservation.
-                const reservable = !l.reserved && canReserve && !!l.mac
-                if (!isLive(l) && !reservable) return null
-                return (
-                  <div className="flex justify-end">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon-sm" aria-label={`Actions pour ${l.ip}`}>
-                          <MoreHorizontal />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-56">
-                        <DropdownMenuLabel className="font-mono">{l.ip}</DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                        {reservable && (
-                          <DropdownMenuItem onSelect={() => reserveMutate(l)}>
-                            <BookmarkPlus /> Convertir en réservation
-                          </DropdownMenuItem>
-                        )}
-                        {isLive(l) && (
-                          <DropdownMenuItem variant="destructive" onSelect={() => setReleasing(l)}>
-                            <Unplug /> Libérer
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                )
-              },
-            } satisfies ColumnDef<Lease>,
-          ]
-        : []),
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        enableGlobalFilter: false,
+        cell: ({ row }) => {
+          const l = row.original
+          // Without a MAC (e.g. a conflict marker) the server cannot turn the lease into a reservation.
+          const reservable = !l.reserved && canReserve && !!l.mac
+          const releasable = canWrite && isLive(l)
+          return (
+            <div className="flex justify-end">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Actions pour ${l.ip}`}>
+                    <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-60">
+                  <DropdownMenuLabel className="font-mono">{l.ip}</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => navigate(`/logs?tab=dns&client=${encodeURIComponent(l.ip ?? "")}`)}>
+                    <SearchCode /> Requêtes DNS de ce client
+                  </DropdownMenuItem>
+                  {l.mac && (
+                    <DropdownMenuItem onSelect={() => navigate(`/logs?tab=dhcp&q=${encodeURIComponent(l.mac ?? "")}`)}>
+                      <History /> Historique DHCP
+                    </DropdownMenuItem>
+                  )}
+                  {(reservable || releasable) && <DropdownMenuSeparator />}
+                  {reservable && (
+                    <DropdownMenuItem onSelect={() => reserveMutate(l)}>
+                      <BookmarkPlus /> Convertir en réservation
+                    </DropdownMenuItem>
+                  )}
+                  {releasable && (
+                    <DropdownMenuItem variant="destructive" onSelect={() => setReleasing(l)}>
+                      <Unplug /> Libérer
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )
+        },
+      },
     ],
-    [canWrite, canReserve, reserveMutate, vlanNames, inCluster],
+    [canWrite, canReserve, reserveMutate, vlanNames, inCluster, navigate],
   )
 
-  const updated = list.dataUpdatedAt ? new Date(list.dataUpdatedAt).toLocaleTimeString("fr-FR") : ""
+  const updated = list.dataUpdatedAt ? new Date(list.dataUpdatedAt).toLocaleTimeString(LOCALE) : ""
 
   return (
     <>
@@ -343,26 +402,39 @@ export default function LeasesPage() {
         title="Baux"
         description="Adresses données aux clients, en temps réel."
         actions={
-          <span className="inline-flex items-center gap-2 text-xs text-muted-foreground" title={updated ? `Mis à jour à ${updated}` : undefined}>
-            <span className="relative flex size-2">
-              <span
-                className={cn(
-                  "absolute inline-flex size-full rounded-full opacity-75 motion-safe:animate-ping",
-                  list.isError ? "bg-destructive" : "bg-success",
-                )}
-              />
-              <span className={cn("relative inline-flex size-2 rounded-full", list.isError ? "bg-destructive" : "bg-success")} />
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground" title={updated ? `Mis à jour à ${updated}` : undefined}>
+              <span className="relative flex size-2">
+                <span
+                  className={cn(
+                    "absolute inline-flex size-full rounded-full opacity-75 motion-safe:animate-ping",
+                    list.isError ? "bg-destructive" : "bg-success",
+                  )}
+                />
+                <span className={cn("relative inline-flex size-2 rounded-full", list.isError ? "bg-destructive" : "bg-success")} />
+              </span>
+              {list.isError ? "Mise à jour en échec" : "Temps réel · toutes les 5 s"}
             </span>
-            {list.isError ? "Mise à jour en échec" : "Temps réel · toutes les 5 s"}
-          </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!list.data}
+              onClick={() => exportLeases((list.data?.items ?? []).filter((l) => leaseMatches(l, q)), inCluster)}
+            >
+              <Download /> Exporter CSV
+            </Button>
+          </div>
         }
       />
-      {list.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(list.error)}</p>}
-      <div ref={tableRef}>
+      {/* Container queries: secondary columns appear when the table has room (no sideways scroll on phones). */}
+      <div ref={tableRef} className="@container">
         <DataTable
           columns={columns}
           data={list.data?.items}
           loading={list.isPending}
+          error={list.error}
+          onRetry={() => void list.refetch()}
+          retrying={list.isFetching}
           getRowId={leaseKey}
           search={q}
           onSearchChange={setQ}
@@ -371,7 +443,6 @@ export default function LeasesPage() {
           empty={
             scopes.data && scopeItems.length === 0 ? "Aucune étendue : créez-en une pour distribuer des adresses." : "Aucun bail pour ces filtres."
           }
-          rowClassName={(l) => (isLive(l) ? undefined : "opacity-60")}
           toolbar={
             <>
               <Select value={scope || "all"} onValueChange={(v) => setParam("scope", v === "all" ? undefined : v)}>

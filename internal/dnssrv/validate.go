@@ -44,6 +44,16 @@ var RootAnchors = []string{
 // maxNSEC3Iterations: above, the answer is treated as insecure (RFC 9276).
 const maxNSEC3Iterations = 150
 
+// CPU limits of the validation (KeyTrap, CVE-2023-50387 / CVE-2023-50868):
+// a zone signed by an attacker can carry many keys with the same tag and
+// many signatures per set, or many NSEC3 records to hash at every label.
+// Real zones need a handful of each.
+const (
+	maxKeysPerTag     = 4 // keys tried for one signature
+	maxVerifyPerSet   = 8 // signature checks for one RRset
+	maxNSEC3PerAnswer = 8 // NSEC3 records used in one denial proof
+)
+
 type keyEntry struct {
 	keys []*dns.DNSKEY
 	st   vstatus
@@ -157,17 +167,27 @@ func supportedAlg(a uint8) bool {
 // returned: the other RRSIGs of the set are not authenticated.
 func (v *validator) verifySet(s *rrset, signer string, keys []*dns.DNSKEY) *dns.RRSIG {
 	now := v.now()
+	budget := maxVerifyPerSet
 	for _, sig := range s.sigs {
 		if !strings.EqualFold(sig.SignerName, signer) || !sig.ValidityPeriod(now) || !dns.IsSubDomain(signer, s.owner) {
 			continue
 		}
+		tried := 0
 		for _, k := range keys {
 			if k.Flags&dns.ZONE == 0 || k.KeyTag() != sig.KeyTag || k.Algorithm != sig.Algorithm {
 				continue
 			}
+			if tried >= maxKeysPerTag || budget <= 0 {
+				break
+			}
+			tried++
+			budget--
 			if sig.Verify(k, s.rrs) == nil {
 				return sig
 			}
+		}
+		if budget <= 0 {
+			return nil
 		}
 	}
 	return nil
@@ -447,6 +467,8 @@ find:
 		if v.nsecProof(name, qtype, nx, nsecs, &res) {
 			return res
 		}
+	case len(nsec3s) > maxNSEC3PerAnswer:
+		return negResult{st: vBogus, why: "trop d'enregistrements NSEC3 dans la réponse"}
 	case len(nsec3s) > 0:
 		for _, n := range nsec3s {
 			if n.Iterations > maxNSEC3Iterations {
@@ -775,6 +797,7 @@ func (v *validator) wildcardProof(owner string, labels int, signer string, keys 
 	}
 	// The closest encloser has `labels` labels; the next closer one more.
 	nextCloser := owner[idx[len(idx)-labels-1]:]
+	hashed := 0
 	for _, a := range group(ns) {
 		if (a.t != dns.TypeNSEC && a.t != dns.TypeNSEC3) || v.verifySet(a, signer, keys) == nil {
 			continue
@@ -786,6 +809,9 @@ func (v *validator) wildcardProof(owner string, labels int, signer string, keys 
 					return true
 				}
 			case *dns.NSEC3:
+				if hashed++; hashed > maxNSEC3PerAnswer {
+					return false
+				}
 				if r.Iterations <= maxNSEC3Iterations && r.Cover(nextCloser) {
 					return true
 				}

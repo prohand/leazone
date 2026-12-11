@@ -18,7 +18,8 @@ import {
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { humanDuration, recordTypeHelp, recordTypes } from "@/lib/dns"
+import { useDiscardGuard } from "@/components/unsaved-changes"
+import { caaTags, humanDuration, recordTypeHelp, recordTypes, svcParamKeys } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { isIPv4, isIPv6 } from "@/lib/net"
 
@@ -35,9 +36,16 @@ const fieldsByType: Record<RecordType, DataKey[]> = {
   MX: ["preference", "exchange"],
   TXT: ["text"],
   SRV: ["priority", "weight", "port", "target"],
+  CAA: ["flags", "tag", "value"],
+  HTTPS: ["priority", "target", "params"],
+  SVCB: ["priority", "target", "params"],
 }
-const numeric: DataKey[] = ["preference", "priority", "weight", "port"]
-const allDataKeys: DataKey[] = ["ip", "target", "host", "preference", "exchange", "text", "priority", "weight", "port"]
+const numeric: DataKey[] = ["preference", "priority", "weight", "port", "flags"]
+// Fields that may stay empty.
+const optional: DataKey[] = ["params"]
+const allDataKeys: DataKey[] = [
+  "ip", "target", "host", "preference", "exchange", "text", "priority", "weight", "port", "flags", "tag", "value", "params",
+]
 
 function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?: string; help?: string } {
   switch (k) {
@@ -46,6 +54,12 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
         ? { label: "Adresse IPv4", placeholder: "192.168.1.10" }
         : { label: "Adresse IPv6", placeholder: "fd00::10" }
     case "target":
+      if (type === "HTTPS" || type === "SVCB")
+        return {
+          label: "Nom cible",
+          placeholder: ".",
+          help: "« . » = ce nom lui-même. En mode alias : le nom vers lequel renvoyer.",
+        }
       if (type === "CNAME") return { label: "Nom cible", placeholder: "nas", help: "Nom relatif à la zone, ou complet avec un point final (ex. : exemple.com.)." }
       if (type === "PTR") return { label: "Nom de la machine", placeholder: "nas.maison.lan.", help: "Nom complet avec un point final." }
       return { label: "Serveur cible", placeholder: "sip.maison.lan.", help: "Machine qui offre le service." }
@@ -58,16 +72,37 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
     case "text":
       return { label: "Texte", placeholder: "v=spf1 mx -all", help: "Les textes longs sont découpés automatiquement." }
     case "priority":
+      if (type === "HTTPS" || type === "SVCB")
+        return { label: "Priorité", placeholder: "1", help: "0 = alias vers un autre nom. Sinon, le plus petit est essayé en premier." }
       return { label: "Priorité", placeholder: "10" }
     case "weight":
       return { label: "Poids", placeholder: "5" }
     case "port":
       return { label: "Port", placeholder: "5060" }
+    case "flags":
+      return { label: "Drapeau" }
+    case "tag":
+      return { label: "Étiquette" }
+    case "value":
+      return {
+        label: "Valeur",
+        placeholder: "letsencrypt.org",
+        help: "issue / issuewild : nom de l'autorité (ex. : letsencrypt.org), ou « ; » pour n'en autoriser aucune. iodef : mailto:… ou https://…",
+      }
+    case "params":
+      return {
+        label: "Paramètres (facultatif)",
+        placeholder: "alpn=h2,h3 port=443",
+        help: `Forme clé=valeur, séparés par des espaces. Clés : ${svcParamKeys.join(", ")}.`,
+      }
   }
 }
 
 function emptyForm(type: RecordType): Form {
-  return { name: "", type, ttl: "", ip: "", target: "", host: "", preference: "", exchange: "", text: "", priority: "", weight: "", port: "" }
+  return {
+    name: "", type, ttl: "", ip: "", target: "", host: "", preference: "", exchange: "", text: "", priority: "", weight: "",
+    port: "", flags: "0", tag: "issue", value: "", params: "",
+  }
 }
 
 function recordToForm(r: DnsRecord): Form {
@@ -111,6 +146,8 @@ export function RecordDialog({
   const defaultType: RecordType = zone.kind === "reverse" ? "PTR" : "A"
   const [form, setForm] = React.useState<Form>(() => emptyForm(defaultType))
   const [local, setLocal] = React.useState<Record<string, string>>({})
+  // Escape, click outside or "Annuler" on a modified form asks first.
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
 
   const save = useMutation({
     mutationFn: (body: RecordInput) =>
@@ -160,12 +197,13 @@ export function RecordDialog({
     for (const k of fields) {
       const raw = form[k].trim()
       if (!raw) {
-        errors[`data.${k}`] = "Obligatoire."
+        if (!optional.includes(k)) errors[`data.${k}`] = "Obligatoire."
         continue
       }
       if (numeric.includes(k)) {
         const n = Number(raw)
         if (!Number.isInteger(n) || n < 0 || n > 65535) errors[`data.${k}`] = "Nombre entre 0 et 65535."
+        else if (k === "flags" && n !== 0 && n !== 128) errors[`data.${k}`] = "0 ou 128."
         else (data as Record<string, number>)[k] = n
       } else {
         ;(data as Record<string, string>)[k] = k === "text" ? form[k] : raw
@@ -173,6 +211,8 @@ export function RecordDialog({
     }
     if (form.type === "A" && data.ip && !isIPv4(data.ip)) errors["data.ip"] = "Adresse IPv4 non valide (ex. : 192.168.1.10)."
     if (form.type === "AAAA" && data.ip && !isIPv6(data.ip)) errors["data.ip"] = "Adresse IPv6 non valide (ex. : fd00::10)."
+    if ((form.type === "HTTPS" || form.type === "SVCB") && data.priority === 0 && data.params)
+      errors["data.params"] = "Pas de paramètres en mode alias (priorité 0)."
     let ttl: number | null = null
     if (form.ttl.trim()) {
       const n = Number(form.ttl)
@@ -190,7 +230,7 @@ export function RecordDialog({
   const ttlNum = Number(form.ttl)
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
@@ -240,14 +280,16 @@ export function RecordDialog({
             className={
               form.type === "SRV"
                 ? "grid gap-4 sm:grid-cols-3"
-                : form.type === "MX"
+                : form.type === "MX" || form.type === "HTTPS" || form.type === "SVCB"
                   ? "grid gap-4 sm:grid-cols-[8rem_1fr]"
-                  : "space-y-4"
+                  : form.type === "CAA"
+                    ? "grid gap-4 sm:grid-cols-[10rem_1fr]"
+                    : "space-y-4"
             }
           >
             {fields.map((k) => {
               const meta = dataLabel(form.type, k)
-              const wide = form.type === "SRV" && k === "target"
+              const wide = (form.type === "SRV" && k === "target") || k === "params" || k === "value"
               return (
                 <Field
                   key={`${form.type}-${k}`}
@@ -255,9 +297,32 @@ export function RecordDialog({
                   htmlFor={`rec-${k}`}
                   help={meta.help}
                   error={err(`data.${k}`)}
-                  className={wide ? "sm:col-span-3" : undefined}
+                  className={wide ? (form.type === "SRV" ? "sm:col-span-3" : "sm:col-span-2") : undefined}
                 >
-                  {k === "text" ? (
+                  {k === "flags" ? (
+                    <Select value={form.flags} onValueChange={(v) => set("flags", v)}>
+                      <SelectTrigger id={`rec-${k}`} className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="0">0 (normal)</SelectItem>
+                        <SelectItem value="128">128 (critique)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  ) : k === "tag" ? (
+                    <Select value={form.tag} onValueChange={(v) => set("tag", v)}>
+                      <SelectTrigger id={`rec-${k}`} className="w-full">
+                        <SelectValue placeholder="Choisir" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {caaTags.map((t) => (
+                          <SelectItem key={t.value} value={t.value}>
+                            {t.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : k === "text" ? (
                     <Textarea
                       id={`rec-${k}`}
                       rows={4}
@@ -304,7 +369,7 @@ export function RecordDialog({
           </Field>
           <FormError message={formError(save.error, known)} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               Annuler
             </Button>
             <Button type="submit" disabled={save.isPending}>

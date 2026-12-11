@@ -26,3 +26,12 @@ func TestParseOneRRRefusesInclude(t *testing.T) {
 		t.Fatalf("default TTL: rr=%v err=%v", rr, err)
 	}
 }
+
+// $GENERATE would expand a few bytes into millions of records: skipped.
+func TestImportGenerateSkipped(t *testing.T) {
+	content := "$ORIGIN lan.\n$GENERATE 0-65535 host$ A 10.0.0.1\n  $generate 1-65535 x$ A 10.0.0.2\nok 300 IN A 10.0.0.3\n"
+	rrs, skipped, _ := ParseZoneLenient(content, "lan", 3600)
+	if len(rrs) != 1 || skipped != 2 {
+		t.Fatalf("records %d, skipped %d", len(rrs), skipped)
+	}
+}

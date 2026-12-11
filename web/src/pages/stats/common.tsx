@@ -3,16 +3,16 @@ import { Link } from "react-router"
 import type { TopCount } from "@/api/types"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { downloadBlob } from "@/lib/download"
 import { fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import { LOCALE } from "@/lib/format"
 
 /* Building blocks shared by the DNS and DHCP tabs of the statistics page. */
 
-export const fmtCompact = new Intl.NumberFormat("fr-FR", { notation: "compact", maximumSignificantDigits: 3 })
-const fmtPct = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 })
-const whenFmt = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
-const dayFmt = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long" })
+export const fmtCompact = new Intl.NumberFormat(LOCALE, { notation: "compact", maximumSignificantDigits: 3 })
+const fmtPct = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 })
+const whenFmt = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+const dayFmt = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long" })
 
 /** a / b as "4,2 %" ("—" when b is 0). */
 export function share(a?: number, b?: number): string {
@@ -27,8 +27,8 @@ export function ratio(a?: number, b?: number): number {
 /** Milliseconds: "0,25 ms", "4,5 ms", "38 ms", "1,2 s". */
 export function ms(v?: number): string {
   if (v === undefined || v === null || !Number.isFinite(v) || v <= 0) return "—"
-  if (v >= 1000) return `${(v / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s`
-  return `${v.toLocaleString("fr-FR", { maximumFractionDigits: v < 1 ? 2 : v < 10 ? 1 : 0 })} ms`
+  if (v >= 1000) return `${(v / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} s`
+  return `${v.toLocaleString(LOCALE, { maximumFractionDigits: v < 1 ? 2 : v < 10 ? 1 : 0 })} ms`
 }
 
 export const when = (t?: string | null) => (t ? whenFmt.format(new Date(t)) : "")
@@ -170,16 +170,4 @@ export function ShareBars({ items, total, max = 8, linkOf }: { items?: TopCount[
       })}
     </ul>
   )
-}
-
-/** Downloads rows as a CSV file (semicolons and decimal commas, as spreadsheets expect in French). */
-export function downloadCsv(filename: string, header: string[], rows: (string | number | null | undefined)[][]) {
-  const cell = (v: string | number | null | undefined) => {
-    // Decimal comma, as the semicolon separator implies.
-    const s = v === null || v === undefined ? "" : typeof v === "number" ? String(v).replace(".", ",") : v
-    return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const text = [header, ...rows].map((r) => r.map(cell).join(";")).join("\r\n")
-  // BOM: spreadsheets then read the file as UTF-8.
-  downloadBlob(filename, new Blob(["\ufeff", text], { type: "text/csv;charset=utf-8" }))
 }

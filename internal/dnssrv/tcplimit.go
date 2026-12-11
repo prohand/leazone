@@ -26,6 +26,18 @@ func newConnLimits(max, perIP int) *connLimits {
 	return &connLimits{max: max, perIP: perIP, byIP: map[netip.Addr]int{}}
 }
 
+// clientKey groups the addresses of one client: an IPv6 host usually owns a
+// whole /64 and could otherwise take every slot with addresses of it.
+func clientKey(ip netip.Addr) netip.Addr {
+	ip = ip.Unmap()
+	if ip.Is6() {
+		if p, err := ip.Prefix(64); err == nil {
+			return p.Addr()
+		}
+	}
+	return ip
+}
+
 // take reserves a connection slot for ip.
 func (c *connLimits) take(ip netip.Addr) bool {
 	c.mu.Lock()
@@ -61,7 +73,7 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		ip := addrOf(conn.RemoteAddr())
+		ip := clientKey(addrOf(conn.RemoteAddr()))
 		if !l.c.take(ip) {
 			conn.Close()
 			continue

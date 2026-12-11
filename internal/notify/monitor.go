@@ -1,0 +1,321 @@
+package notify
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// The monitor looks at the state of the node at a regular pace and turns
+// the problems it finds into events (Raise / Resolve). Polling keeps the
+// other packages unaware of the notifications; the one-off events (role
+// change, automatic backup) are reported by their code (ClusterEvent,
+// BackupResult).
+
+// Sources give the monitor what it watches. A nil source is skipped.
+type Sources struct {
+	Cluster    func() ClusterState
+	Forwarders func(ctx context.Context) ([]ForwarderState, error)
+	Scopes     func(ctx context.Context) ([]ScopeState, error)
+	TLS        func() CertState
+	BlockLists func(ctx context.Context) ([]ListState, error)
+}
+
+// ClusterState is the cluster seen from this node.
+type ClusterState struct {
+	Primary bool
+	Peers   []PeerState
+	// Witness: "container", "ping" or "none"; reachable only means
+	// something on the primary (the only node that checks it).
+	WitnessMode      string
+	WitnessReachable bool
+}
+
+// PeerState is another node.
+type PeerState struct {
+	Key, Name string
+	Online    bool
+}
+
+// ForwarderState is an enabled forwarder of this node.
+type ForwarderState struct {
+	ID, Label string
+	Checked   bool // health known (at least one query or probe)
+	Healthy   bool
+	Error     string
+}
+
+// ScopeState is the fill level of an enabled DHCP scope.
+type ScopeState struct {
+	ID, Name, Network string
+	Size, Used        int
+	Threshold         int // percent
+}
+
+// CertState is the active HTTPS certificate.
+type CertState struct {
+	Subject  string
+	NotAfter time.Time
+	// Renewed: renewed by Leazone without help (self-signed): not watched.
+	Renewed bool
+	// File: given as a file on this node (not replicated).
+	File bool
+}
+
+// ListState is a block list of this node.
+type ListState struct {
+	ID, Name, Error string
+}
+
+// Monitor timings.
+const (
+	monitorEvery = 30 * time.Second
+	// monitorGrace: nothing is checked during the first minute (peers,
+	// witness and forwarders are not known yet at start).
+	monitorGrace = time.Minute
+	// Problems that must last before a message (short failures are common).
+	peerHold      = time.Minute
+	witnessHold   = time.Minute
+	forwarderHold = 2 * time.Minute
+	// tlsWarn: a certificate that expires within this delay is reported.
+	tlsWarn = 14 * 24 * time.Hour
+)
+
+// Monitor holds the start time of each problem seen (one goroutine).
+type Monitor struct {
+	S     *Service
+	Src   Sources
+	since map[string]time.Time
+}
+
+// Run checks every 30 seconds until ctx is done.
+func (s *Service) Run(ctx context.Context, src Sources) {
+	m := &Monitor{S: s, Src: src}
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(monitorGrace):
+	}
+	t := time.NewTicker(monitorEvery)
+	defer t.Stop()
+	for {
+		m.Check(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// held reports whether a problem has lasted at least d (bad: still there).
+func (m *Monitor) held(key string, bad bool, d time.Duration) bool {
+	if m.since == nil {
+		m.since = map[string]time.Time{}
+	}
+	if !bad {
+		delete(m.since, key)
+		return false
+	}
+	t, ok := m.since[key]
+	if !ok {
+		t = m.S.now()
+		m.since[key] = t
+	}
+	return m.S.now().Sub(t) >= d
+}
+
+// Check looks at every source once.
+func (m *Monitor) Check(ctx context.Context) {
+	if m.Src.Cluster != nil {
+		m.checkCluster(ctx, m.Src.Cluster())
+	}
+	if m.Src.Forwarders != nil {
+		if list, err := m.Src.Forwarders(ctx); err == nil {
+			m.checkForwarders(ctx, list)
+		}
+	}
+	if m.Src.Scopes != nil {
+		if list, err := m.Src.Scopes(ctx); err == nil {
+			m.checkScopes(ctx, list)
+		}
+	}
+	if m.Src.TLS != nil {
+		m.checkTLS(ctx, m.Src.TLS())
+	}
+	if m.Src.BlockLists != nil {
+		if list, err := m.Src.BlockLists(ctx); err == nil {
+			m.checkLists(ctx, list)
+		}
+	}
+}
+
+func (m *Monitor) checkCluster(ctx context.Context, c ClusterState) {
+	node := m.S.Node
+	keep := map[string]bool{}
+	for _, p := range c.Peers {
+		keep[p.Key] = true
+		name := p.Name
+		if name == "" {
+			name = p.Key
+		}
+		// Local: when the primary is gone, the other node must still say so.
+		if m.held("peer|"+p.Key, !p.Online, peerHold) {
+			m.S.Raise(ctx, Event{Type: EvPeer, Key: p.Key, Scope: ScopeLocal, Severity: SevCritical,
+				Title: "Nœud " + name + " injoignable",
+				Text: fmt.Sprintf("Le nœud %s ne répond plus au nœud %s. Si c'était le primaire, %s prend le relais quand le "+
+					"témoin le permet.", name, node, node)})
+		} else if p.Online {
+			m.S.Resolve(ctx, Event{Type: EvPeer, Key: p.Key, Scope: ScopeLocal, Title: "Nœud " + name + " de nouveau joignable",
+				Text: fmt.Sprintf("Le nœud %s répond de nouveau au nœud %s.", name, node)})
+		}
+	}
+	m.S.Forget(EvPeer, keep)
+
+	// Cluster-wide: only the primary renews the witness lease, so only it
+	// knows whether the witness answers.
+	if c.WitnessMode == "none" || c.WitnessMode == "" {
+		return
+	}
+	if !c.Primary {
+		m.held("witness", false, 0)
+		m.S.Forget(EvWitness, nil) // the next primary watches it
+		return
+	}
+	down := m.held("witness", !c.WitnessReachable, witnessHold)
+	if down {
+		m.S.Raise(ctx, Event{Type: EvWitness, Key: "witness", Scope: ScopeCluster, Severity: SevCritical,
+			Title: "Témoin injoignable",
+			Text: fmt.Sprintf("Le primaire %s n'arrive plus à joindre le témoin. Si l'autre nœud tombe aussi, plus aucun nœud "+
+				"ne pourra devenir primaire.", node)})
+	} else if c.WitnessReachable {
+		m.S.Resolve(ctx, Event{Type: EvWitness, Key: "witness", Scope: ScopeCluster, Title: "Témoin de nouveau joignable",
+			Text: fmt.Sprintf("Le primaire %s joint de nouveau le témoin.", node)})
+	}
+}
+
+func (m *Monitor) checkForwarders(ctx context.Context, list []ForwarderState) {
+	keep := map[string]bool{}
+	for _, f := range list {
+		keep[f.ID] = true
+		bad := f.Checked && !f.Healthy
+		if m.held("fwd|"+f.ID, bad, forwarderHold) {
+			text := fmt.Sprintf("Le redirecteur %s ne répond plus au nœud %s depuis plus de 2 minutes.", f.Label, m.S.Node)
+			if f.Error != "" {
+				text += " Erreur : " + f.Error + "."
+			}
+			m.S.Raise(ctx, Event{Type: EvForwarder, Key: f.ID, Scope: ScopeLocal, Title: "Redirecteur DNS en panne : " + f.Label, Text: text})
+		} else if f.Checked && f.Healthy {
+			m.S.Resolve(ctx, Event{Type: EvForwarder, Key: f.ID, Scope: ScopeLocal, Title: "Redirecteur DNS rétabli : " + f.Label,
+				Text: fmt.Sprintf("Le redirecteur %s répond de nouveau au nœud %s.", f.Label, m.S.Node)})
+		}
+	}
+	m.S.Forget(EvForwarder, keep)
+	for k := range m.since {
+		if id, ok := strings.CutPrefix(k, "fwd|"); ok && !keep[id] {
+			delete(m.since, k)
+		}
+	}
+}
+
+func (m *Monitor) checkScopes(ctx context.Context, list []ScopeState) {
+	keep := map[string]bool{}
+	for _, sc := range list {
+		if sc.Size <= 0 || sc.Threshold <= 0 {
+			continue
+		}
+		keep[sc.ID] = true
+		pct := float64(sc.Used) * 100 / float64(sc.Size)
+		if pct >= float64(sc.Threshold) {
+			sev := SevWarning
+			if sc.Used >= sc.Size {
+				sev = SevCritical
+			}
+			m.S.Raise(ctx, Event{Type: EvScope, Key: sc.ID, Scope: ScopeCluster, Severity: sev,
+				Title: fmt.Sprintf("Étendue DHCP %s remplie à %.0f %%", sc.Name, pct),
+				Text: fmt.Sprintf("L'étendue %s (%s) utilise %d adresses sur %d (%.0f %%, seuil d'alerte %d %%). "+
+					"Agrandissez la plage ou réduisez la durée des baux.", sc.Name, sc.Network, sc.Used, sc.Size, pct, sc.Threshold)})
+		} else {
+			m.S.Resolve(ctx, Event{Type: EvScope, Key: sc.ID, Scope: ScopeCluster,
+				Title: fmt.Sprintf("Étendue DHCP %s sous son seuil", sc.Name),
+				Text:  fmt.Sprintf("L'étendue %s (%s) utilise %d adresses sur %d (%.0f %%).", sc.Name, sc.Network, sc.Used, sc.Size, pct)})
+		}
+	}
+	m.S.Forget(EvScope, keep)
+}
+
+func (m *Monitor) checkTLS(ctx context.Context, c CertState) {
+	// A certificate given as a file is this node's own: local. The others
+	// are replicated: the primary reports them.
+	scope := ScopeCluster
+	if c.File {
+		scope = ScopeLocal
+	}
+	left := c.NotAfter.Sub(m.S.now())
+	if c.Renewed || c.NotAfter.IsZero() || left >= tlsWarn {
+		m.S.Resolve(ctx, Event{Type: EvTLS, Key: "https", Scope: scope, Title: "Certificat HTTPS renouvelé",
+			Text: "Le certificat HTTPS a été remplacé : il expire le " + c.NotAfter.Format("02/01/2006") + "."})
+		return
+	}
+	text := fmt.Sprintf("Le certificat HTTPS (%s) expire le %s, dans %d jours. Renouvelez-le dans Paramètres > HTTPS.",
+		c.Subject, c.NotAfter.Format("02/01/2006"), int(left.Hours()/24))
+	sev := SevWarning
+	if left <= 0 {
+		text = fmt.Sprintf("Le certificat HTTPS (%s) a expiré le %s : les navigateurs refusent la connexion.", c.Subject,
+			c.NotAfter.Format("02/01/2006"))
+		sev = SevCritical
+	}
+	m.S.Raise(ctx, Event{Type: EvTLS, Key: "https", Scope: scope, Severity: sev, Title: "Certificat HTTPS bientôt expiré", Text: text})
+}
+
+func (m *Monitor) checkLists(ctx context.Context, list []ListState) {
+	keep := map[string]bool{}
+	for _, l := range list {
+		keep[l.ID] = true
+		if l.Error != "" {
+			m.S.Raise(ctx, Event{Type: EvBlocklist, Key: l.ID, Scope: ScopeLocal, Title: "Liste de blocage pas à jour : " + l.Name,
+				Text: fmt.Sprintf("Le nœud %s n'a pas pu mettre à jour la liste %s : %s. L'ancienne version reste utilisée.", m.S.Node, l.Name, l.Error)})
+		} else {
+			m.S.Resolve(ctx, Event{Type: EvBlocklist, Key: l.ID, Scope: ScopeLocal, Title: "Liste de blocage à jour : " + l.Name,
+				Text: fmt.Sprintf("Le nœud %s a de nouveau mis à jour la liste %s.", m.S.Node, l.Name)})
+		}
+	}
+	m.S.Forget(EvBlocklist, keep)
+}
+
+// BackupResult reports the result of an automatic backup of this node.
+func (s *Service) BackupResult(ctx context.Context, err error) {
+	if err != nil {
+		s.Raise(ctx, Event{Type: EvBackup, Key: "auto", Scope: ScopeLocal, Title: "Sauvegarde automatique en échec",
+			Text: fmt.Sprintf("Le nœud %s n'a pas pu écrire sa sauvegarde automatique : %s.", s.Node, err)})
+		return
+	}
+	s.Resolve(ctx, Event{Type: EvBackup, Key: "auto", Scope: ScopeLocal, Title: "Sauvegarde automatique rétablie",
+		Text: fmt.Sprintf("Le nœud %s a de nouveau écrit sa sauvegarde automatique.", s.Node)})
+}
+
+// Failover reason given by the cluster when the primary stopped answering.
+const failoverReason = "le primaire ne répond plus"
+
+// ClusterEvent turns a role change of this node (cluster audit actions
+// "cluster.primary" and "cluster.stepdown") into a message. Local: the
+// node that changes sends it (the other one may be down).
+func (s *Service) ClusterEvent(ctx context.Context, action string, details map[string]any) {
+	reason, _ := details["reason"].(string)
+	switch action {
+	case "cluster.primary":
+		if reason == failoverReason {
+			s.Notify(ctx, Event{Type: EvFailover, Key: "failover", Scope: ScopeLocal, Severity: SevCritical,
+				Title: "Bascule : " + s.Node + " est maintenant primaire",
+				Text: fmt.Sprintf("Le primaire ne répond plus : le nœud %s a pris le relais (DNS, DHCP, IP virtuelle). "+
+					"Vérifiez l'autre nœud.", s.Node)})
+			return
+		}
+		s.Notify(ctx, Event{Type: EvRole, Key: "role", Scope: ScopeLocal, Title: s.Node + " est maintenant primaire",
+			Text: fmt.Sprintf("Le nœud %s est devenu primaire (%s).", s.Node, reason)})
+	case "cluster.stepdown":
+		s.Notify(ctx, Event{Type: EvRole, Key: "role", Scope: ScopeLocal, Title: s.Node + " n'est plus primaire",
+			Text: fmt.Sprintf("Le nœud %s n'est plus primaire (%s).", s.Node, reason)})
+	}
+}

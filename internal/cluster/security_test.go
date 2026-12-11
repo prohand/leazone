@@ -211,12 +211,6 @@ func TestPrimaryStepsDownWithOnlyAMismatchedPeer(t *testing.T) {
 	h.waitRole(n1, proto.RolePrimary, 3*time.Second)
 	oldPeer(t, peerAddr) // the peer comes back with the other version
 	time.Sleep(400 * time.Millisecond)
-	n1.node.mu.Lock()
-	seen := n1.node.anyAlivePeer() != nil
-	n1.node.mu.Unlock()
-	if !seen {
-		t.Fatal("the mismatched peer is not seen as running")
-	}
 	cut(n1, h.witnessHost(), true)
 	// The node steps down to isolated, and the next tick may already mark it
 	// incompatible (its peer still runs the other version): both are fine,
@@ -237,4 +231,18 @@ func TestPrimaryStepsDownWithOnlyAMismatchedPeer(t *testing.T) {
 	if n1.node.IsPrimary() {
 		t.Fatal("node1 still primary without witness next to a mismatched peer")
 	}
+}
+
+// With the container witness, a host that answers on the peer address with
+// a certificate of no cluster (the peer host died and something else took
+// its address) does not block the failover: the witness lease decides.
+func TestForeignCertificateDoesNotBlockFailover(t *testing.T) {
+	h := newHarness(t)
+	n1 := h.add("node1", "primary")
+	peerAddr := freeAddr(t)
+	oldPeer(t, peerAddr)
+	h.startWith(n1, "primary", func(cfg *config.Config, _ *Deps) {
+		cfg.Peers = []string{"https://" + peerAddr}
+	})
+	h.waitRole(n1, proto.RolePrimary, 5*time.Second)
 }

@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { SecuritySettings } from "@/api/types"
-import { Field } from "@/components/form-field"
+import { Field, LoadError } from "@/components/form-field"
 import { BlockSpinner } from "@/components/spinner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -14,7 +14,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Textarea } from "@/components/ui/textarea"
-import { errorMessage, fieldError, toastError } from "@/lib/errors"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
+import { fieldError, toastError } from "@/lib/errors"
 import { isIPOrCidr } from "@/lib/net"
 
 type Form = {
@@ -86,11 +87,13 @@ export function SecurityTab() {
     },
   })
 
-  if (settings.isPending || !form) return settings.isError ? <p className="text-sm text-destructive">{errorMessage(settings.error)}</p> : <BlockSpinner />
+  // Save / Cancel only make sense once something changed; leaving the page then asks first.
+  const dirty = !!settings.data && !!form && JSON.stringify(form) !== JSON.stringify(toForm(settings.data))
+  useUnsavedChanges(dirty)
+
+  if (settings.isPending || !form) return settings.isError ? <LoadError error={settings.error} onRetry={() => void settings.refetch()} retrying={settings.isFetching} /> : <BlockSpinner />
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm({ ...form, [k]: v })
-  // Save / Cancel only make sense once something changed.
-  const dirty = !!settings.data && JSON.stringify(form) !== JSON.stringify(toForm(settings.data))
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()

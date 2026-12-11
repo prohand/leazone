@@ -30,9 +30,11 @@ func (s *Server) registerDHCPRoutes() {
 	s.handle("GET /dhcp/scopes/{id}", need(auth.PermRead), s.getScope)
 	s.handle("PUT /dhcp/scopes/{id}", need(cfg), s.updateScope)
 	s.handle("DELETE /dhcp/scopes/{id}", needStepUp(cfg), s.deleteScope)
+	s.handle("GET /dhcp/scopes/{id}/next-free-ip", need(auth.PermRead), s.nextFreeIP)
 
 	s.handle("GET /dhcp/reservations", need(auth.PermRead), s.listReservations)
 	s.handle("POST /dhcp/reservations", need(lw), s.createReservation)
+	s.handle("POST /dhcp/reservations/import", need(lw), s.importReservations)
 	s.handle("PUT /dhcp/reservations/{id}", need(lw), s.updateReservation)
 	s.handle("DELETE /dhcp/reservations/{id}", need(lw), s.deleteReservation)
 
@@ -362,13 +364,16 @@ func (s *Server) createReservation(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if !s.reservationBootAllowed(w, r, in.Boot, nil) {
+		return
+	}
 	res, err := s.dhcp.Conf.CreateReservation(r.Context(), in)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.reloadDHCP(r)
-	s.record(r, "dhcp.reservation.create", res.IP, audit.Success, map[string]any{"scope": res.ScopeName, "mac": res.MAC, "hostname": res.Hostname})
+	s.record(r, "dhcp.reservation.create", res.IP, audit.Success, reservationDetails(res))
 	writeJSON(w, http.StatusCreated, res)
 }
 
@@ -378,14 +383,76 @@ func (s *Server) updateReservation(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	old, err := s.dhcp.Conf.Reservation(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !s.reservationBootAllowed(w, r, in.Boot, &old.Boot) {
+		return
+	}
 	res, err := s.dhcp.Conf.UpdateReservation(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.reloadDHCP(r)
-	s.record(r, "dhcp.reservation.update", res.IP, audit.Success, map[string]any{"scope": res.ScopeName, "mac": res.MAC, "hostname": res.Hostname})
+	s.record(r, "dhcp.reservation.update", res.IP, audit.Success, reservationDetails(res))
 	writeJSON(w, http.StatusOK, res)
+}
+
+// reservationBootAllowed: the boot settings and options of a reservation
+// decide what a client boots and where it sends its traffic (routes, proxy),
+// like the same settings of a scope: they need config.write, not only
+// leases.write. Keeping them as they are is allowed to everyone who may edit
+// the reservation.
+func (s *Server) reservationBootAllowed(w http.ResponseWriter, r *http.Request, in dhcpconf.Boot, old *dhcpconf.Boot) bool {
+	if sameBoot(in, old) {
+		return true
+	}
+	p := current(r)
+	if auth.Allowed(p.User.Role, p.scope(), auth.PermConfigWrite, true) {
+		return true
+	}
+	problem(w, http.StatusForbidden, TForbidden, "Votre rôle ne permet pas de changer le démarrage réseau ni les options d'une réservation.")
+	return false
+}
+
+// sameBoot reports whether in keeps old (nil: no boot settings).
+func sameBoot(in dhcpconf.Boot, old *dhcpconf.Boot) bool {
+	if old == nil {
+		old = &dhcpconf.Boot{}
+	}
+	if strings.TrimSpace(in.NextServer) != old.NextServer || strings.TrimSpace(in.BootFile) != old.BootFile ||
+		len(in.Options) != len(old.Options) {
+		return false
+	}
+	for i, o := range in.Options {
+		p := old.Options[i]
+		if o.Code != p.Code || !strings.EqualFold(strings.TrimSpace(o.Type), p.Type) || strings.TrimSpace(o.Value) != p.Value {
+			return false
+		}
+	}
+	return true
+}
+
+// reservationDetails is what the audit log keeps of a reservation.
+func reservationDetails(res *dhcpconf.Reservation) map[string]any {
+	d := map[string]any{"scope": res.ScopeName, "mac": res.MAC, "hostname": res.Hostname}
+	if res.NextServer != "" {
+		d["nextServer"] = res.NextServer
+	}
+	if res.BootFile != "" {
+		d["bootFile"] = res.BootFile
+	}
+	if len(res.Options) > 0 {
+		codes := make([]int, 0, len(res.Options))
+		for _, o := range res.Options {
+			codes = append(codes, o.Code)
+		}
+		d["options"] = codes
+	}
+	return d
 }
 
 func (s *Server) deleteReservation(w http.ResponseWriter, r *http.Request) {
@@ -401,6 +468,48 @@ func (s *Server) deleteReservation(w http.ResponseWriter, r *http.Request) {
 	s.reloadDHCP(r)
 	s.record(r, "dhcp.reservation.delete", res.IP, audit.Success, map[string]any{"scope": res.ScopeName, "mac": res.MAC})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// nextFreeIP proposes an address for a new reservation.
+func (s *Server) nextFreeIP(w http.ResponseWriter, r *http.Request) {
+	sc, err := s.dhcp.Conf.Scope(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ip, inRange, ok := s.dhcp.Engine.NextFreeIP(sc.ID)
+	out := map[string]any{"ip": nil, "inRange": inRange}
+	if ok {
+		out["ip"] = ip.String()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type reservationImport struct {
+	CSV     string `json:"csv"`
+	ScopeID string `json:"scopeId"`
+	DryRun  bool   `json:"dryRun"`
+}
+
+// importReservations checks (dryRun) or saves a CSV file of reservations,
+// all or nothing.
+func (s *Server) importReservations(w http.ResponseWriter, r *http.Request) {
+	var in reservationImport
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	res, err := s.dhcp.Conf.ImportReservations(r.Context(), in.CSV, in.ScopeID, in.DryRun)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if res.Applied {
+		s.reloadDHCP(r)
+		s.record(r, "dhcp.reservation.import", in.ScopeID, audit.Success,
+			map[string]any{"created": res.Created, "updated": res.Updated, "unchanged": res.Unchanged})
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // ---- leases ----

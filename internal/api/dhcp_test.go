@@ -16,6 +16,7 @@ import (
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/netif"
+	"github.com/prohand/leazone/internal/querylog"
 )
 
 func addVLANIface(h *harness) {
@@ -303,4 +304,121 @@ func TestTechnitiumImport(t *testing.T) {
 	if s := c.do("POST", "/api/v1/import/technitium", body, &p); s != 502 || p.Type != TUpstream {
 		t.Fatalf("bad token: %d %+v", s, p)
 	}
+}
+
+// Reservation import (all or nothing, leases.write) and next free address.
+func TestReservationImportAndNextFreeIP(t *testing.T) {
+	h := newHarness(t, nil)
+	addVLANIface(h)
+	c := adminClient(t, h)
+	var sc struct{ ID string }
+	in := map[string]any{"name": "LAN", "network": "10.20.0.0/24", "rangeStart": "10.20.0.100", "rangeEnd": "10.20.0.199",
+		"gateway": "10.20.0.1", "interface": "eth0.20", "ddnsDomain": "lan"}
+	if s := c.do("POST", "/api/v1/dhcp/scopes", in, &sc); s != 201 {
+		t.Fatalf("create scope: %d", s)
+	}
+	var next struct {
+		IP      *string
+		InRange bool
+	}
+	// .1 gateway, .2 this server (eth0.20).
+	if s := c.do("GET", "/api/v1/dhcp/scopes/"+sc.ID+"/next-free-ip", nil, &next); s != 200 || next.IP == nil || *next.IP != "10.20.0.3" {
+		t.Fatalf("next free ip: %d %+v", s, next)
+	}
+	c.expect("GET", "/api/v1/dhcp/scopes/nope/next-free-ip", nil, 404, TNotFound)
+
+	h.auth.CreateUser(context.Background(), "ro", auth.RoleReadonly, "readonly password")
+	ro := h.client()
+	ro.login("ro", "readonly password")
+	csv := "mac;ip;hostname\n02:00:00:00:00:01;10.20.0.3;nas\n02:00:00:00:00:02;10.20.0.4;\n"
+	ro.expect("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv, "scopeId": sc.ID, "dryRun": true}, 403, TForbidden)
+
+	h.auth.CreateUser(context.Background(), "op", auth.RoleOperator, "operator password")
+	op := h.client()
+	op.login("op", "operator password")
+	var res struct {
+		Applied bool
+		Created int
+		Errors  int
+		Lines   []struct {
+			Line   int
+			Action string
+			Error  string
+		}
+	}
+	if s := op.do("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv + "zz;10.20.0.5;\n", "scopeId": sc.ID}, &res); s != 200 ||
+		res.Applied || res.Errors != 1 || res.Lines[2].Line != 4 || res.Lines[2].Action != "error" {
+		t.Fatalf("import with an error: %d %+v", s, res)
+	}
+	if s := op.do("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv, "scopeId": sc.ID}, &res); s != 200 ||
+		!res.Applied || res.Created != 2 {
+		t.Fatalf("import: %d %+v", s, res)
+	}
+	if s := c.do("GET", "/api/v1/dhcp/scopes/"+sc.ID+"/next-free-ip", nil, &next); s != 200 || *next.IP != "10.20.0.5" {
+		t.Fatalf("next free ip after import: %+v", next)
+	}
+	op.expect("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": "", "scopeId": sc.ID}, 422, TValidation)
+}
+
+// The DNS log gives the host name of the client's active lease.
+func TestDNSLogClientName(t *testing.T) {
+	h := newHarness(t, nil)
+	addVLANIface(h)
+	c := adminClient(t, h)
+	in := map[string]any{"name": "20", "vlanId": 20, "network": "10.20.0.0/24", "rangeStart": "10.20.0.100",
+		"rangeEnd": "10.20.0.199", "gateway": "10.20.0.1", "dnsServers": []string{"10.20.0.2"}, "interface": "eth0.20",
+		"ddnsDomain": "invites.lan"}
+	var pb map[string]any
+	if s := c.do("POST", "/api/v1/dhcp/scopes", in, &pb); s != 201 {
+		t.Fatalf("create scope: %d %v", s, pb)
+	}
+	if s := c.do("PATCH", "/api/v1/interfaces/eth0.20", map[string]any{"dhcpEnabled": true}, nil); s != 200 {
+		t.Fatalf("enable DHCP: %d", s)
+	}
+	ip := lease(t, h, net.HardwareAddr{2, 0, 0, 0, 0, 1}, "Tablette")
+	now := time.Now()
+	h.qlog.AddDNS(querylog.DNSEntry{Time: now, Client: ip.String(), Name: "example.com", Type: "A", Source: "cache"})
+	h.qlog.AddDNS(querylog.DNSEntry{Time: now.Add(time.Millisecond), Client: "10.9.9.9", Name: "example.org", Type: "A", Source: "cache"})
+	h.qlog.Flush()
+	var p struct {
+		Items []struct{ Client, ClientName string }
+	}
+	c.do("GET", "/api/v1/logs/dns", nil, &p)
+	if len(p.Items) != 2 || p.Items[0].ClientName != "" || p.Items[1].Client != ip.String() || p.Items[1].ClientName != "tablette" {
+		t.Fatalf("client names: %+v", p)
+	}
+}
+
+// Boot settings and options of a reservation need config.write (like on a
+// scope): an operator may create and edit reservations, not set what a
+// client boots or its routes.
+func TestReservationBootNeedsConfigWrite(t *testing.T) {
+	h := newHarness(t, nil)
+	addVLANIface(h)
+	c := adminClient(t, h)
+	var sc struct{ ID string }
+	in := map[string]any{"name": "LAN", "network": "10.20.0.0/24", "rangeStart": "10.20.0.100", "rangeEnd": "10.20.0.199",
+		"gateway": "10.20.0.1", "interface": "eth0.20", "ddnsDomain": "lan"}
+	if s := c.do("POST", "/api/v1/dhcp/scopes", in, &sc); s != 201 {
+		t.Fatalf("create scope: %d", s)
+	}
+	h.auth.CreateUser(context.Background(), "op", auth.RoleOperator, "operator password")
+	op := h.client()
+	op.login("op", "operator password")
+	boot := map[string]any{"scopeId": sc.ID, "mac": "02:00:00:00:00:09", "ip": "10.20.0.9", "bootFile": "evil.efi", "nextServer": "10.20.0.66"}
+	op.expect("POST", "/api/v1/dhcp/reservations", boot, 403, TForbidden)
+	opts := map[string]any{"scopeId": sc.ID, "mac": "02:00:00:00:00:09", "ip": "10.20.0.9",
+		"options": []map[string]any{{"code": 252, "type": "string", "value": "http://x/wpad.dat"}}}
+	op.expect("POST", "/api/v1/dhcp/reservations", opts, 403, TForbidden)
+	// The admin sets them; the operator may still rename the reservation.
+	var res struct{ ID string }
+	if s := c.do("POST", "/api/v1/dhcp/reservations", boot, &res); s != 201 {
+		t.Fatalf("admin create: %d", s)
+	}
+	boot["hostname"] = "pxe-host"
+	if s := op.do("PUT", "/api/v1/dhcp/reservations/"+res.ID, boot, nil); s != 200 {
+		t.Fatalf("operator rename keeping boot settings: %d", s)
+	}
+	boot["bootFile"] = "other.efi"
+	op.expect("PUT", "/api/v1/dhcp/reservations/"+res.ID, boot, 403, TForbidden)
 }

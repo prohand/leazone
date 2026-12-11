@@ -204,7 +204,10 @@ func (im *Importer) connect(ctx context.Context, o Options) (*client, error) {
 	if hc == nil {
 		tr := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12,
 			InsecureSkipVerify: !on(o.TLSVerify)}} //nolint:gosec // only when the admin unticks "vérification TLS"
-		hc = &http.Client{Transport: tr, Timeout: 30 * time.Second}
+		// No redirects: a 307/308 would send the form (token, password)
+		// again to whatever host it names.
+		hc = &http.Client{Transport: tr, Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	c := &client{base: strings.TrimRight(u.Scheme+"://"+u.Host+u.Path, "/"), token: strings.TrimSpace(o.Token), hc: hc}
 	if c.token == "" {
@@ -343,6 +346,15 @@ func (r tRecord) key() string {
 		val = r.str("text")
 	case "SRV":
 		val = r.str("priority") + " " + r.str("weight") + " " + r.str("port") + " " + r.str("target")
+	case "CAA":
+		val = r.str("flags") + " " + strings.ToLower(r.str("tag")) + " " + r.str("value")
+	case "SVCB", "HTTPS":
+		// Priority and target only: enough to tell the records of a name apart.
+		target := r.str("svcTargetName")
+		if target == "" {
+			target = "."
+		}
+		val = r.str("svcPriority") + " " + target
 	default:
 		return ""
 	}
@@ -387,6 +399,12 @@ func rrKey(rr dns.RR) string {
 		return recordKey(name, "TXT", strings.Join(raw, ""))
 	case *dns.SRV:
 		return recordKey(name, "SRV", fmt.Sprintf("%d %d %d %s", v.Priority, v.Weight, v.Port, v.Target))
+	case *dns.CAA:
+		return recordKey(name, "CAA", fmt.Sprintf("%d %s %s", v.Flag, strings.ToLower(v.Tag), v.Value))
+	case *dns.SVCB:
+		return recordKey(name, "SVCB", fmt.Sprintf("%d %s", v.Priority, v.Target))
+	case *dns.HTTPS:
+		return recordKey(name, "HTTPS", fmt.Sprintf("%d %s", v.Priority, v.Target))
 	}
 	return ""
 }
@@ -465,7 +483,7 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		}
 		lines = append(lines, rr.String())
 		switch rr.Header().Rrtype {
-		case 1, 28, 5, 15, 16, 33, 12, 2: // A AAAA CNAME MX TXT SRV PTR NS
+		case 1, 28, 5, 15, 16, 33, 12, 2, 257, 64, 65: // A AAAA CNAME MX TXT SRV PTR NS CAA SVCB HTTPS
 			n++
 		}
 	}
@@ -723,6 +741,11 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		NTPServers: t.NTPServers, PingCheck: t.PingCheckEnabled}
 	ddns := t.DNSUpdates && t.DomainName != ""
 	in.DDNSEnabled = &ddns
+	in.KnownOnly = t.AllowOnlyReservedLeases
+	if a, err := netip.ParseAddr(t.ServerAddress); err == nil && a.Is4() {
+		in.NextServer = a.String()
+	}
+	in.BootFile = t.BootFileName
 	for _, ex := range t.Exclusions {
 		in.Exclusions = append(in.Exclusions, dhcpconf.Range{Start: ex.StartingAddress, End: ex.EndingAddress})
 	}
@@ -730,6 +753,9 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		in.Options = append(in.Options, dhcpconf.Option{Code: o.Code, Type: "hex", Value: o.Value})
 	}
 	notes := []string{}
+	if in.KnownOnly {
+		notes = append(notes, "clients réservés seulement")
+	}
 	extra, lost := extraOptions(t)
 	for _, o := range extra {
 		dup := false
@@ -880,16 +906,13 @@ func extraOptions(t tScope) (opts []dhcpconf.Option, lost []string) {
 		}
 	}
 	if t.ServerAddress != "" || t.ServerHostName != "" {
-		// Leazone does not set the "next server" (siaddr) field: option 66
-		// (TFTP server name) is what most PXE clients also read.
+		// The address also goes in the siaddr field (scope nextServer);
+		// option 66 (TFTP server name) is what some PXE clients read.
 		name := t.ServerHostName
 		if name == "" {
 			name = t.ServerAddress
 		}
 		opts = append(opts, dhcpconf.Option{Code: 66, Type: "string", Value: name})
-		if t.ServerAddress != "" {
-			lost = append(lost, "adresse du serveur de démarrage dans le champ siaddr (donnée en option 66)")
-		}
 	}
 	if t.BootFileName != "" {
 		opts = append(opts, dhcpconf.Option{Code: 67, Type: "string", Value: t.BootFileName})
@@ -899,9 +922,6 @@ func extraOptions(t tScope) (opts []dhcpconf.Option, lost []string) {
 	}
 	if len(t.VendorInfo) > 0 {
 		lost = append(lost, "informations constructeur (option 43 par classe de fournisseur)")
-	}
-	if t.AllowOnlyReservedLeases {
-		lost = append(lost, "« réservations uniquement » (l'étendue servira aussi les clients inconnus)")
 	}
 	return opts, lost
 }

@@ -7,9 +7,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { Kpi, share } from "./common"
+import { LOCALE } from "@/lib/format"
 
 const pct = (used?: number | null, size?: number | null) => (used === null || used === undefined || !size ? null : Math.round((used / size) * 1000) / 10)
-const fmtPct = (v: number) => `${v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %`
+const fmtPct = (v: number) => `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })} %`
 
 export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
   const t = s?.dhcp?.totals
@@ -24,7 +25,7 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
   const charted = [...scopes]
     .sort((a, b) => (b.percent ?? 0) - (a.percent ?? 0))
     .slice(0, 5)
-    .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "fr", { numeric: true }))
+    .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", LOCALE, { numeric: true }))
   const lineColor = new Map(charted.map((sc, i) => [sc.id, (i + 1) as ChartColor]))
   const times = (s?.dhcp?.series ?? []).map((p) => p.t)
   const usagePoints = times.map((tt, i) => {

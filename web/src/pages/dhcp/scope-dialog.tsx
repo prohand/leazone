@@ -4,8 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Info, Loader2, Plus, Sparkles, TriangleAlert, X } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
-import { dhcpStatusQuery, interfacesQuery, qk, vlansQuery } from "@/api/queries"
-import type { DhcpOptionType, NetInterface, Scope, ScopeInput, ScopeMode } from "@/api/types"
+import { dhcpStatusQuery, interfacesQuery, qk, reservationsQuery, vlansQuery } from "@/api/queries"
+import type { NetInterface, Scope, ScopeInput, ScopeMode } from "@/api/types"
 import { ListInput, ModeBadge, SwitchRow } from "@/components/dhcp"
 import { Field, FormError } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
@@ -20,8 +20,8 @@ import {
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import {
-  checkOptionValue,
   fmtInt,
   ipToInt,
   MAX_LEASE_SECONDS,
@@ -31,9 +31,7 @@ import {
   net4String,
   netContains,
   netHostContains,
-  optionTypes,
   parseNet4,
-  reservedOptionMessage,
   reverseZonesOf,
   reverseZonesSummary,
   SCOPE_MAX_PREFIX,
@@ -44,11 +42,25 @@ import {
 } from "@/lib/dhcp"
 import { fieldError, formError } from "@/lib/errors"
 import { isIPv4 } from "@/lib/net"
+import {
+  BootFields,
+  checkBoot,
+  checkClasses,
+  checkOptionRows,
+  ClassesEditor,
+  cleanClassRows,
+  cleanOptionRows,
+  OptionRowsEditor,
+  toClasses,
+  toClassRows,
+  toOptionRows,
+  toOptions,
+  type ClassRow,
+  type OptionRow,
+} from "./dhcp-boot"
 
 type Unit = "s" | "min" | "h" | "j"
 const unitSeconds: Record<Unit, number> = { s: 1, min: 60, h: 3600, j: 86400 }
-
-type OptionRow = { code: string; type: DhcpOptionType; value: string }
 
 type Form = {
   name: string
@@ -65,6 +77,10 @@ type Form = {
   leaseValue: string
   leaseUnit: Unit
   options: OptionRow[]
+  nextServer: string
+  bootFile: string
+  classes: ClassRow[]
+  knownOnly: boolean
   direct: boolean
   interface: string
   relay: boolean
@@ -90,6 +106,10 @@ const emptyForm = (): Form => ({
   leaseValue: "1",
   leaseUnit: "j",
   options: [],
+  nextServer: "",
+  bootFile: "",
+  classes: [],
+  knownOnly: false,
   direct: true,
   interface: "",
   relay: false,
@@ -134,7 +154,11 @@ function toForm(s: Scope): Form {
     domain: s.domain ?? "",
     ntpServers: s.ntpServers ?? [],
     ...splitLease(s.leaseTime),
-    options: (s.options ?? []).map((o) => ({ code: String(o.code), type: o.type, value: o.value })),
+    options: toOptionRows(s.options),
+    nextServer: s.nextServer ?? "",
+    bootFile: s.bootFile ?? "",
+    classes: toClassRows(s.classes),
+    knownOnly: !!s.knownClientsOnly,
     direct: !!s.interface,
     interface: s.interface ?? "",
     relay: !!s.relay,
@@ -158,7 +182,8 @@ function clean(f: Form): Form {
     dnsServers: t(f.dnsServers),
     ntpServers: t(f.ntpServers),
     relayAgents: t(f.relayAgents),
-    options: f.options.filter((o) => o.code.trim() || o.value.trim()),
+    options: cleanOptionRows(f.options),
+    classes: cleanClassRows(f.classes),
   }
 }
 
@@ -176,7 +201,11 @@ function toInput(f: Form, scope: Scope | null): ScopeInput {
     dnsServers: f.dnsServers,
     domain: f.domain.trim().replace(/\.$/, ""),
     ntpServers: f.ntpServers,
-    options: f.options.map((o) => ({ code: Number(o.code), type: o.type, value: o.value.trim() })),
+    options: toOptions(f.options),
+    nextServer: f.nextServer.trim(),
+    bootFile: f.bootFile.trim(),
+    classes: toClasses(f.classes),
+    knownClientsOnly: f.knownOnly,
     interface: f.direct && f.interface ? f.interface : null,
     relay: f.relay,
     relayAgents: f.relay ? f.relayAgents : [],
@@ -260,16 +289,9 @@ function validate(f: Form): Record<string, string> {
   f.ntpServers.forEach((v, i) => !isIPv4(v) && (e[`ntpServers[${i}]`] = "Adresse IPv4 non valide."))
   f.relayAgents.forEach((v, i) => !isIPv4(v) && (e[`relayAgents[${i}]`] = "Adresse IPv4 non valide."))
   if (f.domain.trim() && !domainRe.test(f.domain.trim())) e.domain = "Nom de domaine non valide."
-  const seen = new Set<number>()
-  f.options.forEach((o, i) => {
-    const c = Number(o.code)
-    if (!/^\d+$/.test(o.code.trim()) || c < 1 || c > 254) e[`options[${i}].code`] = "Code entre 1 et 254."
-    else if (reservedOptionMessage(c)) e[`options[${i}].code`] = reservedOptionMessage(c)!
-    else if (seen.has(c)) e[`options[${i}].code`] = "Option en double."
-    seen.add(c)
-    const m = checkOptionValue(o.type, o.value)
-    if (m) e[`options[${i}].value`] = m
-  })
+  checkOptionRows("options", f.options, e)
+  checkBoot("", f.nextServer, f.bootFile, e)
+  checkClasses(f.classes, e)
   if (f.direct && !f.interface) e.interface = "Choisissez l'interface du VLAN, ou désactivez le mode direct."
   // Server rule: the DDNS domain defaults to the scope domain; one of them is required when DDNS is on.
   if (f.ddnsEnabled) {
@@ -285,9 +307,9 @@ function validate(f: Form): Record<string, string> {
 
 // Field keys the form shows next to a control (others go on the form-level line).
 const shownKey = (k: string) =>
-  /^(name|vlanId|enabled|network|rangeStart|rangeEnd|leaseTime|gateway|domain|interface|relay|ddnsEnabled|ddnsDomain|pingCheck|alertThreshold|options|exclusions|dnsServers|ntpServers|relayAgents)$/.test(
+  /^(name|vlanId|enabled|network|rangeStart|rangeEnd|leaseTime|gateway|domain|interface|relay|ddnsEnabled|ddnsDomain|pingCheck|alertThreshold|options|exclusions|dnsServers|ntpServers|relayAgents|nextServer|bootFile|classes|knownClientsOnly)$/.test(
     k,
-  ) || /^(exclusions|dnsServers|ntpServers|relayAgents|options)\[\d+\]/.test(k)
+  ) || /^(exclusions|dnsServers|ntpServers|relayAgents|options|classes)\[\d+\]/.test(k)
 
 /** IPv4 addresses of an interface that fall inside `net`. */
 function addressesIn(i: NetInterface, net: Net4 | null) {
@@ -323,7 +345,10 @@ export function ScopeDialog({
   const vlans = useQuery({ ...vlansQuery, enabled: open, refetchInterval: false })
   const status = useQuery({ ...dhcpStatusQuery, enabled: open })
   const [form, setForm] = React.useState<Form>(emptyForm)
+  // "Known clients only" without any reservation would serve nobody: say so.
+  const reservations = useQuery({ ...reservationsQuery(scope?.id), enabled: open && !!scope?.id })
   const [local, setLocal] = React.useState<Record<string, string>>({})
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
   const [vlanChoice, setVlanChoice] = React.useState("none")
   // The range follows the network until the user types one.
   const [rangeTouched, setRangeTouched] = React.useState(false)
@@ -503,7 +528,7 @@ export function ScopeDialog({
   const placeholderIp = (last: number) => (net ? `${form.network.split(".").slice(0, 3).join(".")}.${last}` : `192.168.20.${last}`)
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="flex max-h-[92svh] flex-col gap-0 p-0 sm:max-w-3xl">
         <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
           <DialogHeader className="border-b px-6 pt-6 pb-4">
@@ -793,6 +818,33 @@ export function ScopeDialog({
               <CustomOptions form={form} set={set} err={err} />
             </Section>
 
+            {/* ---- Démarrage réseau ---- */}
+            <Section
+              title="Démarrage réseau (PXE)"
+              description="Pour les postes qui démarrent sur le réseau. Les classes donnent un fichier différent selon le client (BIOS, UEFI, iPXE…) : la première qui correspond gagne."
+            >
+              <BootFields
+                idPrefix="sc-boot"
+                nextServer={form.nextServer}
+                bootFile={form.bootFile}
+                onChange={(patch) => set(patch)}
+                err={err}
+              />
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Classes de clients</p>
+                <p className="text-xs text-muted-foreground">
+                  Une classe reconnaît un client par ce qu'il envoie (options 60, 77, 93 ou début de MAC) et remplace pour lui le
+                  serveur, le fichier et les options de l'étendue.
+                </p>
+                <ClassesEditor
+                  rows={form.classes}
+                  onChange={(classes) => set({ classes })}
+                  err={err}
+                  defaultServer={form.nextServer.trim() || chosenInNet[0]?.address}
+                />
+              </div>
+            </Section>
+
             {/* ---- Mode de service ---- */}
             <Section
               title="Mode de service"
@@ -944,6 +996,19 @@ export function ScopeDialog({
             {/* ---- Avancé ---- */}
             <Section title="Avancé">
               <SwitchRow
+                id="sc-known"
+                title="Clients connus seulement"
+                description="Seuls les appareils qui ont une réservation reçoivent une adresse. Les autres sont ignorés (visible dans les journaux DHCP)."
+              >
+                <Switch id="sc-known" checked={form.knownOnly} onCheckedChange={(v) => set({ knownOnly: v })} />
+              </SwitchRow>
+              {form.knownOnly && (!scope || (reservations.data && (reservations.data.items ?? []).length === 0)) && (
+                <p className="flex items-start gap-1.5 text-xs text-warning">
+                  <TriangleAlert className="mt-px size-3.5 shrink-0" />
+                  <span>Aucune réservation dans cette étendue pour l'instant : aucun appareil ne recevra d'adresse.</span>
+                </p>
+              )}
+              <SwitchRow
                 id="sc-ping"
                 title="Ping avant attribution"
                 description="Vérifie qu'aucun appareil n'utilise déjà l'adresse avant de la donner (300 ms de plus)."
@@ -975,7 +1040,7 @@ export function ScopeDialog({
             {hasLocalErrors && <FormError message="Corrigez les champs en rouge." />}
             <FormError message={formError(save.error, shownKey) ?? (save.error && !hasLocalErrors ? "Corrigez les champs en rouge." : undefined)} />
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
                 Annuler
               </Button>
               <Button type="submit" disabled={save.isPending}>
@@ -999,8 +1064,6 @@ function CustomOptions({
   set: (p: Partial<Form>) => void
   err: (k: string) => string | undefined
 }) {
-  const update = (i: number, patch: Partial<OptionRow>) =>
-    set({ options: form.options.map((o, j) => (j === i ? { ...o, ...patch } : o)) })
   return (
     <div className="space-y-2">
       <p className="text-sm font-medium">Options personnalisées</p>
@@ -1008,91 +1071,7 @@ function CustomOptions({
         Pour les options non prévues ci-dessus. Ex. : 66 = serveur TFTP (texte), 67 = fichier de démarrage (texte), 150 = TFTP
         Cisco (IP). Valeurs : listes séparées par des virgules, hexadécimal en octets (01:02:0a).
       </p>
-      {form.options.length > 0 && (
-        <div className="space-y-2">
-          <div className="hidden grid-cols-[5rem_10rem_1fr_2rem] gap-2 text-xs text-muted-foreground sm:grid">
-            <span>Code</span>
-            <span>Type</span>
-            <span>Valeur</span>
-          </div>
-          {form.options.map((o, i) => {
-            const codeErr = err(`options[${i}].code`)
-            const valueErr = err(`options[${i}].value`) ?? err(`options[${i}].type`) ?? err(`options[${i}]`)
-            const reserved = /^\d+$/.test(o.code.trim()) ? reservedOptionMessage(Number(o.code)) : undefined
-            const ph = optionTypes.find((t) => t.value === o.type)?.placeholder
-            return (
-              <div key={i} className="space-y-1 rounded-lg border p-2 sm:rounded-none sm:border-0 sm:p-0">
-                <div className="grid grid-cols-[5rem_1fr_2rem] gap-2 sm:grid-cols-[5rem_10rem_1fr_2rem]">
-                  <Input
-                    aria-label={`Option ${i + 1} : code`}
-                    inputMode="numeric"
-                    value={o.code}
-                    aria-invalid={!!codeErr || undefined}
-                    onChange={(e) => update(i, { code: e.target.value })}
-                    placeholder="66"
-                  />
-                  <Select value={o.type} onValueChange={(v) => update(i, { type: v as DhcpOptionType })}>
-                    <SelectTrigger aria-label={`Option ${i + 1} : type`} className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {optionTypes.map((t) => (
-                        <SelectItem key={t.value} value={t.value}>
-                          {t.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    aria-label={`Option ${i + 1} : valeur`}
-                    className="col-span-2 font-mono sm:col-span-1 max-sm:order-last"
-                    value={o.value}
-                    aria-invalid={!!valueErr || undefined}
-                    onChange={(e) => update(i, { value: e.target.value })}
-                    placeholder={ph}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Retirer l'option"
-                    className="self-center text-muted-foreground hover:text-destructive"
-                    onClick={() => set({ options: form.options.filter((_, j) => j !== i) })}
-                  >
-                    <X />
-                  </Button>
-                </div>
-                {codeErr && (
-                  <p data-slot="field-error" className="text-sm text-destructive">
-                    {codeErr}
-                  </p>
-                )}
-                {valueErr && (
-                  <p data-slot="field-error" className="text-sm text-destructive">
-                    {valueErr}
-                  </p>
-                )}
-                {reserved && !codeErr && (
-                  <p className="text-sm text-destructive">{reserved}</p>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
-      {err("options") && (
-        <p data-slot="field-error" className="text-sm text-destructive">
-          {err("options")}
-        </p>
-      )}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => set({ options: [...form.options, { code: "", type: "string", value: "" }] })}
-      >
-        <Plus /> Ajouter une option
-      </Button>
+      <OptionRowsEditor rows={form.options} onChange={(options) => set({ options })} err={err} prefix="options" />
     </div>
   )
 }

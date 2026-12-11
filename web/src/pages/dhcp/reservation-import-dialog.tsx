@@ -1,0 +1,264 @@
+import * as React from "react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { FileUp, Loader2 } from "lucide-react"
+import { toast } from "sonner"
+import { api } from "@/api/client"
+import { qk } from "@/api/queries"
+import type { ReservationImportResult, Scope } from "@/api/types"
+import { Field, FormError } from "@/components/form-field"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Textarea } from "@/components/ui/textarea"
+import { countLabel } from "@/lib/dhcp"
+import { errorMessage, fieldError } from "@/lib/errors"
+import { cn } from "@/lib/utils"
+
+/** Request body limit of the server is 1 MiB (JSON included). */
+const MAX_FILE = 900 * 1024
+/** Lines shown in the preview (the counts cover the whole file). */
+const MAX_SHOWN = 300
+
+/** Reads a CSV file: UTF-8, or Windows-1252 as saved by older spreadsheets. */
+async function readText(f: File): Promise<string> {
+  const buf = await f.arrayBuffer()
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf)
+  } catch {
+    return new TextDecoder("windows-1252").decode(buf)
+  }
+}
+
+const actionLabel: Record<string, { label: string; className: string }> = {
+  create: { label: "à créer", className: "border-success/40 text-success" },
+  update: { label: "à modifier", className: "border-brand/40 text-brand" },
+  unchanged: { label: "inchangée", className: "border-transparent bg-muted text-foreground" },
+  error: { label: "erreur", className: "border-destructive/40 text-destructive" },
+}
+
+export function ReservationImportDialog({
+  open,
+  onOpenChange,
+  scopes,
+  defaultScopeId,
+}: {
+  open: boolean
+  onOpenChange: (o: boolean) => void
+  scopes: Scope[]
+  defaultScopeId?: string
+}) {
+  const qc = useQueryClient()
+  const [text, setText] = React.useState("")
+  const [fileName, setFileName] = React.useState("")
+  const [scopeId, setScopeId] = React.useState("")
+  const [preview, setPreview] = React.useState<ReservationImportResult | null>(null)
+  const [fileError, setFileError] = React.useState("")
+  const fileRef = React.useRef<HTMLInputElement>(null)
+
+  const run = useMutation({
+    mutationFn: (dryRun: boolean) =>
+      api.post("/dhcp/reservations/import", { body: { csv: text, scopeId: scopeId || undefined, dryRun } }),
+    meta: { silent: true },
+    onSuccess: (r, dryRun) => {
+      if (dryRun || !r.applied) {
+        setPreview(r)
+        return
+      }
+      void qc.invalidateQueries({ queryKey: qk.dhcp })
+      void qc.invalidateQueries({ queryKey: qk.vlans })
+      const parts = [
+        r.created ? countLabel(r.created, "réservation créée", "réservations créées") : "",
+        r.updated ? countLabel(r.updated, "modifiée", "modifiées") : "",
+        r.unchanged ? countLabel(r.unchanged, "inchangée", "inchangées") : "",
+      ].filter(Boolean)
+      toast.success("Import terminé.", { description: parts.join(", ") })
+      onOpenChange(false)
+    },
+  })
+
+  React.useEffect(() => {
+    if (!open) return
+    setText("")
+    setFileName("")
+    setScopeId(defaultScopeId ?? (scopes.length === 1 ? (scopes[0].id ?? "") : ""))
+    setPreview(null)
+    setFileError("")
+    run.reset()
+    // Reset only when the dialog opens.
+  }, [open])
+
+  const changeText = (v: string) => {
+    setText(v)
+    setPreview(null)
+    run.reset()
+  }
+
+  const pickFile = async (f: File | undefined) => {
+    setFileError("")
+    if (!f) return
+    if (f.size > MAX_FILE) {
+      setFileError("Fichier trop gros (900 Ko au plus) : découpez-le en plusieurs imports.")
+      return
+    }
+    setFileName(f.name)
+    changeText(await readText(f))
+  }
+
+  const lines = preview?.lines ?? []
+  // Errors first: they are what the user has to fix.
+  const shown = [...lines].sort((a, b) => Number(b.action === "error") - Number(a.action === "error") || (a.line ?? 0) - (b.line ?? 0))
+  const changes = (preview?.created ?? 0) + (preview?.updated ?? 0)
+  const csvError = fieldError(run.error, "csv")
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[92svh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Importer des réservations</DialogTitle>
+          <DialogDescription>
+            Fichier CSV avec une ligne d'en-tête. Colonnes : scope (nom de l'étendue) ou network, mac, ip, hostname, description,
+            clientId (facultatif). Séparateur « ; » ou « , ». Astuce : exportez d'abord pour obtenir un modèle.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,.txt,text/csv,text/plain"
+              className="hidden"
+              onChange={(e) => {
+                void pickFile(e.target.files?.[0])
+                e.target.value = ""
+              }}
+            />
+            <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
+              <FileUp /> Choisir un fichier
+            </Button>
+            {fileName && <span className="truncate text-sm text-muted-foreground">{fileName}</span>}
+          </div>
+          {fileError && <FormError message={fileError} />}
+          <Field label="Contenu" htmlFor="ri-text" error={csvError} help="Vous pouvez aussi coller le contenu ici.">
+            <Textarea
+              id="ri-text"
+              rows={6}
+              className="font-mono text-xs"
+              spellCheck={false}
+              value={text}
+              onChange={(e) => changeText(e.target.value)}
+              placeholder={"scope;mac;ip;hostname;description\nLAN;aa:bb:cc:dd:ee:ff;192.168.20.20;imprimante;RDC"}
+            />
+          </Field>
+          <Field
+            label="Étendue par défaut"
+            htmlFor="ri-scope"
+            help="Pour les lignes sans colonne scope ni network."
+          >
+            <Select
+              value={scopeId || "none"}
+              onValueChange={(v) => {
+                setScopeId(v === "none" ? "" : v)
+                setPreview(null)
+              }}
+            >
+              <SelectTrigger id="ri-scope" className="w-full sm:w-72">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Aucune (colonne obligatoire)</SelectItem>
+                {scopes.map((s) => (
+                  <SelectItem key={s.id} value={s.id ?? ""}>
+                    {s.name} <span className="font-mono text-xs text-muted-foreground">{s.network}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          {preview && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-2 text-sm">
+                <Badge variant="outline" className={actionLabel.create.className}>
+                  {countLabel(preview.created ?? 0, "à créer", "à créer")}
+                </Badge>
+                <Badge variant="outline" className={actionLabel.update.className}>
+                  {countLabel(preview.updated ?? 0, "à modifier", "à modifier")}
+                </Badge>
+                <Badge variant="outline" className={actionLabel.unchanged.className}>
+                  {countLabel(preview.unchanged ?? 0, "inchangée", "inchangées")}
+                </Badge>
+                <Badge variant="outline" className={actionLabel.error.className}>
+                  {countLabel(preview.errors ?? 0, "erreur", "erreurs")}
+                </Badge>
+              </div>
+              {(preview.errors ?? 0) > 0 && (
+                <p className="text-sm text-destructive">
+                  Rien n'est enregistré tant qu'une ligne est en erreur : corrigez le fichier puis vérifiez à nouveau.
+                </p>
+              )}
+              <div className="max-h-72 overflow-auto rounded-lg border">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="w-14">Ligne</TableHead>
+                      <TableHead>IP</TableHead>
+                      <TableHead className="hidden sm:table-cell">MAC / identifiant</TableHead>
+                      <TableHead className="hidden md:table-cell">Étendue</TableHead>
+                      <TableHead>Résultat</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {shown.slice(0, MAX_SHOWN).map((l) => {
+                      const a = actionLabel[l.action ?? "error"] ?? actionLabel.error
+                      return (
+                        <TableRow key={l.line} className={cn(l.action === "error" && "bg-destructive/5")}>
+                          <TableCell className="tabular-nums">{l.line}</TableCell>
+                          <TableCell className="font-mono text-xs">
+                            {l.ip || "—"}
+                            {l.hostname && <span className="block font-sans text-muted-foreground">{l.hostname}</span>}
+                          </TableCell>
+                          <TableCell className="hidden font-mono text-xs sm:table-cell">{l.mac || l.clientId || "—"}</TableCell>
+                          <TableCell className="hidden text-sm md:table-cell">{l.scopeName || "—"}</TableCell>
+                          <TableCell className="text-sm whitespace-normal">
+                            <Badge variant="outline" className={a.className}>
+                              {a.label}
+                            </Badge>
+                            {l.error && <span className="mt-1 block text-destructive">{l.error}</span>}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+              {shown.length > MAX_SHOWN && (
+                <p className="text-xs text-muted-foreground">{MAX_SHOWN} premières lignes affichées sur {lines.length}.</p>
+              )}
+            </div>
+          )}
+          {run.isError && !csvError && <FormError message={errorMessage(run.error)} />}
+        </div>
+
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            Annuler
+          </Button>
+          {preview && (preview.errors ?? 0) === 0 && changes > 0 ? (
+            <Button type="button" disabled={run.isPending} onClick={() => run.mutate(false)}>
+              {run.isPending && <Loader2 className="animate-spin" />}
+              {changes > 1 ? `Importer ${changes} réservations` : "Importer 1 réservation"}
+            </Button>
+          ) : (
+            <Button type="button" disabled={run.isPending || !text.trim() || (!!preview && (preview.errors ?? 0) === 0)} onClick={() => run.mutate(true)}>
+              {run.isPending && <Loader2 className="animate-spin" />}
+              {preview && (preview.errors ?? 0) === 0 ? "Rien à importer" : "Vérifier"}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

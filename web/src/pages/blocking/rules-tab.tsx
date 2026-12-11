@@ -6,7 +6,8 @@ import { api } from "@/api/client"
 import { blockRulesQuery, qk } from "@/api/queries"
 import type { BlockRule, BlockRuleKind } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
+import { BulkDeleteButton } from "@/components/bulk-delete"
+import { ActionsHeader, DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { FormError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { Button } from "@/components/ui/button"
@@ -45,12 +46,16 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
   const t = text[kind]
   const items = React.useMemo(() => (rules.data?.items ?? []).filter((r) => r.kind === kind), [rules.data, kind])
 
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: qk.blockRules })
+    void qc.invalidateQueries({ queryKey: qk.blockingStatus })
+  }
+  const deleteRule = (id: string) => api.delete("/blocking/rules/{id}", { params: { id } })
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/blocking/rules/{id}", { params: { id } }),
+    mutationFn: deleteRule,
     onSuccess: () => {
       toast.success("Domaine retiré.")
-      void qc.invalidateQueries({ queryKey: qk.blockRules })
-      void qc.invalidateQueries({ queryKey: qk.blockingStatus })
+      refresh()
     },
   })
 
@@ -97,6 +102,7 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
       },
       {
         id: "actions",
+        header: () => <ActionsHeader />,
         enableSorting: false,
         enableGlobalFilter: false,
         cell: ({ row }) =>
@@ -155,11 +161,30 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
       ) : (
         <p className="text-sm text-muted-foreground">{t.hint}</p>
       )}
-      {rules.isError && <p className="text-sm text-destructive">{errorMessage(rules.error)}</p>}
       <DataTable
         columns={columns}
         data={items}
         loading={rules.isPending}
+        error={rules.error}
+        onRetry={() => void rules.refetch()}
+        retrying={rules.isFetching}
+        selectable={canEdit}
+        bulkActions={(selected, clear) => (
+          <BulkDeleteButton
+            items={selected}
+            label="Retirer"
+            title={(n) => `Retirer ${n} domaine${n > 1 ? "s" : ""} ?`}
+            description={
+              kind === "allow"
+                ? "Ils pourront de nouveau être bloqués s'ils sont dans une liste."
+                : "Ils ne seront plus bloqués, sauf s'ils sont dans une liste."
+            }
+            remove={(r) => deleteRule(r.id ?? "")}
+            summary={(n) => `${n} domaine${n > 1 ? "s" : ""} retiré${n > 1 ? "s" : ""}.`}
+            onSettled={refresh}
+            clear={clear}
+          />
+        )}
         getRowId={(r) => r.id ?? r.domain ?? ""}
         searchPlaceholder="Rechercher un domaine…"
         initialSorting={[{ id: "domain", desc: false }]}

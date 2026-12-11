@@ -183,3 +183,19 @@ func TestTCPConnectionLimit(t *testing.T) {
 		c.Close()
 	}
 }
+
+// One IPv6 /64 counts as one client for the TCP connection limit.
+func TestTCPLimitIPv6Prefix(t *testing.T) {
+	c := newConnLimits(100, 2)
+	for i, a := range []string{"2001:db8::1", "2001:db8::2"} {
+		if !c.take(clientKey(netip.MustParseAddr(a))) {
+			t.Fatalf("connection %d refused", i)
+		}
+	}
+	if c.take(clientKey(netip.MustParseAddr("2001:db8::3"))) {
+		t.Fatal("third address of the same /64 accepted")
+	}
+	if !c.take(clientKey(netip.MustParseAddr("2001:db8:0:1::1"))) {
+		t.Fatal("another /64 refused")
+	}
+}

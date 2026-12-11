@@ -12,7 +12,8 @@ import (
 // One MAC cannot send more than its burst; other clients are not affected
 // until the interface itself goes over its rate.
 func TestServerRateLimits(t *testing.T) {
-	s := NewServer(nil, 0, quiet)
+	e, _, _ := newEngine(t)
+	s := NewServer(e, 0, quiet)
 	now := time.Now()
 	s.perMAC.SetClock(func() time.Time { return now })
 	s.perLink.SetClock(func() time.Time { return now })
@@ -41,6 +42,20 @@ func TestServerRateLimits(t *testing.T) {
 	relayed := Packet{Msg: discover(mac(60002), dhcpv4.WithGatewayIP(net.IPv4(10, 0, 40, 1))), IfIndex: 10}
 	if !s.admit(relayed) {
 		t.Fatal("relay limited by the interface it arrives on")
+	}
+	// An unknown giaddr gets no bucket of its own: it stays under the
+	// limit of the interface (random giaddr values cannot fill the table).
+	forged := Packet{Msg: discover(mac(60003), dhcpv4.WithGatewayIP(net.IPv4(198, 51, 100, 7))), IfIndex: 10}
+	if s.admit(forged) {
+		t.Fatal("unknown giaddr escaped the interface limit")
+	}
+	// The same relay address received on another interface has its own
+	// bucket: a host elsewhere cannot drain the real relay's.
+	for i := 0; i < linkBurst+10; i++ {
+		s.admit(Packet{Msg: discover(mac(61000+i), dhcpv4.WithGatewayIP(net.IPv4(10, 0, 40, 1))), IfIndex: 30})
+	}
+	if !s.admit(Packet{Msg: discover(mac(62000), dhcpv4.WithGatewayIP(net.IPv4(10, 0, 40, 1))), IfIndex: 1}) {
+		t.Fatal("relay drained from another interface")
 	}
 }
 

@@ -17,7 +17,7 @@ import (
 )
 
 // Supported record types (SOA is managed through the zone).
-var RecordTypes = []string{"A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS"}
+var RecordTypes = []string{"A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "CAA", "HTTPS", "SVCB"}
 
 // RecordData holds the type-specific fields (see api/openapi.yaml).
 type RecordData struct {
@@ -30,6 +30,14 @@ type RecordData struct {
 	Priority   uint16 `json:"priority,omitempty"`
 	Weight     uint16 `json:"weight,omitempty"`
 	Port       uint16 `json:"port,omitempty"`
+	// CAA
+	Flags uint8  `json:"flags,omitempty"`
+	Tag   string `json:"tag,omitempty"`
+	Value string `json:"value,omitempty"`
+	// SVCB and HTTPS (with Priority and Target): parameters in presentation
+	// form, sorted by key, e.g. "alpn=h2,h3 port=8443". A string keeps
+	// RecordData comparable.
+	Params string `json:"params,omitempty"`
 }
 
 // Record is a resource record of a zone.
@@ -114,8 +122,12 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 		if d.Port == 0 && out.Target != "." {
 			errs["data.port"] = "port obligatoire"
 		}
+	case "CAA":
+		out = checkCAA(d, errs)
+	case "SVCB", "HTTPS":
+		out = checkSVCB(d, zone, errs)
 	default:
-		errs["type"] = "type non supporté (A, AAAA, CNAME, MX, TXT, SRV, PTR, NS)"
+		errs["type"] = "type non supporté (" + strings.Join(RecordTypes, ", ") + ")"
 	}
 	return name, out, errs
 }
@@ -158,6 +170,23 @@ func ToRR(name, zone, typ string, ttl uint32, d RecordData) (dns.RR, error) {
 	case "SRV":
 		hdr.Rrtype = dns.TypeSRV
 		return &dns.SRV{Hdr: hdr, Priority: d.Priority, Weight: d.Weight, Port: d.Port, Target: d.Target}, nil
+	case "CAA":
+		hdr.Rrtype = dns.TypeCAA
+		return &dns.CAA{Hdr: hdr, Flag: d.Flags, Tag: d.Tag, Value: d.Value}, nil
+	case "SVCB":
+		hdr.Rrtype = dns.TypeSVCB
+		rr, err := svcbRR(hdr, d)
+		if err != nil {
+			return nil, err
+		}
+		return &rr, nil
+	case "HTTPS":
+		hdr.Rrtype = dns.TypeHTTPS
+		rr, err := svcbRR(hdr, d)
+		if err != nil {
+			return nil, err
+		}
+		return &dns.HTTPS{SVCB: rr}, nil
 	}
 	return nil, fmt.Errorf("unsupported type %s", typ)
 }
@@ -459,25 +488,52 @@ func (s *Store) Import(ctx context.Context, zoneID, content string, replace bool
 	return res, nil
 }
 
+// MaxImportRecords caps the records read from one imported zone file.
+const MaxImportRecords = 100000
+
 // ParseZoneLenient parses a zone file. When the strict parser fails (for
 // example on record types other servers invent), it falls back to a line by
 // line parse and skips the lines it does not understand.
+//
+// $GENERATE is not supported: one line expands into up to 65536 records,
+// so a small upload could exhaust the memory. Its lines are skipped, and
+// at most MaxImportRecords records are read.
 func ParseZoneLenient(content, zone string, ttl uint32) ([]dns.RR, int, []string) {
 	origin := dns.Fqdn(zone)
+	lines := strings.Split(content, "\n")
+	skipped := 0
+	var errs []string
+	for i, line := range lines {
+		if f := strings.Fields(line); len(f) > 0 && strings.EqualFold(f[0], "$GENERATE") {
+			lines[i] = ""
+			skipped++
+			if len(errs) < 20 {
+				errs = append(errs, fmt.Sprintf("ligne %d ignorée : $GENERATE n'est pas pris en charge", i+1))
+			}
+		}
+	}
+	content = strings.Join(lines, "\n")
 	zp := dns.NewZoneParser(strings.NewReader(content), origin, "import")
 	zp.SetDefaultTTL(ttl)
+	zp.SetIncludeAllowed(false)
 	var out []dns.RR
 	for rr, ok := zp.Next(); ok; rr, ok = zp.Next() {
+		if len(out) >= MaxImportRecords {
+			return out, skipped + 1, append(errs, fmt.Sprintf("import limité à %d enregistrements", MaxImportRecords))
+		}
 		out = append(out, rr)
 	}
 	if zp.Err() == nil {
-		return out, 0, nil
+		return out, skipped, errs
 	}
 	out = nil
-	skipped := 0
-	var errs []string
 	owner := origin
-	for i, line := range strings.Split(content, "\n") {
+	for i, line := range lines {
+		if len(out) >= MaxImportRecords {
+			skipped++
+			errs = append(errs, fmt.Sprintf("import limité à %d enregistrements", MaxImportRecords))
+			break
+		}
 		t := strings.TrimSpace(line)
 		if c := strings.IndexByte(t, ';'); c >= 0 && !strings.Contains(t[:c], "\"") {
 			t = strings.TrimSpace(t[:c])
@@ -575,6 +631,12 @@ func fromRR(rr dns.RR, z *Zone) (RecordInput, bool) {
 	case *dns.SRV:
 		in.Type = "SRV"
 		in.Data.Priority, in.Data.Weight, in.Data.Port, in.Data.Target = v.Priority, v.Weight, v.Port, v.Target
+	case *dns.CAA:
+		in.Type, in.Data.Flags, in.Data.Tag, in.Data.Value = "CAA", v.Flag, v.Tag, v.Value
+	case *dns.SVCB:
+		in.Type, in.Data.Priority, in.Data.Target, in.Data.Params = "SVCB", v.Priority, v.Target, svcParams(v.Value)
+	case *dns.HTTPS:
+		in.Type, in.Data.Priority, in.Data.Target, in.Data.Params = "HTTPS", v.Priority, v.Target, svcParams(v.Value)
 	default:
 		return in, false
 	}

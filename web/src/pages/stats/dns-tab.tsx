@@ -5,6 +5,7 @@ import { fmtInt, fmtOneDecimal } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { ForwarderHealth } from "@/components/forwarder-health"
 import { Kpi, ShareBars, TopList, fmtCompact, ms, ratio, share, when } from "./common"
+import { LOCALE } from "@/lib/format"
 
 const rcodeColor: Record<string, ChartColor> = { NOERROR: 3, NXDOMAIN: 2, SERVFAIL: 5, REFUSED: 4 }
 
@@ -141,7 +142,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
                 mode="lines"
                 height={170}
                 format={(v) => ms(v)}
-                axisFormat={(v) => `${v.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ms`}
+                axisFormat={(v) => `${v.toLocaleString(LOCALE, { maximumFractionDigits: 2 })} ms`}
                 decimals
                 label="Temps de réponse DNS"
               />

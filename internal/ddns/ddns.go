@@ -93,6 +93,12 @@ func (u *Updater) plan(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease,
 		u.Log.Warn("DDNS: reserved name refused for a client", "name", host, "ip", l.IP, "mac", l.MAC)
 		return "", nil
 	}
+	// The name of a reservation belongs to it, even while the reserved
+	// device is off: a client naming itself "nas" must not take it.
+	if !reserved && u.reservedName(ctx, sc.DDNSDomain, host) {
+		u.Log.Warn("DDNS: name of a reservation refused for a client", "name", host, "ip", l.IP, "mac", l.MAC)
+		return "", nil
+	}
 	// The zone is created with the scope (on the primary): never create
 	// config from here, this also runs on secondaries.
 	zone, err := u.DNS.ZoneByName(ctx, sc.DDNSDomain)
@@ -109,7 +115,18 @@ func (u *Updater) plan(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease,
 			u.Log.Info("DDNS: name kept by a manual record", "name", host+"."+zone.Name, "ip", l.IP)
 			return "", nil
 		}
-		if o.Owner != owner && u.Active != nil && u.Active(o.Owner) {
+		if o.Owner == owner {
+			continue
+		}
+		if reserved {
+			// The reservation takes its name back from a client that
+			// registered it before the reservation existed.
+			if _, err := u.DNS.DeleteDHCPOwner(ctx, o.Owner); err != nil {
+				u.Log.Warn("DDNS cleanup", "err", err)
+			}
+			continue
+		}
+		if u.Active != nil && u.Active(o.Owner) {
 			u.Log.Info("DDNS: name already used by another client", "name", host+"."+zone.Name, "ip", l.IP)
 			return "", nil
 		}
@@ -125,6 +142,30 @@ func (u *Updater) plan(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease,
 		want = append(want, dnsconf.DHCPRecord{ZoneID: rz.ID, Name: rel, Type: "PTR", TTL: ttl, Data: dnsconf.RecordData{Target: fqdn}})
 	}
 	return fqdn, want
+}
+
+// reservedName reports whether host is the name of a reservation in a scope
+// that registers names in domain.
+func (u *Updater) reservedName(ctx context.Context, domain, host string) bool {
+	scopes, err := u.DHCP.Scopes(ctx)
+	if err != nil {
+		return false
+	}
+	for _, sc := range scopes {
+		if !strings.EqualFold(strings.TrimSuffix(sc.DDNSDomain, "."), strings.TrimSuffix(domain, ".")) {
+			continue
+		}
+		res, err := u.DHCP.Reservations(ctx, sc.ID)
+		if err != nil {
+			continue
+		}
+		for _, r := range res {
+			if strings.EqualFold(r.Hostname, host) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sameRecords reports whether two record lists hold the same records.
