@@ -110,7 +110,13 @@ func parseCSV(text string) ([]csvRow, error) {
 		if !ok || i >= len(rec) {
 			return ""
 		}
-		return strings.TrimSpace(rec[i])
+		v := strings.TrimSpace(rec[i])
+		// The export puts a quote before a text that looks like a
+		// formula (spreadsheet injection): take it off again.
+		if len(v) > 1 && v[0] == '\'' && strings.ContainsRune("=+-@", rune(v[1])) {
+			v = v[1:]
+		}
+		return v
 	}
 	var out []csvRow
 	for {

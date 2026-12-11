@@ -51,6 +51,13 @@
 - **Journaux** : couper la journalisation ou réduire la rétention demande une nouvelle vérification (comme la
   purge) ; un jeton d'API ne peut plus le faire.
 - Image Docker : Go 1.26.12.
+- Mises à jour DNS : un message avec deux signatures TSIG est refusé (la seconde, non vérifiée, aurait donné les
+  droits d'une autre clé) ; modifier une clé demande une nouvelle vérification ; le cache anti-rejeu est par clé.
+- Réservations : les options et le démarrage réseau d'une réservation demandent le droit de configuration (comme
+  sur une étendue), et sont notés dans l'audit.
+- Exports CSV : une cellule qui commence comme une formule (`=`, `+`, `-`, `@`) est neutralisée.
+- Notifications : un mot de passe ou jeton enregistré ne suit plus un changement d'adresse, de compte ou de
+  chiffrement du canal ; il faut le saisir à nouveau.
 
 ## 1.4.4
 

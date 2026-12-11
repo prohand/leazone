@@ -115,6 +115,13 @@ type ChannelFields struct {
 	Protocol string   `json:"protocol,omitempty"` // syslog: udp | tcp
 }
 
+// sameDestination reports whether a and b send to the same server, account
+// and header, with the same transport security.
+func sameDestination(a, b ChannelFields) bool {
+	return a.Type == b.Type && a.URL == b.URL && a.Header == b.Header && a.Host == b.Host && a.Port == b.Port &&
+		a.Security == b.Security && a.Username == b.Username
+}
+
 // storedChannel is a channel as saved, its secret sealed.
 type storedChannel struct {
 	ChannelFields
@@ -290,7 +297,10 @@ func (s *Service) Save(ctx context.Context, in Input) (Settings, error) {
 			errs[p+"secret"] = "valeur secrète invalide"
 		case secret != "":
 			st.SecretEnc = s.Box.Seal([]byte(secret), aad(f.ID))
-		case !chIn.ClearSecret && known && prev.Type == f.Type:
+		case !chIn.ClearSecret && known && sameDestination(prev.ChannelFields, f):
+			// Kept only for the same destination: a saved password or
+			// token (never shown) must not follow a new address, or a
+			// downgrade to plain text, to a server of someone else.
 			st.SecretEnc = prev.SecretEnc
 		}
 		// What needs the secret.

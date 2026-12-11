@@ -1128,7 +1128,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     put:
-      summary: Change the zones, names and types of a TSIG key (admin). Name, algorithm and secret do not change.
+      summary: Change the zones, names and types of a TSIG key (admin, step-up). Name, algorithm and secret do not change.
       requestBody:
         required: true
         content:
@@ -1355,7 +1355,7 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Reservation" } }
     post:
-      summary: Create a reservation (leases.write)
+      summary: Create a reservation (leases.write; boot settings and options need config.write)
       requestBody:
         required: true
         content:

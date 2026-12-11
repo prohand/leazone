@@ -44,7 +44,8 @@ func (s *Server) registerDNSRoutes() {
 	adm := auth.PermAdmin
 	s.handle("GET /dns/tsig-keys", need(adm), s.listTSIGKeys)
 	s.handle("POST /dns/tsig-keys", needStepUp(adm), s.createTSIGKey)
-	s.handle("PUT /dns/tsig-keys/{id}", need(adm), s.updateTSIGKey)
+	// Widening a key (zones, names, types) is as sensitive as creating one.
+	s.handle("PUT /dns/tsig-keys/{id}", needStepUp(adm), s.updateTSIGKey)
 	s.handle("DELETE /dns/tsig-keys/{id}", needStepUp(adm), s.deleteTSIGKey)
 
 	s.handle("GET /dns/forwarders", need(auth.PermRead), s.listForwarders)

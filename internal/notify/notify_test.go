@@ -123,6 +123,18 @@ func TestSaveKeepsSecretsSealed(t *testing.T) {
 	if pw, err := s.Box.Open(c.Channels[1].SecretEnc, aad(c.Channels[1].ID)); err != nil || string(pw) != "mot-de-passe" {
 		t.Fatalf("kept password: %q %v", pw, err)
 	}
+	// A new server or a weaker transport does not inherit the password:
+	// it is asked again.
+	moved := email.ChannelFields
+	moved.Host = "smtp.attacker.example"
+	if _, err := s.Save(ctx, Input{Channels: []ChannelInput{{ChannelFields: moved}}}); err == nil {
+		t.Fatal("saved password sent to a new SMTP server")
+	}
+	plain := email.ChannelFields
+	plain.Security = "none"
+	if _, err := s.Save(ctx, Input{Channels: []ChannelInput{{ChannelFields: plain}}}); err == nil {
+		t.Fatal("saved password kept for a plain-text connection")
+	}
 	clear := webhookInput("https://hooks.example.org/x", "", "")
 	clear.ID, clear.ClearSecret = set.Channels[0].ID, true
 	if set3, err := s.Save(ctx, Input{Channels: []ChannelInput{clear}}); err != nil || set3.Channels[0].SecretSet {

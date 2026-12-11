@@ -364,13 +364,16 @@ func (s *Server) createReservation(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if !s.reservationBootAllowed(w, r, in.Boot, nil) {
+		return
+	}
 	res, err := s.dhcp.Conf.CreateReservation(r.Context(), in)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.reloadDHCP(r)
-	s.record(r, "dhcp.reservation.create", res.IP, audit.Success, map[string]any{"scope": res.ScopeName, "mac": res.MAC, "hostname": res.Hostname})
+	s.record(r, "dhcp.reservation.create", res.IP, audit.Success, reservationDetails(res))
 	writeJSON(w, http.StatusCreated, res)
 }
 
@@ -380,14 +383,76 @@ func (s *Server) updateReservation(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	old, err := s.dhcp.Conf.Reservation(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !s.reservationBootAllowed(w, r, in.Boot, &old.Boot) {
+		return
+	}
 	res, err := s.dhcp.Conf.UpdateReservation(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.reloadDHCP(r)
-	s.record(r, "dhcp.reservation.update", res.IP, audit.Success, map[string]any{"scope": res.ScopeName, "mac": res.MAC, "hostname": res.Hostname})
+	s.record(r, "dhcp.reservation.update", res.IP, audit.Success, reservationDetails(res))
 	writeJSON(w, http.StatusOK, res)
+}
+
+// reservationBootAllowed: the boot settings and options of a reservation
+// decide what a client boots and where it sends its traffic (routes, proxy),
+// like the same settings of a scope: they need config.write, not only
+// leases.write. Keeping them as they are is allowed to everyone who may edit
+// the reservation.
+func (s *Server) reservationBootAllowed(w http.ResponseWriter, r *http.Request, in dhcpconf.Boot, old *dhcpconf.Boot) bool {
+	if sameBoot(in, old) {
+		return true
+	}
+	p := current(r)
+	if auth.Allowed(p.User.Role, p.scope(), auth.PermConfigWrite, true) {
+		return true
+	}
+	problem(w, http.StatusForbidden, TForbidden, "Votre rôle ne permet pas de changer le démarrage réseau ni les options d'une réservation.")
+	return false
+}
+
+// sameBoot reports whether in keeps old (nil: no boot settings).
+func sameBoot(in dhcpconf.Boot, old *dhcpconf.Boot) bool {
+	if old == nil {
+		old = &dhcpconf.Boot{}
+	}
+	if strings.TrimSpace(in.NextServer) != old.NextServer || strings.TrimSpace(in.BootFile) != old.BootFile ||
+		len(in.Options) != len(old.Options) {
+		return false
+	}
+	for i, o := range in.Options {
+		p := old.Options[i]
+		if o.Code != p.Code || !strings.EqualFold(strings.TrimSpace(o.Type), p.Type) || strings.TrimSpace(o.Value) != p.Value {
+			return false
+		}
+	}
+	return true
+}
+
+// reservationDetails is what the audit log keeps of a reservation.
+func reservationDetails(res *dhcpconf.Reservation) map[string]any {
+	d := map[string]any{"scope": res.ScopeName, "mac": res.MAC, "hostname": res.Hostname}
+	if res.NextServer != "" {
+		d["nextServer"] = res.NextServer
+	}
+	if res.BootFile != "" {
+		d["bootFile"] = res.BootFile
+	}
+	if len(res.Options) > 0 {
+		codes := make([]int, 0, len(res.Options))
+		for _, o := range res.Options {
+			codes = append(codes, o.Code)
+		}
+		d["options"] = codes
+	}
+	return d
 }
 
 func (s *Server) deleteReservation(w http.ResponseWriter, r *http.Request) {

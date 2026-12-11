@@ -2837,7 +2837,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change the zones, names and types of a TSIG key (admin). Name, algorithm and secret do not change. */
+        /** Change the zones, names and types of a TSIG key (admin, step-up). Name, algorithm and secret do not change. */
         put: {
             parameters: {
                 query?: never;
@@ -3486,7 +3486,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create a reservation (leases.write) */
+        /** Create a reservation (leases.write; boot settings and options need config.write) */
         post: {
             parameters: {
                 query?: never;

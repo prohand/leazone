@@ -22,6 +22,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useDiscardGuard } from "@/components/unsaved-changes"
+import { usePermissions } from "@/hooks/use-cluster"
 import { ipToInt, net4String, netHostContains, normalizeMac, parseNet4 } from "@/lib/dhcp"
 import { errorMessage, fieldError, formError } from "@/lib/errors"
 import { isIPv4 } from "@/lib/net"
@@ -83,6 +84,9 @@ export function ReservationDialog({
   })
   const [local, setLocal] = React.useState<Record<string, string>>({})
   const [bootOpen, setBootOpen] = React.useState(false)
+  // Boot settings and options decide what the client boots: config.write
+  // only (the server refuses them otherwise).
+  const canBoot = usePermissions().allowed("config.write")
   // Leases and reservations of the scope: warn when the typed address is already used.
   const leases = useQuery({ ...leasesQuery({ scope: form.scopeId || undefined }), enabled: open && !!form.scopeId })
   const siblings = useQuery({ ...reservationsQuery(form.scopeId || undefined), enabled: open && !!form.scopeId })
@@ -363,28 +367,30 @@ export function ReservationDialog({
             />
           </Field>
 
-          <Collapsible open={bootOpen} onOpenChange={setBootOpen} className="rounded-lg border">
-            <CollapsibleTrigger asChild>
-              <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium">
-                <ChevronRight className={cn("size-4 transition-transform", bootOpen && "rotate-90")} />
-                Démarrage réseau et options (facultatif)
-              </button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="space-y-4 px-3 pb-3">
-              <p className="text-xs text-muted-foreground">
-                Pour cet appareil seulement : remplace les réglages de l'étendue et de sa classe (ex. : un autre fichier de démarrage).
-              </p>
-              <BootFields
-                idPrefix="rs-boot"
-                nextServer={form.nextServer}
-                bootFile={form.bootFile}
-                onChange={(patch) => set(patch)}
-                err={err}
-                serverHelp="Vide : celui de l'étendue ou de la classe."
-              />
-              <OptionRowsEditor rows={form.options} onChange={(options) => set({ options })} err={err} prefix="options" />
-            </CollapsibleContent>
-          </Collapsible>
+          {canBoot && (
+            <Collapsible open={bootOpen} onOpenChange={setBootOpen} className="rounded-lg border">
+              <CollapsibleTrigger asChild>
+                <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium">
+                  <ChevronRight className={cn("size-4 transition-transform", bootOpen && "rotate-90")} />
+                  Démarrage réseau et options (facultatif)
+                </button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="space-y-4 px-3 pb-3">
+                <p className="text-xs text-muted-foreground">
+                  Pour cet appareil seulement : remplace les réglages de l'étendue et de sa classe (ex. : un autre fichier de démarrage).
+                </p>
+                <BootFields
+                  idPrefix="rs-boot"
+                  nextServer={form.nextServer}
+                  bootFile={form.bootFile}
+                  onChange={(patch) => set(patch)}
+                  err={err}
+                  serverHelp="Vide : celui de l'étendue ou de la classe."
+                />
+                <OptionRowsEditor rows={form.options} onChange={(options) => set({ options })} err={err} prefix="options" />
+              </CollapsibleContent>
+            </Collapsible>
+          )}
 
           <FormError message={formError(save.error, known)} />
           <DialogFooter>

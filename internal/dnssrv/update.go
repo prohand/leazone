@@ -37,14 +37,16 @@ type Updater interface {
 // the client asks for: a captured update is only valid that long.
 const tsigWindow = 300
 
-// maxSeenMACs bounds the replay cache (signatures seen in the window).
+// maxSeenMACs bounds the replay cache of one key (signatures seen in the
+// window): a key that sends more updates is refused until they expire, the
+// other keys are not affected.
 const maxSeenMACs = 10000
 
 // tsigState holds the keys and the signatures already used.
 type tsigState struct {
 	mu   sync.Mutex
 	keys map[string]TSIGKey
-	seen map[string]int64 // key name + MAC -> unix time it can be forgotten
+	seen map[string]map[string]int64 // key name -> MAC -> unix time it can be forgotten
 }
 
 // SetTSIGKeys replaces the keys accepted for dynamic updates.
@@ -57,6 +59,11 @@ func (e *Engine) SetTSIGKeys(keys []TSIGKey) {
 	}
 	e.tsig.mu.Lock()
 	e.tsig.keys = m
+	for name := range e.tsig.seen {
+		if _, ok := m[name]; !ok {
+			delete(e.tsig.seen, name) // removed key: its signatures are refused anyway
+		}
+	}
 	e.tsig.mu.Unlock()
 }
 
@@ -129,24 +136,31 @@ func (e *Engine) replayed(key, mac string, now int64) (seen, full bool) {
 	e.tsig.mu.Lock()
 	defer e.tsig.mu.Unlock()
 	if e.tsig.seen == nil {
-		e.tsig.seen = map[string]int64{}
+		e.tsig.seen = map[string]map[string]int64{}
 	}
-	id := key + "/" + mac
-	if until, ok := e.tsig.seen[id]; ok && until > now {
+	if _, ok := e.tsig.keys[key]; !ok {
+		return false, true // not a key of ours (the signature check refuses it first)
+	}
+	macs := e.tsig.seen[key]
+	if macs == nil {
+		macs = map[string]int64{}
+		e.tsig.seen[key] = macs
+	}
+	if until, ok := macs[mac]; ok && until > now {
 		return true, false
 	}
-	if len(e.tsig.seen) >= maxSeenMACs {
-		for k, until := range e.tsig.seen {
+	if len(macs) >= maxSeenMACs {
+		for k, until := range macs {
 			if until <= now {
-				delete(e.tsig.seen, k)
+				delete(macs, k)
 			}
 		}
-		if len(e.tsig.seen) >= maxSeenMACs {
+		if len(macs) >= maxSeenMACs {
 			return false, true
 		}
 	}
 	// Valid until TimeSigned + window, at most 2 windows from now.
-	e.tsig.seen[id] = now + 2*tsigWindow + 1
+	macs[mac] = now + 2*tsigWindow + 1
 	return false, false
 }
 
@@ -156,6 +170,22 @@ func (e *Engine) serveUpdate(w dns.ResponseWriter, r *dns.Msg, client netip.Addr
 	e.updates.Add(1)
 	m := new(dns.Msg)
 	m.SetReply(r)
+	// Exactly one TSIG, last of the additional section (RFC 8945 §5.1).
+	// miekg/dns verifies the FIRST TSIG record while IsTsig returns the
+	// LAST one: with two, a client signing with its own narrow key could
+	// add a forged record naming a wider key and act with its rights.
+	tsigs := 0
+	for _, rr := range r.Extra {
+		if rr.Header().Rrtype == dns.TypeTSIG {
+			tsigs++
+		}
+	}
+	if tsigs > 1 || (tsigs == 1 && r.Extra[len(r.Extra)-1].Header().Rrtype != dns.TypeTSIG) {
+		e.log.Info("DNS update refused: malformed TSIG section", "client", client, "tsig_records", tsigs)
+		m.Rcode = dns.RcodeFormatError
+		_ = w.WriteMsg(m)
+		return
+	}
 	t := r.IsTsig()
 	if t == nil {
 		// Unsigned: never accepted.
