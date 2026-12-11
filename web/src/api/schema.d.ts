@@ -6660,6 +6660,8 @@ export interface components {
             /** Format: date-time */
             time?: string;
             client?: string;
+            /** @description Host name of the client's active DHCP lease (now, not at the time of the query). Absent when the client has no active lease with a host name. */
+            clientName?: string;
             name?: string;
             /** @description Type asked by the client (QTYPE) */
             type?: string;

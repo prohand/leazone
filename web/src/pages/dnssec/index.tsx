@@ -12,7 +12,6 @@ import { DsPendingBadge, SignedBadge } from "./badges"
 import { Button } from "@/components/ui/button"
 import { useCurrentUser } from "@/hooks/use-session"
 import { algorithmLabel, nsecLabel } from "@/lib/dnssec"
-import { errorMessage } from "@/lib/errors"
 import { formatDateTime, formatRelativeShort } from "@/lib/format"
 import { useModules } from "@/lib/modules"
 import { can } from "@/lib/permissions"
@@ -91,7 +90,6 @@ export default function DnssecPage() {
           </>
         )}
       </p>
-      {list.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(list.error)}</p>}
       {!list.isPending && !list.isError && items.length === 0 ? (
         <EmptyState
           icon={ShieldCheck}
@@ -108,6 +106,9 @@ export default function DnssecPage() {
           columns={columns}
           data={items}
           loading={list.isPending}
+          error={list.error}
+          onRetry={() => void list.refetch()}
+          retrying={list.isFetching}
           getRowId={(z) => z.zoneId ?? z.name ?? ""}
           searchPlaceholder="Rechercher une zone…"
           initialSorting={[{ id: "name", desc: false }]}

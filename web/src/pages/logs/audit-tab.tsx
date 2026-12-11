@@ -5,6 +5,7 @@ import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { AuditEntry } from "@/api/types"
 import { EmptyState } from "@/components/empty-state"
+import { TableError } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -14,7 +15,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useDebounced } from "@/hooks/use-debounced"
 import { useCurrentUser } from "@/hooks/use-session"
-import { errorMessage } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 import { can } from "@/lib/permissions"
 
@@ -164,6 +164,7 @@ export function AuditTab() {
             placeholder="Acteur, action, cible…"
             className="pl-8"
             aria-label="Rechercher dans le journal"
+            data-table-search=""
           />
         </div>
         <Select value={action} onValueChange={setAction}>
@@ -206,8 +207,8 @@ export function AuditTab() {
               ))
             ) : audit.isError ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={7} className="h-24 text-center text-destructive">
-                  {errorMessage(audit.error)}
+                <TableCell colSpan={7} className="p-0">
+                  <TableError error={audit.error} onRetry={() => void audit.refetch()} retrying={audit.isFetching} />
                 </TableCell>
               </TableRow>
             ) : rows.length === 0 ? (

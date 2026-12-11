@@ -1,10 +1,11 @@
 import * as React from "react"
-import { Outlet, useLocation } from "react-router"
+import { Outlet, useLocation, useMatches } from "react-router"
 import { Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { findNavItem } from "@/lib/nav"
+import { cn } from "@/lib/utils"
 import { AppSidebar } from "./app-sidebar"
 import { SelfSignedBanner } from "./auth-shell"
 import { CommandPaletteProvider, useCommandPalette } from "./command-palette"
@@ -12,13 +13,25 @@ import { DnsLookupProvider } from "./dns-lookup"
 import { ReadOnlyBanner } from "./read-only"
 import { BlockSpinner } from "./spinner"
 import { ThemeToggle } from "./theme-toggle"
+import { UnsavedChangesHost } from "./unsaved-changes"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
 
+/** Options of a page, set in the router (`handle`). */
+export type RouteHandle = {
+  /** The page uses the whole width of the screen (long tables), instead of a centered column. */
+  fullWidth?: boolean
+}
+
+/** Title of the current page, from the navigation. */
+function usePageTitle(): string | undefined {
+  const { pathname } = useLocation()
+  return pathname === "/account" ? "Mon compte" : findNavItem(pathname)?.title
+}
+
 function TopBar() {
   const { setOpen } = useCommandPalette()
-  const location = useLocation()
-  const title = location.pathname === "/account" ? "Mon compte" : findNavItem(location.pathname)?.title
+  const title = usePageTitle()
   return (
     <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <SidebarTrigger className="-ml-1" />
@@ -43,23 +56,104 @@ function TopBar() {
   )
 }
 
+// Something open on top of the page (dialog, menu, list of a select): shortcuts and focus moves wait.
+const overlayOpen = () =>
+  !!document.querySelector(
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"]',
+  )
+
+function isTyping(target: EventTarget | null) {
+  const el = target instanceof HTMLElement ? target : null
+  return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || !!el.closest("[role=combobox]"))
+}
+
+/**
+ * Page shortcuts: "/" puts the cursor in the search box of the page's table,
+ * "n" opens its "new" dialog (button marked data-shortcut="new"). Never while
+ * typing or while a dialog or menu is open.
+ */
+function usePageShortcuts() {
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+      if (e.key !== "/" && e.key !== "n") return
+      if (isTyping(e.target) || overlayOpen()) return
+      if (e.key === "/") {
+        const input = document.querySelector<HTMLInputElement>("main [data-table-search]")
+        if (!input || input.disabled) return
+        e.preventDefault()
+        input.focus()
+        input.select()
+      } else {
+        const button = document.querySelector<HTMLButtonElement>('main [data-shortcut="new"]')
+        if (!button || button.disabled) return
+        e.preventDefault()
+        button.click()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+}
+
 export function AppLayout() {
+  const { pathname } = useLocation()
+  const matches = useMatches()
+  const fullWidth = matches.some((m) => (m.handle as RouteHandle | undefined)?.fullWidth)
+  const title = usePageTitle()
+  const mainRef = React.useRef<HTMLElement>(null)
+  usePageShortcuts()
+
+  // Browser tab title: "Baux · Leazone".
+  React.useEffect(() => {
+    document.title = title ? `${title} · Leazone` : "Leazone"
+  }, [title])
+  React.useEffect(() => () => void (document.title = "Leazone"), [])
+
+  // New page: the focus goes to its content (screen readers start there),
+  // unless the page already put it somewhere (search box, dialog).
+  const firstPage = React.useRef(true)
+  React.useEffect(() => {
+    if (firstPage.current) {
+      firstPage.current = false
+      return
+    }
+    const main = mainRef.current
+    if (main && !main.contains(document.activeElement) && !overlayOpen()) main.focus({ preventScroll: true })
+  }, [pathname])
+
   return (
     <DnsLookupProvider>
       <CommandPaletteProvider>
         <SidebarProvider>
+          <a
+            href="#main"
+            onClick={(e) => {
+              e.preventDefault()
+              mainRef.current?.focus()
+            }}
+            className="sr-only rounded-md bg-background px-3 py-2 text-sm font-medium shadow-md ring-2 ring-ring focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
+          >
+            Aller au contenu
+          </a>
           <AppSidebar />
           <SidebarInset className="min-w-0">
             <SelfSignedBanner />
             <ReadOnlyBanner />
             <TopBar />
-            <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
+            <main
+              id="main"
+              ref={mainRef}
+              tabIndex={-1}
+              className={cn("mx-auto w-full flex-1 px-4 py-6 outline-none sm:px-6 lg:py-8", !fullWidth && "max-w-6xl")}
+            >
               <React.Suspense fallback={<BlockSpinner />}>
                 <Outlet />
               </React.Suspense>
             </main>
           </SidebarInset>
         </SidebarProvider>
+        <UnsavedChangesHost />
       </CommandPaletteProvider>
     </DnsLookupProvider>
   )

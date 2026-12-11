@@ -1,9 +1,10 @@
 import type { DhcpLogEvent, DnsLogSource } from "@/api/types"
+import { LOCALE } from "./format"
 
 /* Labels and helpers for the DNS / DHCP logs and the dashboard. */
 
-export const fmtInt = new Intl.NumberFormat("fr-FR")
-export const fmtOneDecimal = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+export const fmtInt = new Intl.NumberFormat(LOCALE)
+export const fmtOneDecimal = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 export const dnsSources: DnsLogSource[] = ["local", "cache", "forwarder", "blocked", "refused", "error"]
 export const dnsSourceLabel: Record<DnsLogSource, string> = {
@@ -100,10 +101,10 @@ export function periodRange(period: Period, from?: string | null, to?: string | 
   return { from: new Date(Date.now() - s * 1000).toISOString() }
 }
 
-const hms = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-const full = new Intl.DateTimeFormat("fr-FR", { dateStyle: "full", timeStyle: "medium" })
-const dayShort = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" })
-export const hhmm = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" })
+const hms = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+const full = new Intl.DateTimeFormat(LOCALE, { dateStyle: "full", timeStyle: "medium" })
+const dayShort = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short" })
+export const hhmm = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit" })
 
 /** "14:05:09" for today, "26 nov. 14:05:09" otherwise; full date for the title. */
 export function logTime(value?: string): { short: string; title: string } {
@@ -117,24 +118,24 @@ export function logTime(value?: string): { short: string; title: string } {
 /** Bytes as "12,3 Mo" (1 Mo = 1 048 576 octets, like the size limit applied by the server). */
 export function formatMb(bytes?: number): string {
   const mb = (bytes ?? 0) / 1_048_576
-  return `${mb.toLocaleString("fr-FR", { maximumFractionDigits: mb < 10 ? 1 : 0 })} Mo`
+  return `${mb.toLocaleString(LOCALE, { maximumFractionDigits: mb < 10 ? 1 : 0 })} Mo`
 }
 
 /** Short size: "812 o", "4,2 Ko", "1,3 Mo". */
 export function formatSize(bytes?: number): string {
   const b = bytes ?? 0
   if (b < 1024) return `${b} o`
-  if (b < 1_048_576) return `${(b / 1024).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Ko`
+  if (b < 1_048_576) return `${(b / 1024).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} Ko`
   return formatMb(b)
 }
 
 /** Percent 0..100 as "72 %" ("4,5 %" under 10). */
 export function formatPct(p?: number | null): string {
   if (p === undefined || p === null || !Number.isFinite(p)) return "—"
-  return `${p.toLocaleString("fr-FR", { maximumFractionDigits: p > 0 && p < 10 ? 1 : 0 })} %`
+  return `${p.toLocaleString(LOCALE, { maximumFractionDigits: p > 0 && p < 10 ? 1 : 0 })} %`
 }
 
 /** Compact count for axis ticks: 950, 1,2 k, 12 k, 1,5 M. */
 export function compact(n: number): string {
-  return new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 }).format(n)
+  return new Intl.NumberFormat(LOCALE, { notation: "compact", maximumFractionDigits: 1 }).format(n)
 }

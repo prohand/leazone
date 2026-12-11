@@ -6,7 +6,7 @@ import { api } from "@/api/client"
 import { blockingSettingsQuery, blockPoliciesQuery, interfacesQuery, qk, vlansQuery } from "@/api/queries"
 import type { BlockPolicy, BlockPolicyInput, BlockTargetKind } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { Field, FormError } from "@/components/form-field"
+import { Field, FormError, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { BlockSpinner } from "@/components/spinner"
 import { Badge } from "@/components/ui/badge"
@@ -19,9 +19,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { usePermissions } from "@/hooks/use-cluster"
 import { targetKindLabel } from "@/lib/blocking"
-import { errorMessage, fieldError, formError } from "@/lib/errors"
+import { fieldError, formError } from "@/lib/errors"
 import { isCidr } from "@/lib/net"
 import { cn } from "@/lib/utils"
+import { LOCALE } from "@/lib/format"
 
 // Most precise first, as the server applies them.
 const kindOrder: Record<BlockTargetKind, number> = { network: 0, vlan: 1, interface: 2 }
@@ -67,7 +68,7 @@ export function PoliciesTab() {
   })
 
   const items = [...(policies.data?.items ?? [])].sort(
-    (a, b) => kindOrder[a.targetKind] - kindOrder[b.targetKind] || a.target.localeCompare(b.target, "fr", { numeric: true }),
+    (a, b) => kindOrder[a.targetKind] - kindOrder[b.targetKind] || a.target.localeCompare(b.target, LOCALE, { numeric: true }),
   )
   const label = (p: BlockPolicy) =>
     p.targetKind === "vlan" ? `VLAN ${p.target}${vlanNames.get(p.target) ? ` · ${vlanNames.get(p.target)}` : ""}` : p.target
@@ -81,7 +82,7 @@ export function PoliciesTab() {
         </p>
         {perms.allowed("config.write") && (
           <WriteGuard>
-            <Button onClick={() => setEditing({ policy: null })}>
+            <Button onClick={() => setEditing({ policy: null })} data-shortcut="new" aria-keyshortcuts="n">
               <Plus /> Ajouter une règle
             </Button>
           </WriteGuard>
@@ -90,7 +91,7 @@ export function PoliciesTab() {
       {policies.isPending ? (
         <BlockSpinner />
       ) : policies.isError ? (
-        <p className="text-sm text-destructive">{errorMessage(policies.error)}</p>
+        <LoadError error={policies.error} onRetry={() => void policies.refetch()} retrying={policies.isFetching} />
       ) : (
         <div className="rounded-lg border">
           <Table>

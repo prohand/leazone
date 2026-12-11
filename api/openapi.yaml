@@ -3217,6 +3217,11 @@ components:
         id: { type: integer }
         time: { type: string, format: date-time }
         client: { type: string }
+        clientName:
+          type: string
+          description: >
+            Host name of the client's active DHCP lease (now, not at the time of the query). Absent when the
+            client has no active lease with a host name.
         name: { type: string }
         type: { type: string, description: "Type asked by the client (QTYPE)" }
         rcode: { type: string }

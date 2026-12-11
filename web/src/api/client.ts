@@ -1,4 +1,5 @@
 import type { paths } from "./schema"
+import { LOCALE } from "@/lib/format"
 
 /*
  * Small typed fetch wrapper around the Leazone REST API.
@@ -224,7 +225,7 @@ export function capitalizeMessage(msg: string): string
 export function capitalizeMessage(msg: string | undefined): string | undefined
 export function capitalizeMessage(msg: string | undefined): string | undefined {
   if (!msg) return msg
-  return /^\p{Ll}[\p{L}'’]*(?=[\s,;:]|$)/u.test(msg) ? msg.charAt(0).toLocaleUpperCase("fr-FR") + msg.slice(1) : msg
+  return /^\p{Ll}[\p{L}'’]*(?=[\s,;:]|$)/u.test(msg) ? msg.charAt(0).toLocaleUpperCase(LOCALE) + msg.slice(1) : msg
 }
 
 async function parseError(res: Response): Promise<ApiError> {

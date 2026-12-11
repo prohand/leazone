@@ -7,7 +7,8 @@ import { api, isApiError, ProblemType } from "@/api/client"
 import { qk, recordsQuery, zoneQuery } from "@/api/queries"
 import type { DnsRecord, RecordType } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { DataTable, SortHeader, type ColumnDef, type SortingFn } from "@/components/data-table"
+import { BulkDeleteButton } from "@/components/bulk-delete"
+import { ActionsHeader, DataTable, SortHeader, type ColumnDef, type SortingFn } from "@/components/data-table"
 import { EmptyState } from "@/components/empty-state"
 import { BlockSpinner } from "@/components/spinner"
 import { Badge } from "@/components/ui/badge"
@@ -23,16 +24,20 @@ import { errorMessage, toastError } from "@/lib/errors"
 import { RecordDialog } from "./record-dialog"
 import { ZoneDeleteDialog, ZoneImportDialog, ZoneSettingsDialog } from "./zone-dialogs"
 import { ZoneKindBadge } from "./zones"
+import { LOCALE } from "@/lib/format"
 
 // "@" first, then natural order (host2 before host10).
 const nameSort: SortingFn<DnsRecord> = (a, b) => {
   const x = a.original.name ?? ""
   const y = b.original.name ?? ""
   if (x === "@" || y === "@") return x === y ? 0 : x === "@" ? -1 : 1
-  return x.localeCompare(y, "fr", { numeric: true })
+  return x.localeCompare(y, LOCALE, { numeric: true })
 }
 
 type Dialog = "settings" | "import" | "delete" | null
+
+// Records made by the DHCP are read-only: they cannot be selected for a bulk delete.
+const manualRecord = (r: DnsRecord) => r.source !== "dhcp"
 
 export default function ZoneDetailPage() {
   const { id = "" } = useParams()
@@ -49,13 +54,17 @@ export default function ZoneDetailPage() {
   const [exporting, setExporting] = React.useState(false)
   const dnssec = useZoneDnssec(id)
 
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: qk.records(id) })
+    void qc.invalidateQueries({ queryKey: qk.zone(id) })
+    void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
+  }
+  const deleteRecord = (rid: string) => api.delete("/dns/zones/{id}/records/{rid}", { params: { id, rid } })
   const remove = useMutation({
-    mutationFn: (rid: string) => api.delete("/dns/zones/{id}/records/{rid}", { params: { id, rid } }),
+    mutationFn: deleteRecord,
     onSuccess: () => {
       toast.success("Enregistrement supprimé.")
-      void qc.invalidateQueries({ queryKey: qk.records(id) })
-      void qc.invalidateQueries({ queryKey: qk.zone(id) })
-      void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
+      refresh()
     },
   })
 
@@ -141,6 +150,7 @@ export default function ZoneDetailPage() {
       },
       {
         id: "actions",
+        header: () => <ActionsHeader />,
         enableSorting: false,
         enableGlobalFilter: false,
         cell: ({ row }) => {
@@ -273,13 +283,27 @@ export default function ZoneDetailPage() {
         </div>
       </div>
 
-      {records.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(records.error)}</p>}
       {/* Container queries: the columns follow the width really available (sidebar or not). */}
       <div className="@container">
         <DataTable
           columns={columns}
           data={data}
           loading={records.isPending}
+          error={records.error}
+          onRetry={() => void records.refetch()}
+          retrying={records.isFetching}
+          selectable={canRecords && manualRecord}
+          bulkActions={(selected, clear) => (
+            <BulkDeleteButton
+              items={selected}
+              title={(n) => `Supprimer ${n} enregistrement${n > 1 ? "s" : ""} ?`}
+              description="Les noms ne répondront plus. Les enregistrements créés par le DHCP ne sont pas concernés."
+              remove={(r) => deleteRecord(r.id ?? "")}
+              summary={(n) => `${n} enregistrement${n > 1 ? "s" : ""} supprimé${n > 1 ? "s" : ""}.`}
+              onSettled={refresh}
+              clear={clear}
+            />
+          )}
           getRowId={(r) => r.id ?? `${r.name}-${r.type}-${r.value}`}
           searchPlaceholder="Rechercher un nom, une valeur…"
           initialSorting={[{ id: "name", desc: false }]}
@@ -310,7 +334,7 @@ export default function ZoneDetailPage() {
               </Select>
               {perms.allowed("records.write") && (
                 <WriteGuard>
-                  <Button onClick={() => setEditing({ record: null })}>
+                  <Button onClick={() => setEditing({ record: null })} data-shortcut="new" aria-keyshortcuts="n">
                     <Plus /> Ajouter
                   </Button>
                 </WriteGuard>

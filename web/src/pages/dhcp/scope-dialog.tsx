@@ -20,6 +20,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import {
   checkOptionValue,
   fmtInt,
@@ -324,6 +325,7 @@ export function ScopeDialog({
   const status = useQuery({ ...dhcpStatusQuery, enabled: open })
   const [form, setForm] = React.useState<Form>(emptyForm)
   const [local, setLocal] = React.useState<Record<string, string>>({})
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
   const [vlanChoice, setVlanChoice] = React.useState("none")
   // The range follows the network until the user types one.
   const [rangeTouched, setRangeTouched] = React.useState(false)
@@ -503,7 +505,7 @@ export function ScopeDialog({
   const placeholderIp = (last: number) => (net ? `${form.network.split(".").slice(0, 3).join(".")}.${last}` : `192.168.20.${last}`)
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="flex max-h-[92svh] flex-col gap-0 p-0 sm:max-w-3xl">
         <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
           <DialogHeader className="border-b px-6 pt-6 pb-4">
@@ -975,7 +977,7 @@ export function ScopeDialog({
             {hasLocalErrors && <FormError message="Corrigez les champs en rouge." />}
             <FormError message={formError(save.error, shownKey) ?? (save.error && !hasLocalErrors ? "Corrigez les champs en rouge." : undefined)} />
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
                 Annuler
               </Button>
               <Button type="submit" disabled={save.isPending}>

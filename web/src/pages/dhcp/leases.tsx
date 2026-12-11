@@ -26,8 +26,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useDebounced } from "@/hooks/use-debounced"
 import { useClusterView, usePermissions } from "@/hooks/use-cluster"
 import { ipToInt, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
-import { errorMessage } from "@/lib/errors"
-import { formatDateTime, formatRelativeShort } from "@/lib/format"
+import { formatDateTime, formatRelativeShort, LOCALE } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 const leaseKey = (l: Lease) => `${l.scopeId}/${l.ip}`
@@ -335,7 +334,7 @@ export default function LeasesPage() {
     [canWrite, canReserve, reserveMutate, vlanNames, inCluster],
   )
 
-  const updated = list.dataUpdatedAt ? new Date(list.dataUpdatedAt).toLocaleTimeString("fr-FR") : ""
+  const updated = list.dataUpdatedAt ? new Date(list.dataUpdatedAt).toLocaleTimeString(LOCALE) : ""
 
   return (
     <>
@@ -357,12 +356,14 @@ export default function LeasesPage() {
           </span>
         }
       />
-      {list.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(list.error)}</p>}
       <div ref={tableRef}>
         <DataTable
           columns={columns}
           data={list.data?.items}
           loading={list.isPending}
+          error={list.error}
+          onRetry={() => void list.refetch()}
+          retrying={list.isFetching}
           getRowId={leaseKey}
           search={q}
           onSearchChange={setQ}

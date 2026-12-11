@@ -8,7 +8,7 @@ import { backupsQuery, generalSettingsQuery, qk } from "@/api/queries"
 import type { RestoreResult } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CopyButton } from "@/components/copy-button"
-import { Field, FormError } from "@/components/form-field"
+import { Field, FormError, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { usePermissions } from "@/hooks/use-cluster"
 import { downloadBlob } from "@/lib/download"
-import { errorMessage, fieldError, formError, toastError } from "@/lib/errors"
+import { fieldError, formError, toastError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 import { fmtInt, formatSize } from "@/lib/logs"
 import { cn } from "@/lib/utils"
@@ -412,7 +412,7 @@ function AutoBackupsCard() {
         {list.isPending ? (
           <Skeleton className="h-16 w-full" />
         ) : list.isError ? (
-          <p className="text-sm text-destructive">{errorMessage(list.error)}</p>
+          <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : !list.data?.enabled ? (
           <p className="text-sm text-muted-foreground" data-testid="auto-backups-off">
             Désactivées. Activez-les ci-dessous.

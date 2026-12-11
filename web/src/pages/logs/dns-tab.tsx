@@ -1,10 +1,11 @@
 import * as React from "react"
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query"
-import { Ban, Filter, MoreHorizontal, Radio, TextSearch } from "lucide-react"
+import { Ban, CircleCheck, Filter, MoreHorizontal, Radio, TextSearch } from "lucide-react"
 import { api, type ApiResponse } from "@/api/client"
 import { logSettingsQuery, qk } from "@/api/queries"
 import type { DnsLogEntry } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { TableError } from "@/components/data-table"
 import { HelpTip } from "@/components/help-tip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -22,12 +23,12 @@ import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { usePermissions } from "@/hooks/use-cluster"
 import { cleanDomain, useAddRule } from "@/lib/blocking"
-import { errorMessage } from "@/lib/errors"
 import { dnsSourceClass, dnsSourceLabel, dnsSources, periodRange, queryTypes, rcodeClass, rcodes } from "@/lib/logs"
 import { useModules } from "@/lib/modules"
 import { isIPOrCidr } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import { LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
+import { LOCALE } from "@/lib/format"
 
 type Page = ApiResponse<"/logs/dns", "get">
 const COLS = 9
@@ -193,8 +194,8 @@ export function DnsTab() {
               ))
             ) : logs.isError && rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={COLS} className="h-24 text-center text-destructive">
-                  {errorMessage(logs.error)}
+                <TableCell colSpan={COLS} className="p-0">
+                  <TableError error={logs.error} onRetry={() => void logs.refetch()} retrying={logs.isFetching} />
                 </TableCell>
               </TableRow>
             ) : rows.length === 0 ? (
@@ -241,16 +242,25 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
   const perms = usePermissions()
   const modules = useModules()
   const addRule = useAddRule()
-  const [confirmBlock, setConfirmBlock] = React.useState(false)
-  // Single-label names ("com.", "lan.") are never offered: that would block a whole TLD.
+  const [confirm, setConfirm] = React.useState<"deny" | "allow" | null>(null)
+  // Single-label names ("com.", "lan.") are never offered: that would block (or allow) a whole TLD.
   const domain = cleanDomain(e.name ?? "", { multiLabel: true })
-  const canBlock = modules.blocking && perms.can("config.write") && !!domain && e.source !== "blocked"
+  const canRule = modules.blocking && perms.can("config.write") && !!domain
+  const canBlock = canRule && e.source !== "blocked"
+  const canAllow = canRule && e.source === "blocked"
   return (
     <TableRow data-testid="dns-row">
       <TableCell className="text-xs">
         <TimeCell value={e.time} />
       </TableCell>
-      <TableCell className="font-mono text-xs whitespace-nowrap">{e.client || "—"}</TableCell>
+      <TableCell className="text-xs whitespace-nowrap">
+        <span className="font-mono">{e.client || "—"}</span>
+        {e.clientName && (
+          <span className="block max-w-40 truncate text-muted-foreground" title={e.clientName} data-testid="dns-client-name">
+            {e.clientName}
+          </span>
+        )}
+      </TableCell>
       <TableCell className="max-w-72 truncate font-mono text-xs" title={e.name}>
         {e.name}
       </TableCell>
@@ -270,7 +280,7 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
         )}
       </TableCell>
       <TableCell className="text-right text-xs whitespace-nowrap tabular-nums">
-        {typeof e.latencyMs === "number" ? `${e.latencyMs.toLocaleString("fr-FR", { maximumFractionDigits: e.latencyMs < 10 ? 1 : 0 })} ms` : "—"}
+        {typeof e.latencyMs === "number" ? `${e.latencyMs.toLocaleString(LOCALE, { maximumFractionDigits: e.latencyMs < 10 ? 1 : 0 })} ms` : "—"}
       </TableCell>
       <TableCell className="max-w-56 truncate font-mono text-xs text-muted-foreground" title={e.answer}>
         {e.answer || "—"}
@@ -294,17 +304,41 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
             {canBlock && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => setConfirmBlock(true)}>
+                <DropdownMenuItem variant="destructive" onSelect={() => setConfirm("deny")}>
                   <Ban /> Bloquer ce domaine…
+                </DropdownMenuItem>
+              </>
+            )}
+            {canAllow && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setConfirm("allow")}>
+                  <CircleCheck /> Autoriser ce domaine…
                 </DropdownMenuItem>
               </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-        {canBlock && confirmBlock && (
+        {canAllow && confirm === "allow" && (
           <ConfirmDialog
-            open={confirmBlock}
-            onOpenChange={setConfirmBlock}
+            open
+            onOpenChange={(o) => !o && setConfirm(null)}
+            title={`Autoriser ${domain} ?`}
+            description={
+              <>
+                Le domaine <span className="font-mono break-all">{domain}</span> et tous ses sous-domaines (
+                <span className="font-mono break-all">*.{domain}</span>) seront ajoutés à la liste blanche : ils ne seront plus jamais
+                bloqués, même s'ils sont dans une liste. Vous pourrez le retirer dans Blocage › Liste blanche.
+              </>
+            }
+            confirmLabel="Autoriser"
+            onConfirm={() => addRule.mutateAsync({ domain: domain!, kind: "allow" })}
+          />
+        )}
+        {canBlock && confirm === "deny" && (
+          <ConfirmDialog
+            open
+            onOpenChange={(o) => !o && setConfirm(null)}
             title={`Bloquer ${domain} ?`}
             description={
               <>

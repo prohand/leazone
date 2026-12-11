@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { ipToInt, net4String, netHostContains, normalizeMac, parseNet4 } from "@/lib/dhcp"
 import { fieldError, formError } from "@/lib/errors"
 import { isIPv4 } from "@/lib/net"
@@ -53,6 +54,7 @@ export function ReservationDialog({
   const scopes = useQuery({ ...scopesQuery, enabled: open })
   const [form, setForm] = React.useState<Form>({ scopeId: "", by: "mac", mac: "", clientId: "", ip: "", hostname: "", description: "" })
   const [local, setLocal] = React.useState<Record<string, string>>({})
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
 
   const save = useMutation({
     mutationFn: (body: ReservationInput) =>
@@ -151,7 +153,7 @@ export function ReservationDialog({
     : "Choisissez d'abord l'étendue."
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4" noValidate>
           <DialogHeader>
@@ -266,7 +268,7 @@ export function ReservationDialog({
 
           <FormError message={formError(save.error, known)} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               Annuler
             </Button>
             <Button type="submit" disabled={save.isPending}>

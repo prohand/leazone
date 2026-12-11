@@ -16,6 +16,7 @@ import (
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/netif"
+	"github.com/prohand/leazone/internal/querylog"
 )
 
 func addVLANIface(h *harness) {
@@ -302,5 +303,34 @@ func TestTechnitiumImport(t *testing.T) {
 	var p problemResp
 	if s := c.do("POST", "/api/v1/import/technitium", body, &p); s != 502 || p.Type != TUpstream {
 		t.Fatalf("bad token: %d %+v", s, p)
+	}
+}
+
+// The DNS log gives the host name of the client's active lease.
+func TestDNSLogClientName(t *testing.T) {
+	h := newHarness(t, nil)
+	addVLANIface(h)
+	c := adminClient(t, h)
+	in := map[string]any{"name": "20", "vlanId": 20, "network": "10.20.0.0/24", "rangeStart": "10.20.0.100",
+		"rangeEnd": "10.20.0.199", "gateway": "10.20.0.1", "dnsServers": []string{"10.20.0.2"}, "interface": "eth0.20",
+		"ddnsDomain": "invites.lan"}
+	var pb map[string]any
+	if s := c.do("POST", "/api/v1/dhcp/scopes", in, &pb); s != 201 {
+		t.Fatalf("create scope: %d %v", s, pb)
+	}
+	if s := c.do("PATCH", "/api/v1/interfaces/eth0.20", map[string]any{"dhcpEnabled": true}, nil); s != 200 {
+		t.Fatalf("enable DHCP: %d", s)
+	}
+	ip := lease(t, h, net.HardwareAddr{2, 0, 0, 0, 0, 1}, "Tablette")
+	now := time.Now()
+	h.qlog.AddDNS(querylog.DNSEntry{Time: now, Client: ip.String(), Name: "example.com", Type: "A", Source: "cache"})
+	h.qlog.AddDNS(querylog.DNSEntry{Time: now.Add(time.Millisecond), Client: "10.9.9.9", Name: "example.org", Type: "A", Source: "cache"})
+	h.qlog.Flush()
+	var p struct {
+		Items []struct{ Client, ClientName string }
+	}
+	c.do("GET", "/api/v1/logs/dns", nil, &p)
+	if len(p.Items) != 2 || p.Items[0].ClientName != "" || p.Items[1].Client != ip.String() || p.Items[1].ClientName != "tablette" {
+		t.Fatalf("client names: %+v", p)
 	}
 }

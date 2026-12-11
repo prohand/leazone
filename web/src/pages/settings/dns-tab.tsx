@@ -5,18 +5,20 @@ import { toast } from "sonner"
 import { api, isApiError } from "@/api/client"
 import { dnsSettingsQuery, dnsStatusQuery, qk } from "@/api/queries"
 import type { DnsSettings } from "@/api/types"
-import { Field } from "@/components/form-field"
+import { Field, LoadError } from "@/components/form-field"
 import { BlockSpinner } from "@/components/spinner"
 import { StatusDot } from "@/components/status-dot"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { hitRate, humanDuration, percent } from "@/lib/dns"
-import { errorMessage, toastError } from "@/lib/errors"
+import { toastError } from "@/lib/errors"
 import { isCidr, isIP, lines } from "@/lib/net"
 import { WriteGuard } from "@/components/read-only"
 import { CacheFlushForm } from "@/pages/dns/cache-flush"
+import { LOCALE } from "@/lib/format"
 
 type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl"
 type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string }
@@ -39,7 +41,7 @@ function toForm(s: DnsSettings): Form {
   }
 }
 
-const fmt = new Intl.NumberFormat("fr-FR")
+const fmt = new Intl.NumberFormat(LOCALE)
 
 function secondsHint(v: string, extra?: string) {
   const n = Number(v)
@@ -76,7 +78,7 @@ function DnsStatusCard() {
         {status.isPending ? (
           <BlockSpinner />
         ) : status.isError ? (
-          <p className="text-sm text-destructive">{errorMessage(status.error)}</p>
+          <LoadError error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
         ) : (
           <>
             <div className="grid gap-3 sm:grid-cols-4">
@@ -159,12 +161,14 @@ function DnsSettingsForm() {
     },
   })
 
+  // Save / Cancel only make sense once something changed; leaving the page then asks first.
+  const dirty = !!settings.data && !!form && JSON.stringify(form) !== JSON.stringify(toForm(settings.data))
+  useUnsavedChanges(dirty)
+
   if (settings.isPending || !form)
-    return settings.isError ? <p className="text-sm text-destructive">{errorMessage(settings.error)}</p> : <BlockSpinner />
+    return settings.isError ? <LoadError error={settings.error} onRetry={() => void settings.refetch()} retrying={settings.isFetching} /> : <BlockSpinner />
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm({ ...form, [k]: v })
-  // Save / Cancel only make sense once something changed.
-  const dirty = !!settings.data && JSON.stringify(form) !== JSON.stringify(toForm(settings.data))
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()

@@ -59,6 +59,12 @@ function paletteFilter(value: string, search: string, keywords?: string[]) {
   return terms.every((t) => title.some((w) => w.startsWith(t))) ? 1 : 0.5
 }
 
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return <kbd className="mr-1 inline-flex h-5 items-center rounded border bg-muted px-1.5 font-mono text-[10px] font-medium">{children}</kbd>
+}
+
 type Ctx = { open: boolean; setOpen: (o: boolean) => void }
 const CommandPaletteContext = React.createContext<Ctx>({ open: false, setOpen: () => {} })
 export const useCommandPalette = () => React.useContext(CommandPaletteContext)
@@ -343,6 +349,17 @@ function CommandPalette({ open, setOpen }: Ctx) {
           </CommandItem>
         </CommandGroup>
       </CommandList>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-2 text-xs text-muted-foreground" data-testid="shortcuts-help">
+        <span>
+          <Kbd>/</Kbd> chercher dans le tableau de la page
+        </span>
+        <span>
+          <Kbd>n</Kbd> nouvel élément (zone, réservation…)
+        </span>
+        <span>
+          <Kbd>{isMac ? "⌘" : "Ctrl"} K</Kbd> cette fenêtre
+        </span>
+      </div>
     </CommandDialog>
   )
 }

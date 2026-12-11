@@ -9,7 +9,7 @@ import type { ScopeUsage, VlanInput, VlanOverview } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DhcpStatusBanner, ModeBadge, ScopeUsageLine } from "@/components/dhcp"
 import { EmptyState } from "@/components/empty-state"
-import { Field, FormError } from "@/components/form-field"
+import { Field, FormError, LoadError } from "@/components/form-field"
 import { PageHeader } from "@/components/page-header"
 import { BlockSpinner } from "@/components/spinner"
 import { Badge } from "@/components/ui/badge"
@@ -27,7 +27,7 @@ import { Input } from "@/components/ui/input"
 import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, countLabel, vlanLabel } from "@/lib/dhcp"
-import { errorMessage, fieldError, formError } from "@/lib/errors"
+import { fieldError, formError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
 type Editing = { id: string | null; vlanId?: number; name?: string; lockId?: boolean }
@@ -88,7 +88,7 @@ export default function VlansPage() {
       {list.isPending ? (
         <BlockSpinner />
       ) : list.isError ? (
-        <p className="text-sm text-destructive">{errorMessage(list.error)}</p>
+        <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
       ) : empty ? (
         <EmptyState
           icon={Layers}
@@ -264,7 +264,6 @@ function ScopeTile({ scope: s }: { scope: ScopeUsage }) {
       className={cn(
         "block space-y-2 rounded-lg border p-3 transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
         s.alert && "border-destructive/50 bg-destructive/5 hover:bg-destructive/10",
-        s.enabled === false && "opacity-60",
       )}
     >
       <div className="flex flex-wrap items-center gap-2">

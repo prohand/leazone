@@ -24,7 +24,6 @@ import { Switch } from "@/components/ui/switch"
 import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, fmtInt, scopeInputOf } from "@/lib/dhcp"
-import { errorMessage } from "@/lib/errors"
 import { ScopeDialog } from "./scope-dialog"
 
 /** "192.168.20.100 – 192.168.20.199" -> ".100 – .199" when both share the first three octets. */
@@ -232,7 +231,6 @@ export default function ScopesPage() {
         }
       />
       <DhcpStatusBanner />
-      {list.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(list.error)}</p>}
       {empty ? (
         <EmptyState
           icon={Network}
@@ -251,6 +249,9 @@ export default function ScopesPage() {
           columns={columns}
           data={list.data?.items}
           loading={list.isPending}
+          error={list.error}
+          onRetry={() => void list.refetch()}
+          retrying={list.isFetching}
           getRowId={(s) => s.id ?? s.name ?? ""}
           searchPlaceholder="Rechercher une étendue, un réseau…"
           initialSorting={[{ id: "vlan", desc: false }]}
