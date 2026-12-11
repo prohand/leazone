@@ -631,7 +631,7 @@ func TestReapplyAllIsAtomic(t *testing.T) {
 }
 
 // DHCP classes, boot settings, "known clients only" and per-reservation
-// options (migration 0009) are config: journaled and in snapshots.
+// options (migration 0007) are config: journaled and in snapshots.
 func TestDHCPClassesReplicate(t *testing.T) {
 	ctx := context.Background()
 	adb, a := node(t)
