@@ -3265,6 +3265,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dhcp/scopes/{id}/next-free-ip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Propose an address for a new reservation
+         * @description First address of the network outside the dynamic range, else inside it, that is not the gateway, a DNS/NTP
+         *     server, a host address of the cluster, excluded, reserved or leased.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NextFreeIp"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dhcp/reservations": {
         parameters: {
             query?: never;
@@ -3319,6 +3363,52 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Reservation"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/reservations/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import reservations from a CSV file (leases.write)
+         * @description Header line required; separator ";", "," or tab. Columns (any order): scope (name or id) or network, mac, ip,
+         *     hostname, description, clientId. Lines are checked like single reservations. Nothing is saved when one line has
+         *     an error (all or nothing) or with dryRun=true. A line equal to an existing reservation (same scope, address and
+         *     device) is left as is, or only updates its hostname and description.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReservationImportInput"];
+                };
+            };
+            responses: {
+                /** @description Result per line */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReservationImportResult"];
                     };
                 };
             };
@@ -6219,6 +6309,62 @@ export interface components {
             /** @description ips: comma separated; bool: true/false; hex: e.g. 01:02:0a */
             value: string;
         };
+        /**
+         * @description Clients matching every given criterion get the class settings (boot server, boot file, options replacing
+         *     those of the same code). At least one criterion and one setting.
+         */
+        DhcpClass: {
+            /** @example PXE UEFI x64 */
+            name: string;
+            /** @description Start of option 60, case-insensitive (e.g. PXEClient, HTTPClient) */
+            vendorClass?: string;
+            /** @description One of the option 77 values, case-insensitive (e.g. iPXE) */
+            userClass?: string;
+            /** @description Option 93 (RFC 4578): 0 BIOS, 6 UEFI x86, 7 and 9 UEFI x64, 11 UEFI ARM64, 16 UEFI x64 HTTP, 19 UEFI ARM64 HTTP */
+            arch?: number[];
+            /** @description Start of the MAC address, e.g. 00:11:22 */
+            macPrefix?: string;
+            /** @description Boot server (siaddr) */
+            nextServer?: string;
+            /** @description Boot file name (file field, option 67 when asked for) */
+            bootFile?: string;
+            options?: components["schemas"]["DhcpOption"][];
+        };
+        NextFreeIp: {
+            /** @description null when the network is full */
+            ip?: string | null;
+            /** @description true when only the dynamic range had a free address */
+            inRange?: boolean;
+        };
+        ReservationImportInput: {
+            /** @description File content (UTF-8) */
+            csv: string;
+            /** @description Scope of the lines without scope nor network column */
+            scopeId?: string;
+            /** @default false */
+            dryRun?: boolean;
+        };
+        ReservationImportResult: {
+            dryRun?: boolean;
+            /** @description true when the reservations were saved */
+            applied?: boolean;
+            created?: number;
+            updated?: number;
+            unchanged?: number;
+            errors?: number;
+            lines?: {
+                /** @description Line number in the file (the header is line 1) */
+                line?: number;
+                scopeName?: string;
+                ip?: string;
+                mac?: string;
+                clientId?: string;
+                hostname?: string;
+                /** @enum {string} */
+                action?: "create" | "update" | "unchanged" | "error";
+                error?: string;
+            }[];
+        };
         IpRange: {
             start: string;
             end: string;
@@ -6245,6 +6391,17 @@ export interface components {
             domain?: string;
             ntpServers?: string[];
             options?: components["schemas"]["DhcpOption"][];
+            /** @description Boot server sent in the siaddr field (PXE, TFTP); empty = this server */
+            nextServer?: string;
+            /** @description Boot file name sent in the file field (and option 67 when asked for) */
+            bootFile?: string;
+            /** @description Client classes, in order; the first one matching a client gives its settings instead of the scope's. */
+            classes?: components["schemas"]["DhcpClass"][];
+            /**
+             * @description Only clients with a reservation get an address; others are ignored (event "ignored")
+             * @default false
+             */
+            knownClientsOnly?: boolean;
             /** @description Direct mode: host interface in this network (e.g. eno1.20) */
             interface?: string | null;
             /** @description Relay mode: accept requests relayed with a giaddr in this network */
@@ -6281,6 +6438,12 @@ export interface components {
             ip: string;
             hostname?: string;
             description?: string;
+            /** @description Boot server for this client only (replaces the scope and class value) */
+            nextServer?: string;
+            /** @description Boot file for this client only */
+            bootFile?: string;
+            /** @description Options for this client only, replacing those of the same code */
+            options?: components["schemas"]["DhcpOption"][];
         };
         Reservation: components["schemas"]["ReservationInput"] & {
             id?: string;

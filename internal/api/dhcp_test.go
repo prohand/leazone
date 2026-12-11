@@ -304,3 +304,57 @@ func TestTechnitiumImport(t *testing.T) {
 		t.Fatalf("bad token: %d %+v", s, p)
 	}
 }
+
+// Reservation import (all or nothing, leases.write) and next free address.
+func TestReservationImportAndNextFreeIP(t *testing.T) {
+	h := newHarness(t, nil)
+	addVLANIface(h)
+	c := adminClient(t, h)
+	var sc struct{ ID string }
+	in := map[string]any{"name": "LAN", "network": "10.20.0.0/24", "rangeStart": "10.20.0.100", "rangeEnd": "10.20.0.199",
+		"gateway": "10.20.0.1", "interface": "eth0.20", "ddnsDomain": "lan"}
+	if s := c.do("POST", "/api/v1/dhcp/scopes", in, &sc); s != 201 {
+		t.Fatalf("create scope: %d", s)
+	}
+	var next struct {
+		IP      *string
+		InRange bool
+	}
+	// .1 gateway, .2 this server (eth0.20).
+	if s := c.do("GET", "/api/v1/dhcp/scopes/"+sc.ID+"/next-free-ip", nil, &next); s != 200 || next.IP == nil || *next.IP != "10.20.0.3" {
+		t.Fatalf("next free ip: %d %+v", s, next)
+	}
+	c.expect("GET", "/api/v1/dhcp/scopes/nope/next-free-ip", nil, 404, TNotFound)
+
+	h.auth.CreateUser(context.Background(), "ro", auth.RoleReadonly, "readonly password")
+	ro := h.client()
+	ro.login("ro", "readonly password")
+	csv := "mac;ip;hostname\n02:00:00:00:00:01;10.20.0.3;nas\n02:00:00:00:00:02;10.20.0.4;\n"
+	ro.expect("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv, "scopeId": sc.ID, "dryRun": true}, 403, TForbidden)
+
+	h.auth.CreateUser(context.Background(), "op", auth.RoleOperator, "operator password")
+	op := h.client()
+	op.login("op", "operator password")
+	var res struct {
+		Applied bool
+		Created int
+		Errors  int
+		Lines   []struct {
+			Line   int
+			Action string
+			Error  string
+		}
+	}
+	if s := op.do("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv + "zz;10.20.0.5;\n", "scopeId": sc.ID}, &res); s != 200 ||
+		res.Applied || res.Errors != 1 || res.Lines[2].Line != 4 || res.Lines[2].Action != "error" {
+		t.Fatalf("import with an error: %d %+v", s, res)
+	}
+	if s := op.do("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv, "scopeId": sc.ID}, &res); s != 200 ||
+		!res.Applied || res.Created != 2 {
+		t.Fatalf("import: %d %+v", s, res)
+	}
+	if s := c.do("GET", "/api/v1/dhcp/scopes/"+sc.ID+"/next-free-ip", nil, &next); s != 200 || *next.IP != "10.20.0.5" {
+		t.Fatalf("next free ip after import: %+v", next)
+	}
+	op.expect("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": "", "scopeId": sc.ID}, 422, TValidation)
+}

@@ -29,8 +29,9 @@ const stateClass: Record<LeaseState, string> = {
   bound: "border-success/40 text-success",
   offered: "border-brand/40 text-brand",
   declined: "border-destructive/40 text-destructive",
-  released: "text-muted-foreground",
-  expired: "text-muted-foreground",
+  // Plain filled badges: readable, and clearly not an active lease.
+  released: "border-transparent bg-muted text-foreground",
+  expired: "border-transparent bg-muted text-foreground",
 }
 
 export function LeaseStateBadge({ state }: { state?: LeaseState }) {

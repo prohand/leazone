@@ -54,6 +54,10 @@ type Scope struct {
 	Domain         string    `json:"domain"`
 	NTPServers     []string  `json:"ntpServers"`
 	Options        []Option  `json:"options"`
+	NextServer     string    `json:"nextServer"`
+	BootFile       string    `json:"bootFile"`
+	Classes        []Class   `json:"classes"`
+	KnownOnly      bool      `json:"knownClientsOnly"`
 	Interface      *string   `json:"interface"`
 	Relay          bool      `json:"relay"`
 	RelayAgents    []string  `json:"relayAgents"`
@@ -80,6 +84,10 @@ type ScopeInput struct {
 	Domain         string   `json:"domain"`
 	NTPServers     []string `json:"ntpServers"`
 	Options        []Option `json:"options"`
+	NextServer     string   `json:"nextServer"`
+	BootFile       string   `json:"bootFile"`
+	Classes        []Class  `json:"classes"`
+	KnownOnly      bool     `json:"knownClientsOnly"`
 	Interface      *string  `json:"interface"`
 	Relay          bool     `json:"relay"`
 	RelayAgents    []string `json:"relayAgents"`
@@ -139,7 +147,8 @@ func validate(in ScopeInput) (Scope, error) {
 	errs := Validation{}
 	sc := Scope{Name: strings.TrimSpace(in.Name), VLANID: in.VLANID, Enabled: true, LeaseTime: in.LeaseTime,
 		Domain: strings.ToLower(strings.TrimSuffix(strings.TrimSpace(in.Domain), ".")), Relay: in.Relay,
-		DDNSEnabled: true, PingCheck: in.PingCheck, AlertThreshold: in.AlertThreshold, Exclusions: []Range{}, Options: []Option{}}
+		DDNSEnabled: true, PingCheck: in.PingCheck, AlertThreshold: in.AlertThreshold, Exclusions: []Range{}, Options: []Option{},
+		KnownOnly: in.KnownOnly}
 	if in.Enabled != nil {
 		sc.Enabled = *in.Enabled
 	}
@@ -220,20 +229,9 @@ func validate(in ScopeInput) (Scope, error) {
 	sc.DNSServers = ipList("dnsServers", in.DNSServers, errs)
 	sc.NTPServers = ipList("ntpServers", in.NTPServers, errs)
 	sc.RelayAgents = ipList("relayAgents", in.RelayAgents, errs)
-	seen := map[int]bool{}
-	for i, o := range in.Options {
-		o.Type = strings.ToLower(strings.TrimSpace(o.Type))
-		if _, err := o.Encode(); err != nil {
-			errs[fmt.Sprintf("options[%d].value", i)] = err.Error()
-			continue
-		}
-		if seen[o.Code] {
-			errs[fmt.Sprintf("options[%d].code", i)] = "option en double"
-			continue
-		}
-		seen[o.Code] = true
-		sc.Options = append(sc.Options, o)
-	}
+	boot := validateBoot("", Boot{NextServer: in.NextServer, BootFile: in.BootFile, Options: in.Options}, errs)
+	sc.NextServer, sc.BootFile, sc.Options = boot.NextServer, boot.BootFile, boot.Options
+	sc.Classes = validateClasses(in.Classes, errs)
 	if in.Interface != nil && strings.TrimSpace(*in.Interface) != "" {
 		v := strings.TrimSpace(*in.Interface)
 		sc.Interface = &v
@@ -290,18 +288,19 @@ func (s *Scope) InRange(a netip.Addr) bool {
 
 const scopeCols = `s.id, s.name, s.vlan_id, s.enabled, s.network, s.range_start, s.range_end, s.exclusions, s.lease_time,
 	s.gateway, s.dns_servers, s.domain, s.ntp_servers, s.options, s.if_name, s.relay, s.relay_agents, s.ddns_enabled,
-	s.ddns_domain, s.ping_check, s.alert_threshold, s.created_at, s.updated_at, COALESCE(v.name, '')`
+	s.ddns_domain, s.ping_check, s.alert_threshold, s.next_server, s.boot_file, s.classes, s.known_clients_only,
+	s.created_at, s.updated_at, COALESCE(v.name, '')`
 
 func scanScope(row interface{ Scan(...any) error }) (*Scope, error) {
 	var sc Scope
 	var vlan sql.NullInt64
 	var iface sql.NullString
-	var en, relay, ddns, ping int
-	var ex, dnsS, ntp, opts, agents string
+	var en, relay, ddns, ping, known int
+	var ex, dnsS, ntp, opts, agents, classes string
 	var c, u int64
 	err := row.Scan(&sc.ID, &sc.Name, &vlan, &en, &sc.Network, &sc.RangeStart, &sc.RangeEnd, &ex, &sc.LeaseTime,
 		&sc.Gateway, &dnsS, &sc.Domain, &ntp, &opts, &iface, &relay, &agents, &ddns, &sc.DDNSDomain, &ping,
-		&sc.AlertThreshold, &c, &u, &sc.VLANName)
+		&sc.AlertThreshold, &sc.NextServer, &sc.BootFile, &classes, &known, &c, &u, &sc.VLANName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
@@ -315,11 +314,12 @@ func scanScope(row interface{ Scan(...any) error }) (*Scope, error) {
 	if iface.Valid && iface.String != "" {
 		sc.Interface = &iface.String
 	}
-	sc.Enabled, sc.Relay, sc.DDNSEnabled, sc.PingCheck = en != 0, relay != 0, ddns != 0, ping != 0
+	sc.Enabled, sc.Relay, sc.DDNSEnabled, sc.PingCheck, sc.KnownOnly = en != 0, relay != 0, ddns != 0, ping != 0, known != 0
 	for _, x := range []struct {
 		raw string
 		dst any
-	}{{ex, &sc.Exclusions}, {dnsS, &sc.DNSServers}, {ntp, &sc.NTPServers}, {opts, &sc.Options}, {agents, &sc.RelayAgents}} {
+	}{{ex, &sc.Exclusions}, {dnsS, &sc.DNSServers}, {ntp, &sc.NTPServers}, {opts, &sc.Options}, {agents, &sc.RelayAgents},
+		{classes, &sc.Classes}} {
 		if err := json.Unmarshal([]byte(x.raw), x.dst); err != nil {
 			return nil, err
 		}
@@ -410,11 +410,13 @@ func (s *Store) CreateScope(ctx context.Context, in ScopeInput) (*Scope, error) 
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO dhcp_scopes(id, name, vlan_id, enabled, network, range_start, range_end,
 			exclusions, lease_time, gateway, dns_servers, domain, ntp_servers, options, if_name, relay, relay_agents,
-			ddns_enabled, ddns_domain, ping_check, alert_threshold, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			ddns_enabled, ddns_domain, ping_check, alert_threshold, next_server, boot_file, classes, known_clients_only,
+			created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			sc.ID, sc.Name, sc.VLANID, b2i(sc.Enabled), sc.Network, sc.RangeStart, sc.RangeEnd, js(sc.Exclusions),
 			sc.LeaseTime, sc.Gateway, js(sc.DNSServers), sc.Domain, js(sc.NTPServers), js(sc.Options), sc.Interface,
-			b2i(sc.Relay), js(sc.RelayAgents), b2i(sc.DDNSEnabled), sc.DDNSDomain, b2i(sc.PingCheck), sc.AlertThreshold, now, now)
+			b2i(sc.Relay), js(sc.RelayAgents), b2i(sc.DDNSEnabled), sc.DDNSDomain, b2i(sc.PingCheck), sc.AlertThreshold,
+			sc.NextServer, sc.BootFile, js(sc.Classes), b2i(sc.KnownOnly), now, now)
 		return err
 	})
 	if err != nil {
@@ -457,10 +459,11 @@ func (s *Store) UpdateScope(ctx context.Context, id string, in ScopeInput) (*Sco
 		_, err := tx.ExecContext(ctx, `UPDATE dhcp_scopes SET name = ?, vlan_id = ?, enabled = ?, network = ?, range_start = ?,
 			range_end = ?, exclusions = ?, lease_time = ?, gateway = ?, dns_servers = ?, domain = ?, ntp_servers = ?, options = ?,
 			if_name = ?, relay = ?, relay_agents = ?, ddns_enabled = ?, ddns_domain = ?, ping_check = ?, alert_threshold = ?,
-			updated_at = ? WHERE id = ?`,
+			next_server = ?, boot_file = ?, classes = ?, known_clients_only = ?, updated_at = ? WHERE id = ?`,
 			sc.Name, sc.VLANID, b2i(sc.Enabled), sc.Network, sc.RangeStart, sc.RangeEnd, js(sc.Exclusions), sc.LeaseTime,
 			sc.Gateway, js(sc.DNSServers), sc.Domain, js(sc.NTPServers), js(sc.Options), sc.Interface, b2i(sc.Relay),
-			js(sc.RelayAgents), b2i(sc.DDNSEnabled), sc.DDNSDomain, b2i(sc.PingCheck), sc.AlertThreshold, s.Now().UnixMilli(), id)
+			js(sc.RelayAgents), b2i(sc.DDNSEnabled), sc.DDNSDomain, b2i(sc.PingCheck), sc.AlertThreshold,
+			sc.NextServer, sc.BootFile, js(sc.Classes), b2i(sc.KnownOnly), s.Now().UnixMilli(), id)
 		return err
 	})
 	if err != nil {

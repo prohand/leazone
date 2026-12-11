@@ -54,7 +54,7 @@ func TestScopeExtras(t *testing.T) {
 	var actions []string
 	for _, it := range rep.Items {
 		actions = append(actions, it.Kind+":"+it.Name+":"+it.Action)
-		if it.Kind == "scope" && (!strings.Contains(it.Detail, "constructeur") || !strings.Contains(it.Detail, "réservations uniquement")) {
+		if it.Kind == "scope" && (!strings.Contains(it.Detail, "constructeur") || !strings.Contains(it.Detail, "clients réservés seulement")) {
 			t.Errorf("scope detail without the settings left out: %s", it.Detail)
 		}
 	}
@@ -71,6 +71,10 @@ func TestScopeExtras(t *testing.T) {
 	scopes, _ := im.DHCP.Scopes(ctx)
 	if len(scopes) != 1 {
 		t.Fatalf("scopes: %d", len(scopes))
+	}
+	// PXE boot server and file, and "known clients only", are kept as such.
+	if sc := scopes[0]; sc.NextServer != "192.168.5.10" || sc.BootFile != "pxelinux.0" || !sc.KnownOnly {
+		t.Errorf("boot = %q %q, known only = %v", sc.NextServer, sc.BootFile, sc.KnownOnly)
 	}
 	got := map[int]string{}
 	for _, o := range scopes[0].Options {

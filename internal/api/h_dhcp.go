@@ -30,9 +30,11 @@ func (s *Server) registerDHCPRoutes() {
 	s.handle("GET /dhcp/scopes/{id}", need(auth.PermRead), s.getScope)
 	s.handle("PUT /dhcp/scopes/{id}", need(cfg), s.updateScope)
 	s.handle("DELETE /dhcp/scopes/{id}", needStepUp(cfg), s.deleteScope)
+	s.handle("GET /dhcp/scopes/{id}/next-free-ip", need(auth.PermRead), s.nextFreeIP)
 
 	s.handle("GET /dhcp/reservations", need(auth.PermRead), s.listReservations)
 	s.handle("POST /dhcp/reservations", need(lw), s.createReservation)
+	s.handle("POST /dhcp/reservations/import", need(lw), s.importReservations)
 	s.handle("PUT /dhcp/reservations/{id}", need(lw), s.updateReservation)
 	s.handle("DELETE /dhcp/reservations/{id}", need(lw), s.deleteReservation)
 
@@ -401,6 +403,48 @@ func (s *Server) deleteReservation(w http.ResponseWriter, r *http.Request) {
 	s.reloadDHCP(r)
 	s.record(r, "dhcp.reservation.delete", res.IP, audit.Success, map[string]any{"scope": res.ScopeName, "mac": res.MAC})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// nextFreeIP proposes an address for a new reservation.
+func (s *Server) nextFreeIP(w http.ResponseWriter, r *http.Request) {
+	sc, err := s.dhcp.Conf.Scope(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ip, inRange, ok := s.dhcp.Engine.NextFreeIP(sc.ID)
+	out := map[string]any{"ip": nil, "inRange": inRange}
+	if ok {
+		out["ip"] = ip.String()
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type reservationImport struct {
+	CSV     string `json:"csv"`
+	ScopeID string `json:"scopeId"`
+	DryRun  bool   `json:"dryRun"`
+}
+
+// importReservations checks (dryRun) or saves a CSV file of reservations,
+// all or nothing.
+func (s *Server) importReservations(w http.ResponseWriter, r *http.Request) {
+	var in reservationImport
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	res, err := s.dhcp.Conf.ImportReservations(r.Context(), in.CSV, in.ScopeID, in.DryRun)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if res.Applied {
+		s.reloadDHCP(r)
+		s.record(r, "dhcp.reservation.import", in.ScopeID, audit.Success,
+			map[string]any{"created": res.Created, "updated": res.Updated, "unchanged": res.Unchanged})
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // ---- leases ----
