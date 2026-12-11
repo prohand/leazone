@@ -10,7 +10,7 @@
 # from "docker buildx imagetools inspect node:22-alpine" (same for golang).
 # Override with --build-arg (registry mirror, for example).
 ARG NODE_IMAGE=node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
-ARG GO_IMAGE=golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+ARG GO_IMAGE=golang:1.26-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
 
 # ---- 1. Web UI -------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web
