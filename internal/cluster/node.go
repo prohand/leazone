@@ -451,6 +451,20 @@ func (n *Node) heartbeats(ctx context.Context) {
 			defer n.mu.Unlock()
 			if err != nil {
 				p.lastErr = err.Error()
+				var refused *pki.MismatchError
+				if errors.As(err, &refused) && n.witnessM == "container" {
+					// We refused its certificate: anyone who can answer on
+					// its address (the host died, a client took the IP)
+					// can show one, and would block the failover forever
+					// if that counted as a running peer. With the
+					// container witness, its lease already rules out two
+					// primaries: count the peer as down. (A refusal of OUR
+					// certificate comes after its own certificate passed
+					// our CA check: that one is a real node, below.)
+					p.compat = compatibility{message: "l'autre nœud présente un certificat refusé (clé de cluster ou version " +
+						"du protocole de cluster différente, ou une autre machine a pris son adresse) : il est compté comme arrêté"}
+					return
+				}
 				if pki.IsMismatch(err) {
 					// The peer runs but with certificates of another cluster
 					// key or protocol version (e.g. during an update): it is
