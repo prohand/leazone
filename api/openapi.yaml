@@ -511,6 +511,10 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/ApiToken" } }
     post:
       summary: Create an API token, secret returned once (step-up required as for POST /me/passkeys/begin)
+      description: |
+        With `zones`, the token is limited to those DNS zones: it can only list them
+        (GET /dns/zones), read them and their records, export, import and change their
+        records. Every other route answers 403, whatever the owner's role.
       requestBody:
         required: true
         content:
@@ -522,6 +526,10 @@ paths:
                 name: { type: string, maxLength: 64 }
                 scope: { type: string, enum: [read, write] }
                 expiresAt: { type: [string, "null"], format: date-time }
+                zones:
+                  type: [array, "null"]
+                  items: { type: string }
+                  description: "Zone ids the token is limited to; null or absent = not limited. An empty list is refused."
       responses:
         "201":
           description: Created
@@ -1078,6 +1086,62 @@ paths:
               schema: { $ref: "#/components/schemas/Record" }
     delete:
       summary: Delete a record (records.write)
+      responses:
+        "204": { description: Deleted }
+
+  /dns/tsig-keys:
+    get:
+      summary: TSIG keys of the dynamic updates (admin). Secrets are never returned.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/TsigKey" } }
+    post:
+      summary: Create a TSIG key (admin, step-up required). The secret is generated and returned once.
+      description: |
+        A signed dynamic update (RFC 2136, e.g. nsupdate, cert-manager rfc2136, external-dns,
+        acme.sh dns_nsupdate) may then change the manual records of the key's zones, limited
+        to `names` and `types` when given. Unsigned updates are always refused; on a cluster
+        only the primary accepts them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TsigKeyInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  item: { $ref: "#/components/schemas/TsigKey" }
+                  secret: { type: string, description: "Base64 secret, shown once" }
+        "403": { $ref: "#/components/responses/Problem" }
+  /dns/tsig-keys/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Change the zones, names and types of a TSIG key (admin). Name, algorithm and secret do not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TsigKeyInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TsigKey" }
+    delete:
+      summary: Delete a TSIG key (admin, step-up required)
       responses:
         "204": { description: Deleted }
 
@@ -2316,6 +2380,7 @@ components:
         name: { type: string }
         prefix: { type: string }
         scope: { type: string, enum: [read, write] }
+        zones: { type: [array, "null"], items: { type: string }, description: "Zone ids the token is limited to (null = every zone)" }
         createdAt: { type: string, format: date-time }
         expiresAt: { type: [string, "null"], format: date-time }
         lastUsedAt: { type: [string, "null"], format: date-time }
@@ -2614,7 +2679,7 @@ components:
 
     RecordType:
       type: string
-      enum: [A, AAAA, CNAME, MX, TXT, SRV, PTR, NS]
+      enum: [A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB]
 
     Record:
       type: object
@@ -2649,6 +2714,11 @@ components:
           MX: { preference, exchange }
           TXT: { text }  (long text is split in 255-byte strings automatically)
           SRV: { priority, weight, port, target }
+          CAA: { flags (0 or 128), tag (issue, issuewild, iodef), value }
+          SVCB / HTTPS: { priority (0 = alias mode), target ("." = the owner name), params }
+            params: "key=value" separated by spaces, keys mandatory, alpn, no-default-alpn
+            (no value), port, ipv4hint, ech (base64), ipv6hint, dohpath; e.g. "alpn=h2,h3 port=8443".
+            No params in alias mode.
         Host names may be relative to the zone (mail) or absolute (mail.maison.lan.).
       properties:
         ip: { type: string }
@@ -2660,6 +2730,36 @@ components:
         priority: { type: integer }
         weight: { type: integer }
         port: { type: integer }
+        flags: { type: integer, minimum: 0, maximum: 255 }
+        tag: { type: string, enum: [issue, issuewild, iodef] }
+        value: { type: string, example: letsencrypt.org }
+        params: { type: string, example: "alpn=h2,h3 port=8443" }
+
+    TsigAlgorithm:
+      type: string
+      enum: [hmac-sha256, hmac-sha512]
+
+    TsigKey:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string, example: cert-manager, description: "Key name (without the final dot)" }
+        algorithm: { $ref: "#/components/schemas/TsigAlgorithm" }
+        zones: { type: array, items: { type: string }, description: "Zone ids the key may change" }
+        names: { type: array, items: { type: string }, description: "Name patterns relative to the zone (* = any characters); empty = every name" }
+        types: { type: array, items: { $ref: "#/components/schemas/RecordType" }, description: "Record types; empty = every type" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    TsigKeyInput:
+      type: object
+      required: [zones]
+      properties:
+        name: { type: string, description: "Read at creation only", example: cert-manager }
+        algorithm: { $ref: "#/components/schemas/TsigAlgorithm" }
+        zones: { type: array, items: { type: string }, minItems: 1 }
+        names: { type: array, items: { type: string }, example: ["_acme-challenge", "_acme-challenge.*"] }
+        types: { type: array, items: { $ref: "#/components/schemas/RecordType" }, example: [TXT] }
 
     ForwarderProtocol:
       type: string

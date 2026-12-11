@@ -568,7 +568,8 @@ func userKey(name string) string { return "user:" + strings.ToLower(name) }
 func userNetKey(name, ip string) string {
 	return userKey(name) + "|" + strings.TrimPrefix(ipKey(ip), "ip:")
 }
-func mfaKey(name string) string  { return "mfa:" + strings.ToLower(name) }
+
+func mfaKey(name string) string { return "mfa:" + strings.ToLower(name) }
 
 // UserKey is the per-account password counter (unlocked by the CLI password reset).
 func UserKey(name string) string { return userKey(name) }

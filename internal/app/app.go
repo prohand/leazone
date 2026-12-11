@@ -39,6 +39,7 @@ import (
 	"github.com/prohand/leazone/internal/dnsmgr"
 	"github.com/prohand/leazone/internal/dnssec"
 	"github.com/prohand/leazone/internal/dnssrv"
+	"github.com/prohand/leazone/internal/dnsupdate"
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/netif"
 	"github.com/prohand/leazone/internal/notify"
@@ -183,6 +184,23 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		}
 		return node.BeginWrite()
 	}
+	// Dynamic updates (RFC 2136) signed with a TSIG key: applied on the
+	// primary only, like an API write.
+	dm.TSIG = dnsupdate.NewStore(n.db, n.box, dm.Store)
+	engine.SetUpdater(&dnsupdate.Handler{DNS: dm.Store, Keys: dm.TSIG, Log: log, BeginWrite: dm.BeginWrite,
+		AfterWrite: func(ctx context.Context) {
+			if node != nil {
+				node.AfterWrite(ctx)
+			}
+		},
+		Reload: dm.Reload,
+		Audit: func(ctx context.Context, e audit.Entry, throttle string) {
+			if throttle != "" {
+				n.audit.RecordThrottled(ctx, throttle, dnsupdate.AuditWindow, e)
+				return
+			}
+			n.audit.Record(ctx, e)
+		}})
 
 	// Ad blocking (optional module): engine consulted by the DNS server.
 	blockEngine := blocking.NewEngine()

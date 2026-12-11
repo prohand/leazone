@@ -43,6 +43,9 @@ export type ForwarderProtocol = S["ForwarderProtocol"]
 export type ForwarderInput = S["ForwarderInput"]
 export type Forwarder = S["Forwarder"]
 export type ForwarderTest = S["ForwarderTest"]
+export type TsigKey = S["TsigKey"]
+export type TsigKeyInput = S["TsigKeyInput"]
+export type TsigAlgorithm = S["TsigAlgorithm"]
 
 // ---- Phase 3: DHCP, VLANs, import ----
 export type Vlan = S["Vlan"]

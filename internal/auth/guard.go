@@ -23,9 +23,9 @@ const (
 	userThreshold    = 25
 	userNetThreshold = 5
 	ipThreshold      = 20
-	baseLock      = time.Minute
-	maxLock       = time.Hour
-	guardMemory   = 24 * time.Hour
+	baseLock         = time.Minute
+	maxLock          = time.Hour
+	guardMemory      = 24 * time.Hour
 	// ipInFlight is the number of attempts of one client verified at once.
 	ipInFlight = 4
 )

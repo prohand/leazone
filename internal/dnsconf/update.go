@@ -1,0 +1,453 @@
+package dnsconf
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/miekg/dns"
+
+	"github.com/prohand/leazone/internal/ids"
+)
+
+// Dynamic updates (RFC 2136): the prerequisites are checked and the changes
+// applied to the manual records of a zone in one transaction, so a refused
+// change leaves the zone as it was.
+
+// UpdateResult is the outcome of ApplyUpdate.
+type UpdateResult struct {
+	Rcode   int      // dns.RcodeSuccess when applied
+	Reason  string   // why the update was refused (logs, audit)
+	Changes []string // "+www 300 A 192.168.1.10", "-old A 192.168.1.9"
+}
+
+// UpdateAllowed tells whether the sender may change the records of a
+// relative name ("@" for the apex) and type.
+type UpdateAllowed func(name, typ string) bool
+
+// upRec is a record of the zone during an update.
+type upRec struct {
+	id      string // "" = added by this update
+	name    string // relative
+	typ     string
+	ttl     *uint32
+	data    RecordData
+	key     string // canonical JSON of data
+	source  string
+	deleted bool
+	ttlSet  bool // TTL changed by this update
+}
+
+// refusal aborts the update transaction with a DNS response code.
+type refusal struct {
+	rcode  int
+	reason string
+}
+
+func (r refusal) Error() string { return dns.RcodeToString[r.rcode] + ": " + r.reason }
+
+// upOp is a checked change of the update section.
+type upOp struct {
+	rr   dns.RR
+	kind int // opAdd, opDelSet, opDelName, opDelRR
+	name string
+	typ  string
+	in   RecordInput
+	data RecordData
+	key  string
+	ok   bool // the data could be read (adds always, deletes when known)
+}
+
+const (
+	opAdd = iota
+	opDelSet
+	opDelName
+	opDelRR
+)
+
+// metaType reports the types that cannot be stored in a zone.
+func metaType(t uint16) bool {
+	return t == dns.TypeANY || t == dns.TypeAXFR || t == dns.TypeIXFR || t == dns.TypeMAILA || t == dns.TypeMAILB ||
+		t == dns.TypeOPT || t == dns.TypeTSIG || t == dns.TypeTKEY
+}
+
+// ApplyUpdate applies the prerequisite and update sections of a dynamic
+// update to zone zoneID. Only manual records change: touching a record
+// that DHCP manages is refused. The serial is bumped when something
+// changed. err is an internal failure (SERVFAIL).
+func (s *Store) ApplyUpdate(ctx context.Context, zoneID string, prereq, update []dns.RR, allowed UpdateAllowed) (*UpdateResult, error) {
+	z, err := s.Zone(ctx, zoneID)
+	if err != nil {
+		return nil, err
+	}
+	apex := dns.Fqdn(z.Name)
+	res := &UpdateResult{Rcode: dns.RcodeSuccess}
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		recs, err := loadUpRecs(ctx, tx, zoneID)
+		if err != nil {
+			return err
+		}
+		if err := checkPrereq(prereq, recs, apex, z); err != nil {
+			return err
+		}
+		ops, err := prescan(update, apex, z, allowed)
+		if err != nil {
+			return err
+		}
+		for _, op := range ops {
+			added, err := applyOp(op, &recs, allowed)
+			if err != nil {
+				return err
+			}
+			if added != nil {
+				recs = append(recs, added)
+			}
+		}
+		changed := false
+		now := s.Now().UnixMilli()
+		for _, r := range recs {
+			switch {
+			case r.deleted && r.id != "":
+				if _, err := tx.ExecContext(ctx, `DELETE FROM records WHERE id = ? AND source = 'manual'`, r.id); err != nil {
+					return err
+				}
+				res.Changes = append(res.Changes, "-"+describe(r, z))
+				changed = true
+			case r.deleted:
+			case r.id == "":
+				if _, err := tx.ExecContext(ctx, `INSERT INTO records(id, zone_id, name, type, ttl, data, source, created_at, updated_at)
+					VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?)`, ids.New(), zoneID, r.name, r.typ, ttlArg(r.ttl), r.key, now, now); err != nil {
+					return err
+				}
+				res.Changes = append(res.Changes, "+"+describe(r, z))
+				changed = true
+			case r.ttlSet:
+				if _, err := tx.ExecContext(ctx, `UPDATE records SET ttl = ?, updated_at = ? WHERE id = ?`, ttlArg(r.ttl), now, r.id); err != nil {
+					return err
+				}
+				res.Changes = append(res.Changes, "~"+describe(r, z))
+				changed = true
+			}
+		}
+		if !changed {
+			return nil
+		}
+		return s.touchZone(ctx, tx, zoneID)
+	})
+	var rf refusal
+	if errors.As(err, &rf) {
+		return &UpdateResult{Rcode: rf.rcode, Reason: rf.reason}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+func describe(r *upRec, z *Zone) string {
+	ttl := z.TTL
+	if r.ttl != nil {
+		ttl = *r.ttl
+	}
+	if rr, err := ToRR(r.name, z.Name, r.typ, ttl, r.data); err == nil {
+		return strings.TrimSpace(rr.String())
+	}
+	return r.name + " " + r.typ
+}
+
+func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) ([]*upRec, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, name, type, ttl, data, source FROM records WHERE zone_id = ?`, zoneID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*upRec
+	for rows.Next() {
+		r := &upRec{}
+		var ttl sql.NullInt64
+		if err := rows.Scan(&r.id, &r.name, &r.typ, &ttl, &r.key, &r.source); err != nil {
+			return nil, err
+		}
+		if ttl.Valid {
+			v := uint32(ttl.Int64)
+			r.ttl = &v
+		}
+		if err := json.Unmarshal([]byte(r.key), &r.data); err != nil {
+			return nil, err
+		}
+		// Re-encode: the comparison key must not depend on how the row
+		// was written (an older version, a restore).
+		b, _ := json.Marshal(r.data)
+		r.key = string(b)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// relName returns the stored form of an owner name of the zone.
+func relName(owner, apex string, z *Zone) (string, bool) {
+	owner = strings.ToLower(owner)
+	if !dns.IsSubDomain(apex, owner) {
+		return "", false
+	}
+	rel, err := RelativeName(owner, z.Name)
+	return rel, err == nil
+}
+
+// readRR converts a record of the message into the stored form.
+func readRR(rr dns.RR, z *Zone) (RecordInput, RecordData, string, bool) {
+	in, ok := fromRR(rr, z)
+	if !ok {
+		return in, RecordData{}, "", false
+	}
+	_, data, errs := normalize(in, z.Name)
+	if len(errs) > 0 {
+		return in, RecordData{}, "", false
+	}
+	b, _ := json.Marshal(data)
+	return in, data, string(b), true
+}
+
+func live(recs []*upRec, name, typ string) []*upRec {
+	var out []*upRec
+	for _, r := range recs {
+		if !r.deleted && r.name == name && (typ == "" || r.typ == typ) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// checkPrereq checks the prerequisite section (RFC 2136 §3.2).
+func checkPrereq(prereq []dns.RR, recs []*upRec, apex string, z *Zone) error {
+	type set struct{ name, typ string }
+	want := map[set][]string{}
+	var order []set
+	for _, rr := range prereq {
+		h := rr.Header()
+		if h.Ttl != 0 {
+			return refusal{dns.RcodeFormatError, "prérequis avec un TTL non nul"}
+		}
+		rel, ok := relName(h.Name, apex, z)
+		if !ok {
+			if !dns.IsSubDomain(apex, strings.ToLower(h.Name)) {
+				return refusal{dns.RcodeNotZone, "prérequis hors de la zone : " + h.Name}
+			}
+			rel = "\x00" // a name Leazone cannot hold: never in use
+		}
+		typ := dns.TypeToString[h.Rrtype]
+		// The SOA of the apex is not a row of the records table.
+		soa := rel == "@" && (h.Rrtype == dns.TypeSOA || h.Rrtype == dns.TypeANY)
+		switch h.Class {
+		case dns.ClassANY:
+			if h.Rdlength != 0 {
+				return refusal{dns.RcodeFormatError, "prérequis ANY avec des données"}
+			}
+			if h.Rrtype == dns.TypeANY {
+				if !soa && len(live(recs, rel, "")) == 0 {
+					return refusal{dns.RcodeNameError, "le nom " + h.Name + " n'existe pas"}
+				}
+			} else if !soa && len(live(recs, rel, typ)) == 0 {
+				return refusal{dns.RcodeNXRrset, "aucun enregistrement " + typ + " pour " + h.Name}
+			}
+		case dns.ClassNONE:
+			if h.Rdlength != 0 {
+				return refusal{dns.RcodeFormatError, "prérequis NONE avec des données"}
+			}
+			if h.Rrtype == dns.TypeANY {
+				if soa || len(live(recs, rel, "")) > 0 {
+					return refusal{dns.RcodeYXDomain, "le nom " + h.Name + " existe"}
+				}
+			} else if soa || len(live(recs, rel, typ)) > 0 {
+				return refusal{dns.RcodeYXRrset, "des enregistrements " + typ + " existent pour " + h.Name}
+			}
+		case dns.ClassINET:
+			if metaType(h.Rrtype) {
+				return refusal{dns.RcodeFormatError, "type " + typ + " interdit dans un prérequis"}
+			}
+			k := set{rel, typ}
+			if _, seen := want[k]; !seen {
+				order = append(order, k)
+			}
+			_, _, key, ok := readRR(rr, z)
+			if !ok {
+				key = "\x00" + rr.String() // cannot be one of the zone's records
+			}
+			want[k] = append(want[k], key)
+		default:
+			return refusal{dns.RcodeFormatError, "classe de prérequis inconnue"}
+		}
+	}
+	// Value-dependent prerequisites: the RRset must be exactly the one given.
+	for _, k := range order {
+		var have []string
+		for _, r := range live(recs, k.name, k.typ) {
+			have = append(have, r.key)
+		}
+		w := slices.Clone(want[k])
+		slices.Sort(w)
+		w = slices.Compact(w)
+		slices.Sort(have)
+		have = slices.Compact(have)
+		if !slices.Equal(w, have) {
+			return refusal{dns.RcodeNXRrset, "l'ensemble " + k.typ + " de " + FQDN(k.name, z.Name) + " est différent"}
+		}
+	}
+	return nil
+}
+
+// prescan checks the update section (RFC 2136 §3.4.1) and the rights of
+// the sender before anything changes.
+func prescan(update []dns.RR, apex string, z *Zone, allowed UpdateAllowed) ([]upOp, error) {
+	ops := make([]upOp, 0, len(update))
+	for _, rr := range update {
+		h := rr.Header()
+		if !dns.IsSubDomain(apex, strings.ToLower(h.Name)) {
+			return nil, refusal{dns.RcodeNotZone, "nom hors de la zone : " + h.Name}
+		}
+		rel, ok := relName(h.Name, apex, z)
+		if !ok {
+			return nil, refusal{dns.RcodeRefused, "nom non accepté par Leazone : " + h.Name}
+		}
+		typ := dns.TypeToString[h.Rrtype]
+		op := upOp{rr: rr, name: rel, typ: typ}
+		switch h.Class {
+		case dns.ClassINET:
+			if metaType(h.Rrtype) {
+				return nil, refusal{dns.RcodeFormatError, "type " + typ + " interdit dans un ajout"}
+			}
+			op.kind = opAdd
+			if h.Rrtype == dns.TypeSOA {
+				break // the serial and SOA fields are managed by Leazone: ignored
+			}
+			if !slices.Contains(RecordTypes, typ) {
+				return nil, refusal{dns.RcodeRefused, "type " + typ + " non géré par Leazone"}
+			}
+			in, ok := fromRR(rr, z)
+			if !ok {
+				return nil, refusal{dns.RcodeRefused, "type " + typ + " non géré par Leazone"}
+			}
+			_, data, errs := normalize(in, z.Name)
+			if len(errs) > 0 {
+				return nil, refusal{dns.RcodeFormatError, "enregistrement invalide (" + humanErr(errs) + ") : " + rr.String()}
+			}
+			b, _ := json.Marshal(data)
+			op.in, op.data, op.key, op.ok = in, data, string(b), true
+		case dns.ClassANY:
+			if h.Ttl != 0 || h.Rdlength != 0 || (h.Rrtype != dns.TypeANY && metaType(h.Rrtype)) {
+				return nil, refusal{dns.RcodeFormatError, "suppression mal formée : " + rr.String()}
+			}
+			op.kind = opDelSet
+			if h.Rrtype == dns.TypeANY {
+				op.kind = opDelName
+			}
+		case dns.ClassNONE:
+			if h.Ttl != 0 || metaType(h.Rrtype) {
+				return nil, refusal{dns.RcodeFormatError, "suppression mal formée : " + rr.String()}
+			}
+			op.kind = opDelRR
+			_, op.data, op.key, op.ok = readRR(rr, z)
+		default:
+			return nil, refusal{dns.RcodeFormatError, "classe inconnue dans la section de mise à jour"}
+		}
+		if op.kind != opDelName && h.Rrtype != dns.TypeSOA && !allowed(rel, typ) {
+			return nil, refusal{dns.RcodeRefused, "clé non autorisée pour " + typ + " " + h.Name}
+		}
+		ops = append(ops, op)
+	}
+	return ops, nil
+}
+
+// applyOp applies one change (RFC 2136 §3.4.2) to the records in memory.
+// It returns the record to add, if any.
+func applyOp(op upOp, recs *[]*upRec, allowed UpdateAllowed) (*upRec, error) {
+	all := *recs
+	apexKeep := func(r *upRec) bool { return r.name == "@" && r.typ == "NS" }
+	del := func(r *upRec) error {
+		if r.source != "manual" {
+			return refusal{dns.RcodeRefused, "enregistrement géré par le DHCP : " + r.name + " " + r.typ}
+		}
+		r.deleted = true
+		return nil
+	}
+	switch op.kind {
+	case opAdd:
+		if op.typ == "SOA" {
+			return nil, nil
+		}
+		here := live(all, op.name, "")
+		for _, r := range here {
+			// CNAME rules: an add that conflicts with a CNAME is ignored,
+			// a CNAME replaces the CNAME of the name.
+			if op.typ == "CNAME" && r.typ != "CNAME" || op.typ != "CNAME" && r.typ == "CNAME" {
+				return nil, nil
+			}
+		}
+		for _, r := range here {
+			if r.typ != op.typ {
+				continue
+			}
+			if r.key == op.key {
+				// Same record: the TTL is updated (manual records only).
+				if r.source == "manual" && !sameTTL(r.ttl, op.in.TTL) {
+					r.ttl, r.ttlSet = op.in.TTL, true
+				}
+				return nil, nil
+			}
+			if op.typ == "CNAME" {
+				if err := del(r); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return &upRec{name: op.name, typ: op.typ, ttl: op.in.TTL, data: op.data, key: op.key, source: "manual"}, nil
+	case opDelName:
+		for _, r := range live(all, op.name, "") {
+			if apexKeep(r) {
+				continue // the apex keeps its NS records (and its SOA)
+			}
+			if !allowed(r.name, r.typ) {
+				return nil, refusal{dns.RcodeRefused, "clé non autorisée pour " + r.typ + " " + r.name}
+			}
+			if err := del(r); err != nil {
+				return nil, err
+			}
+		}
+	case opDelSet:
+		if op.name == "@" && (op.typ == "SOA" || op.typ == "NS") {
+			return nil, nil
+		}
+		for _, r := range live(all, op.name, op.typ) {
+			if err := del(r); err != nil {
+				return nil, err
+			}
+		}
+	case opDelRR:
+		if !op.ok || op.typ == "SOA" {
+			return nil, nil // not one of the zone's records
+		}
+		set := live(all, op.name, op.typ)
+		for _, r := range set {
+			if r.key != op.key {
+				continue
+			}
+			if apexKeep(r) && len(set) == 1 {
+				return nil, nil // the last NS of the apex stays
+			}
+			if err := del(r); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return nil, nil
+}
+
+func sameTTL(a, b *uint32) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}

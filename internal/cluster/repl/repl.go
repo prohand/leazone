@@ -40,6 +40,7 @@ var ConfigTables = []struct {
 	{"api_tokens", ""}, {"certificates", ""}, {"zones", ""}, {"records", "source = 'manual'"}, {"forwarders", ""},
 	{"interface_settings", ""}, {"vlans", ""}, {"dhcp_scopes", ""}, {"dhcp_reservations", ""}, {"epochs", ""},
 	{"block_lists", ""}, {"block_rules", ""}, {"block_policies", ""}, {"dnssec_keys", ""},
+	{"tsig_keys", ""}, // zone ids are in a JSON column: no foreign key to order by
 }
 
 // localColumns are columns of config tables that each node writes for

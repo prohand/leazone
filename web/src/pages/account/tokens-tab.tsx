@@ -24,6 +24,8 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
+import { useZoneNames, ZonePicker } from "@/components/zone-picker"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { fieldError, formError } from "@/lib/errors"
 import { formatDate, formatRelative } from "@/lib/format"
@@ -46,6 +48,7 @@ export function TokensTab() {
   })
 
   const items = list.data?.items ?? []
+  const zoneNames = useZoneNames()
   const expired = (t: ApiToken) => !!t.expiresAt && new Date(t.expiresAt).getTime() < Date.now()
 
   return (
@@ -103,6 +106,11 @@ export function TokensTab() {
                     <TableCell className="hidden font-mono text-xs md:table-cell">lz_{t.prefix}_…</TableCell>
                     <TableCell className="hidden sm:table-cell">
                       <Badge variant={t.scope === "write" ? "default" : "secondary"}>{t.scope ? scopeLabel[t.scope] : "—"}</Badge>
+                      {t.zones && (
+                        <div className="mt-1 text-xs text-muted-foreground" title={zoneNames(t.zones).join(", ")}>
+                          Zones : <span className="font-mono">{zoneNames(t.zones).join(", ")}</span>
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="hidden lg:table-cell">{formatDate(t.createdAt)}</TableCell>
                     <TableCell className="hidden md:table-cell">
@@ -166,6 +174,8 @@ function CreateTokenDialog({
   const [name, setName] = React.useState("")
   const [scope, setScope] = React.useState<"read" | "write">("read")
   const [expires, setExpires] = React.useState("")
+  const [limited, setLimited] = React.useState(false)
+  const [zones, setZones] = React.useState<string[]>([])
 
   const create = useMutation({
     mutationFn: () =>
@@ -175,6 +185,7 @@ function CreateTokenDialog({
           scope,
           // End of the chosen day, local time.
           expiresAt: expires ? new Date(`${expires}T23:59:59`).toISOString() : null,
+          zones: limited ? zones : null,
         },
       }),
     meta: { silent: true },
@@ -188,6 +199,8 @@ function CreateTokenDialog({
       setName("")
       setScope("read")
       setExpires("")
+      setLimited(false)
+      setZones([])
       resetCreate()
     }
   }, [open, resetCreate])
@@ -237,12 +250,26 @@ function CreateTokenDialog({
             <Input id="token-expires" type="date" min={tomorrow} value={expires} onChange={(e) => setExpires(e.target.value)} />
             <p className="text-xs text-muted-foreground">Laissez vide pour un jeton sans expiration.</p>
           </div>
-          {formError(create.error, ["name"]) && <p className="text-sm text-destructive">{formError(create.error, ["name"])}</p>}
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Switch id="token-limited" checked={limited} onCheckedChange={setLimited} />
+              <Label htmlFor="token-limited">Limiter à certaines zones DNS</Label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Le jeton ne pourra que lire et modifier les enregistrements de ces zones (ex. : cert-manager, external-dns).
+              Tout le reste lui sera refusé.
+            </p>
+            {limited && <ZonePicker id="token-zones" value={zones} onChange={setZones} invalid={!!fieldError(create.error, "zones")} />}
+            {fieldError(create.error, "zones") && <p className="text-sm text-destructive">{fieldError(create.error, "zones")}</p>}
+          </div>
+          {formError(create.error, ["name", "zones"]) && (
+            <p className="text-sm text-destructive">{formError(create.error, ["name", "zones"])}</p>
+          )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Annuler
             </Button>
-            <Button type="submit" disabled={!name.trim() || create.isPending}>
+            <Button type="submit" disabled={!name.trim() || (limited && zones.length === 0) || create.isPending}>
               {create.isPending && <Loader2 className="animate-spin" />}
               Créer
             </Button>

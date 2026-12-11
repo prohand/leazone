@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,17 +27,25 @@ func (s *Server) registerDNSRoutes() {
 	s.handle("POST /dns/cache/flush", need(rec), s.flushCache)
 	s.handle("POST /dns/lookup", need(auth.PermRead), s.lookup)
 
-	s.handle("GET /dns/zones", need(auth.PermRead), s.listZones)
+	// A token limited to some zones lists them and manages their records,
+	// nothing else (inZone).
+	s.handle("GET /dns/zones", need(auth.PermRead).inZone(zoneList), s.listZones)
 	s.handle("POST /dns/zones", need(cfg), s.createZone)
-	s.handle("GET /dns/zones/{id}", need(auth.PermRead), s.getZone)
+	s.handle("GET /dns/zones/{id}", need(auth.PermRead).inZone(zoneParam), s.getZone)
 	s.handle("PATCH /dns/zones/{id}", need(cfg), s.patchZone)
 	s.handle("DELETE /dns/zones/{id}", needStepUp(cfg), s.deleteZone)
-	s.handle("GET /dns/zones/{id}/export", need(auth.PermRead), s.exportZone)
-	s.handle("POST /dns/zones/{id}/import", need(rec), s.importZone)
-	s.handle("GET /dns/zones/{id}/records", need(auth.PermRead), s.listRecords)
-	s.handle("POST /dns/zones/{id}/records", need(rec), s.createRecord)
-	s.handle("PUT /dns/zones/{id}/records/{rid}", need(rec), s.updateRecord)
-	s.handle("DELETE /dns/zones/{id}/records/{rid}", need(rec), s.deleteRecord)
+	s.handle("GET /dns/zones/{id}/export", need(auth.PermRead).inZone(zoneParam), s.exportZone)
+	s.handle("POST /dns/zones/{id}/import", need(rec).inZone(zoneParam), s.importZone)
+	s.handle("GET /dns/zones/{id}/records", need(auth.PermRead).inZone(zoneParam), s.listRecords)
+	s.handle("POST /dns/zones/{id}/records", need(rec).inZone(zoneParam), s.createRecord)
+	s.handle("PUT /dns/zones/{id}/records/{rid}", need(rec).inZone(zoneParam), s.updateRecord)
+	s.handle("DELETE /dns/zones/{id}/records/{rid}", need(rec).inZone(zoneParam), s.deleteRecord)
+
+	adm := auth.PermAdmin
+	s.handle("GET /dns/tsig-keys", need(adm), s.listTSIGKeys)
+	s.handle("POST /dns/tsig-keys", needStepUp(adm), s.createTSIGKey)
+	s.handle("PUT /dns/tsig-keys/{id}", need(adm), s.updateTSIGKey)
+	s.handle("DELETE /dns/tsig-keys/{id}", needStepUp(adm), s.deleteTSIGKey)
 
 	s.handle("GET /dns/forwarders", need(auth.PermRead), s.listForwarders)
 	s.handle("POST /dns/forwarders", need(cfg), s.createForwarder)
@@ -265,6 +274,9 @@ func (s *Server) listZones(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if only, limited := allowedZones(r); limited {
+		zones = slices.DeleteFunc(zones, func(z *dnsconf.Zone) bool { return !only[z.ID] })
 	}
 	if zones == nil {
 		zones = []*dnsconf.Zone{}

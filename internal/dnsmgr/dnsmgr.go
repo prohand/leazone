@@ -13,6 +13,7 @@ import (
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/dnssec"
 	"github.com/prohand/leazone/internal/dnssrv"
+	"github.com/prohand/leazone/internal/dnsupdate"
 	"github.com/prohand/leazone/internal/modules"
 	"github.com/prohand/leazone/internal/netif"
 	"github.com/prohand/leazone/internal/store"
@@ -40,6 +41,8 @@ type Manager struct {
 	// (cluster primary) and holds that right until done is called, so a
 	// role change waits for the key rollover to be recorded.
 	BeginWrite func() (done func(), err error)
+	// TSIG keys of the dynamic updates (optional).
+	TSIG *dnsupdate.Store
 
 	mu sync.Mutex // serializes reloads
 
@@ -148,6 +151,13 @@ func (m *Manager) Reload(ctx context.Context) error {
 			}
 		}
 		m.Engine.SetDNSSEC(c)
+	}
+	if m.TSIG != nil {
+		keys, err := m.TSIG.ServerKeys(ctx)
+		if err != nil {
+			return err
+		}
+		m.Engine.SetTSIGKeys(keys)
 	}
 	m.Engine.Load(zones, recs, fwd, st)
 	return m.applyListeners(ctx, st)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/prohand/leazone/internal/auth"
@@ -55,6 +56,24 @@ type access struct {
 	// enrollStepUp for the method asked).
 	stepUpMFA bool
 	local     bool // set by handle(): does not change replicated config
+	// zone tells how a token limited to some DNS zones may use the route
+	// (zoneNone: refused).
+	zone zoneRule
+}
+
+// zoneRule is the use of a route by a token limited to some DNS zones.
+type zoneRule int
+
+const (
+	zoneNone  zoneRule = iota // refused to such a token
+	zoneParam                 // the zone is the {id} of the path: it must be one of the token's
+	zoneList                  // a list the handler filters (see allowedZones)
+)
+
+// inZone marks a route usable by a zone-limited token.
+func (a access) inZone(z zoneRule) access {
+	a.zone = z
+	return a
 }
 
 var (
@@ -146,6 +165,10 @@ func (s *Server) guard(a access, h http.HandlerFunc) http.Handler {
 			problem(w, http.StatusForbidden, TForbidden, "Votre rôle ne permet pas cette action.")
 			return
 		}
+		if !zoneAllowed(a, p, r) {
+			problem(w, http.StatusForbidden, TForbidden, "Ce jeton est limité aux enregistrements de certaines zones DNS.")
+			return
+		}
 		if a.stepUp && !s.elevated(w, p) {
 			return
 		}
@@ -197,6 +220,36 @@ func (s *Server) enrollStepUp(r *http.Request, p *principal) (string, error) {
 	default:
 		return "Confirmez votre identité avec votre mot de passe.", nil
 	}
+}
+
+// zoneAllowed enforces the zone limit of an API token: only the routes
+// marked inZone, and for the records of one zone, only the token's zones.
+// Every other caller passes.
+func zoneAllowed(a access, p *principal, r *http.Request) bool {
+	if p.Token == nil || p.Token.Zones == nil {
+		return true
+	}
+	switch a.zone {
+	case zoneParam:
+		return slices.Contains(p.Token.Zones, r.PathValue("id"))
+	case zoneList:
+		return true
+	}
+	return false
+}
+
+// allowedZones returns the zones the caller is limited to (ok = false: not
+// limited). Handlers of zoneList routes filter their answer with it.
+func allowedZones(r *http.Request) (map[string]bool, bool) {
+	p := current(r)
+	if p == nil || p.Token == nil || p.Token.Zones == nil {
+		return nil, false
+	}
+	m := make(map[string]bool, len(p.Token.Zones))
+	for _, id := range p.Token.Zones {
+		m[id] = true
+	}
+	return m, true
 }
 
 func containsLevel(ls []auth.Level, l auth.Level) bool {
