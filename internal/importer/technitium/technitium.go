@@ -204,7 +204,10 @@ func (im *Importer) connect(ctx context.Context, o Options) (*client, error) {
 	if hc == nil {
 		tr := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12,
 			InsecureSkipVerify: !on(o.TLSVerify)}} //nolint:gosec // only when the admin unticks "vérification TLS"
-		hc = &http.Client{Transport: tr, Timeout: 30 * time.Second}
+		// No redirects: a 307/308 would send the form (token, password)
+		// again to whatever host it names.
+		hc = &http.Client{Transport: tr, Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	c := &client{base: strings.TrimRight(u.Scheme+"://"+u.Host+u.Path, "/"), token: strings.TrimSpace(o.Token), hc: hc}
 	if c.token == "" {

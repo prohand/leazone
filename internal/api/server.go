@@ -31,6 +31,10 @@ import (
 
 // Server holds the dependencies of the HTTP handlers.
 type Server struct {
+	// factorMu serializes the removal of second factors: the last-factor
+	// check and the removal must not interleave between two requests.
+	factorMu sync.Mutex
+
 	cfg      *config.Config
 	db       *store.DB
 	auth     *auth.Service

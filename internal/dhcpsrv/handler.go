@@ -241,7 +241,38 @@ func (e *Engine) relayScope(p Packet, gi netip.Addr) *scopeRT {
 		e.log.Debug("DHCP relayed request ignored: sent from a directly served network", "giaddr", gi, "src", p.Src, "scope", s.Name)
 		return nil
 	}
+	// Same for a client of a relayed network: only the relay (its gateway)
+	// sends from there. Without this, a client of VLAN A could forge the
+	// giaddr of VLAN B and drain its pool or squat its DNS names.
+	if p.Src.IsValid() && p.Src != gi && !s.trustsRelay(p.Src) && e.relayedClient(p.Src) {
+		e.log.Debug("DHCP relayed request ignored: sent by a client of a relayed network", "giaddr", gi, "src", p.Src, "scope", s.Name)
+		return nil
+	}
 	return s
+}
+
+// relayedClient reports whether a is a host of a relayed network other than
+// its gateway (the relay).
+func (e *Engine) relayedClient(a netip.Addr) bool {
+	for _, s := range e.ordered {
+		if s.Enabled && s.Relay && s.prefix.Contains(a) && a != s.gateway {
+			return true
+		}
+	}
+	return false
+}
+
+// knownRelay reports whether gi can be the giaddr of a configured relay: in
+// the network of an enabled relayed scope, or listed in its relay agents.
+func (e *Engine) knownRelay(gi netip.Addr) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.ordered {
+		if s.Enabled && s.Relay && (s.prefix.Contains(gi) || s.trustsRelay(gi)) {
+			return true
+		}
+	}
+	return false
 }
 
 // servedDirectly reports whether a is on a network where DHCP answers

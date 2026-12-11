@@ -95,3 +95,29 @@ func TestBoundUnchangedNoReload(t *testing.T) {
 		t.Fatalf("records after rename: %+v", recs)
 	}
 }
+
+// A client cannot take the name of a reservation, even while the reserved
+// device is off; the reservation takes back a name a client registered
+// before it existed.
+func TestReservationNameNotSquatted(t *testing.T) {
+	u, sc, _ := setup(t)
+	ctx := context.Background()
+	squat := lease("10.0.10.120", "02:00:00:00:00:66", "nas")
+	if name := u.Bound(ctx, sc, squat); name != "nas.lan." {
+		t.Fatalf("before the reservation: %q", name)
+	}
+	if _, err := u.DHCP.CreateReservation(ctx, dhcpconf.ReservationInput{ScopeID: sc.ID, MAC: "02:00:00:00:00:10",
+		IP: "10.0.10.50", Hostname: "nas"}); err != nil {
+		t.Fatal(err)
+	}
+	u.Active = func(string) bool { return true }
+	if name := u.Bound(ctx, sc, lease("10.0.10.50", "02:00:00:00:00:10", "")); name != "nas.lan." {
+		t.Fatalf("reservation did not take its name back: %q", name)
+	}
+	if recs, _ := u.DNS.DHCPOwnerRecords(ctx, Owner(sc.ID, squat)); len(recs) != 0 {
+		t.Fatalf("squatter records kept: %+v", recs)
+	}
+	if name := u.Bound(ctx, sc, lease("10.0.10.121", "02:00:00:00:00:67", "NAS")); name != "" {
+		t.Fatalf("client took the name of a reservation: %q", name)
+	}
+}

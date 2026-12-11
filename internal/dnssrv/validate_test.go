@@ -157,3 +157,35 @@ func TestDNSSECQueryNSECAndRRSIG(t *testing.T) {
 		}
 	}
 }
+
+// KeyTrap: the signature checks of one RRset are bounded. A valid
+// signature behind many failing ones (same key tag) is not reached.
+func TestVerifySetBudget(t *testing.T) {
+	k, err := dnssec.Generate("maison.lan", dnssec.ZSK, dns.ED25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := dnssec.Generate("maison.lan", dnssec.ZSK, dns.ED25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := dns.NewRR("www.maison.lan. 300 IN A 192.0.2.1")
+	set := func(bad int) *rrset {
+		s := &rrset{owner: "www.maison.lan.", t: dns.TypeA, rrs: []dns.RR{a}}
+		for i := 0; i < bad; i++ {
+			sig := signWith(t, other, a).(*dns.RRSIG)
+			sig.KeyTag = k.KeyTag // claims the real key: fails to verify
+			s.sigs = append(s.sigs, sig)
+		}
+		s.sigs = append(s.sigs, signWith(t, k, a).(*dns.RRSIG))
+		return s
+	}
+	v := newValidator(nil, nil)
+	keys := []*dns.DNSKEY{k.DNSKEY}
+	if v.verifySet(set(3), "maison.lan.", keys) == nil {
+		t.Fatal("valid signature after 3 bad ones refused")
+	}
+	if v.verifySet(set(maxVerifyPerSet+2), "maison.lan.", keys) != nil {
+		t.Fatal("signature checks not bounded")
+	}
+}

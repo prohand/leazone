@@ -1430,7 +1430,7 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Conflict" } }
     delete:
-      summary: Ignore every pending conflict of this node (admin)
+      summary: Ignore every pending conflict of this node (admin, step-up)
       responses:
         "200":
           description: OK
@@ -1457,7 +1457,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Apply the lost change on the primary (admin)
+      summary: Apply the lost change on the primary (admin, step-up)
       responses:
         "200":
           description: OK
@@ -1468,7 +1468,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     delete:
-      summary: Ignore a conflict (admin)
+      summary: Ignore a conflict (admin, step-up)
       responses:
         "204": { description: Ignored }
 

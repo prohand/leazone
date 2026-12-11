@@ -218,6 +218,8 @@ func (s *Server) deletePasskey(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, store.ErrNotFound)
 		return
 	}
+	s.factorMu.Lock()
+	defer s.factorMu.Unlock()
 	if err := s.lastFactorGuard(r, true); err != nil {
 		s.fail(w, r, err)
 		return
@@ -261,6 +263,8 @@ func (s *Server) totpConfirm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteTOTP(w http.ResponseWriter, r *http.Request) {
+	s.factorMu.Lock()
+	defer s.factorMu.Unlock()
 	if err := s.lastFactorGuard(r, false); err != nil {
 		s.fail(w, r, err)
 		return

@@ -1,7 +1,9 @@
 package dhcpsrv
 
 import (
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/insomniacslk/dhcp/dhcpv4"
 )
@@ -41,7 +43,7 @@ func (e *Engine) emit(p Packet, r *Reply) {
 		return
 	}
 	mt := m.MessageType()
-	ev := Event{Time: e.Now(), MAC: m.ClientHWAddr.String(), Hostname: m.HostName()}
+	ev := Event{Time: e.Now(), MAC: m.ClientHWAddr.String(), Hostname: cleanHostname(m.HostName())}
 	if gi := ipOf(m.GatewayIPAddr); gi.IsValid() && !gi.IsUnspecified() {
 		ev.Relay = gi.String()
 	}
@@ -100,4 +102,21 @@ func (e *Engine) emit(p Packet, r *Reply) {
 		ev.IP = ""
 	}
 	e.OnEvent(ev)
+}
+
+// cleanHostname makes the host name a client sends safe to store and show:
+// valid UTF-8 without control characters, at most 64 characters (it is
+// written by the client and read in logs, exports and terminals).
+func cleanHostname(h string) string {
+	h = strings.ToValidUTF8(h, "")
+	h = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == unicode.ReplacementChar {
+			return -1
+		}
+		return r
+	}, h)
+	if r := []rune(h); len(r) > 64 {
+		h = string(r[:64])
+	}
+	return strings.TrimSpace(h)
 }

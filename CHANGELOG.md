@@ -1,5 +1,29 @@
 # Changements
 
+## 1.4.5 (non publiée)
+
+### Sécurité
+
+- **Go 1.26.12 et `golang.org/x/net` v0.64.0** : corrige GO-2026-7049, GO-2026-7051 et GO-2026-7052 (net/http).
+- **Import de zone : `$GENERATE` refusé** et import limité à 100 000 enregistrements. Quelques lignes suffisaient
+  à créer des millions d'enregistrements et à saturer la mémoire (import de zone ou depuis Technitium).
+- **DNSSEC : coût de la validation borné** (attaques « KeyTrap » CVE-2023-50387 et CVE-2023-50868) : 4 clés
+  essayées par signature, 8 vérifications par ensemble, 8 NSEC3 par preuve de non-existence.
+- **DHCP relayé : un client d'un réseau relayé ne peut plus se faire passer pour le relais** (faux giaddr) pour
+  vider le pool d'un autre VLAN ou y prendre des noms DNS.
+- **DHCP : limite de débit plus robuste**. Un giaddr inconnu n'a plus son propre compteur (des giaddr au hasard
+  remplissaient la table et bloquaient tout le DHCP), et le compteur d'un relais dépend de l'interface d'arrivée.
+- **DNS dynamique : un client ne peut plus prendre le nom d'une réservation**, même quand l'appareil réservé est
+  éteint. La réservation reprend son nom à un client qui l'avait pris avant.
+- **Cluster : réappliquer ou ignorer un conflit demande une nouvelle vérification (step-up)**, comme « tout
+  réappliquer ». Un conflit peut réécrire des comptes, des jetons ou la politique de sécurité.
+- **Restauration : une sauvegarde de cette installation** (même clé de données) **ne fait plus revenir, actifs, des
+  comptes supprimés depuis**, même quand tous les comptes ont été recréés.
+- Suppression du dernier facteur MFA : deux suppressions en même temps ne peuvent plus retirer les deux derniers.
+- DNS TCP : la limite de connexions par client compte une adresse IPv6 par /64.
+- Journal DHCP : le nom d'hôte envoyé par le client est nettoyé (caractères de contrôle, 64 caractères au plus).
+- Import Technitium : les redirections HTTP ne sont plus suivies (elles renvoyaient le jeton ou le mot de passe).
+
 ## 1.4.4
 
 ### Nouveautés

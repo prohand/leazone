@@ -3816,7 +3816,7 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        /** Ignore every pending conflict of this node (admin) */
+        /** Ignore every pending conflict of this node (admin, step-up) */
         delete: {
             parameters: {
                 query?: never;
@@ -3902,7 +3902,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply the lost change on the primary (admin) */
+        /** Apply the lost change on the primary (admin, step-up) */
         post: {
             parameters: {
                 query?: never;
@@ -3943,7 +3943,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Ignore a conflict (admin) */
+        /** Ignore a conflict (admin, step-up) */
         delete: {
             parameters: {
                 query?: never;

@@ -432,7 +432,9 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 	if err != nil {
 		return nil, err
 	}
-	res.Users = mergeUsers(f.Tables, local.accounts, s.now())
+	// Same data key: a backup of this installation, even when every
+	// account was deleted and recreated since (it must not bring them back).
+	res.Users = mergeUsers(f.Tables, local.accounts, s.now(), hmac.Equal(dek, s.Box.Key()))
 	// Nobody could administer the restored configuration.
 	if !hasActiveAdmin(f.Tables["users"]) {
 		return nil, ErrNoAdmin
@@ -529,16 +531,17 @@ func asInt(v any) int64 {
 // place) so that the restore gives back no access removed since the backup,
 // and returns the accounts it changed.
 //
-// A backup that shares no account with this node comes from another
-// installation (or this one is new): it is restored as is. Otherwise:
+// A backup that shares no account and not the data key with this node comes
+// from another installation (or this one is new): it is restored as is.
+// Otherwise:
 //   - an account of the backup unknown here was deleted since: restored
 //     disabled, its API tokens revoked;
 //   - for an account known here, the local password (hash and date) is kept
 //     when it is more recent, the local disabled flag when it is set, and
 //     the local role when it is lower.
-func mergeUsers(tables map[string][]map[string]any, local map[string]account, now time.Time) []UserChange {
+func mergeUsers(tables map[string][]map[string]any, local map[string]account, now time.Time, sameKey bool) []UserChange {
 	users := tables["users"]
-	same := false
+	same := sameKey
 	for _, u := range users {
 		if _, ok := local[fmt.Sprint(u["id"])]; ok {
 			same = true

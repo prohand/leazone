@@ -105,3 +105,17 @@ func TestInformCiaddrInNetwork(t *testing.T) {
 		t.Fatalf("INFORM from the network: %+v", r)
 	}
 }
+
+// A client of a relayed network cannot send a request with the giaddr of
+// the relay (its own network or another one): only the gateway can.
+func TestRelaySourceFromRelayedClient(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ctx := context.Background()
+	gi := dhcpv4.WithGatewayIP(net.IPv4(10, 0, 40, 1))
+	if r := e.Handle(ctx, Packet{Msg: discover(mac(1), gi), IfIndex: 1, Src: netip.MustParseAddr("10.0.40.123")}); r != nil {
+		t.Fatal("relayed request forged by a client of the relayed network answered")
+	}
+	if r := e.Handle(ctx, Packet{Msg: discover(mac(1), gi), IfIndex: 1, Src: netip.MustParseAddr("10.0.40.1")}); r == nil {
+		t.Fatal("genuine relayed request ignored")
+	}
+}

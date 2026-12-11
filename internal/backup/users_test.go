@@ -157,8 +157,7 @@ func TestRestoreOnNewInstallKeepsBackupAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dst := newService(t)
-	dst.Box = src.Box // same data key: only the accounts matter here
+	dst := newService(t) // another data key: another installation
 	addUser(t, dst, "fresh-admin", "admin", "hash", 500, 0)
 	res, err := dst.Restore(ctx, file, testPassword, false)
 	if err != nil {
@@ -227,5 +226,25 @@ func TestDryRunRunsTheRestore(t *testing.T) {
 	s.DB.QueryRow(`SELECT ip FROM dhcp_reservations WHERE id = 'a'`).Scan(&ip)
 	if ip != "10.0.0.10" {
 		t.Fatalf("restore: a=%s", ip)
+	}
+}
+
+// Same installation (same data key) where every account was deleted and
+// recreated since the backup (after a compromise): the old accounts do not
+// come back enabled.
+func TestRestoreSameKeyNoSharedAccount(t *testing.T) {
+	ctx := context.Background()
+	src := newService(t)
+	addUser(t, src, "old-admin", "admin", "hash", 100, 0)
+	file, err := src.Create(ctx, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := newService(t)
+	dst.Box = src.Box
+	addUser(t, dst, "new-admin", "admin", "hash", 500, 0)
+	res, err := dst.Restore(ctx, file, testPassword, true)
+	if err == nil {
+		t.Fatalf("old accounts restored enabled: %+v", res)
 	}
 }

@@ -459,25 +459,52 @@ func (s *Store) Import(ctx context.Context, zoneID, content string, replace bool
 	return res, nil
 }
 
+// MaxImportRecords caps the records read from one imported zone file.
+const MaxImportRecords = 100000
+
 // ParseZoneLenient parses a zone file. When the strict parser fails (for
 // example on record types other servers invent), it falls back to a line by
 // line parse and skips the lines it does not understand.
+//
+// $GENERATE is not supported: one line expands into up to 65536 records,
+// so a small upload could exhaust the memory. Its lines are skipped, and
+// at most MaxImportRecords records are read.
 func ParseZoneLenient(content, zone string, ttl uint32) ([]dns.RR, int, []string) {
 	origin := dns.Fqdn(zone)
+	lines := strings.Split(content, "\n")
+	skipped := 0
+	var errs []string
+	for i, line := range lines {
+		if f := strings.Fields(line); len(f) > 0 && strings.EqualFold(f[0], "$GENERATE") {
+			lines[i] = ""
+			skipped++
+			if len(errs) < 20 {
+				errs = append(errs, fmt.Sprintf("ligne %d ignorée : $GENERATE n'est pas pris en charge", i+1))
+			}
+		}
+	}
+	content = strings.Join(lines, "\n")
 	zp := dns.NewZoneParser(strings.NewReader(content), origin, "import")
 	zp.SetDefaultTTL(ttl)
+	zp.SetIncludeAllowed(false)
 	var out []dns.RR
 	for rr, ok := zp.Next(); ok; rr, ok = zp.Next() {
+		if len(out) >= MaxImportRecords {
+			return out, skipped + 1, append(errs, fmt.Sprintf("import limité à %d enregistrements", MaxImportRecords))
+		}
 		out = append(out, rr)
 	}
 	if zp.Err() == nil {
-		return out, 0, nil
+		return out, skipped, errs
 	}
 	out = nil
-	skipped := 0
-	var errs []string
 	owner := origin
-	for i, line := range strings.Split(content, "\n") {
+	for i, line := range lines {
+		if len(out) >= MaxImportRecords {
+			skipped++
+			errs = append(errs, fmt.Sprintf("import limité à %d enregistrements", MaxImportRecords))
+			break
+		}
 		t := strings.TrimSpace(line)
 		if c := strings.IndexByte(t, ';'); c >= 0 && !strings.Contains(t[:c], "\"") {
 			t = strings.TrimSpace(t[:c])
