@@ -1,6 +1,27 @@
 # Changements
 
-## 1.4.5 (non publiée)
+## 1.5.0 (non publiée)
+
+### Nouveautés
+
+- **Alertes** (*Paramètres > Notifications*) : webhook (compatible Slack/Mattermost/Discord), ntfy, e-mail (SMTP)
+  et syslog. Bascule HA, autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat
+  bientôt expiré, liste de blocage ou sauvegarde en échec ; message « résolu » et délai anti-répétition.
+- **Mises à jour DNS dynamiques signées TSIG (RFC 2136)** pour cert-manager, external-dns, acme.sh, nsupdate :
+  clés par zone, limitables à des noms et des types (*Paramètres > DNS > Clés TSIG*).
+- **Jetons d'API limités à des zones DNS** : ils ne lisent et ne modifient que les enregistrements de ces zones.
+- **Enregistrements CAA, HTTPS et SVCB.**
+- **DHCP : démarrage réseau (PXE)** par étendue, **classes de clients** (options 60, 77, 93, début de MAC) avec
+  préréglages BIOS/UEFI, options par réservation, et mode **« clients connus seulement »**.
+- **Réservations : import/export CSV** (aperçu ligne par ligne, tout ou rien) et bouton **« Prochaine IP libre »**
+  avec alerte si l'adresse est déjà prise.
+- **Baux : export CSV**, et liens « Requêtes DNS de ce client » / « Historique DHCP ».
+- **Journal DNS : nom d'hôte du client** sous son IP, et **« Autoriser ce domaine »** sur les requêtes bloquées.
+- **Tableaux** : pagination (25 à 250 lignes), sélection de lignes et **suppression groupée** (enregistrements DNS,
+  règles de blocage, réservations), message d'erreur avec bouton « Réessayer ».
+- **Confort** : confirmation avant de perdre une saisie, titre d'onglet par page, pleine largeur sur les pages de
+  données, colonnes adaptées aux petits écrans, raccourcis `/` (recherche) et `n` (nouveau), lien « Aller au
+  contenu » et meilleur contraste des lignes désactivées.
 
 ### Sécurité
 
@@ -23,6 +44,13 @@
 - DNS TCP : la limite de connexions par client compte une adresse IPv6 par /64.
 - Journal DHCP : le nom d'hôte envoyé par le client est nettoyé (caractères de contrôle, 64 caractères au plus).
 - Import Technitium : les redirections HTTP ne sont plus suivies (elles renvoyaient le jeton ou le mot de passe).
+- **Bascule HA (témoin conteneur) : une machine qui prend l'adresse du pair** avec un certificat quelconque ne
+  bloque plus la bascule ; le bail du témoin empêche toujours deux primaires.
+- **Blocage des mots de passe par réseau client** : 5 échecs par compte et par réseau, 25 par compte au total. Un
+  inconnu ne peut plus bloquer un compte depuis une seule adresse.
+- **Journaux** : couper la journalisation ou réduire la rétention demande une nouvelle vérification (comme la
+  purge) ; un jeton d'API ne peut plus le faire.
+- Image Docker : Go 1.26.12.
 
 ## 1.4.4
 
