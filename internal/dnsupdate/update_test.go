@@ -38,7 +38,9 @@ type env struct {
 	entries []audit.Entry
 }
 
-func newEnv(t *testing.T) *env {
+// newEnv starts a DNS server with the update handler. setup changes the
+// handler before the server starts: the server goroutine reads its fields.
+func newEnv(t *testing.T, setup ...func(*Handler)) *env {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
@@ -77,6 +79,9 @@ func newEnv(t *testing.T) *env {
 			e.entries = append(e.entries, en)
 			e.mu.Unlock()
 		}}
+	for _, f := range setup {
+		f(e.h)
+	}
 	e.engine.SetUpdater(e.h)
 	if err := e.reload(ctx); err != nil {
 		t.Fatal(err)
@@ -411,8 +416,21 @@ func TestUpdateNeverTouchesDHCP(t *testing.T) {
 }
 
 func TestUpdateSecondaryRefuses(t *testing.T) {
-	e := newEnv(t)
-	e.h.BeginWrite = func() (func(), error) { return nil, errors.New("nœud secondaire") }
+	// The DNS server runs BeginWrite in its own goroutine: the test changes
+	// the gate's behaviour and reads its counter under a lock.
+	var mu sync.Mutex
+	primary, held := false, 0
+	e := newEnv(t, func(h *Handler) {
+		h.BeginWrite = func() (func(), error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if !primary {
+				return nil, errors.New("nœud secondaire")
+			}
+			held++
+			return func() { mu.Lock(); held--; mu.Unlock() }, nil
+		}
+	})
 	m := update("maison.lan")
 	m.Insert([]dns.RR{rr(t, "host.maison.lan. 300 IN A 192.168.1.20")})
 	wantRcode(t, e.full256(m), dns.RcodeRefused, "secondary")
@@ -420,11 +438,14 @@ func TestUpdateSecondaryRefuses(t *testing.T) {
 		t.Fatal("secondary applied an update")
 	}
 	// The primary gate is held during the change and released after.
-	held := 0
-	e.h.BeginWrite = func() (func(), error) { held++; return func() { held-- }, nil }
+	mu.Lock()
+	primary = true
+	mu.Unlock()
 	m = update("maison.lan")
 	m.Insert([]dns.RR{rr(t, "host.maison.lan. 300 IN A 192.168.1.20")})
 	wantRcode(t, e.full256(m), dns.RcodeSuccess, "primary")
+	mu.Lock()
+	defer mu.Unlock()
 	if held != 0 {
 		t.Fatal("write gate not released")
 	}
