@@ -22,6 +22,7 @@ import (
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/dhcpmgr"
 	"github.com/prohand/leazone/internal/dnsmgr"
+	"github.com/prohand/leazone/internal/notify"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
@@ -43,6 +44,7 @@ type Server struct {
 	stats    *stats.Recorder
 	qlog     *querylog.Log
 	backup   *backup.Service
+	notify   *notify.Service
 	// afterRestore reloads every service after a restore.
 	afterRestore func(ctx context.Context)
 	log          *slog.Logger
@@ -85,6 +87,9 @@ type Deps struct {
 	Stats    *stats.Recorder
 	QueryLog *querylog.Log
 	Backup   *backup.Service
+	// Notify stores the alert settings and sends the alerts (built from
+	// Sys when nil).
+	Notify *notify.Service
 	// AfterRestore reloads every service after a restore.
 	AfterRestore func(ctx context.Context)
 	Log          *slog.Logger
@@ -104,6 +109,10 @@ func New(d Deps) *Server {
 		spec: d.Spec, mux: http.NewServeMux(), sys: d.Sys, restart: d.Restart, setupCode: d.SetupCode}
 	if s.sys == nil {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
+	}
+	s.notify = d.Notify
+	if s.notify == nil && s.sys.Box != nil && d.Config != nil {
+		s.notify = notify.New(d.DB, s.sys.Box, d.Config.NodeName, d.Log)
 	}
 	s.registerRoutes()
 	return s

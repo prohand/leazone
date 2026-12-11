@@ -1933,6 +1933,120 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Alert settings (no secret) and the events that can be sent (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NotifyView"];
+                    };
+                };
+            };
+        };
+        /**
+         * Save the alert channels and events (admin, step-up required)
+         * @description The whole list of channels. An empty secret keeps the saved one (same id and type), clearSecret removes it. A channel without a known id is new (the server gives its id). Replicated to the other node, part of the backups. Webhook body (JSON POST): source ("leazone"), event, key, severity (warning, critical, info, resolved), resolved, title, message, node, time, and text / content (summary for Slack, Mattermost, Discord).
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NotifyInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NotifyView"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/notifications/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test message to one saved channel, enabled or not (admin)
+         * @description Works on every node of a cluster. Only saved channels: a saved secret is never sent to an address not saved with it. The result of the delivery is in the answer (ok, error), 422 for an unknown channel.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        channelId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Delivery result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            /** @description Why the delivery failed (French), empty when ok */
+                            error: string;
+                        };
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audit": {
         parameters: {
             query?: never;
@@ -5743,6 +5857,82 @@ export interface components {
             staging?: string;
             /** @description The certificate is given as files in /data/tls: Let's Encrypt cannot be used */
             fileManaged?: boolean;
+        };
+        /** @description Alert channel. Only the fields of its type are used. */
+        NotifyChannel: {
+            id: string;
+            /** @enum {string} */
+            type: "webhook" | "ntfy" | "email" | "syslog";
+            name: string;
+            enabled: boolean;
+            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default */
+            url?: string;
+            /** @description webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret) */
+            header?: string;
+            /** @description ntfy topic */
+            topic?: string;
+            /** @description email: SMTP server; syslog: server */
+            host?: string;
+            /** @description email: 587 (starttls), 465 (tls), 25 (none) by default; syslog: 514 */
+            port?: number;
+            /**
+             * @description email
+             * @enum {string}
+             */
+            security?: "starttls" | "tls" | "none";
+            /** @description email: SMTP account (needs starttls or tls) */
+            username?: string;
+            /** @example Leazone <leazone@example.org> */
+            from?: string;
+            to?: string[];
+            /**
+             * @description syslog (RFC 5424; octet counting framing in TCP)
+             * @enum {string}
+             */
+            protocol?: "udp" | "tcp";
+        };
+        NotifyChannelView: components["schemas"]["NotifyChannel"] & {
+            /** @description A secret is saved (webhook header value, ntfy token, SMTP password); never returned */
+            secretSet: boolean;
+        };
+        NotifyChannelInput: components["schemas"]["NotifyChannel"] & {
+            /** @description Webhook header value, ntfy token (or user:password), SMTP password. Empty: keep the saved one */
+            secret?: string;
+            clearSecret?: boolean;
+        };
+        NotifySettings: {
+            channels: components["schemas"]["NotifyChannelView"][];
+            /** @description Event type: sent or not */
+            events: {
+                [key: string]: boolean;
+            };
+            /**
+             * @description Same event (same subject) not sent again within this delay
+             * @default 30
+             */
+            cooldownMinutes: number;
+        };
+        NotifyInput: {
+            channels?: components["schemas"]["NotifyChannelInput"][];
+            /** @description Missing types stay on */
+            events?: {
+                [key: string]: boolean;
+            };
+            /** @description 0 = 30 */
+            cooldownMinutes?: number;
+        };
+        NotifyEventType: {
+            /** @enum {string} */
+            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed";
+            title: string;
+            help: string;
+            /** @description A second message tells when the problem is over */
+            resolves: boolean;
+        };
+        NotifyView: {
+            settings: components["schemas"]["NotifySettings"];
+            /** @description Events, display order */
+            events: components["schemas"]["NotifyEventType"][];
         };
         AuditEntry: {
             id?: string;

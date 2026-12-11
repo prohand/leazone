@@ -41,6 +41,7 @@ import (
 	"github.com/prohand/leazone/internal/dnssrv"
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/netif"
+	"github.com/prohand/leazone/internal/notify"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/stats"
@@ -65,6 +66,7 @@ type Node struct {
 	ready  atomic.Bool
 
 	backup       *backup.Service
+	notify       *notify.Service
 	afterRestore func(context.Context)
 	writable     func() (done func(), err error) // nil on a single node
 
@@ -314,6 +316,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		}
 	}
 
+	// Alerts to the administrators (Paramètres > Notifications).
+	n.notify = notify.New(n.db, n.box, cfg.NodeName, log)
+
 	// High availability.
 	if cfg.Clustered() {
 		vipM, err := vip.New(cfg.VIP, cfg.VIPInterface, log)
@@ -325,6 +330,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 			SetDEK: n.setDEK,
 			Audit: func(ctx context.Context, action, target string, details map[string]any) {
 				n.audit.Record(ctx, audit.Entry{Actor: "cluster", Action: action, Target: target, Details: details})
+				n.notify.ClusterEvent(ctx, action, details) // role changes
 			}}
 		if p, ok := dhcpEngine.Pinger.(*dhcpsrv.ICMPPinger); ok && p != nil {
 			deps.Pinger = p
@@ -337,6 +343,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 			return fmt.Errorf("cluster: %w", err)
 		}
 		clusterNode.Store(node)
+		// Cluster-wide alerts are sent by the primary only (see notify.Scope).
+		n.notify.Primary = node.IsPrimary
 		if err := node.Start(ctx); err != nil {
 			return fmt.Errorf("cluster: %w", err)
 		}
@@ -369,7 +377,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	go tm.Run(ctx, n.writable)
 
 	srv := api.New(api.Deps{Config: cfg, DB: n.db, Auth: n.auth, Audit: n.audit, TLS: tm, DNS: dm, DHCP: hm, Cluster: node,
-		Blocking: bm, Stats: rec, QueryLog: qlog, Backup: n.backup, AfterRestore: reloadAll,
+		Blocking: bm, Stats: rec, QueryLog: qlog, Backup: n.backup, Notify: n.notify, AfterRestore: reloadAll,
 		Log: log, UI: web.Dist(), Spec: spec, Sys: n.sys, Restart: restart, SetupCode: n.setupCode})
 
 	ln, err := net.Listen("tcp", cfg.HTTPListen)
@@ -386,6 +394,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		log.Warn("control socket unavailable: CLI commands (healthcheck, admin) will not work", "err", err)
 	}
 	go n.autoBackups(ctx)
+	go n.notify.Run(ctx, notify.SourcesOf(notify.Watched{DB: n.db, Cluster: node, DNS: dm, DHCP: dhcpEngine,
+		DHCPConf: dhcpConf, TLS: tm, Blocking: bm}))
 	go n.housekeeping(ctx)
 	n.ready.Store(true)
 	log.Info("web interface ready", "listen", cfg.HTTPListen, "publicUrl", cfg.Public())
@@ -577,8 +587,14 @@ func (n *Node) autoBackups(ctx context.Context) {
 			// Off (Paramètres > Sauvegarde): checked again every hour.
 		} else if path, err := n.backup.Auto(ctx, n.cfg.DataDir, pw); err != nil {
 			n.log.Warn("automatic backup failed", "err", err)
-		} else if path != "" {
-			n.log.Info("automatic backup written", "file", path)
+			if ctx.Err() == nil { // not the shutdown
+				n.notify.BackupResult(ctx, err)
+			}
+		} else {
+			if path != "" {
+				n.log.Info("automatic backup written", "file", path)
+			}
+			n.notify.BackupResult(ctx, nil)
 		}
 		select {
 		case <-ctx.Done():

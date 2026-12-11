@@ -760,6 +760,62 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AcmeView" }
 
+  /settings/notifications:
+    get:
+      summary: Alert settings (no secret) and the events that can be sent (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotifyView" }
+    put:
+      summary: Save the alert channels and events (admin, step-up required)
+      description: >-
+        The whole list of channels. An empty secret keeps the saved one (same id and type), clearSecret removes it.
+        A channel without a known id is new (the server gives its id). Replicated to the other node, part of the backups.
+        Webhook body (JSON POST): source ("leazone"), event, key, severity (warning, critical, info, resolved), resolved,
+        title, message, node, time, and text / content (summary for Slack, Mattermost, Discord).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotifyInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotifyView" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /settings/notifications/test:
+    post:
+      summary: Send a test message to one saved channel, enabled or not (admin)
+      description: >-
+        Works on every node of a cluster. Only saved channels: a saved secret is never sent to an address not saved
+        with it. The result of the delivery is in the answer (ok, error), 422 for an unknown channel.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channelId]
+              properties:
+                channelId: { type: string }
+      responses:
+        "200":
+          description: Delivery result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, error]
+                properties:
+                  ok: { type: boolean }
+                  error: { type: string, description: "Why the delivery failed (French), empty when ok" }
+        "422": { $ref: "#/components/responses/Problem" }
+
   /audit:
     get:
       summary: Audit log (admin), newest first
@@ -2333,6 +2389,75 @@ components:
         production: { type: string, description: "Let's Encrypt production directory" }
         staging: { type: string, description: "Let's Encrypt staging directory (tests)" }
         fileManaged: { type: boolean, description: "The certificate is given as files in /data/tls: Let's Encrypt cannot be used" }
+
+    NotifyChannel:
+      type: object
+      description: Alert channel. Only the fields of its type are used.
+      required: [id, type, name, enabled]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [webhook, ntfy, email, syslog] }
+        name: { type: string, maxLength: 60 }
+        enabled: { type: boolean }
+        url: { type: string, description: "webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default" }
+        header: { type: string, description: "webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret)" }
+        topic: { type: string, description: "ntfy topic" }
+        host: { type: string, description: "email: SMTP server; syslog: server" }
+        port: { type: integer, description: "email: 587 (starttls), 465 (tls), 25 (none) by default; syslog: 514" }
+        security: { type: string, enum: [starttls, tls, none], description: "email" }
+        username: { type: string, description: "email: SMTP account (needs starttls or tls)" }
+        from: { type: string, example: "Leazone <leazone@example.org>" }
+        to: { type: array, items: { type: string }, maxItems: 10 }
+        protocol: { type: string, enum: [udp, tcp], description: "syslog (RFC 5424; octet counting framing in TCP)" }
+
+    NotifyChannelView:
+      allOf:
+        - { $ref: "#/components/schemas/NotifyChannel" }
+        - type: object
+          required: [secretSet]
+          properties:
+            secretSet: { type: boolean, description: "A secret is saved (webhook header value, ntfy token, SMTP password); never returned" }
+
+    NotifyChannelInput:
+      allOf:
+        - { $ref: "#/components/schemas/NotifyChannel" }
+        - type: object
+          properties:
+            secret: { type: string, description: "Webhook header value, ntfy token (or user:password), SMTP password. Empty: keep the saved one" }
+            clearSecret: { type: boolean }
+
+    NotifySettings:
+      type: object
+      required: [channels, events, cooldownMinutes]
+      properties:
+        channels: { type: array, items: { $ref: "#/components/schemas/NotifyChannelView" } }
+        events: { type: object, additionalProperties: { type: boolean }, description: "Event type: sent or not" }
+        cooldownMinutes: { type: integer, minimum: 1, maximum: 1440, default: 30, description: "Same event (same subject) not sent again within this delay" }
+
+    NotifyInput:
+      type: object
+      properties:
+        channels: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/NotifyChannelInput" } }
+        events: { type: object, additionalProperties: { type: boolean }, description: "Missing types stay on" }
+        cooldownMinutes: { type: integer, minimum: 1, maximum: 1440, description: "0 = 30" }
+
+    NotifyEventType:
+      type: object
+      required: [type, title, help, resolves]
+      properties:
+        type:
+          type: string
+          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed]
+        title: { type: string }
+        help: { type: string }
+        resolves: { type: boolean, description: "A second message tells when the problem is over" }
+
+    NotifyView:
+      type: object
+      required: [settings, events]
+      properties:
+        settings: { $ref: "#/components/schemas/NotifySettings" }
+        events: { type: array, items: { $ref: "#/components/schemas/NotifyEventType" }, description: "Events, display order" }
 
     AuditEntry:
       type: object

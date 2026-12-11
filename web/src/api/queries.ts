@@ -19,6 +19,7 @@ export const qk = {
   clusterSetup: ["cluster", "setup"] as const,
   tls: ["settings", "tls"] as const,
   acme: ["settings", "tls", "acme"] as const,
+  notifications: ["settings", "notifications"] as const,
   audit: (q: string, action: string) => ["audit", q, action] as const,
   interfaces: ["interfaces"] as const,
   dns: ["dns"] as const,
