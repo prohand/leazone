@@ -622,7 +622,7 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 			return control.Response{Message: err.Error()}
 		}
 		// Unlock the account in case it was locked by failed attempts.
-		_ = n.auth.GuardReset(ctx, auth.UserKey(u.Username))
+		_ = n.auth.UnlockUser(ctx, u.Username)
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "user.password_reset", Target: u.Username})
 		return control.Response{OK: true, Message: "Nouveau mot de passe pour " + u.Username + " : " + pw}
 	case "backup":

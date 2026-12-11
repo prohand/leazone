@@ -145,15 +145,8 @@ func (s *Server) guard(a access, h http.HandlerFunc) http.Handler {
 			problem(w, http.StatusForbidden, TForbidden, "Votre rôle ne permet pas cette action.")
 			return
 		}
-		if a.stepUp {
-			if p.Session == nil {
-				problem(w, http.StatusForbidden, TForbidden, "Action sensible : impossible avec un jeton d'API.")
-				return
-			}
-			if !s.auth.Elevated(p.Session) {
-				problem(w, http.StatusForbidden, TStepUp, "Confirmez votre identité avec une passkey ou un code TOTP.")
-				return
-			}
+		if a.stepUp && !s.elevated(w, p) {
+			return
 		}
 		if a.stepUpMFA && p.Session != nil && !s.auth.Elevated(p.Session) {
 			detail, err := s.enrollStepUp(r, p)
@@ -291,4 +284,19 @@ func setSessionCookie(w http.ResponseWriter, token string) {
 func clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: -1})
+}
+
+// elevated applies the step-up rule (a session re-verified recently; never
+// an API token) and answers the refusal itself. Handlers call it when only
+// some requests of a route are sensitive.
+func (s *Server) elevated(w http.ResponseWriter, p *principal) bool {
+	if p.Session == nil {
+		problem(w, http.StatusForbidden, TForbidden, "Action sensible : impossible avec un jeton d'API.")
+		return false
+	}
+	if !s.auth.Elevated(p.Session) {
+		problem(w, http.StatusForbidden, TStepUp, "Confirmez votre identité avec une passkey ou un code TOTP.")
+		return false
+	}
+	return true
 }

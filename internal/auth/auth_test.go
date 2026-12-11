@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -137,30 +138,44 @@ func TestBruteForceLock(t *testing.T) {
 	if _, err := s.CreateUser(ctx, "bob", RoleOperator, "a long enough one"); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < userThreshold; i++ {
+	for i := 0; i < userNetThreshold; i++ {
 		if _, err := s.Authenticate(ctx, "bob", "wrong password!", "10.0.0.1"); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 	}
 	var rl *RateLimitError
 	if _, err := s.Authenticate(ctx, "bob", "a long enough one", "10.0.0.1"); !errors.As(err, &rl) {
-		t.Fatalf("account not locked: %v", err)
+		t.Fatalf("account not locked for that client: %v", err)
 	}
 	if rl.RetryAfter != time.Minute {
 		t.Fatalf("first lock = %v, want 1m", rl.RetryAfter)
 	}
-	// After the lock, one more failure doubles it.
+	// From elsewhere, the owner is not locked out by that client.
+	if _, err := s.Authenticate(ctx, "bob", "a long enough one", "10.0.0.2"); err != nil {
+		t.Fatalf("owner locked out by another client: %v", err)
+	}
+	// After the lock, one more failure from the same client doubles it.
 	*now = now.Add(61 * time.Second)
-	_, _ = s.Authenticate(ctx, "bob", "wrong again!!", "10.0.0.2")
-	if _, err := s.Authenticate(ctx, "bob", "a long enough one", "10.0.0.2"); !errors.As(err, &rl) || rl.RetryAfter != 2*time.Minute {
+	_, _ = s.Authenticate(ctx, "bob", "wrong again!!", "10.0.0.1")
+	if _, err := s.Authenticate(ctx, "bob", "a long enough one", "10.0.0.1"); !errors.As(err, &rl) || rl.RetryAfter != 2*time.Minute {
 		t.Fatalf("second lock = %v (%v), want 2m", rl, err)
 	}
-	*now = now.Add(121 * time.Second)
-	if _, err := s.Authenticate(ctx, "bob", "a long enough one", "10.0.0.3"); err != nil {
-		t.Fatalf("login after lock: %v", err)
+	// Guessing from many addresses still locks the account everywhere.
+	for i := 0; i < userThreshold; i++ {
+		_, _ = s.Authenticate(ctx, "bob", "wrong password!", fmt.Sprintf("10.1.%d.1", i))
+	}
+	if _, err := s.Authenticate(ctx, "bob", "a long enough one", "10.0.0.3"); !errors.As(err, &rl) {
+		t.Fatalf("distributed guessing did not lock the account: %v", err)
+	}
+	// The CLI unlock clears every counter of the account.
+	if err := s.UnlockUser(ctx, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, "bob", "a long enough one", "10.0.0.1"); err != nil {
+		t.Fatalf("login after unlock: %v", err)
 	}
 	// Unknown users are locked the same way (no account enumeration).
-	for i := 0; i < userThreshold; i++ {
+	for i := 0; i < userNetThreshold; i++ {
 		_, _ = s.Authenticate(ctx, "ghost", "whatever pass", "10.0.0.9")
 	}
 	if _, err := s.Authenticate(ctx, "ghost", "whatever pass", "10.0.0.9"); !errors.As(err, &rl) {

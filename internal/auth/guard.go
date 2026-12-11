@@ -14,9 +14,15 @@ import (
 // Brute-force protection: after N failures a key is locked for 1 minute,
 // then the lock doubles at each new failure, up to 1 hour. Counters are
 // forgotten after 24 hours without failure.
+//
+// A password is counted per account and client network (5 failures) and per
+// account from everywhere (25): a stranger who knows an account name can no
+// longer lock its owner out from a single address, while guessing from many
+// addresses still hits the account counter.
 const (
-	userThreshold = 5
-	ipThreshold   = 20
+	userThreshold    = 25
+	userNetThreshold = 5
+	ipThreshold      = 20
 	baseLock      = time.Minute
 	maxLock       = time.Hour
 	guardMemory   = 24 * time.Hour
@@ -32,10 +38,15 @@ func (e *RateLimitError) Error() string {
 }
 
 func threshold(key string) int {
-	if strings.HasPrefix(key, "ip:") {
+	switch {
+	case strings.HasPrefix(key, "ip:"):
 		return ipThreshold
+	case strings.HasPrefix(key, "user:") && strings.Contains(key, "|"):
+		return userNetThreshold
+	case strings.HasPrefix(key, "user:"):
+		return userThreshold
 	}
-	return userThreshold
+	return userNetThreshold // second factor codes (mfa:) and others
 }
 
 // GuardCheck returns a *RateLimitError if any key is locked.
@@ -160,6 +171,13 @@ func (s *Service) GuardReset(ctx context.Context, keys ...string) error {
 		}
 	}
 	return nil
+}
+
+// UnlockUser clears the password counters of an account (all networks).
+func (s *Service) UnlockUser(ctx context.Context, name string) error {
+	k := userKey(name)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM login_guard WHERE key = ? OR substr(key, 1, ?) = ?`, k, len(k)+1, k+"|")
+	return err
 }
 
 func randRead(n int) ([]byte, error) {

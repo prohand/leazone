@@ -371,6 +371,11 @@ func (s *Server) putLogSettings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// Turning logging off or shortening the retention erases history, like
+	// the purge: it needs the same step-up.
+	if old, err := querylog.LoadSettings(r.Context(), s.db); err == nil && logsWeakened(old, in) && !s.elevated(w, current(r)) {
+		return
+	}
 	if err := s.db.PutSetting(r.Context(), querylog.SettingsKey, in); err != nil {
 		s.fail(w, r, err)
 		return
@@ -378,6 +383,12 @@ func (s *Server) putLogSettings(w http.ResponseWriter, r *http.Request) {
 	s.qlog.SetSettings(in)
 	s.record(r, "logs.settings.update", "logs", audit.Success, map[string]any{"after": in})
 	writeJSON(w, http.StatusOK, in)
+}
+
+// logsWeakened reports whether the new settings keep less than the old ones.
+func logsWeakened(old, in querylog.Settings) bool {
+	return (old.DNSQueries && !in.DNSQueries) || (old.DHCPEvents && !in.DHCPEvents) ||
+		in.RetentionDays < old.RetentionDays || in.MaxSizeMB < old.MaxSizeMB
 }
 
 func (s *Server) logStatus(w http.ResponseWriter, r *http.Request) {
