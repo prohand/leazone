@@ -1,6 +1,6 @@
 # Changements
 
-## 1.5.0 (non publiée)
+## 1.5.0
 
 ### Nouveautés
 
