@@ -1,23 +1,36 @@
 import * as React from "react"
 import { useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BookmarkCheck, Pencil, Plus, Trash2 } from "lucide-react"
+import { BookmarkCheck, Download, FileUp, Pencil, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk, reservationsQuery, scopesQuery } from "@/api/queries"
-import type { Reservation } from "@/api/types"
+import type { Reservation, Scope } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
+import { downloadCsv, fileDate } from "@/lib/csv"
 import { ipToInt } from "@/lib/dhcp"
 import { errorMessage } from "@/lib/errors"
 import { formatDateTime, formatRelative } from "@/lib/format"
 import { ReservationDialog } from "./reservation-dialog"
+import { ReservationImportDialog } from "./reservation-import-dialog"
+
+/** Same columns as the import expects, so an export can be edited and imported again. */
+function exportReservations(items: Reservation[], scopes: Scope[], scopeName?: string) {
+  const net = new Map(scopes.map((s) => [s.id, s.network ?? ""]))
+  const rows = items.map((r) => [r.scopeName, net.get(r.scopeId) ?? "", r.mac, r.ip, r.hostname, r.description, r.clientId])
+  const who = scopeName ? `-${scopeName.replace(/[^\p{L}\p{N}_-]+/gu, "_")}` : ""
+  downloadCsv(`leazone-reservations${who}-${fileDate()}.csv`, ["scope", "network", "mac", "ip", "hostname", "description", "clientId"], rows)
+}
+
+const hasBoot = (r: Reservation) => !!(r.nextServer || r.bootFile || (r.options ?? []).length > 0)
 
 export default function ReservationsPage() {
   const qc = useQueryClient()
@@ -29,6 +42,11 @@ export default function ReservationsPage() {
   const scopes = useQuery(scopesQuery)
   const [editing, setEditing] = React.useState<{ r: Reservation | null } | null>(null)
   const [deleting, setDeleting] = React.useState<Reservation | null>(null)
+  const [importing, setImporting] = React.useState(false)
+  const disabledScopes = React.useMemo(
+    () => new Set((scopes.data?.items ?? []).filter((s) => s.enabled === false).map((s) => s.id)),
+    [scopes.data],
+  )
 
   // ⌘K "Nouvelle réservation" lands here with ?new=1.
   React.useEffect(() => {
@@ -60,13 +78,22 @@ export default function ReservationsPage() {
         accessorKey: "ip",
         header: ({ column }) => <SortHeader column={column} title="IP" />,
         sortFn: (a, b) => (ipToInt(a.original.ip) ?? 0) - (ipToInt(b.original.ip) ?? 0),
-        cell: ({ row }) => <span className="font-mono text-sm">{row.original.ip}</span>,
+        cell: ({ row }) => (
+          <div>
+            <span className="font-mono text-sm">{row.original.ip}</span>
+            {/* Narrow screens: the MAC column is hidden, the MAC goes here. */}
+            <span className="block font-mono text-xs text-muted-foreground @lg:hidden">
+              {row.original.mac || (row.original.clientId && `id ${row.original.clientId}`)}
+            </span>
+          </div>
+        ),
       },
       {
         id: "client",
         accessorFn: (r) => `${r.mac ?? ""} ${r.clientId ?? ""}`,
         header: "MAC / identifiant",
         enableSorting: false,
+        meta: { className: "hidden @lg:table-cell" },
         cell: ({ row }) =>
           row.original.mac ? (
             <span className="font-mono text-xs">{row.original.mac}</span>
@@ -80,18 +107,44 @@ export default function ReservationsPage() {
         id: "hostname",
         accessorFn: (r) => r.hostname ?? "",
         header: ({ column }) => <SortHeader column={column} title="Nom d'hôte" />,
-        cell: ({ row }) => row.original.hostname || <span className="text-muted-foreground">—</span>,
+        cell: ({ row }) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {row.original.hostname || <span className="text-muted-foreground">—</span>}
+            {hasBoot(row.original) && (
+              <Badge variant="outline" title="Démarrage réseau ou options propres à cet appareil">
+                options
+              </Badge>
+            )}
+            {disabledScopes.has(row.original.scopeId) && (
+              <Badge variant="outline" className="border-warning/50 text-warning @2xl:hidden">
+                étendue désactivée
+              </Badge>
+            )}
+          </div>
+        ),
       },
       {
         id: "scope",
         accessorFn: (r) => r.scopeName ?? "",
         header: ({ column }) => <SortHeader column={column} title="Étendue" />,
+        meta: { className: "hidden @2xl:table-cell" },
+        cell: ({ row }) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {row.original.scopeName}
+            {disabledScopes.has(row.original.scopeId) && (
+              <Badge variant="outline" className="border-warning/50 text-warning" title="L'étendue ne sert plus aucun client.">
+                désactivée
+              </Badge>
+            )}
+          </div>
+        ),
       },
       {
         id: "description",
         accessorFn: (r) => r.description ?? "",
         header: "Description",
         enableSorting: false,
+        meta: { className: "hidden @3xl:table-cell" },
         cell: ({ row }) => (
           <span className="line-clamp-2 max-w-64 text-sm text-muted-foreground">{row.original.description || "—"}</span>
         ),
@@ -101,6 +154,7 @@ export default function ReservationsPage() {
         accessorFn: (r) => (r.createdAt ? new Date(r.createdAt).getTime() : 0),
         header: ({ column }) => <SortHeader column={column} title="Créée" />,
         enableGlobalFilter: false,
+        meta: { className: "hidden @4xl:table-cell" },
         cell: ({ row }) => (
           <span className="text-sm whitespace-nowrap text-muted-foreground" title={formatDateTime(row.original.createdAt)}>
             {formatRelative(row.original.createdAt)}
@@ -134,7 +188,7 @@ export default function ReservationsPage() {
           ]
         : []),
     ],
-    [canWrite],
+    [canWrite, disabledScopes],
   )
 
   const scopeItems = scopes.data?.items ?? []
@@ -146,13 +200,31 @@ export default function ReservationsPage() {
         title="Réservations"
         description="Appareils qui reçoivent toujours la même adresse IP."
         actions={
-          perms.allowed("leases.write") && (
-            <WriteGuard>
-              <Button onClick={() => setEditing({ r: null })}>
-                <Plus /> Nouvelle réservation
-              </Button>
-            </WriteGuard>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              disabled={!list.data || (list.data.items ?? []).length === 0}
+              onClick={() =>
+                exportReservations(list.data?.items ?? [], scopeItems, scope ? scopeItems.find((s) => s.id === scope)?.name : undefined)
+              }
+            >
+              <Download /> Exporter CSV
+            </Button>
+            {perms.allowed("leases.write") && (
+              <WriteGuard>
+                <Button variant="outline" onClick={() => setImporting(true)}>
+                  <FileUp /> Importer CSV
+                </Button>
+              </WriteGuard>
+            )}
+            {perms.allowed("leases.write") && (
+              <WriteGuard>
+                <Button onClick={() => setEditing({ r: null })}>
+                  <Plus /> Nouvelle réservation
+                </Button>
+              </WriteGuard>
+            )}
+          </div>
         }
       />
       {list.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(list.error)}</p>}
@@ -170,47 +242,56 @@ export default function ReservationsPage() {
           }
         />
       ) : (
-        <DataTable
-          columns={columns}
-          data={list.data?.items}
-          loading={list.isPending}
-          getRowId={(r) => r.id ?? `${r.scopeId}/${r.ip}`}
-          searchPlaceholder="IP, MAC, nom…"
-          initialSorting={[{ id: "ip", desc: false }]}
-          empty="Aucune réservation dans cette étendue."
-          onRowClick={canWrite ? (r) => setEditing({ r }) : undefined}
-          toolbar={
-            <Select
-              value={scope || "all"}
-              onValueChange={(v) =>
-                setParams(
-                  (p) => {
-                    const n = new URLSearchParams(p)
-                    if (v === "all") n.delete("scope")
-                    else n.set("scope", v)
-                    return n
-                  },
-                  { replace: true },
-                )
-              }
-            >
-              <SelectTrigger className="w-48" aria-label="Filtrer par étendue">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Toutes les étendues</SelectItem>
-                {scope && !scopeItems.some((s) => s.id === scope) && <SelectItem value={scope}>Étendue {scope}</SelectItem>}
-                {scopeItems.map((s) => (
-                  <SelectItem key={s.id} value={s.id ?? ""}>
-                    {s.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          }
-        />
+        // Container queries: secondary columns appear when the table has room (no sideways scroll on phones).
+        <div className="@container">
+          <DataTable
+            columns={columns}
+            data={list.data?.items}
+            loading={list.isPending}
+            getRowId={(r) => r.id ?? `${r.scopeId}/${r.ip}`}
+            searchPlaceholder="IP, MAC, nom…"
+            initialSorting={[{ id: "ip", desc: false }]}
+            empty="Aucune réservation dans cette étendue."
+            onRowClick={canWrite ? (r) => setEditing({ r }) : undefined}
+            toolbar={
+              <Select
+                value={scope || "all"}
+                onValueChange={(v) =>
+                  setParams(
+                    (p) => {
+                      const n = new URLSearchParams(p)
+                      if (v === "all") n.delete("scope")
+                      else n.set("scope", v)
+                      return n
+                    },
+                    { replace: true },
+                  )
+                }
+              >
+                <SelectTrigger className="w-48" aria-label="Filtrer par étendue">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Toutes les étendues</SelectItem>
+                  {scope && !scopeItems.some((s) => s.id === scope) && <SelectItem value={scope}>Étendue {scope}</SelectItem>}
+                  {scopeItems.map((s) => (
+                    <SelectItem key={s.id} value={s.id ?? ""}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            }
+          />
+        </div>
       )}
 
+      <ReservationImportDialog
+        open={importing}
+        onOpenChange={setImporting}
+        scopes={scopeItems}
+        defaultScopeId={scope || undefined}
+      />
       <ReservationDialog
         open={!!editing}
         onOpenChange={(o) => !o && setEditing(null)}

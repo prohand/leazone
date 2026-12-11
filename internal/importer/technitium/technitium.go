@@ -723,6 +723,11 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		NTPServers: t.NTPServers, PingCheck: t.PingCheckEnabled}
 	ddns := t.DNSUpdates && t.DomainName != ""
 	in.DDNSEnabled = &ddns
+	in.KnownOnly = t.AllowOnlyReservedLeases
+	if a, err := netip.ParseAddr(t.ServerAddress); err == nil && a.Is4() {
+		in.NextServer = a.String()
+	}
+	in.BootFile = t.BootFileName
 	for _, ex := range t.Exclusions {
 		in.Exclusions = append(in.Exclusions, dhcpconf.Range{Start: ex.StartingAddress, End: ex.EndingAddress})
 	}
@@ -730,6 +735,9 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		in.Options = append(in.Options, dhcpconf.Option{Code: o.Code, Type: "hex", Value: o.Value})
 	}
 	notes := []string{}
+	if in.KnownOnly {
+		notes = append(notes, "clients réservés seulement")
+	}
 	extra, lost := extraOptions(t)
 	for _, o := range extra {
 		dup := false
@@ -880,16 +888,13 @@ func extraOptions(t tScope) (opts []dhcpconf.Option, lost []string) {
 		}
 	}
 	if t.ServerAddress != "" || t.ServerHostName != "" {
-		// Leazone does not set the "next server" (siaddr) field: option 66
-		// (TFTP server name) is what most PXE clients also read.
+		// The address also goes in the siaddr field (scope nextServer);
+		// option 66 (TFTP server name) is what some PXE clients read.
 		name := t.ServerHostName
 		if name == "" {
 			name = t.ServerAddress
 		}
 		opts = append(opts, dhcpconf.Option{Code: 66, Type: "string", Value: name})
-		if t.ServerAddress != "" {
-			lost = append(lost, "adresse du serveur de démarrage dans le champ siaddr (donnée en option 66)")
-		}
 	}
 	if t.BootFileName != "" {
 		opts = append(opts, dhcpconf.Option{Code: 67, Type: "string", Value: t.BootFileName})
@@ -899,9 +904,6 @@ func extraOptions(t tScope) (opts []dhcpconf.Option, lost []string) {
 	}
 	if len(t.VendorInfo) > 0 {
 		lost = append(lost, "informations constructeur (option 43 par classe de fournisseur)")
-	}
-	if t.AllowOnlyReservedLeases {
-		lost = append(lost, "« réservations uniquement » (l'étendue servira aussi les clients inconnus)")
 	}
 	return opts, lost
 }

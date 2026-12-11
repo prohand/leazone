@@ -34,8 +34,9 @@ func deref(s *string) string {
 	return *s
 }
 
-// emit reports what Handle did with a packet.
-func (e *Engine) emit(p Packet, r *Reply) {
+// emit reports what Handle did with a packet (ignored: why a request of
+// a client this node serves got no answer).
+func (e *Engine) emit(p Packet, r *Reply, ignored string) {
 	m := p.Msg
 	if m.OpCode != dhcpv4.OpcodeBootRequest {
 		return
@@ -81,14 +82,16 @@ func (e *Engine) emit(p Packet, r *Reply) {
 	case mt == dhcpv4.MessageTypeDecline:
 		ev.Kind, ev.IP = "decline", ipOf(m.RequestedIPAddress()).String()
 		ev.Detail = "le client a détecté un conflit d'adresse"
-	case s == nil && (mt == dhcpv4.MessageTypeDiscover || mt == dhcpv4.MessageTypeRequest):
+	case (s == nil || ignored != "") && (mt == dhcpv4.MessageTypeDiscover || mt == dhcpv4.MessageTypeRequest):
 		// Explain why a client gets nothing, at most once a minute per MAC.
 		if last, ok := e.ignored.Load(ev.MAC); ok && ev.Time.Sub(last.(time.Time)) < ignoredEvery {
 			return
 		}
 		e.ignored.Store(ev.MAC, ev.Time)
 		ev.Kind = "ignored"
-		if ev.Relay != "" {
+		if ignored != "" {
+			ev.Detail = ignored
+		} else if ev.Relay != "" {
 			ev.Detail = "aucune étendue pour le relais " + ev.Relay
 		} else {
 			ev.Detail = "aucune étendue sur cette interface (ou DHCP désactivé)"

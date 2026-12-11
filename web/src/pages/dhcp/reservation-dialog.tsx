@@ -1,12 +1,13 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2 } from "lucide-react"
+import { ChevronRight, Loader2, Sparkles, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
-import { qk, scopesQuery } from "@/api/queries"
+import { leasesQuery, qk, reservationsQuery, scopesQuery } from "@/api/queries"
 import type { Reservation, ReservationInput } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   Dialog,
   DialogContent,
@@ -21,8 +22,19 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { ipToInt, net4String, netHostContains, normalizeMac, parseNet4 } from "@/lib/dhcp"
-import { fieldError, formError } from "@/lib/errors"
+import { errorMessage, fieldError, formError } from "@/lib/errors"
 import { isIPv4 } from "@/lib/net"
+import { cn } from "@/lib/utils"
+import {
+  BootFields,
+  checkBoot,
+  checkOptionRows,
+  cleanOptionRows,
+  OptionRowsEditor,
+  toOptionRows,
+  toOptions,
+  type OptionRow,
+} from "./dhcp-boot"
 
 type Form = {
   scopeId: string
@@ -33,9 +45,14 @@ type Form = {
   ip: string
   hostname: string
   description: string
+  nextServer: string
+  bootFile: string
+  options: OptionRow[]
 }
 
-const known = ["scopeId", "mac", "clientId", "ip", "hostname", "description"]
+const known = (k: string) =>
+  ["scopeId", "mac", "clientId", "ip", "hostname", "description", "nextServer", "bootFile", "options"].includes(k) ||
+  /^options\[\d+\]/.test(k)
 
 export function ReservationDialog({
   open,
@@ -51,8 +68,30 @@ export function ReservationDialog({
 }) {
   const qc = useQueryClient()
   const scopes = useQuery({ ...scopesQuery, enabled: open })
-  const [form, setForm] = React.useState<Form>({ scopeId: "", by: "mac", mac: "", clientId: "", ip: "", hostname: "", description: "" })
+  const [form, setForm] = React.useState<Form>({
+    scopeId: "",
+    by: "mac",
+    mac: "",
+    clientId: "",
+    ip: "",
+    hostname: "",
+    description: "",
+    nextServer: "",
+    bootFile: "",
+    options: [],
+  })
   const [local, setLocal] = React.useState<Record<string, string>>({})
+  const [bootOpen, setBootOpen] = React.useState(false)
+  // Leases and reservations of the scope: warn when the typed address is already used.
+  const leases = useQuery({ ...leasesQuery({ scope: form.scopeId || undefined }), enabled: open && !!form.scopeId })
+  const siblings = useQuery({ ...reservationsQuery(form.scopeId || undefined), enabled: open && !!form.scopeId })
+  const nextFree = useMutation({
+    mutationFn: (scopeId: string) => api.get("/dhcp/scopes/{id}/next-free-ip", { params: { id: scopeId } }),
+    meta: { silent: true },
+    onSuccess: (r) => {
+      if (r.ip) set({ ip: r.ip })
+    },
+  })
 
   const save = useMutation({
     mutationFn: (body: ReservationInput) =>
@@ -79,9 +118,14 @@ export function ReservationDialog({
       ip: r?.ip ?? "",
       hostname: r?.hostname ?? "",
       description: r?.description ?? "",
+      nextServer: r?.nextServer ?? "",
+      bootFile: r?.bootFile ?? "",
+      options: toOptionRows(r?.options),
     })
     setLocal({})
+    setBootOpen(!!(r?.nextServer || r?.bootFile || (r?.options ?? []).length > 0))
     save.reset()
+    nextFree.reset()
     // Reset only when the dialog opens.
   }, [open])
 
@@ -93,10 +137,11 @@ export function ReservationDialog({
 
   const set = (patch: Partial<Form>) => {
     setForm((f) => ({ ...f, ...patch }))
-    // Editing a field hides its client-side error.
+    // Editing a field hides its client-side error (and those of its list items).
     setLocal((l) => {
       const keys = Object.keys(patch).flatMap((k) => (k === "by" ? ["mac", "clientId"] : [k]))
-      return keys.some((k) => k in l) ? Object.fromEntries(Object.entries(l).filter(([k]) => !keys.includes(k))) : l
+      const hit = (k: string) => keys.some((p) => k === p || k.startsWith(`${p}[`))
+      return Object.keys(l).some(hit) ? Object.fromEntries(Object.entries(l).filter(([k]) => !hit(k))) : l
     })
   }
   const err = (k: string) => local[k] ?? fieldError(save.error, k)
@@ -133,9 +178,14 @@ export function ReservationDialog({
     else if (scope?.gateway && ip === scope.gateway) errors.ip = "C'est l'adresse de la passerelle."
     if (form.hostname.trim() && !/^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(form.hostname.trim()))
       errors.hostname = "Lettres, chiffres et tirets seulement (ex. : imprimante-rdc)."
+    const options = cleanOptionRows(form.options)
+    checkBoot("", form.nextServer, form.bootFile, errors)
+    checkOptionRows("options", options, errors)
     setLocal(errors)
+    if (Object.keys(errors).some((k) => k === "nextServer" || k === "bootFile" || k.startsWith("options"))) setBootOpen(true)
     if (Object.keys(errors).length > 0) return
     if (mac) set({ mac })
+    if (options.length !== form.options.length) set({ options })
     save.mutate({
       scopeId: form.scopeId,
       mac: useMac ? mac : "",
@@ -143,8 +193,30 @@ export function ReservationDialog({
       ip,
       hostname: form.hostname.trim(),
       description: form.description.trim(),
+      nextServer: form.nextServer.trim(),
+      bootFile: form.bootFile.trim(),
+      options: toOptions(options),
     })
   }
+
+  // The typed address is held by another device, or already reserved.
+  const typedIp = form.ip.trim()
+  const myMac = normalizeMac(form.mac) ?? ""
+  const conflict = React.useMemo(() => {
+    if (!isIPv4(typedIp)) return undefined
+    const other = (siblings.data?.items ?? []).find((x) => x.ip === typedIp && x.id !== reservation?.id)
+    if (other) return `Déjà réservée pour ${other.hostname || other.mac || other.clientId}.`
+    const l = (leases.data?.items ?? []).find(
+      (x) =>
+        x.ip === typedIp &&
+        (x.state === "bound" || x.state === "offered" || x.state === "declined") &&
+        !(form.by !== "clientId" && myMac && x.mac === myMac) &&
+        !(form.by !== "mac" && form.clientId.trim() && x.clientId === form.clientId.trim().toLowerCase()),
+    )
+    if (!l) return undefined
+    if (l.state === "declined") return "Cette adresse est en conflit sur le réseau (un appareil l'utilise sans bail)."
+    return `Utilisée en ce moment par ${l.hostname ? `${l.hostname} (${l.mac})` : l.mac}. Cet appareil la perdra à son prochain renouvellement.`
+  }, [typedIp, siblings.data, leases.data, reservation?.id, myMac, form.by, form.clientId])
 
   const ipHint = scope
     ? `Dans ${scope.network}. Plage dynamique : ${scope.rangeStart} – ${scope.rangeEnd}. Une adresse hors de la plage évite toute confusion.`
@@ -241,6 +313,31 @@ export function ReservationDialog({
             {scope && isIPv4(form.ip.trim()) && inRange(form.ip.trim()) && !err("ip") && (
               <p className="text-xs text-warning">Cette adresse est dans la plage dynamique : elle ne sera plus donnée à d'autres.</p>
             )}
+            {conflict && !err("ip") && (
+              <p className="flex items-start gap-1.5 text-xs text-warning">
+                <TriangleAlert className="mt-px size-3.5 shrink-0" />
+                <span>{conflict}</span>
+              </p>
+            )}
+            {scope && (
+              <div className="flex flex-wrap items-center gap-x-2">
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto px-0 text-xs"
+                  disabled={nextFree.isPending}
+                  onClick={() => nextFree.mutate(form.scopeId)}
+                >
+                  {nextFree.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />} Prochaine IP libre
+                </Button>
+                {nextFree.data && !nextFree.data.ip && <span className="text-xs text-warning">Plus aucune adresse libre dans ce réseau.</span>}
+                {nextFree.data?.ip && nextFree.data.inRange && form.ip.trim() === nextFree.data.ip && (
+                  <span className="text-xs text-muted-foreground">Aucune adresse libre hors de la plage dynamique.</span>
+                )}
+                {nextFree.isError && <span className="text-xs text-destructive">{errorMessage(nextFree.error)}</span>}
+              </div>
+            )}
           </Field>
 
           <Field label="Nom d'hôte (facultatif)" htmlFor="rs-host" error={err("hostname")} help="Utilisé pour le nom DNS automatique.">
@@ -263,6 +360,29 @@ export function ReservationDialog({
               placeholder="Imprimante du rez-de-chaussée"
             />
           </Field>
+
+          <Collapsible open={bootOpen} onOpenChange={setBootOpen} className="rounded-lg border">
+            <CollapsibleTrigger asChild>
+              <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium">
+                <ChevronRight className={cn("size-4 transition-transform", bootOpen && "rotate-90")} />
+                Démarrage réseau et options (facultatif)
+              </button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="space-y-4 px-3 pb-3">
+              <p className="text-xs text-muted-foreground">
+                Pour cet appareil seulement : remplace les réglages de l'étendue et de sa classe (ex. : un autre fichier de démarrage).
+              </p>
+              <BootFields
+                idPrefix="rs-boot"
+                nextServer={form.nextServer}
+                bootFile={form.bootFile}
+                onChange={(patch) => set(patch)}
+                err={err}
+                serverHelp="Vide : celui de l'étendue ou de la classe."
+              />
+              <OptionRowsEditor rows={form.options} onChange={(options) => set({ options })} err={err} prefix="options" />
+            </CollapsibleContent>
+          </Collapsible>
 
           <FormError message={formError(save.error, known)} />
           <DialogFooter>

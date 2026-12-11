@@ -3,6 +3,7 @@ package dhcpconf
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
@@ -14,15 +15,18 @@ import (
 
 // Reservation pins an IP to a MAC address or a client identifier.
 type Reservation struct {
-	ID          string    `json:"id"`
-	ScopeID     string    `json:"scopeId"`
-	ScopeName   string    `json:"scopeName"`
-	MAC         string    `json:"mac"`
-	ClientID    string    `json:"clientId"`
-	IP          string    `json:"ip"`
-	Hostname    string    `json:"hostname"`
-	Description string    `json:"description"`
-	CreatedAt   time.Time `json:"createdAt"`
+	ID          string `json:"id"`
+	ScopeID     string `json:"scopeId"`
+	ScopeName   string `json:"scopeName"`
+	MAC         string `json:"mac"`
+	ClientID    string `json:"clientId"`
+	IP          string `json:"ip"`
+	Hostname    string `json:"hostname"`
+	Description string `json:"description"`
+	// Boot: settings given to this client instead of the scope's and its
+	// class's (nextServer, bootFile, options).
+	Boot
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 func (r *Reservation) label() string {
@@ -43,6 +47,7 @@ type ReservationInput struct {
 	IP          string `json:"ip"`
 	Hostname    string `json:"hostname"`
 	Description string `json:"description"`
+	Boot
 }
 
 // Hostname sanitizes a DHCP host name into a DNS label ("" if unusable).
@@ -112,6 +117,7 @@ func (s *Store) validateReservation(ctx context.Context, in ReservationInput, ex
 			errs["hostname"] = "nom d'hôte invalide"
 		}
 	}
+	r.Boot = validateBoot("", in.Boot, errs)
 	if len(errs) > 0 {
 		return r, errs
 	}
@@ -136,6 +142,9 @@ func (s *Store) validateReservation(ctx context.Context, in ReservationInput, ex
 	return r, nil
 }
 
+const insertRes = `INSERT INTO dhcp_reservations(id, scope_id, mac, client_id, ip, hostname, description, next_server,
+	boot_file, options, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
 // CreateReservation validates and inserts a reservation.
 func (s *Store) CreateReservation(ctx context.Context, in ReservationInput) (*Reservation, error) {
 	r, err := s.validateReservation(ctx, in, "")
@@ -144,9 +153,8 @@ func (s *Store) CreateReservation(ctx context.Context, in ReservationInput) (*Re
 	}
 	r.ID = ids.New()
 	now := s.Now().UnixMilli()
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO dhcp_reservations(id, scope_id, mac, client_id, ip, hostname, description,
-		created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.ID, r.ScopeID, r.MAC, r.ClientID, r.IP, r.Hostname,
-		r.Description, now, now); err != nil {
+	if _, err := s.db.ExecContext(ctx, insertRes, r.ID, r.ScopeID, r.MAC, r.ClientID, r.IP, r.Hostname, r.Description,
+		r.NextServer, r.BootFile, js(r.Options), now, now); err != nil {
 		return nil, err
 	}
 	return s.Reservation(ctx, r.ID)
@@ -162,8 +170,8 @@ func (s *Store) UpdateReservation(ctx context.Context, id string, in Reservation
 		return nil, err
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE dhcp_reservations SET scope_id = ?, mac = ?, client_id = ?, ip = ?, hostname = ?,
-		description = ?, updated_at = ? WHERE id = ?`, r.ScopeID, r.MAC, r.ClientID, r.IP, r.Hostname, r.Description,
-		s.Now().UnixMilli(), id); err != nil {
+		description = ?, next_server = ?, boot_file = ?, options = ?, updated_at = ? WHERE id = ?`, r.ScopeID, r.MAC, r.ClientID,
+		r.IP, r.Hostname, r.Description, r.NextServer, r.BootFile, js(r.Options), s.Now().UnixMilli(), id); err != nil {
 		return nil, err
 	}
 	return s.Reservation(ctx, id)
@@ -181,17 +189,27 @@ func (s *Store) DeleteReservation(ctx context.Context, id string) error {
 	return nil
 }
 
-const resCols = `r.id, r.scope_id, s.name, r.mac, r.client_id, r.ip, r.hostname, r.description, r.created_at`
+const resCols = `r.id, r.scope_id, s.name, r.mac, r.client_id, r.ip, r.hostname, r.description, r.next_server, r.boot_file,
+	r.options, r.created_at`
 
 func scanRes(row interface{ Scan(...any) error }) (*Reservation, error) {
 	var r Reservation
 	var c int64
-	err := row.Scan(&r.ID, &r.ScopeID, &r.ScopeName, &r.MAC, &r.ClientID, &r.IP, &r.Hostname, &r.Description, &c)
+	var opts string
+	err := row.Scan(&r.ID, &r.ScopeID, &r.ScopeName, &r.MAC, &r.ClientID, &r.IP, &r.Hostname, &r.Description, &r.NextServer,
+		&r.BootFile, &opts, &c)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
+	if err != nil {
+		return nil, err
+	}
+	r.Options = []Option{}
+	if err := json.Unmarshal([]byte(opts), &r.Options); err != nil {
+		return nil, err
+	}
 	r.CreatedAt = time.UnixMilli(c)
-	return &r, err
+	return &r, nil
 }
 
 // Reservation returns one reservation.

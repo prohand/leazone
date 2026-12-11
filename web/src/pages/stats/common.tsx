@@ -3,7 +3,6 @@ import { Link } from "react-router"
 import type { TopCount } from "@/api/types"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { downloadBlob } from "@/lib/download"
 import { fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 
@@ -170,16 +169,4 @@ export function ShareBars({ items, total, max = 8, linkOf }: { items?: TopCount[
       })}
     </ul>
   )
-}
-
-/** Downloads rows as a CSV file (semicolons and decimal commas, as spreadsheets expect in French). */
-export function downloadCsv(filename: string, header: string[], rows: (string | number | null | undefined)[][]) {
-  const cell = (v: string | number | null | undefined) => {
-    // Decimal comma, as the semicolon separator implies.
-    const s = v === null || v === undefined ? "" : typeof v === "number" ? String(v).replace(".", ",") : v
-    return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const text = [header, ...rows].map((r) => r.map(cell).join(";")).join("\r\n")
-  // BOM: spreadsheets then read the file as UTF-8.
-  downloadBlob(filename, new Blob(["\ufeff", text], { type: "text/csv;charset=utf-8" }))
 }

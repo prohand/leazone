@@ -1205,6 +1205,20 @@ paths:
       summary: Delete a scope, its reservations and leases (config.write, step-up required)
       responses:
         "204": { description: Deleted }
+  /dhcp/scopes/{id}/next-free-ip:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Propose an address for a new reservation
+      description: |
+        First address of the network outside the dynamic range, else inside it, that is not the gateway, a DNS/NTP
+        server, a host address of the cluster, excluded, reserved or leased.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NextFreeIp" }
 
   /dhcp/reservations:
     get:
@@ -1233,6 +1247,25 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation" }
+  /dhcp/reservations/import:
+    post:
+      summary: Import reservations from a CSV file (leases.write)
+      description: |
+        Header line required; separator ";", "," or tab. Columns (any order): scope (name or id) or network, mac, ip,
+        hostname, description, clientId. Lines are checked like single reservations. Nothing is saved when one line has
+        an error (all or nothing) or with dryRun=true. A line equal to an existing reservation (same scope, address and
+        device) is left as is, or only updates its hostname and description.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReservationImportInput" }
+      responses:
+        "200":
+          description: Result per line
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReservationImportResult" }
   /dhcp/reservations/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2608,6 +2641,62 @@ components:
         type: { type: string, enum: [ip, ips, string, u8, u16, u32, bool, hex] }
         value: { type: string, description: "ips: comma separated; bool: true/false; hex: e.g. 01:02:0a" }
 
+    DhcpClass:
+      type: object
+      required: [name]
+      description: |
+        Clients matching every given criterion get the class settings (boot server, boot file, options replacing
+        those of the same code). At least one criterion and one setting.
+      properties:
+        name: { type: string, example: "PXE UEFI x64" }
+        vendorClass: { type: string, description: "Start of option 60, case-insensitive (e.g. PXEClient, HTTPClient)" }
+        userClass: { type: string, description: "One of the option 77 values, case-insensitive (e.g. iPXE)" }
+        arch:
+          type: array
+          items: { type: integer, minimum: 0, maximum: 65535 }
+          description: "Option 93 (RFC 4578): 0 BIOS, 6 UEFI x86, 7 and 9 UEFI x64, 11 UEFI ARM64, 16 UEFI x64 HTTP, 19 UEFI ARM64 HTTP"
+        macPrefix: { type: string, description: "Start of the MAC address, e.g. 00:11:22" }
+        nextServer: { type: string, description: "Boot server (siaddr)" }
+        bootFile: { type: string, description: "Boot file name (file field, option 67 when asked for)" }
+        options: { type: array, items: { $ref: "#/components/schemas/DhcpOption" } }
+
+    NextFreeIp:
+      type: object
+      properties:
+        ip: { type: [string, "null"], description: "null when the network is full" }
+        inRange: { type: boolean, description: "true when only the dynamic range had a free address" }
+
+    ReservationImportInput:
+      type: object
+      required: [csv]
+      properties:
+        csv: { type: string, description: "File content (UTF-8)" }
+        scopeId: { type: string, description: "Scope of the lines without scope nor network column" }
+        dryRun: { type: boolean, default: false }
+
+    ReservationImportResult:
+      type: object
+      properties:
+        dryRun: { type: boolean }
+        applied: { type: boolean, description: "true when the reservations were saved" }
+        created: { type: integer }
+        updated: { type: integer }
+        unchanged: { type: integer }
+        errors: { type: integer }
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              line: { type: integer, description: "Line number in the file (the header is line 1)" }
+              scopeName: { type: string }
+              ip: { type: string }
+              mac: { type: string }
+              clientId: { type: string }
+              hostname: { type: string }
+              action: { type: string, enum: [create, update, unchanged, error] }
+              error: { type: string }
+
     IpRange:
       type: object
       required: [start, end]
@@ -2632,6 +2721,14 @@ components:
         domain: { type: string, description: "Option 15 (domain name sent to clients)" }
         ntpServers: { type: array, items: { type: string } }
         options: { type: array, items: { $ref: "#/components/schemas/DhcpOption" } }
+        nextServer: { type: string, description: "Boot server sent in the siaddr field (PXE, TFTP); empty = this server" }
+        bootFile: { type: string, description: "Boot file name sent in the file field (and option 67 when asked for)" }
+        classes:
+          type: array
+          maxItems: 32
+          description: Client classes, in order; the first one matching a client gives its settings instead of the scope's.
+          items: { $ref: "#/components/schemas/DhcpClass" }
+        knownClientsOnly: { type: boolean, default: false, description: "Only clients with a reservation get an address; others are ignored (event \"ignored\")" }
         interface: { type: [string, "null"], description: "Direct mode: host interface in this network (e.g. eno1.20)" }
         relay: { type: boolean, description: "Relay mode: accept requests relayed with a giaddr in this network" }
         relayAgents: { type: array, items: { type: string }, description: "Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays." }
@@ -2663,6 +2760,9 @@ components:
         ip: { type: string }
         hostname: { type: string }
         description: { type: string }
+        nextServer: { type: string, description: "Boot server for this client only (replaces the scope and class value)" }
+        bootFile: { type: string, description: "Boot file for this client only" }
+        options: { type: array, items: { $ref: "#/components/schemas/DhcpOption" }, description: "Options for this client only, replacing those of the same code" }
 
     Reservation:
       allOf:
