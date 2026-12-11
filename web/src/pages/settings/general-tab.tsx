@@ -6,7 +6,7 @@ import { api } from "@/api/client"
 import { generalSettingsQuery, qk } from "@/api/queries"
 import type { GeneralSettings } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { Field } from "@/components/form-field"
+import { Field, LoadError } from "@/components/form-field"
 import { RestartOverlay } from "@/components/restart-wait"
 import { BlockSpinner } from "@/components/spinner"
 import { Button } from "@/components/ui/button"
@@ -14,7 +14,8 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { errorMessage, fieldError, toastError } from "@/lib/errors"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
+import { fieldError, toastError } from "@/lib/errors"
 import { isIPOrCidr } from "@/lib/net"
 
 /** Help text of a setting set by an environment variable or leazone.yaml. */
@@ -32,7 +33,7 @@ function toForm(s: GeneralSettings): Form {
 export function GeneralTab() {
   const settings = useQuery(generalSettingsQuery)
   if (settings.isPending) return <BlockSpinner />
-  if (settings.isError) return <p className="text-sm text-destructive">{errorMessage(settings.error)}</p>
+  if (settings.isError) return <LoadError error={settings.error} onRetry={() => void settings.refetch()} retrying={settings.isFetching} />
   return (
     <div className="space-y-6">
       <SharedCard settings={settings.data} />
@@ -71,6 +72,7 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
   const fixedProxies = fixedHelp(settings, "trustedProxies")
   const fixedLog = fixedHelp(settings, "logLevel")
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(settings))
+  useUnsavedChanges(dirty)
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -183,6 +185,8 @@ function NodeCard({ settings }: { settings: GeneralSettings }) {
   const [restarting, setRestarting] = React.useState<{ nextUrl?: string } | null>(null)
   const fixed = fixedHelp(settings, "httpListen")
   const dirty = listen.trim() !== listenField(settings.httpListen)
+  // Not while restarting: the page then moves to the new address on its own.
+  useUnsavedChanges(dirty && !restarting)
 
   const saveListen = async () => {
     try {

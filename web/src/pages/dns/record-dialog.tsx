@@ -18,6 +18,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { caaTags, humanDuration, recordTypeHelp, recordTypes, svcParamKeys } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { isIPv4, isIPv6 } from "@/lib/net"
@@ -145,6 +146,8 @@ export function RecordDialog({
   const defaultType: RecordType = zone.kind === "reverse" ? "PTR" : "A"
   const [form, setForm] = React.useState<Form>(() => emptyForm(defaultType))
   const [local, setLocal] = React.useState<Record<string, string>>({})
+  // Escape, click outside or "Annuler" on a modified form asks first.
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
 
   const save = useMutation({
     mutationFn: (body: RecordInput) =>
@@ -227,7 +230,7 @@ export function RecordDialog({
   const ttlNum = Number(form.ttl)
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
@@ -366,7 +369,7 @@ export function RecordDialog({
           </Field>
           <FormError message={formError(save.error, known)} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               Annuler
             </Button>
             <Button type="submit" disabled={save.isPending}>

@@ -1,6 +1,7 @@
 import * as React from "react"
 import { compact, fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import { LOCALE } from "@/lib/format"
 
 /*
  * Time series chart for the statistics page: stacked areas, lines or stacked
@@ -26,10 +27,10 @@ export type ChartPoint = { t?: string } & Record<string, unknown>
 
 const M = { top: 12, right: 16, bottom: 24, left: 48 }
 
-const hourFmt = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" })
-const dayFmt = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric" })
-const dateFmt = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" })
-const fullDay = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short" })
+const hourFmt = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit" })
+const dayFmt = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric" })
+const dateFmt = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short" })
+const fullDay = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "short" })
 
 /** Label of a bucket in the tooltip and the table. */
 export function bucketLabel(t: string | undefined, bucketSeconds: number): string {

@@ -194,13 +194,19 @@ func (s *Server) buildDashboard(ctx context.Context) (*dashboard, error) {
 // leaseNames maps the given clients to the host name of their active DHCP
 // lease (clients without one are left out).
 func (s *Server) leaseNames(clients []stats.Count) map[string]string {
-	out := map[string]string{}
-	if s.dhcp == nil || len(clients) == 0 {
-		return out
-	}
 	want := map[string]bool{}
 	for _, c := range clients {
 		want[c.Name] = true
+	}
+	return s.hostNames(want)
+}
+
+// hostNames maps the wanted IP addresses to the host name of their active
+// DHCP lease (addresses without one are left out).
+func (s *Server) hostNames(want map[string]bool) map[string]string {
+	out := map[string]string{}
+	if s.dhcp == nil || len(want) == 0 {
+		return out
 	}
 	now := time.Now()
 	for _, l := range s.dhcp.Engine.Leases() {
@@ -324,7 +330,28 @@ func (s *Server) dnsLog(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "nextCursor": next})
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.withClientNames(items), "nextCursor": next})
+}
+
+// dnsLogItem is a DNS log entry with the host name of its client.
+type dnsLogItem struct {
+	querylog.DNSEntry
+	// ClientName: host name of the client's active DHCP lease (now, not at
+	// the time of the query); empty when it has none.
+	ClientName string `json:"clientName,omitempty"`
+}
+
+func (s *Server) withClientNames(entries []querylog.DNSEntry) []dnsLogItem {
+	want := map[string]bool{}
+	for _, e := range entries {
+		want[e.Client] = true
+	}
+	names := s.hostNames(want)
+	out := make([]dnsLogItem, len(entries))
+	for i, e := range entries {
+		out[i] = dnsLogItem{DNSEntry: e, ClientName: names[e.Client]}
+	}
+	return out
 }
 
 func (s *Server) dhcpLog(w http.ResponseWriter, r *http.Request) {

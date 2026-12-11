@@ -34,6 +34,7 @@ import { fmtInt, fmtOneDecimal, formatPct, hhmm } from "@/lib/logs"
 import { can } from "@/lib/permissions"
 import { cn } from "@/lib/utils"
 import type { ClusterRole } from "@/api/types"
+import { LOCALE } from "@/lib/format"
 
 /* Dashboard of this node: live figures from the /events stream (polling as a fallback). */
 
@@ -197,7 +198,7 @@ function queriesHint(d?: Dashboard): string {
 /** Milliseconds: "0,3 ms", "4,5 ms", "38 ms" ("—" without data). */
 function latency(v?: number): string {
   if (!v || v <= 0) return "—"
-  return `${v.toLocaleString("fr-FR", { maximumFractionDigits: v < 1 ? 2 : v < 10 ? 1 : 0 })} ms`
+  return `${v.toLocaleString(LOCALE, { maximumFractionDigits: v < 1 ? 2 : v < 10 ? 1 : 0 })} ms`
 }
 
 function scopesHint(d: Dashboard): string {
@@ -460,7 +461,7 @@ function HaCard({ ha }: { ha: DashboardHa }) {
   )
 }
 
-const relTime = new Intl.RelativeTimeFormat("fr-FR", { numeric: "auto" })
+const relTime = new Intl.RelativeTimeFormat(LOCALE, { numeric: "auto" })
 function sinceLabel(t: string): string {
   const s = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000))
   if (s < 60) return relTime.format(-s, "second")

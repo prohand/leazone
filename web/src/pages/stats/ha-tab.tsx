@@ -5,10 +5,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { Kpi, when } from "./common"
+import { LOCALE } from "@/lib/format"
 
 /* High availability over the period: role of each node, peers and witness reachable, leases served, failovers. */
 
-const pct = (v?: number | null) => (v === null || v === undefined ? "—" : `${v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %`)
+const pct = (v?: number | null) => (v === null || v === undefined ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })} %`)
 const nodeColors: ChartColor[] = [1, 4, 3, 2, 5]
 
 export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {

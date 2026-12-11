@@ -2,10 +2,14 @@ import * as React from "react"
 import {
   columnFilteringFeature,
   createFilteredRowModel,
+  createPaginatedRowModel,
   createSortedRowModel,
   flexRender,
+  functionalUpdate,
   globalFilteringFeature,
   metaHelper,
+  rowPaginationFeature,
+  rowSelectionFeature,
   rowSortingFeature,
   sortFn_alphanumeric,
   sortFn_basic,
@@ -16,14 +20,19 @@ import {
   type Column,
   type ColumnDef as TanstackColumnDef,
   type FilterFn,
+  type PaginationState,
+  type RowSelectionState,
   type SortFn,
   type SortingState,
 } from "@tanstack/react-table"
-import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, CircleAlert, RefreshCw, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { errorMessage } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
 /** Extra settings of a column. */
@@ -32,13 +41,16 @@ type ColumnMetaInfo = {
   className?: string
 }
 
-/** Features of every table of the application: sorting and the search box. */
+/** Features of every table of the application: sorting, search box, pages and row selection. */
 const features = tableFeatures({
   columnFilteringFeature,
   globalFilteringFeature,
   rowSortingFeature,
+  rowPaginationFeature,
+  rowSelectionFeature,
   filteredRowModel: createFilteredRowModel(),
   sortedRowModel: createSortedRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
   sortFns: { alphanumeric: sortFn_alphanumeric, basic: sortFn_basic, datetime: sortFn_datetime, text: sortFn_text },
   columnMeta: metaHelper<ColumnMetaInfo>(),
 })
@@ -68,6 +80,11 @@ export function SortHeader<T extends object>({ column, title }: { column: Column
   )
 }
 
+/** Header of an action column, read by screen readers only. */
+export function ActionsHeader() {
+  return <span className="sr-only">Actions</span>
+}
+
 // Case and accent insensitive "contains".
 const normalize = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -77,10 +94,76 @@ const containsFilter: FilterFn<Features, any> = (row, columnId, value: string) =
   return normalize(String(v)).includes(normalize(value))
 }
 
+export const pageSizes = [25, 50, 100, 250] as const
+const pageSizeKey = "leazone.pageSize"
+
+/** Page size chosen last (shared by every table), 50 by default. */
+function savedPageSize(): number {
+  try {
+    const n = Number(localStorage.getItem(pageSizeKey))
+    return (pageSizes as readonly number[]).includes(n) ? n : 50
+  } catch {
+    return 50
+  }
+}
+
+// Checkbox column added in front of the others when rows can be selected.
+function selectColumn<T extends object>(): ColumnDef<T> {
+  return {
+    id: "__select",
+    enableSorting: false,
+    enableGlobalFilter: false,
+    meta: { className: "w-8 pr-0" },
+    header: ({ table }) => {
+      const all = table.getIsAllPageRowsSelected()
+      const some = table.getIsSomePageRowsSelected()
+      const any = table.getRowModel().rows.some((r) => r.getCanSelect())
+      return (
+        <Checkbox
+          checked={all ? true : some ? "indeterminate" : false}
+          onCheckedChange={(v) => table.toggleAllPageRowsSelected(!!v)}
+          disabled={!any}
+          aria-label="Sélectionner toutes les lignes de la page"
+          className="translate-y-0.5"
+        />
+      )
+    },
+    cell: ({ row }) =>
+      row.getCanSelect() ? (
+        <Checkbox
+          checked={row.getIsSelected()}
+          onCheckedChange={(v) => row.toggleSelected(!!v)}
+          aria-label="Sélectionner la ligne"
+          className="translate-y-0.5"
+        />
+      ) : null,
+  }
+}
+
+/** Loading failure shown in place of the rows, with a retry button. */
+export function TableError({ error, onRetry, retrying }: { error: unknown; onRetry?: () => void; retrying?: boolean }) {
+  return (
+    <div role="alert" className="flex min-h-24 flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm" data-testid="table-error">
+      <p className="flex items-start gap-2 text-destructive">
+        <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <span>Chargement impossible : {errorMessage(error)}</span>
+      </p>
+      {onRetry && (
+        <Button type="button" variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
+          <RefreshCw className={cn(retrying && "animate-spin")} /> Réessayer
+        </Button>
+      )}
+    </div>
+  )
+}
+
 export function DataTable<T extends object>({
   columns,
   data,
   loading,
+  error,
+  onRetry,
+  retrying,
   searchPlaceholder = "Rechercher…",
   toolbar,
   empty = "Aucun élément.",
@@ -92,10 +175,21 @@ export function DataTable<T extends object>({
   search,
   onSearchChange,
   searchAutoFocus,
+  paginate = true,
+  selectable,
+  bulkActions,
 }: {
   columns: ColumnDef<T>[]
   data: T[] | undefined
   loading?: boolean
+  /**
+   * Loading error (e.g. `query.error`): shown with a "Réessayer" button instead of
+   * the empty text, or above the rows when older data is still shown.
+   */
+  error?: unknown
+  onRetry?: () => void
+  /** Spins the retry button (e.g. `query.isFetching`). */
+  retrying?: boolean
   searchPlaceholder?: string
   toolbar?: React.ReactNode
   empty?: React.ReactNode
@@ -110,25 +204,83 @@ export function DataTable<T extends object>({
   search?: string
   onSearchChange?: (value: string) => void
   searchAutoFocus?: boolean
+  /** Rows split in pages (25 to 250 rows). Turn off for tables that stay small. */
+  paginate?: boolean
+  /** Adds a checkbox column; a function tells which rows can be selected. Needs a stable `getRowId`. */
+  selectable?: boolean | ((row: T) => boolean)
+  /** Buttons shown while rows are selected (e.g. "Supprimer"); `clear` empties the selection. */
+  bulkActions?: (selected: T[], clear: () => void) => React.ReactNode
 }) {
   const [sorting, setSorting] = React.useState<SortingState>(initialSorting)
   const [ownFilter, setOwnFilter] = React.useState("")
+  const [pagination, setPagination] = React.useState<PaginationState>(() => ({ pageIndex: 0, pageSize: savedPageSize() }))
+  const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
   const globalFilter = search ?? ownFilter
   const setGlobalFilter = (v: string) => (onSearchChange ? onSearchChange(v) : setOwnFilter(v))
+  const firstPage = () => setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 }))
+
+  // A new search (typed here or set from the URL) starts on the first page.
+  React.useEffect(firstPage, [globalFilter])
+
+  const allColumns = React.useMemo(() => (selectable ? [selectColumn<T>(), ...columns] : columns), [columns, selectable])
+  const canSelect = typeof selectable === "function" ? selectable : undefined
 
   const table = useTable({
     features,
     data: data ?? [],
-    columns,
-    state: { sorting, globalFilter },
-    onSortingChange: setSorting,
+    columns: allColumns,
+    state: {
+      sorting,
+      globalFilter,
+      pagination: paginate ? pagination : { pageIndex: 0, pageSize: Number.MAX_SAFE_INTEGER },
+      rowSelection,
+    },
+    onSortingChange: (u) => {
+      setSorting(u)
+      firstPage()
+    },
     onGlobalFilterChange: (u) => setGlobalFilter(String((typeof u === "function" ? u(globalFilter) : u) ?? "")),
+    onPaginationChange: (u) => setPagination((p) => functionalUpdate(u, p)),
+    onRowSelectionChange: (u) => setRowSelection((s) => functionalUpdate(u, s)),
+    // Data refreshed in the background (leases every 5 s) keeps the current page.
+    autoResetPageIndex: false,
+    enableRowSelection: canSelect ? (row) => canSelect(row.original) : !!selectable,
     globalFilterFn: containsFilter,
     getRowId: getRowId ? (row: T) => getRowId(row) : undefined,
   })
 
   const rows = table.getRowModel().rows
+  const filteredCount = table.getPrePaginatedRowModel().rows.length
+  const pageCount = Math.max(1, Math.ceil(filteredCount / pagination.pageSize))
   const colCount = table.getAllLeafColumns().length
+  const showPager = paginate && filteredCount > pageSizes[0]
+
+  // Fewer rows than before (deleted, filtered from outside): stay on an existing page.
+  React.useEffect(() => {
+    if (pagination.pageIndex > pageCount - 1) setPagination((p) => ({ ...p, pageIndex: pageCount - 1 }))
+  }, [pagination.pageIndex, pageCount])
+
+  // Selected rows that are gone (deleted, list reloaded) leave the selection.
+  React.useEffect(() => {
+    if (!selectable) return
+    setRowSelection((sel) => {
+      const ids = Object.keys(sel)
+      if (ids.length === 0) return sel
+      const present = new Set(table.getCoreRowModel().rows.filter((r) => r.getCanSelect()).map((r) => r.id))
+      const kept = ids.filter((id) => present.has(id))
+      return kept.length === ids.length ? sel : Object.fromEntries(kept.map((id) => [id, true as const]))
+    })
+  }, [data, selectable, table])
+
+  // Only the selected rows that the current search shows are acted on.
+  const selected = selectable ? table.getFilteredSelectedRowModel().rows.map((r) => r.original) : []
+  const clearSelection = () => setRowSelection({})
+  const allPageSelected = rows.length > 0 && table.getIsAllPageRowsSelected()
+  const selectableFiltered = selectable ? table.getPrePaginatedRowModel().rows.filter((r) => r.getCanSelect()) : []
+  const selectAllFiltered = () => setRowSelection(Object.fromEntries(selectableFiltered.map((r) => [r.id, true as const])))
+
+  const hasRows = !!data && data.length > 0
+  const showError = !loading && !!error
 
   return (
     <div className="space-y-3">
@@ -142,20 +294,61 @@ export function DataTable<T extends object>({
             autoFocus={searchAutoFocus}
             className="pl-8"
             aria-label="Rechercher"
+            aria-keyshortcuts="/"
+            data-table-search=""
           />
         </div>
         {toolbar && <div className="flex flex-wrap items-center gap-2 sm:ml-auto">{toolbar}</div>}
       </div>
+      {selected.length > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2 text-sm"
+          data-testid="table-selection"
+        >
+          <span className="font-medium" aria-live="polite">
+            {selected.length} sélectionné{selected.length > 1 ? "s" : ""}
+          </span>
+          {allPageSelected && selected.length < selectableFiltered.length && (
+            <Button variant="link" size="sm" className="h-auto px-1" onClick={selectAllFiltered}>
+              Sélectionner les {selectableFiltered.length} lignes
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={clearSelection}>
+            Tout désélectionner
+          </Button>
+          {bulkActions && <div className="ml-auto flex flex-wrap items-center gap-2">{bulkActions(selected, clearSelection)}</div>}
+        </div>
+      )}
+      {showError && hasRows && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+          <CircleAlert className="size-4 shrink-0" aria-hidden />
+          <span>Mise à jour impossible : {errorMessage(error)}</span>
+          {onRetry && (
+            <Button type="button" variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
+              <RefreshCw className={cn(retrying && "animate-spin")} /> Réessayer
+            </Button>
+          )}
+        </div>
+      )}
       <div className="rounded-lg border">
         <Table>
           <TableHeader>
             {table.getHeaderGroups().map((hg) => (
               <TableRow key={hg.id} className="hover:bg-transparent">
-                {hg.headers.map((h) => (
-                  <TableHead key={h.id} className={cn("text-sm text-muted-foreground", h.column.columnDef.meta?.className)}>
-                    {h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext())}
-                  </TableHead>
-                ))}
+                {hg.headers.map((h) => {
+                  const dir = h.column.getIsSorted()
+                  return (
+                    <TableHead
+                      key={h.id}
+                      className={cn("text-sm text-muted-foreground", h.column.columnDef.meta?.className)}
+                      aria-sort={
+                        h.column.getCanSort() ? (dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none") : undefined
+                      }
+                    >
+                      {h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext())}
+                    </TableHead>
+                  )
+                })}
               </TableRow>
             ))}
           </TableHeader>
@@ -175,6 +368,7 @@ export function DataTable<T extends object>({
                 <TableRow
                   key={row.id}
                   className={cn(onRowClick && "cursor-pointer", rowClassName?.(row.original))}
+                  data-state={row.getIsSelected() ? "selected" : undefined}
                   tabIndex={onRowClick ? 0 : undefined}
                   onClick={
                     onRowClick
@@ -204,16 +398,72 @@ export function DataTable<T extends object>({
           </TableBody>
         </Table>
         {/* Outside the table (which may scroll sideways on a phone) so the message stays in view. */}
-        {!loading && rows.length === 0 && (
+        {!loading && rows.length === 0 && showError && !hasRows && <TableError error={error} onRetry={onRetry} retrying={retrying} />}
+        {!loading && rows.length === 0 && !(showError && !hasRows) && (
           <div className="flex min-h-24 items-center justify-center px-4 py-6 text-center text-sm text-muted-foreground" data-testid="table-empty">
             {globalFilter ? emptyFiltered : empty}
           </div>
         )}
       </div>
-      {!loading && data && data.length > 0 && (
-        <p className="text-xs text-muted-foreground">
-          {rows.length} sur {data.length}
-        </p>
+      {!loading && hasRows && (
+        <div className="flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+          <p data-testid="table-count">
+            {showPager
+              ? `${pagination.pageIndex * pagination.pageSize + 1}–${pagination.pageIndex * pagination.pageSize + rows.length} sur ${filteredCount}`
+              : `${filteredCount} sur ${data.length}`}
+            {showPager && filteredCount !== data.length && ` (${data.length} au total)`}
+          </p>
+          {showPager && (
+            <nav className="flex items-center gap-2" aria-label="Pages du tableau">
+              <span className="hidden sm:inline">Lignes par page</span>
+              <Select
+                value={String(pagination.pageSize)}
+                onValueChange={(v) => {
+                  const size = Number(v)
+                  try {
+                    localStorage.setItem(pageSizeKey, String(size))
+                  } catch {
+                    // private mode: the choice lasts until the page is reloaded
+                  }
+                  // Keep the first visible row on screen.
+                  setPagination((p) => ({ pageSize: size, pageIndex: Math.floor((p.pageIndex * p.pageSize) / size) }))
+                }}
+              >
+                <SelectTrigger size="sm" className="w-20" aria-label="Lignes par page">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {pageSizes.map((n) => (
+                    <SelectItem key={n} value={String(n)}>
+                      {n}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className="tabular-nums" aria-live="polite">
+                Page {pagination.pageIndex + 1} / {pageCount}
+              </span>
+              <Button
+                variant="outline"
+                size="icon-sm"
+                onClick={() => table.previousPage()}
+                disabled={!table.getCanPreviousPage()}
+                aria-label="Page précédente"
+              >
+                <ChevronLeft />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon-sm"
+                onClick={() => table.nextPage()}
+                disabled={!table.getCanNextPage()}
+                aria-label="Page suivante"
+              >
+                <ChevronRight />
+              </Button>
+            </nav>
+          )}
+        </div>
       )}
     </div>
   )

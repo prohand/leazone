@@ -106,6 +106,8 @@ export function UrlTextFilter({
           className={cn("pr-8 pl-8", mono && value && "font-mono text-xs")}
           spellCheck={false}
           autoCapitalize="off"
+          // The main search box of the tab: "/" puts the cursor in it.
+          data-table-search={name === "q" ? "" : undefined}
         />
         {value && (
           <button

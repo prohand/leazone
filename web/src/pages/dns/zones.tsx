@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
-import { errorMessage } from "@/lib/errors"
 import { formatDateTime, formatRelative } from "@/lib/format"
 import { CacheFlushPopover } from "./cache-flush"
 import { ZoneCreateDialog } from "./zone-dialogs"
@@ -109,7 +108,7 @@ export default function ZonesPage() {
             {perms.can("cache.flush") && <CacheFlushPopover />}
             {perms.allowed("config.write") && (
               <WriteGuard>
-                <Button onClick={() => setCreating(true)}>
+                <Button onClick={() => setCreating(true)} data-shortcut="new" aria-keyshortcuts="n">
                   <Plus /> Nouvelle zone
                 </Button>
               </WriteGuard>
@@ -117,7 +116,6 @@ export default function ZonesPage() {
           </>
         }
       />
-      {list.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(list.error)}</p>}
       {empty ? (
         <EmptyState
           icon={Globe}
@@ -136,6 +134,9 @@ export default function ZonesPage() {
           columns={columns}
           data={data}
           loading={list.isPending}
+          error={list.error}
+          onRetry={() => void list.refetch()}
+          retrying={list.isFetching}
           getRowId={(z) => z.id ?? z.name ?? ""}
           searchPlaceholder="Rechercher une zone…"
           initialSorting={[{ id: "name", desc: false }]}

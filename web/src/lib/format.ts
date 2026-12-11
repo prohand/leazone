@@ -1,7 +1,10 @@
-const dateTime = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" })
-const dateOnly = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" })
-const rtf = new Intl.RelativeTimeFormat("fr-FR", { numeric: "auto" })
-const rtfShort = new Intl.RelativeTimeFormat("fr-FR", { numeric: "always", style: "short" })
+/** Locale of every date and number shown in the interface. */
+export const LOCALE = "fr-FR"
+
+const dateTime = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" })
+const dateOnly = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium" })
+const rtf = new Intl.RelativeTimeFormat(LOCALE, { numeric: "auto" })
+const rtfShort = new Intl.RelativeTimeFormat(LOCALE, { numeric: "always", style: "short" })
 
 export function formatDateTime(value?: string | null): string {
   if (!value) return "—"

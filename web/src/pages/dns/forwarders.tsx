@@ -17,11 +17,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { WriteGuard } from "@/components/read-only"
+import { LoadError } from "@/components/form-field"
 import { usePermissions } from "@/hooks/use-cluster"
 import { formatLatency, forwarderTarget, protocolLabel } from "@/lib/dns"
-import { errorMessage } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
-import { cn } from "@/lib/utils"
 import { ForwarderDialog } from "./forwarder-dialog"
 
 /** Full input of a saved forwarder, used for PUT (enable switch, reorder). */
@@ -32,7 +31,7 @@ function inputOf(f: Forwarder, patch: Partial<ForwarderInput> = {}): ForwarderIn
 
 function Health({ f }: { f: Forwarder }) {
   const h = f.health
-  if (f.enabled === false) return <StatusDot tone="off" label={<span className="text-xs text-muted-foreground">désactivé</span>} />
+  if (f.enabled === false) return <Badge variant="outline">désactivé</Badge>
   if (!h || !h.lastCheckAt)
     return <StatusDot tone="off" label={<span className="text-xs text-muted-foreground">pas encore testé</span>} />
   const latency = formatLatency(h.lastLatencyMs)
@@ -82,7 +81,7 @@ function ForwarderRow({
   const tls = f.protocol === "dot" || f.protocol === "doh"
   return (
     <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center">
-      <div className={cn("flex min-w-0 flex-1 items-start gap-3", f.enabled === false && "opacity-60")}>
+      <div className="flex min-w-0 flex-1 items-start gap-3">
         <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-medium tabular-nums">
           {index + 1}
         </span>
@@ -155,7 +154,6 @@ function ForwarderRow({
             </Button>
           </>
         )}
-        {!canEdit && f.enabled === false && <Badge variant="outline">désactivé</Badge>}
       </div>
     </li>
   )
@@ -258,7 +256,7 @@ export default function ForwardersPage() {
         actions={
           perms.allowed("config.write") && (
             <WriteGuard>
-              <Button onClick={() => setEditing({ forwarder: null })}>
+              <Button onClick={() => setEditing({ forwarder: null })} data-shortcut="new" aria-keyshortcuts="n">
                 <Plus /> Ajouter un redirecteur
               </Button>
             </WriteGuard>
@@ -268,7 +266,7 @@ export default function ForwardersPage() {
       {list.isPending ? (
         <BlockSpinner />
       ) : list.isError ? (
-        <p className="text-sm text-destructive">{errorMessage(list.error)}</p>
+        <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
       ) : (
         <div className="space-y-8">
           <section className="space-y-3">

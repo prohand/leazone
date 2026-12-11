@@ -14,7 +14,6 @@ import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { usePermissions } from "@/hooks/use-cluster"
 import { interfaceTypeLabel } from "@/lib/dns"
-import { errorMessage } from "@/lib/errors"
 
 /** IPv4 first, then IPv6; keep the server order inside a family. */
 function sortedAddresses(i: NetInterface) {
@@ -276,16 +275,17 @@ export default function InterfacesPage() {
         description="Les VLAN se créent sur l'hôte (netplan ou systemd-networkd) ; Leazone ne fait que les détecter, en quelques secondes."
       />
       <DhcpStatusBanner />
-      {list.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(list.error)}</p>}
       <DataTable
         columns={columns}
         data={data}
         loading={list.isPending}
+        error={list.error}
+        onRetry={() => void list.refetch()}
+        retrying={list.isFetching}
         getRowId={(i) => i.name ?? String(i.index)}
         searchPlaceholder="Rechercher une interface, une IP…"
         initialSorting={[{ id: "name", desc: false }]}
         empty="Aucune interface détectée."
-        rowClassName={(i) => (i.present === false ? "opacity-60" : undefined)}
         toolbar={
           <Select value={filter} onValueChange={(v) => setTypeFilter(v as "all" | InterfaceType)}>
             <SelectTrigger className="w-44" aria-label="Filtrer par type">

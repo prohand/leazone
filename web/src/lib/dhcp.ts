@@ -1,5 +1,6 @@
 import type { DhcpOptionType, LeaseState, Scope, ScopeInput, ScopeMode } from "@/api/types"
 import { isIPv4 } from "./net"
+import { LOCALE } from "./format"
 
 /* DHCP labels and small IPv4 helpers (client-side hints only; the server validates). */
 
@@ -198,7 +199,7 @@ export function vlanLabel(vlanId?: number | null, name?: string | null): string 
   return name ? `VLAN ${vlanId} · ${name}` : `VLAN ${vlanId}`
 }
 
-export const fmtInt = new Intl.NumberFormat("fr-FR")
+export const fmtInt = new Intl.NumberFormat(LOCALE)
 
 export function formatPercent(p?: number | null): string {
   if (p === null || p === undefined || !Number.isFinite(p)) return "—"

@@ -25,6 +25,7 @@ import { humanDuration } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { isCidr } from "@/lib/net"
 import { cn } from "@/lib/utils"
+import { LOCALE } from "@/lib/format"
 
 // ---- SOA fields shared by "Nouvelle zone" and "Paramètres" ----
 
@@ -64,7 +65,7 @@ function checkSoa(f: SoaForm): { soa?: Soa; errors: Record<string, string> } {
     if (!v) continue
     const n = Number(v)
     if (!/^\d+$/.test(v) || !Number.isSafeInteger(n) || n > SOA_MAX[k])
-      errors[`soa.${k}`] = `Nombre de secondes entier, entre 0 (valeur par défaut) et ${SOA_MAX[k].toLocaleString("fr-FR")}.`
+      errors[`soa.${k}`] = `Nombre de secondes entier, entre 0 (valeur par défaut) et ${SOA_MAX[k].toLocaleString(LOCALE)}.`
     else (soa as Record<string, unknown>)[k] = n
   }
   return { soa: Object.keys(soa).length ? soa : undefined, errors }
@@ -144,7 +145,7 @@ function parseTtl(v: string): number | undefined | null {
   const n = Number(v)
   return Number.isInteger(n) && n > 0 && n <= ZONE_TTL_MAX ? n : null
 }
-const ttlError = `Nombre de secondes entier, entre 1 et ${ZONE_TTL_MAX.toLocaleString("fr-FR")} (7 jours).`
+const ttlError = `Nombre de secondes entier, entre 1 et ${ZONE_TTL_MAX.toLocaleString(LOCALE)} (7 jours).`
 
 /** Local (client-side) errors, each one cleared as soon as its field changes. */
 function useLocalErrors() {
@@ -397,7 +398,7 @@ function importBodySize(content: string) {
 function importTooBig(content: string): string | null {
   const size = importBodySize(content)
   if (size <= MAX_IMPORT_BODY) return null
-  return `Fichier de zone trop gros (${Math.ceil(size / 1000).toLocaleString("fr-FR")} Ko une fois envoyé, ${(MAX_IMPORT_BODY / 1000).toLocaleString("fr-FR")} Ko au plus). Découpez-le en plusieurs imports.`
+  return `Fichier de zone trop gros (${Math.ceil(size / 1000).toLocaleString(LOCALE)} Ko une fois envoyé, ${(MAX_IMPORT_BODY / 1000).toLocaleString(LOCALE)} Ko au plus). Découpez-le en plusieurs imports.`
 }
 
 export function ZoneImportDialog({
@@ -441,11 +442,11 @@ export function ZoneImportDialog({
     const f = e.target.files?.[0]
     if (!f) return
     e.target.value = ""
-    const limit = `${(MAX_IMPORT_BODY / 1000).toLocaleString("fr-FR")} Ko au plus`
+    const limit = `${(MAX_IMPORT_BODY / 1000).toLocaleString(LOCALE)} Ko au plus`
     // Quick check before reading a huge file, then the exact encoded size.
     if (f.size > MAX_IMPORT_BODY) {
       return void toast.error(
-        `Fichier de zone trop gros (${Math.ceil(f.size / 1000).toLocaleString("fr-FR")} Ko, ${limit}). Découpez-le en plusieurs imports.`,
+        `Fichier de zone trop gros (${Math.ceil(f.size / 1000).toLocaleString(LOCALE)} Ko, ${limit}). Découpez-le en plusieurs imports.`,
       )
     }
     const text = await f.text()

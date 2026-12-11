@@ -5,13 +5,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton"
 import { fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import { LOCALE } from "@/lib/format"
 
 /* Building blocks shared by the DNS and DHCP tabs of the statistics page. */
 
-export const fmtCompact = new Intl.NumberFormat("fr-FR", { notation: "compact", maximumSignificantDigits: 3 })
-const fmtPct = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 })
-const whenFmt = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
-const dayFmt = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long" })
+export const fmtCompact = new Intl.NumberFormat(LOCALE, { notation: "compact", maximumSignificantDigits: 3 })
+const fmtPct = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 })
+const whenFmt = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+const dayFmt = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long" })
 
 /** a / b as "4,2 %" ("—" when b is 0). */
 export function share(a?: number, b?: number): string {
@@ -26,8 +27,8 @@ export function ratio(a?: number, b?: number): number {
 /** Milliseconds: "0,25 ms", "4,5 ms", "38 ms", "1,2 s". */
 export function ms(v?: number): string {
   if (v === undefined || v === null || !Number.isFinite(v) || v <= 0) return "—"
-  if (v >= 1000) return `${(v / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s`
-  return `${v.toLocaleString("fr-FR", { maximumFractionDigits: v < 1 ? 2 : v < 10 ? 1 : 0 })} ms`
+  if (v >= 1000) return `${(v / 1000).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} s`
+  return `${v.toLocaleString(LOCALE, { maximumFractionDigits: v < 1 ? 2 : v < 10 ? 1 : 0 })} ms`
 }
 
 export const when = (t?: string | null) => (t ? whenFmt.format(new Date(t)) : "")

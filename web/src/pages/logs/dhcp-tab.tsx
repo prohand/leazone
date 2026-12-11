@@ -3,10 +3,10 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { api } from "@/api/client"
 import { logSettingsQuery, qk, scopesQuery } from "@/api/queries"
 import type { DhcpLogEntry } from "@/api/types"
+import { TableError } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { errorMessage } from "@/lib/errors"
 import { dhcpEventClass, dhcpEventLabel, dhcpEventShort, dhcpEvents, periodRange } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
@@ -110,8 +110,8 @@ export function DhcpTab() {
               ))
             ) : logs.isError && rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={COLS} className="h-24 text-center text-destructive">
-                  {errorMessage(logs.error)}
+                <TableCell colSpan={COLS} className="p-0">
+                  <TableError error={logs.error} onRetry={() => void logs.refetch()} retrying={logs.isFetching} />
                 </TableCell>
               </TableRow>
             ) : rows.length === 0 ? (

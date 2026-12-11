@@ -13,7 +13,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { errorMessage, fieldError } from "@/lib/errors"
+import { LoadError } from "@/components/form-field"
+import { fieldError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 
 const STEPS: { code: NonNullable<AcmeStatus["step"]>; title: string }[] = [
@@ -84,7 +85,7 @@ export function AcmeCard() {
         </CardContent>
       ) : acme.isError ? (
         <CardContent>
-          <p className="text-sm text-destructive">{errorMessage(acme.error)}</p>
+          <LoadError error={acme.error} onRetry={() => void acme.refetch()} retrying={acme.isFetching} />
         </CardContent>
       ) : (
         <AcmeForm view={acme.data} />

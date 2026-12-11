@@ -14,7 +14,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { errorMessage, fieldError } from "@/lib/errors"
+import { LoadError } from "@/components/form-field"
+import { fieldError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 
 const sourceLabel: Record<NonNullable<TlsInfo["source"]>, string> = {
@@ -42,7 +43,7 @@ export function HttpsTab() {
           {tls.isPending ? (
             <BlockSpinner />
           ) : tls.isError ? (
-            <p className="text-sm text-destructive">{errorMessage(tls.error)}</p>
+            <LoadError error={tls.error} onRetry={() => void tls.refetch()} retrying={tls.isFetching} />
           ) : (
             <TlsDetails info={tls.data} />
           )}

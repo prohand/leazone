@@ -4,10 +4,11 @@ import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { BlockingStatus, BlockListFormat, BlockRuleKind, BlockTargetKind } from "@/api/types"
 import { urlHost } from "./net"
+import { LOCALE } from "./format"
 
-export const fmtInt = new Intl.NumberFormat("fr-FR")
-const hhmm = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" })
-const dayHhmm = new Intl.DateTimeFormat("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" })
+export const fmtInt = new Intl.NumberFormat(LOCALE)
+const hhmm = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit" })
+const dayHhmm = new Intl.DateTimeFormat(LOCALE, { weekday: "long", hour: "2-digit", minute: "2-digit" })
 
 /** "14:35", or "demain 14:35"-like ("jeudi 14:35") when not today. */
 export function formatUntil(value?: string | null): string {
@@ -21,7 +22,7 @@ export function formatUntil(value?: string | null): string {
 export function blockedPercent(s?: BlockingStatus): string {
   if (!s) return "—"
   const p = typeof s.percent === "number" ? s.percent : s.queries ? ((s.blocked ?? 0) / s.queries) * 100 : 0
-  return `${p.toLocaleString("fr-FR", { maximumFractionDigits: p < 10 ? 1 : 0 })} %`
+  return `${p.toLocaleString(LOCALE, { maximumFractionDigits: p < 10 ? 1 : 0 })} %`
 }
 
 export const formatLabel: Record<BlockListFormat, string> = {

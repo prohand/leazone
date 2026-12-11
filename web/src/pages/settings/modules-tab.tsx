@@ -9,8 +9,8 @@ import { BlockSpinner } from "@/components/spinner"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { LoadError } from "@/components/form-field"
 import { useClusterView } from "@/hooks/use-cluster"
-import { errorMessage } from "@/lib/errors"
 import { modulesOf } from "@/lib/modules"
 
 type Key = keyof Required<Modules>
@@ -85,7 +85,7 @@ export function ModulesTab() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-1">
-        {q.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(q.error)}</p>}
+        {q.isError && <LoadError className="mb-3" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />}
         <ul className="divide-y rounded-lg border">
           {items.map((it) => {
             const on = current[it.key]

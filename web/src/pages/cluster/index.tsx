@@ -27,8 +27,8 @@ import { StatusDot } from "@/components/status-dot"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { LoadError } from "@/components/form-field"
 import { usePermissions } from "@/hooks/use-cluster"
-import { errorMessage } from "@/lib/errors"
 import { formatAgo, formatDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { ConflictsCard } from "./conflicts-card"
@@ -95,7 +95,7 @@ export default function ClusterPage() {
     return (
       <>
         <PageHeader title="Cluster" />
-        <p className="text-sm text-destructive">{errorMessage(query.error)}</p>
+        <LoadError error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
       </>
     )
   }

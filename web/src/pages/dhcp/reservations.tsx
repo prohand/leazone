@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk, reservationsQuery, scopesQuery } from "@/api/queries"
 import type { Reservation, Scope } from "@/api/types"
+import { BulkDeleteButton } from "@/components/bulk-delete"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
 import { EmptyState } from "@/components/empty-state"
@@ -17,7 +18,6 @@ import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
 import { downloadCsv, fileDate } from "@/lib/csv"
 import { ipToInt } from "@/lib/dhcp"
-import { errorMessage } from "@/lib/errors"
 import { formatDateTime, formatRelative } from "@/lib/format"
 import { ReservationDialog } from "./reservation-dialog"
 import { ReservationImportDialog } from "./reservation-import-dialog"
@@ -219,7 +219,7 @@ export default function ReservationsPage() {
             )}
             {perms.allowed("leases.write") && (
               <WriteGuard>
-                <Button onClick={() => setEditing({ r: null })}>
+                <Button onClick={() => setEditing({ r: null })} data-shortcut="new" aria-keyshortcuts="n">
                   <Plus /> Nouvelle réservation
                 </Button>
               </WriteGuard>
@@ -227,7 +227,6 @@ export default function ReservationsPage() {
           </div>
         }
       />
-      {list.isError && <p className="mb-3 text-sm text-destructive">{errorMessage(list.error)}</p>}
       {empty ? (
         <EmptyState
           icon={BookmarkCheck}
@@ -248,6 +247,24 @@ export default function ReservationsPage() {
             columns={columns}
             data={list.data?.items}
             loading={list.isPending}
+            error={list.error}
+            onRetry={() => void list.refetch()}
+            retrying={list.isFetching}
+            selectable={canWrite}
+            bulkActions={(selected, clear) => (
+              <BulkDeleteButton
+                items={selected}
+                title={(n) => `Supprimer ${n} réservation${n > 1 ? "s" : ""} ?`}
+                description="Ces appareils pourront recevoir une autre adresse à leur prochain renouvellement."
+                remove={(r) => api.delete("/dhcp/reservations/{id}", { params: { id: r.id ?? "" } })}
+                summary={(n) => `${n} réservation${n > 1 ? "s" : ""} supprimée${n > 1 ? "s" : ""}.`}
+                onSettled={() => {
+                  void qc.invalidateQueries({ queryKey: qk.dhcp })
+                  void qc.invalidateQueries({ queryKey: qk.vlans })
+                }}
+                clear={clear}
+              />
+            )}
             getRowId={(r) => r.id ?? `${r.scopeId}/${r.ip}`}
             searchPlaceholder="IP, MAC, nom…"
             initialSorting={[{ id: "ip", desc: false }]}
