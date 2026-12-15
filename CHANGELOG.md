@@ -1,5 +1,16 @@
 # Changements
 
+## Non publié
+
+### Corrections
+
+- **DoH : SERVFAIL au hasard.** Quand le serveur DoH fermait une connexion gardée ouverte au moment où une requête
+  partait dessus, la requête échouait tout de suite (Go ne renvoie pas un `POST` de lui-même) : SERVFAIL en quelques
+  ms, ou passage inutile au redirecteur suivant. La requête est maintenant renvoyée une fois, sur une nouvelle
+  connexion.
+- **Journaux : cause des échecs de résolution.** Quand aucun redirecteur ne répond, Leazone écrit un avertissement
+  « DNS: aucun redirecteur n'a répondu » avec l'erreur de chaque redirecteur (au plus un message toutes les 10 s).
+
 ## 1.5.0
 
 ### Nouveautés

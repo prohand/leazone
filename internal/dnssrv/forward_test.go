@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,5 +151,57 @@ func TestBackupForwarderHealthRefreshed(t *testing.T) {
 	}
 	if h := e.Health()["f2"]; !h.Healthy {
 		t.Fatalf("test did not refresh the health: %+v", h)
+	}
+}
+
+// A DoH server may close a kept-alive connection just as a query is sent
+// on it (idle timeout, request limit, restart). Go does not replay a POST
+// by itself: the query must be sent again on a new connection instead of
+// failing, here with the only forwarder.
+func TestDoHRetriesOnClosedReusedConn(t *testing.T) {
+	srvConf, pool := tlsPair(t)
+	var n atomic.Int32
+	doh := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if n.Add(1) == 2 {
+			// The second request (on the kept-alive connection): cut it.
+			c, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				c.Close()
+			}
+			return
+		}
+		q := new(dns.Msg)
+		if q.Unpack(body) != nil {
+			http.Error(w, "bad", 400)
+			return
+		}
+		m := new(dns.Msg)
+		m.SetReply(q)
+		m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: net.ParseIP("10.0.0.9")}}
+		out, _ := m.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		w.Write(out)
+	}))
+	doh.TLS = srvConf
+	doh.StartTLS()
+	defer doh.Close()
+	port := doh.Listener.Addr().(*net.TCPAddr).Port
+	e := New(quiet, 0)
+	e.SetRootCAs(pool)
+	f := fwd("f1", "", "doh", "127.0.0.1", port)
+	f.DoHURL = "https://example.com:" + strconv.Itoa(port) + "/dns-query"
+	e.Load(nil, nil, []*dnsconf.Forwarder{f}, dnsconf.DefaultSettings())
+
+	for _, name := range []string{"a.example.", "b.example."} {
+		q := new(dns.Msg)
+		q.SetQuestion(name, dns.TypeA)
+		r, src := e.handle(context.Background(), q, netip.MustParseAddr("192.168.1.2"))
+		if r.Rcode != dns.RcodeSuccess || len(r.Answer) != 1 {
+			t.Fatalf("%s: %s (%s), want an answer", name, dns.RcodeToString[r.Rcode], src)
+		}
+	}
+	if got := n.Load(); got != 3 {
+		t.Fatalf("%d requests, want 3 (the cut one sent again)", got)
 	}
 }

@@ -10,9 +10,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -283,13 +285,7 @@ func (u *upstream) exchangeDoH(ctx context.Context, q *dns.Msg) (*dns.Msg, error
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.cfg.DoHURL, bytes.NewReader(wire))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/dns-message")
-	req.Header.Set("Accept", "application/dns-message")
-	resp, err := u.doh.Do(req)
+	resp, err := u.postDoH(ctx, wire)
 	if err != nil {
 		return nil, err
 	}
@@ -307,6 +303,30 @@ func (u *upstream) exchangeDoH(ctx context.Context, q *dns.Msg) (*dns.Msg, error
 	}
 	r.Id = id
 	return r, nil
+}
+
+// postDoH sends a DoH query. The server may close a kept-alive connection
+// just as the query goes out on it (idle timeout, request limit, restart),
+// and Go does not replay a POST by itself: a query lost on a reused
+// connection is sent once more, on a new connection. A failure on a new
+// connection is the server's: it is not retried.
+func (u *upstream) postDoH(ctx context.Context, wire []byte) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.cfg.DoHURL, bytes.NewReader(wire))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/dns-message")
+		req.Header.Set("Accept", "application/dns-message")
+		var reused atomic.Bool
+		req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(i httptrace.GotConnInfo) { reused.Store(i.Reused) },
+		}))
+		resp, err := u.doh.Do(req)
+		if err == nil || attempt > 0 || !reused.Load() || ctx.Err() != nil {
+			return resp, err
+		}
+	}
 }
 
 // humanError turns network errors into short French messages for the UI.
@@ -427,6 +447,7 @@ func (f *forwarders) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, *upstre
 	var lastErr error
 	var lastResp *dns.Msg
 	var lastUp *upstream
+	var errs []string
 	for _, u := range order {
 		if ctx.Err() != nil {
 			break
@@ -443,6 +464,7 @@ func (f *forwarders) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, *upstre
 		}
 		if err != nil {
 			lastErr = err
+			errs = append(errs, u.label()+" : "+humanError(err))
 			continue
 		}
 		if r.Rcode == dns.RcodeServerFailure {
@@ -457,8 +479,21 @@ func (f *forwarders) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, *upstre
 	if lastErr == nil {
 		lastErr = context.DeadlineExceeded
 	}
+	if len(errs) > 0 {
+		lastErr = &resolveError{last: lastErr, msg: strings.Join(errs, " ; ")}
+	}
 	return nil, nil, lastErr
 }
+
+// resolveError gives the error of every upstream tried (logs), and
+// unwraps to the last one.
+type resolveError struct {
+	last error
+	msg  string
+}
+
+func (e *resolveError) Error() string { return e.msg }
+func (e *resolveError) Unwrap() error { return e.last }
 
 // TestResult is the answer of a forwarder test.
 type TestResult struct {

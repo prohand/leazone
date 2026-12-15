@@ -98,6 +98,9 @@ type Engine struct {
 
 	probing atomic.Bool // a ProbeForwarders call is running
 
+	// Resolution failures are logged at most every resolveLogEvery.
+	resolveLogAt, resolveLogSkip atomic.Int64
+
 	// Dynamic updates: TSIG keys, signatures seen, what applies them.
 	tsig    tsigState
 	updater Updater
@@ -527,6 +530,7 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 		qm.SetEdns0(ednsSize, do)
 		r, _, err := st.fwd.resolve(sctx, qm)
 		if err != nil {
+			e.logResolveFailure(q, err)
 			return nil, err
 		}
 		e.cache.set(q, do, cd, r)
@@ -543,6 +547,25 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 	}
 	return res.Val.(*dns.Msg).Copy(), SourceForwarder, nil
 }
+
+// logResolveFailure logs a query no upstream answered, with the error of
+// each one, at most once every resolveLogEvery (with the number of failures
+// not logged since): when the Internet link is down, every query fails.
+func (e *Engine) logResolveFailure(q dns.Question, err error) {
+	if errors.Is(err, errNoForwarder) {
+		return
+	}
+	now := time.Now().UnixNano()
+	last := e.resolveLogAt.Load()
+	if now-last < int64(resolveLogEvery) || !e.resolveLogAt.CompareAndSwap(last, now) {
+		e.resolveLogSkip.Add(1)
+		return
+	}
+	e.log.Warn("DNS: aucun redirecteur n'a répondu", "name", q.Name, "type", dns.TypeToString[q.Qtype],
+		"err", err.Error(), "similar_failures_not_logged", e.resolveLogSkip.Swap(0))
+}
+
+const resolveLogEvery = 10 * time.Second
 
 // LookupResult is returned by Lookup (UI test tool).
 type LookupResult struct {
