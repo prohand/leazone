@@ -1,0 +1,30 @@
+import { describe, expect, it } from "vitest"
+import type { Lease } from "@/api/types"
+import { clientLeases, clientPath, parseClientKey, topNames } from "./clients"
+
+describe("fiche client", () => {
+  it("adresse de la page", () => {
+    expect(clientPath({ mac: "AA-BB-CC-DD-EE-FF", ip: "10.0.0.5" })).toBe("/clients/aa%3Abb%3Acc%3Add%3Aee%3Aff")
+    expect(clientPath({ ip: "10.0.0.5" })).toBe("/clients/10.0.0.5")
+  })
+  it("clé", () => {
+    expect(parseClientKey("aa:bb:cc:dd:ee:ff")).toEqual({ kind: "mac", mac: "aa:bb:cc:dd:ee:ff" })
+    expect(parseClientKey("fd00::5")).toEqual({ kind: "ip", ip: "fd00::5" })
+    expect(parseClientKey("<script>")).toEqual({ kind: "invalid" })
+  })
+  it("baux du client, l'actif d'abord", () => {
+    const all = [
+      { mac: "aa:bb:cc:dd:ee:ff", ip: "10.0.0.4", state: "expired", ends: "2026-01-02T00:00:00Z" },
+      { mac: "AA:BB:CC:DD:EE:FF", ip: "10.0.0.5", state: "bound", ends: "2026-01-01T00:00:00Z" },
+      { mac: "11:22:33:44:55:66", ip: "10.0.0.6", state: "bound" },
+    ] as Lease[]
+    expect(clientLeases(all, parseClientKey("aa:bb:cc:dd:ee:ff")).map((l) => l.ip)).toEqual(["10.0.0.5", "10.0.0.4"])
+    expect(clientLeases(all, { kind: "ip", ip: "10.0.0.6" })).toHaveLength(1)
+  })
+  it("domaines les plus demandés", () => {
+    expect(topNames(["b", "a", "b", undefined, "c", "a", "b"], 2)).toEqual([
+      ["b", 3],
+      ["a", 2],
+    ])
+  })
+})

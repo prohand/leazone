@@ -971,6 +971,12 @@ IP virtuelle égale à l'adresse de l'hôte est refusée (erreur sur la page Clu
 cd web && npm ci && npm run build && cd ..
 ```
 
+Tests de l'interface (fonctions utiles, sans navigateur) :
+
+```bash
+cd web && npm test && cd ..
+```
+
 ```bash
 go test ./...
 ```

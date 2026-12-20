@@ -26,6 +26,9 @@
 - **Blocage selon l'heure** (*Blocage > Où bloquer*) : une règle peut ne s'appliquer qu'à certains jours et heures
   (ex : VLAN des enfants bloqué de 21 h à 7 h). Passage de minuit géré, heure du serveur (`TZ`). Hors de ces heures,
   la règle moins précise suivante ou le réglage par défaut s'applique. API : champ `schedule` des règles.
+- **Tests de l'interface web** (Vitest, `cd web && npm test`) : adresses, carte des étendues, horaires de blocage,
+  disposition du tableau de bord, fiche client, écarts des statistiques, détection du serveur injoignable. Lancés
+  par la CI.
 - **Bandeau « serveur injoignable »** : barre rouge en haut de l'interface quand Leazone ne répond plus (serveur
   arrêté, réseau coupé, reverse proxy en 502/503/504), avec l'heure de la coupure et un nouvel essai automatique
   (3 s, 5 s… puis toutes les 30 s). Au retour du serveur, la barre disparaît et la page se recharge toute seule.
