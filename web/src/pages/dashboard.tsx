@@ -1,3 +1,4 @@
+import type * as React from "react"
 import { Link } from "react-router"
 import { useQuery } from "@tanstack/react-query"
 import {
@@ -33,6 +34,8 @@ import { humanDuration } from "@/lib/dns"
 import { fmtInt, fmtOneDecimal, formatPct, hhmm } from "@/lib/logs"
 import { can } from "@/lib/permissions"
 import { clientPath } from "@/lib/clients"
+import { useDashboardLayout, type BlockId } from "@/lib/dashboard-layout"
+import { CustomizeDashboard } from "./dashboard-customize"
 import { cn } from "@/lib/utils"
 import type { ClusterRole } from "@/api/types"
 import { LOCALE } from "@/lib/format"
@@ -46,6 +49,125 @@ export default function DashboardPage() {
   // Polling failed while the stream is down: the figures shown are those of the last answer.
   const stale = dash.isError && !dash.live && !!d
   const side = !!d?.ha || !!blocking
+  const [layout, setLayout] = useDashboardLayout()
+
+  const blocks: Record<BlockId, React.ReactNode> = {
+    kpis: (
+      <>
+        <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
+          <Kpi title="Requêtes/s" icon={Gauge} value={d ? fmtOneDecimal.format(d.dns?.qps ?? 0) : undefined} hint="sur la dernière minute" />
+          <Kpi
+            title="Requêtes 24 h"
+            icon={Activity}
+            value={d ? fmtInt.format(d.dns?.queries24h ?? 0) : undefined}
+            hint={queriesHint(d)}
+            tone={(d?.dns?.failed24h ?? 0) > 0 ? "warning" : undefined}
+          />
+          <Kpi title="Taux de cache" icon={DatabaseZap} value={d ? formatPct(d.dns?.cacheHitRate) : undefined} hint="réponses depuis le cache (1 h)" />
+          <Kpi
+            title="Temps de réponse"
+            icon={Hourglass}
+            value={d ? latency(d.dns?.latencyP50Ms) : undefined}
+            hint={d?.dns?.latencyP95Ms ? `médiane 24 h · 95 % sous ${latency(d.dns.latencyP95Ms)}` : "médiane sur 24 h"}
+            to="/stats"
+          />
+          {blocking && (
+            <Kpi title="Bloquées 24 h" icon={ShieldBan} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint="publicités et traqueurs" to="/blocking" />
+          )}
+          <Kpi
+            title="Baux actifs"
+            icon={Timer}
+            value={d ? fmtInt.format(d.dhcp?.activeLeases ?? 0) : undefined}
+            hint={d ? scopesHint(d) : ""}
+            to="/dhcp/leases"
+          />
+        </div>
+      </>
+    ),
+    chart: (
+      <>
+        <Card className="gap-4" data-testid="queries-chart">
+          <CardHeader className="flex flex-row items-start justify-between gap-2">
+            <div className="space-y-1.5">
+              <CardTitle>Requêtes DNS (dernière heure)</CardTitle>
+              <CardDescription>Une valeur par minute.</CardDescription>
+            </div>
+            <Link to="/stats" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+              Statistiques détaillées <ArrowRight className="size-4" />
+            </Link>
+          </CardHeader>
+          <CardContent>
+            {d ? (
+              <div className={cn("transition-opacity", dash.isFetching && !dash.live && "opacity-90")}>
+                <QueryChart points={d.dns?.series ?? []} showBlocked={!!blocking} />
+              </div>
+            ) : (
+              <Skeleton className="h-[240px] w-full" />
+            )}
+          </CardContent>
+        </Card>
+      </>
+    ),
+    tops: (
+      <>
+        <div className={cn("grid gap-4", blocking ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
+          <TopCard
+            testId="top-domains"
+            title="Top domaines (24 h)"
+            items={d?.dns?.topDomains}
+            mono
+            linkOf={(t) => `/logs?tab=dns&period=24h&q=${encodeURIComponent(t.name ?? "")}`}
+            linkLabel={(t) => `Voir les requêtes pour ${t.name}`}
+            loading={!d}
+          />
+          <TopCard
+            testId="top-clients"
+            title="Top clients (24 h)"
+            items={d?.dns?.topClients}
+            sub={(t) => d?.clientNames?.[t.name ?? ""]}
+            mono
+            linkOf={(t) => clientPath({ ip: t.name })}
+            linkLabel={(t) => `Fiche du client ${t.name}`}
+            loading={!d}
+          />
+          {blocking && (
+            <TopCard
+              testId="top-blocked"
+              title="Top bloqués (24 h)"
+              items={d?.dns?.topBlocked}
+              mono
+              barClass="bg-series-2"
+              linkOf={(t) => `/logs?tab=dns&period=24h&source=blocked&q=${encodeURIComponent(t.name ?? "")}`}
+              linkLabel={(t) => `Voir les requêtes bloquées pour ${t.name}`}
+              loading={!d}
+            />
+          )}
+        </div>
+      </>
+    ),
+    types: (
+      <>
+        <div className={cn("grid gap-4", (d?.forwarders?.length ?? 0) > 0 && "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
+          <TypesCard items={d?.dns?.types24h} total={d?.dns?.queries24h ?? 0} loading={!d} />
+          {(d?.forwarders?.length ?? 0) > 0 && <ForwardersCard list={d?.forwarders ?? []} />}
+        </div>
+      </>
+    ),
+    dhcp: (
+      <>
+        {/* The scopes take the whole width when there is nothing beside them (no HA, no blocking). */}
+        <div className={cn("grid gap-4", side && "lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]")}>
+          <ScopesCard scopes={d?.dhcp?.scopes} loading={!d} />
+          {side && (
+            <div className="grid content-start gap-4">
+              {d?.ha && <HaCard ha={d.ha} />}
+              {blocking && <BlockingCard b={blocking} />}
+            </div>
+          )}
+        </div>
+      </>
+    ),
+  }
 
   return (
     <>
@@ -60,7 +182,12 @@ export default function DashboardPage() {
             "État général du serveur DNS et DHCP."
           )
         }
-        actions={<LiveIndicator live={dash.live} hasData={!!d} error={dash.isError && !dash.live} />}
+        actions={
+          <>
+            <LiveIndicator live={dash.live} hasData={!!d} error={dash.isError && !dash.live} />
+            <CustomizeDashboard layout={layout} onChange={setLayout} />
+          </>
+        }
       />
       {stale && (
         <Alert className="mb-4 border-warning/50" data-testid="dashboard-stale">
@@ -73,105 +200,18 @@ export default function DashboardPage() {
         </Alert>
       )}
       <ListenerAlert />
-      <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
-        <Kpi title="Requêtes/s" icon={Gauge} value={d ? fmtOneDecimal.format(d.dns?.qps ?? 0) : undefined} hint="sur la dernière minute" />
-        <Kpi
-          title="Requêtes 24 h"
-          icon={Activity}
-          value={d ? fmtInt.format(d.dns?.queries24h ?? 0) : undefined}
-          hint={queriesHint(d)}
-          tone={(d?.dns?.failed24h ?? 0) > 0 ? "warning" : undefined}
-        />
-        <Kpi title="Taux de cache" icon={DatabaseZap} value={d ? formatPct(d.dns?.cacheHitRate) : undefined} hint="réponses depuis le cache (1 h)" />
-        <Kpi
-          title="Temps de réponse"
-          icon={Hourglass}
-          value={d ? latency(d.dns?.latencyP50Ms) : undefined}
-          hint={d?.dns?.latencyP95Ms ? `médiane 24 h · 95 % sous ${latency(d.dns.latencyP95Ms)}` : "médiane sur 24 h"}
-          to="/stats"
-        />
-        {blocking && (
-          <Kpi title="Bloquées 24 h" icon={ShieldBan} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint="publicités et traqueurs" to="/blocking" />
-        )}
-        <Kpi
-          title="Baux actifs"
-          icon={Timer}
-          value={d ? fmtInt.format(d.dhcp?.activeLeases ?? 0) : undefined}
-          hint={d ? scopesHint(d) : ""}
-          to="/dhcp/leases"
-        />
+      <div className="space-y-6">
+        {layout.order
+          .filter((id) => !layout.hidden.includes(id))
+          .map((id) => (
+            <section key={id} data-block={id}>
+              {blocks[id]}
+            </section>
+          ))}
       </div>
-
-      <Card className="mt-6 gap-4" data-testid="queries-chart">
-        <CardHeader className="flex flex-row items-start justify-between gap-2">
-          <div className="space-y-1.5">
-            <CardTitle>Requêtes DNS (dernière heure)</CardTitle>
-            <CardDescription>Une valeur par minute.</CardDescription>
-          </div>
-          <Link to="/stats" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-            Statistiques détaillées <ArrowRight className="size-4" />
-          </Link>
-        </CardHeader>
-        <CardContent>
-          {d ? (
-            <div className={cn("transition-opacity", dash.isFetching && !dash.live && "opacity-90")}>
-              <QueryChart points={d.dns?.series ?? []} showBlocked={!!blocking} />
-            </div>
-          ) : (
-            <Skeleton className="h-[240px] w-full" />
-          )}
-        </CardContent>
-      </Card>
-
-      <div className={cn("mt-6 grid gap-4", blocking ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
-        <TopCard
-          testId="top-domains"
-          title="Top domaines (24 h)"
-          items={d?.dns?.topDomains}
-          mono
-          linkOf={(t) => `/logs?tab=dns&period=24h&q=${encodeURIComponent(t.name ?? "")}`}
-          linkLabel={(t) => `Voir les requêtes pour ${t.name}`}
-          loading={!d}
-        />
-        <TopCard
-          testId="top-clients"
-          title="Top clients (24 h)"
-          items={d?.dns?.topClients}
-          sub={(t) => d?.clientNames?.[t.name ?? ""]}
-          mono
-          linkOf={(t) => clientPath({ ip: t.name })}
-          linkLabel={(t) => `Fiche du client ${t.name}`}
-          loading={!d}
-        />
-        {blocking && (
-          <TopCard
-            testId="top-blocked"
-            title="Top bloqués (24 h)"
-            items={d?.dns?.topBlocked}
-            mono
-            barClass="bg-series-2"
-            linkOf={(t) => `/logs?tab=dns&period=24h&source=blocked&q=${encodeURIComponent(t.name ?? "")}`}
-            linkLabel={(t) => `Voir les requêtes bloquées pour ${t.name}`}
-            loading={!d}
-          />
-        )}
-      </div>
-
-      <div className={cn("mt-6 grid gap-4", (d?.forwarders?.length ?? 0) > 0 && "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
-        <TypesCard items={d?.dns?.types24h} total={d?.dns?.queries24h ?? 0} loading={!d} />
-        {(d?.forwarders?.length ?? 0) > 0 && <ForwardersCard list={d?.forwarders ?? []} />}
-      </div>
-
-      {/* The scopes take the whole width when there is nothing beside them (no HA, no blocking). */}
-      <div className={cn("mt-6 grid gap-4", side && "lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]")}>
-        <ScopesCard scopes={d?.dhcp?.scopes} loading={!d} />
-        {side && (
-          <div className="grid content-start gap-4">
-            {d?.ha && <HaCard ha={d.ha} />}
-            {blocking && <BlockingCard b={blocking} />}
-          </div>
-        )}
-      </div>
+      {layout.hidden.length === layout.order.length && (
+        <p className="text-sm text-muted-foreground">Tous les blocs sont cachés : utilisez « Personnaliser » pour en afficher.</p>
+      )}
 
       <GettingStarted dashboard={d} />
     </>

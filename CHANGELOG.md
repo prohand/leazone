@@ -17,6 +17,8 @@
   échecs, temps de réponse, attributions, refus, conflits) montre l'écart avec la période de même durée juste
   avant : ▲/▼ en %, ou en points pour les taux ; vert quand c'est mieux, rouge quand c'est moins bien. API :
   champ `previous` de `GET /stats`.
+- **Tableau de bord personnalisable** (bouton « Personnaliser ») : afficher, cacher et ranger les blocs (chiffres
+  clés, graphique, classements, types, étendues). Gardé dans le navigateur.
 
 ## 1.5.1
 
