@@ -10,6 +10,7 @@ import { AppSidebar } from "./app-sidebar"
 import { SelfSignedBanner } from "./auth-shell"
 import { CommandPaletteProvider, useCommandPalette } from "./command-palette"
 import { DnsLookupProvider } from "./dns-lookup"
+import { OfflineBanner } from "./offline-banner"
 import { ReadOnlyBanner } from "./read-only"
 import { BlockSpinner } from "./spinner"
 import { ThemeToggle } from "./theme-toggle"
@@ -138,6 +139,7 @@ export function AppLayout() {
           </a>
           <AppSidebar />
           <SidebarInset className="min-w-0">
+            <OfflineBanner />
             <SelfSignedBanner />
             <ReadOnlyBanner />
             <TopBar />

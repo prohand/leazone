@@ -1,0 +1,110 @@
+import * as React from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { Loader2, RefreshCw, WifiOff } from "lucide-react"
+import { getConnectivity, probe, subscribe } from "@/api/connectivity"
+import { Button } from "@/components/ui/button"
+import { LOCALE } from "@/lib/format"
+
+/** Delays between two checks while the server does not answer (seconds). */
+const RETRY = [3, 5, 10, 15, 30]
+
+function useConnectivity() {
+  return React.useSyncExternalStore(subscribe, getConnectivity)
+}
+
+function useBrowserOnline() {
+  return React.useSyncExternalStore(
+    (cb) => {
+      window.addEventListener("online", cb)
+      window.addEventListener("offline", cb)
+      return () => {
+        window.removeEventListener("online", cb)
+        window.removeEventListener("offline", cb)
+      }
+    },
+    () => navigator.onLine,
+  )
+}
+
+/**
+ * Red bar while the Leazone server does not answer: says since when, checks
+ * again on its own (3 s, 5 s… then every 30 s) and reloads the data of the
+ * page as soon as it is back.
+ */
+export function OfflineBanner() {
+  const qc = useQueryClient()
+  const { offline, since } = useConnectivity()
+  const online = useBrowserOnline()
+  const [next, setNext] = React.useState(0) // seconds before the next check
+  const [checking, setChecking] = React.useState(false)
+  const attempt = React.useRef(0)
+  const wasOffline = React.useRef(false)
+
+  const check = React.useCallback(async () => {
+    setChecking(true)
+    const ok = await probe()
+    setChecking(false)
+    if (!ok) attempt.current++
+    return ok
+  }, [])
+
+  // Back online: reload what the page shows.
+  React.useEffect(() => {
+    if (offline) wasOffline.current = true
+    else if (wasOffline.current) {
+      wasOffline.current = false
+      attempt.current = 0
+      void qc.invalidateQueries()
+    }
+  }, [offline, qc])
+
+  // Countdown to the next automatic check.
+  React.useEffect(() => {
+    if (!offline) return
+    let left = RETRY[Math.min(attempt.current, RETRY.length - 1)]
+    setNext(left)
+    const t = window.setInterval(() => {
+      left--
+      if (left > 0) return setNext(left)
+      void check().then((ok) => {
+        if (ok) return
+        left = RETRY[Math.min(attempt.current, RETRY.length - 1)]
+        setNext(left)
+      })
+    }, 1000)
+    return () => window.clearInterval(t)
+  }, [offline, check])
+
+  // The browser got its network back: check at once.
+  React.useEffect(() => {
+    if (online && getConnectivity().offline) void check()
+  }, [online, check])
+
+  if (!offline) return null
+  const time = new Date(since).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" })
+  return (
+    <div
+      role="alert"
+      data-testid="offline-banner"
+      className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-destructive px-4 py-2 text-center text-sm font-medium text-white"
+    >
+      <span className="inline-flex items-center gap-2">
+        <WifiOff className="size-4 shrink-0" />
+        {online ? `Le serveur Leazone ne répond plus (depuis ${time}).` : "Votre appareil n'est plus connecté au réseau."}
+      </span>
+      <span className="text-white/85">
+        {checking ? "Nouvel essai…" : `Nouvel essai dans ${next} s.`} Les données affichées peuvent être anciennes.
+      </span>
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-7 border-white/60 bg-transparent text-white hover:bg-white/15 hover:text-white"
+        disabled={checking}
+        onClick={() => void check()}
+      >
+        {checking ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+        Réessayer
+      </Button>
+    </div>
+  )
+}
