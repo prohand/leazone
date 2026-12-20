@@ -1,7 +1,7 @@
 import * as React from "react"
-import { useNavigate, useSearchParams } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BookmarkCheck, MoreHorizontal, Network, Pencil, Plus, Timer, Trash2 } from "lucide-react"
+import { BookmarkCheck, Grid3x3, MoreHorizontal, Network, Pencil, Plus, Timer, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk, scopesQuery } from "@/api/queries"
@@ -158,7 +158,15 @@ export default function ScopesPage() {
         header: ({ column }) => <SortHeader column={column} title="Remplissage" />,
         enableGlobalFilter: false,
         meta: { className: "hidden @md:table-cell" },
-        cell: ({ row }) => <ScopeUsageLine usage={row.original.usage} compact />,
+        cell: ({ row }) => (
+          <Link
+            to={`/dhcp/scopes/${encodeURIComponent(row.original.id ?? "")}/map`}
+            className="block rounded-md hover:bg-muted/60"
+            title="Carte des adresses"
+          >
+            <ScopeUsageLine usage={row.original.usage} compact />
+          </Link>
+        ),
       },
       {
         id: "active",
@@ -213,6 +221,9 @@ export default function ScopesPage() {
                       <Pencil /> Modifier
                     </DropdownMenuItem>
                   )}
+                  <DropdownMenuItem onSelect={() => navigate(`/dhcp/scopes/${encodeURIComponent(s.id ?? "")}/map`)}>
+                    <Grid3x3 /> Carte des adresses
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => navigate(`/dhcp/leases?scope=${encodeURIComponent(s.id ?? "")}`)}>
                     <Timer /> Voir les baux
                   </DropdownMenuItem>

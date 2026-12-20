@@ -24,6 +24,7 @@ const ZoneDetailPage = React.lazy(() => import("@/pages/dns/zone-detail"))
 const ForwardersPage = React.lazy(() => import("@/pages/dns/forwarders"))
 const VlansPage = React.lazy(() => import("@/pages/vlans"))
 const ScopesPage = React.lazy(() => import("@/pages/dhcp/scopes"))
+const ScopeMapPage = React.lazy(() => import("@/pages/dhcp/scope-map"))
 const LeasesPage = React.lazy(() => import("@/pages/dhcp/leases"))
 const ReservationsPage = React.lazy(() => import("@/pages/dhcp/reservations"))
 const ClientPage = React.lazy(() => import("@/pages/clients"))
@@ -72,6 +73,7 @@ export const router = createBrowserRouter([
           { path: "/dnssec", element: <RequireModule module="dnssec"><DnssecPage /></RequireModule> },
           { path: "/dnssec/:id", element: <RequireModule module="dnssec"><DnssecZonePage /></RequireModule> },
           { path: "/dhcp/scopes", element: <ScopesPage /> },
+          { path: "/dhcp/scopes/:id/map", element: <ScopeMapPage />, handle: fullWidth },
           { path: "/dhcp/leases", element: <LeasesPage />, handle: fullWidth },
           { path: "/dhcp/reservations", element: <ReservationsPage />, handle: fullWidth },
           { path: "/clients/:id", element: <ClientPage /> },

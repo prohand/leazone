@@ -179,3 +179,8 @@ body[data-scroll-locked] {
 [data-radix-select-viewport]::-webkit-scrollbar {
   display: none;
 }
+
+/* Scope map: excluded addresses (diagonal hatching). */
+@utility map-hatch {
+  background-image: repeating-linear-gradient(135deg, color-mix(in oklch, var(--muted-foreground) 40%, transparent) 0 2px, transparent 2px 6px);
+}

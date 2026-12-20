@@ -361,7 +361,7 @@ function ScopesCard({ scopes, loading }: { scopes?: DashboardScope[]; loading: b
               return (
                 <li key={s.id}>
                   <Link
-                    to={`/dhcp/leases?scope=${encodeURIComponent(s.id ?? "")}`}
+                    to={`/dhcp/scopes/${encodeURIComponent(s.id ?? "")}/map`}
                     className="block space-y-1.5 rounded-md px-2 py-1.5 transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                     data-testid={`scope-${s.id}`}
                   >

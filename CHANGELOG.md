@@ -10,6 +10,9 @@
 - **Wake-on-LAN** : bouton « Réveiller » sur la fiche client et dans le menu des baux. Le paquet part vers l'adresse
   de diffusion du réseau de l'étendue (sur un réseau relayé, le routeur doit transmettre les diffusions dirigées).
   API : `POST /dhcp/wake`. Noté dans l'audit.
+- **Carte des adresses d'une étendue** (*Étendues > Carte des adresses*, ou clic sur le remplissage) : une case par
+  IP du réseau. Bail actif, offerte, réservée, libre, conflit, exclue, hors plage, passerelle. Recherche (IP, MAC,
+  nom), filtre par légende, détail au survol et lien vers la fiche du client. Le tableau de bord y mène aussi.
 
 ## 1.5.1
 
