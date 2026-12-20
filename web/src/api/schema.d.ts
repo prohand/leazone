@@ -6956,6 +6956,15 @@ export interface components {
             /** @description true: blocking on for this target, false: off */
             enabled: boolean;
             comment?: string;
+            /** @description Hours when the policy applies, in the server time zone (null = always). Outside them, the next policy that matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days name the day the window starts). */
+            schedule?: {
+                /** @description 1 = Monday … 7 = Sunday */
+                days: number[];
+                /** @example 21:00 */
+                from: string;
+                /** @example 07:00 */
+                to: string;
+            } | null;
         };
         BlockPolicy: components["schemas"]["BlockPolicyInput"] & {
             id?: string;

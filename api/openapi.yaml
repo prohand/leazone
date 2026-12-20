@@ -3244,6 +3244,17 @@ components:
         target: { type: string, description: "eno1.20, 20, or 192.168.20.0/24" }
         enabled: { type: boolean, description: "true: blocking on for this target, false: off" }
         comment: { type: string }
+        schedule:
+          type: [object, "null"]
+          description: >
+            Hours when the policy applies, in the server time zone (null = always). Outside them, the next policy that
+            matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days
+            name the day the window starts).
+          required: [days, from, to]
+          properties:
+            days: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "1 = Monday … 7 = Sunday" }
+            from: { type: string, example: "21:00" }
+            to: { type: string, example: "07:00" }
 
     BlockPolicy:
       allOf:

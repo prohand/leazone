@@ -80,6 +80,37 @@ func TestModulesAndBlocking(t *testing.T) {
 		t.Fatalf("policy check: %+v", chk)
 	}
 
+	// Scheduled policy: kept (days sorted), refused when the hours are wrong.
+	var sp struct {
+		ID       string
+		Schedule *struct {
+			Days     []int
+			From, To string
+		}
+	}
+	in := map[string]any{"targetKind": "vlan", "target": "30", "enabled": true,
+		"schedule": map[string]any{"days": []int{5, 1}, "from": "21:00", "to": "07:00"}}
+	if s := c.do("POST", "/api/v1/blocking/policies", in, &sp); s != 201 || sp.Schedule == nil || sp.Schedule.Days[0] != 1 || sp.Schedule.To != "07:00" {
+		t.Fatalf("scheduled policy: %d %+v", s, sp)
+	}
+	var list struct {
+		Items []struct {
+			Target   string
+			Schedule *struct{ From string }
+		}
+	}
+	c.do("GET", "/api/v1/blocking/policies", nil, &list)
+	found := false
+	for _, p := range list.Items {
+		found = found || (p.Target == "30" && p.Schedule != nil && p.Schedule.From == "21:00")
+	}
+	if !found {
+		t.Fatalf("schedule not listed: %+v", list)
+	}
+	c.expect("POST", "/api/v1/blocking/policies", map[string]any{"targetKind": "vlan", "target": "31", "enabled": true,
+		"schedule": map[string]any{"days": []int{}, "from": "21:00", "to": "21:00"}}, 422, TValidation)
+	c.do("DELETE", "/api/v1/blocking/policies/"+sp.ID, nil, nil)
+
 	// Pause.
 	var st struct {
 		Paused  bool

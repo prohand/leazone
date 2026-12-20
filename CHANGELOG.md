@@ -23,6 +23,9 @@
   nœud (vert : OK, rouge : coupé, gris : inconnu d'ici) et le nœud qui tient l'IP virtuelle.
 - **Tableaux : lignes compactes** (bouton à droite des filtres) : une ligne par entrée, plus de lignes à l'écran.
   Réglage commun à tous les tableaux, gardé dans le navigateur.
+- **Blocage selon l'heure** (*Blocage > Où bloquer*) : une règle peut ne s'appliquer qu'à certains jours et heures
+  (ex : VLAN des enfants bloqué de 21 h à 7 h). Passage de minuit géré, heure du serveur (`TZ`). Hors de ces heures,
+  la règle moins précise suivante ou le réglage par défaut s'applique. API : champ `schedule` des règles.
 
 ## 1.5.1
 

@@ -415,6 +415,8 @@ Les pages *Blocage* et *DNSSEC* n'apparaissent que si le module est actif.
    **La liste blanche gagne toujours.** Les exceptions AdBlock (`@@||domaine^`) sont respectées.
 3. **Où bloquer** : par réseau client (ex : `192.168.30.0/24`), par VLAN ou par interface.
    La règle la plus précise gagne (réseau, puis VLAN, puis interface), sinon le réglage par défaut.
+   Une règle peut être **limitée à certaines heures** (ex : VLAN des enfants bloqué de 21 h à 7 h, tous les jours),
+   à l'heure du serveur (variable `TZ`). Hors de ces heures, la règle suivante ou le réglage par défaut s'applique.
 4. **Réponse** : `NXDOMAIN` (défaut) ou adresse nulle `0.0.0.0` / `::`. La réponse porte le code EDE « Blocked ».
 5. **Pause** : 5 min, 1 h, 24 h (les deux nœuds), bouton *Reprendre*.
 

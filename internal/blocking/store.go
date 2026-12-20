@@ -105,6 +105,8 @@ type Policy struct {
 	Target     string `json:"target"`
 	Enabled    bool   `json:"enabled"`
 	Comment    string `json:"comment"`
+	// Schedule: the policy applies only at these hours (nil = always).
+	Schedule *Schedule `json:"schedule"`
 }
 
 // Store gives access to the blocking tables.
@@ -422,6 +424,9 @@ func (p *Policy) validate() error {
 	if len(p.Comment) > 200 {
 		errs["comment"] = "200 caractères maximum"
 	}
+	if p.Schedule != nil {
+		p.Schedule.validate(errs)
+	}
 	if len(errs) > 0 {
 		return errs
 	}
@@ -430,7 +435,7 @@ func (p *Policy) validate() error {
 
 // Policies returns all policies.
 func (s *Store) Policies(ctx context.Context) ([]*Policy, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, target_kind, target, enabled, comment FROM block_policies ORDER BY target_kind, target`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, target_kind, target, enabled, comment, schedule FROM block_policies ORDER BY target_kind, target`)
 	if err != nil {
 		return nil, err
 	}
@@ -439,10 +444,12 @@ func (s *Store) Policies(ctx context.Context) ([]*Policy, error) {
 	for rows.Next() {
 		var p Policy
 		var en int
-		if err := rows.Scan(&p.ID, &p.TargetKind, &p.Target, &en, &p.Comment); err != nil {
+		var sched string
+		if err := rows.Scan(&p.ID, &p.TargetKind, &p.Target, &en, &p.Comment, &sched); err != nil {
 			return nil, err
 		}
 		p.Enabled = en != 0
+		p.Schedule = decodeSchedule(sched)
 		out = append(out, &p)
 	}
 	return out, rows.Err()
@@ -458,12 +465,12 @@ func (s *Store) SavePolicy(ctx context.Context, id string, p Policy) (*Policy, e
 	var res sql.Result
 	if id == "" {
 		p.ID = ids.New()
-		_, err = s.db.ExecContext(ctx, `INSERT INTO block_policies(id, target_kind, target, enabled, comment, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, p.ID, p.TargetKind, p.Target, b2i(p.Enabled), p.Comment, now, now)
+		_, err = s.db.ExecContext(ctx, `INSERT INTO block_policies(id, target_kind, target, enabled, comment, schedule, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.TargetKind, p.Target, b2i(p.Enabled), p.Comment, encodeSchedule(p.Schedule), now, now)
 	} else {
 		p.ID = id
-		res, err = s.db.ExecContext(ctx, `UPDATE block_policies SET target_kind = ?, target = ?, enabled = ?, comment = ?, updated_at = ?
-			WHERE id = ?`, p.TargetKind, p.Target, b2i(p.Enabled), p.Comment, now, id)
+		res, err = s.db.ExecContext(ctx, `UPDATE block_policies SET target_kind = ?, target = ?, enabled = ?, comment = ?, schedule = ?,
+			updated_at = ? WHERE id = ?`, p.TargetKind, p.Target, b2i(p.Enabled), p.Comment, encodeSchedule(p.Schedule), now, id)
 		if err == nil {
 			if n, _ := res.RowsAffected(); n == 0 {
 				return nil, ErrNotFound
