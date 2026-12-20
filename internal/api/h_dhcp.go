@@ -41,6 +41,7 @@ func (s *Server) registerDHCPRoutes() {
 	s.handle("GET /dhcp/leases", need(auth.PermRead), s.listLeases)
 	s.handle("DELETE /dhcp/leases/{scope}/{ip}", need(lw), s.releaseLease)
 	s.handle("POST /dhcp/leases/{scope}/{ip}/reserve", need(lw), s.reserveLease)
+	s.handle("POST /dhcp/wake", need(lw), s.wake)
 }
 
 func (s *Server) reloadDHCP(r *http.Request) {

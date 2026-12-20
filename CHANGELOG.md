@@ -1,5 +1,16 @@
 # Changements
 
+## 1.6.0 (en cours)
+
+### Nouveautés
+
+- **Fiche client** (`/clients/<MAC ou IP>`) : tout sur un appareil en une page. Bail, réservation, domaines les plus
+  demandés, dernières requêtes DNS, domaines bloqués et historique DHCP. On l'ouvre en cliquant sur une IP (baux,
+  journal DNS), une MAC (réservations) ou un client du tableau de bord.
+- **Wake-on-LAN** : bouton « Réveiller » sur la fiche client et dans le menu des baux. Le paquet part vers l'adresse
+  de diffusion du réseau de l'étendue (sur un réseau relayé, le routeur doit transmettre les diffusions dirigées).
+  API : `POST /dhcp/wake`. Noté dans l'audit.
+
 ## 1.5.1
 
 ### Corrections

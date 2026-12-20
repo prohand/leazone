@@ -32,6 +32,7 @@ import { useCurrentUser } from "@/hooks/use-session"
 import { humanDuration } from "@/lib/dns"
 import { fmtInt, fmtOneDecimal, formatPct, hhmm } from "@/lib/logs"
 import { can } from "@/lib/permissions"
+import { clientPath } from "@/lib/clients"
 import { cn } from "@/lib/utils"
 import type { ClusterRole } from "@/api/types"
 import { LOCALE } from "@/lib/format"
@@ -138,8 +139,8 @@ export default function DashboardPage() {
           items={d?.dns?.topClients}
           sub={(t) => d?.clientNames?.[t.name ?? ""]}
           mono
-          linkOf={(t) => `/logs?tab=dns&period=24h&client=${encodeURIComponent(t.name ?? "")}`}
-          linkLabel={(t) => `Voir les requêtes de ${t.name}`}
+          linkOf={(t) => clientPath({ ip: t.name })}
+          linkLabel={(t) => `Fiche du client ${t.name}`}
           loading={!d}
         />
         {blocking && (

@@ -1,5 +1,5 @@
 import * as React from "react"
-import { useSearchParams } from "react-router"
+import { Link, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookmarkCheck, Download, FileUp, Pencil, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
+import { clientPath } from "@/lib/clients"
 import { downloadCsv, fileDate } from "@/lib/csv"
 import { ipToInt } from "@/lib/dhcp"
 import { formatDateTime, formatRelative } from "@/lib/format"
@@ -96,7 +97,9 @@ export default function ReservationsPage() {
         meta: { className: "hidden @lg:table-cell" },
         cell: ({ row }) =>
           row.original.mac ? (
-            <span className="font-mono text-xs">{row.original.mac}</span>
+            <Link to={clientPath(row.original)} className="font-mono text-xs hover:underline" title="Fiche du client">
+              {row.original.mac}
+            </Link>
           ) : (
             <span className="font-mono text-xs" title="Identifiant client (option 61)">
               id {row.original.clientId}

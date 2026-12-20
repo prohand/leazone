@@ -1,6 +1,7 @@
 import * as React from "react"
+import { Link } from "react-router"
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query"
-import { Ban, CircleCheck, Filter, MoreHorizontal, Radio, TextSearch } from "lucide-react"
+import { Ban, CircleCheck, Filter, MonitorSmartphone, MoreHorizontal, Radio, TextSearch } from "lucide-react"
 import { api, type ApiResponse } from "@/api/client"
 import { logSettingsQuery, qk } from "@/api/queries"
 import type { DnsLogEntry } from "@/api/types"
@@ -23,6 +24,7 @@ import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { usePermissions } from "@/hooks/use-cluster"
 import { cleanDomain, useAddRule } from "@/lib/blocking"
+import { clientPath } from "@/lib/clients"
 import { dnsSourceClass, dnsSourceLabel, dnsSources, periodRange, queryTypes, rcodeClass, rcodes } from "@/lib/logs"
 import { useModules } from "@/lib/modules"
 import { isIPOrCidr } from "@/lib/net"
@@ -254,7 +256,13 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
         <TimeCell value={e.time} />
       </TableCell>
       <TableCell className="text-xs whitespace-nowrap">
-        <span className="font-mono">{e.client || "—"}</span>
+        {e.client ? (
+          <Link to={clientPath({ ip: e.client })} className="font-mono hover:underline" title="Fiche du client">
+            {e.client}
+          </Link>
+        ) : (
+          <span className="font-mono">—</span>
+        )}
         {e.clientName && (
           <span className="block max-w-40 truncate text-muted-foreground" title={e.clientName} data-testid="dns-client-name">
             {e.clientName}
@@ -298,6 +306,13 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
             <DropdownMenuItem onSelect={() => onFilter({ client: e.client })} disabled={!e.client}>
               <Filter /> Filtrer sur ce client
             </DropdownMenuItem>
+            {e.client && (
+              <DropdownMenuItem asChild>
+                <Link to={clientPath({ ip: e.client })}>
+                  <MonitorSmartphone /> Fiche du client
+                </Link>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => onFilter({ q: (e.name ?? "").replace(/\.$/, "") })}>
               <TextSearch /> Filtrer sur ce nom
             </DropdownMenuItem>

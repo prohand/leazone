@@ -1,7 +1,7 @@
 import * as React from "react"
-import { useNavigate, useSearchParams } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BookmarkPlus, Download, History, MoreHorizontal, SearchCode, Unplug } from "lucide-react"
+import { BookmarkPlus, Download, History, MonitorSmartphone, MoreHorizontal, Power, SearchCode, Unplug } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { leasesQuery, qk, scopesQuery, type LeaseFilters } from "@/api/queries"
@@ -25,10 +25,12 @@ import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useDebounced } from "@/hooks/use-debounced"
 import { useClusterView, usePermissions } from "@/hooks/use-cluster"
+import { clientPath } from "@/lib/clients"
 import { downloadCsv, fileDate } from "@/lib/csv"
 import { ipToInt, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
 import { formatDateTime, formatRelativeShort, LOCALE } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { useWake } from "@/pages/clients/wake-button"
 
 const leaseKey = (l: Lease) => `${l.scopeId}/${l.ip}`
 
@@ -198,6 +200,7 @@ export default function LeasesPage() {
     },
   })
   const reserveMutate = reserve.mutate
+  const wakeMutate = useWake().mutate
 
   const scopeItems = scopes.data?.items ?? []
   const vlanNames = React.useMemo(() => {
@@ -216,7 +219,9 @@ export default function LeasesPage() {
         cell: ({ row }) => (
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="font-mono text-sm">{row.original.ip}</span>
+              <Link to={clientPath(row.original)} className="font-mono text-sm hover:underline" title="Fiche du client">
+                {row.original.ip}
+              </Link>
               {row.original.reserved && (
                 <Badge variant="outline" className="border-brand/40 text-brand">
                   réservé
@@ -365,12 +370,20 @@ export default function LeasesPage() {
                 <DropdownMenuContent align="end" className="w-60">
                   <DropdownMenuLabel className="font-mono">{l.ip}</DropdownMenuLabel>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => navigate(clientPath(l))}>
+                    <MonitorSmartphone /> Fiche du client
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => navigate(`/logs?tab=dns&client=${encodeURIComponent(l.ip ?? "")}`)}>
                     <SearchCode /> Requêtes DNS de ce client
                   </DropdownMenuItem>
                   {l.mac && (
                     <DropdownMenuItem onSelect={() => navigate(`/logs?tab=dhcp&q=${encodeURIComponent(l.mac ?? "")}`)}>
                       <History /> Historique DHCP
+                    </DropdownMenuItem>
+                  )}
+                  {l.mac && canWrite && (
+                    <DropdownMenuItem onSelect={() => wakeMutate({ mac: l.mac ?? "", scopeId: l.scopeId })}>
+                      <Power /> Réveiller (Wake-on-LAN)
                     </DropdownMenuItem>
                   )}
                   {(reservable || releasable) && <DropdownMenuSeparator />}
@@ -391,7 +404,7 @@ export default function LeasesPage() {
         },
       },
     ],
-    [canWrite, canReserve, reserveMutate, vlanNames, inCluster, navigate],
+    [canWrite, canReserve, reserveMutate, wakeMutate, vlanNames, inCluster, navigate],
   )
 
   const updated = list.dataUpdatedAt ? new Date(list.dataUpdatedAt).toLocaleTimeString(LOCALE) : ""

@@ -1445,6 +1445,34 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation" }
+  /dhcp/wake:
+    post:
+      summary: Wake-on-LAN (leases.write)
+      description: >
+        Sends a magic packet (UDP port 9, three copies) to the broadcast address of the scope network, or to
+        255.255.255.255 without a scope. A relayed network needs a router that forwards directed broadcasts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mac]
+              properties:
+                mac: { type: string, example: "aa:bb:cc:dd:ee:ff" }
+                scopeId: { type: string, description: "Scope of the client (its network gives the broadcast address)" }
+      responses:
+        "200":
+          description: Sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sentTo: { type: string, description: "Broadcast address used" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
 
   /import/technitium:
     post:

@@ -3756,6 +3756,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dhcp/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wake-on-LAN (leases.write)
+         * @description Sends a magic packet (UDP port 9, three copies) to the broadcast address of the scope network, or to 255.255.255.255 without a scope. A relayed network needs a router that forwards directed broadcasts.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @example aa:bb:cc:dd:ee:ff */
+                        mac: string;
+                        /** @description Scope of the client (its network gives the broadcast address) */
+                        scopeId?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Sent */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Broadcast address used */
+                            sentTo?: string;
+                        };
+                    };
+                };
+                404: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+                502: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/import/technitium": {
         parameters: {
             query?: never;
