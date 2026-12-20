@@ -31,6 +31,9 @@
   haut, connexion et double vérification, bandeaux, tableaux (recherche, pages, sélection), palette ⌘K, tableau de
   bord et page *Baux* ; dates et nombres au format anglais. Les autres pages et les messages d'erreur envoyés par
   le serveur restent en français pour l'instant (un texte non traduit s'affiche en français).
+- **DHCPv6 sans état** (en bas de la page *Étendues*) : donne aux appareils IPv6 les serveurs DNS et le domaine de
+  recherche (RFC 3736), sur les interfaces choisies ou par relais. Pas d'attribution d'adresses (SLAAC s'en
+  charge ; le routeur doit mettre le drapeau O dans ses annonces). Port UDP 547. API : `GET/PUT /dhcp/v6`.
 - **Tests de l'interface web** (Vitest, `cd web && npm test`) : adresses, carte des étendues, horaires de blocage,
   disposition du tableau de bord, fiche client, écarts des statistiques, détection du serveur injoignable. Lancés
   par la CI.

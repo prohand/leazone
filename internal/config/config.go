@@ -40,6 +40,8 @@ type Config struct {
 	DNSPort int `yaml:"dns_port"`
 	// DHCPPort is the DHCP server port (67); clients are answered on DHCPPort+1.
 	DHCPPort int `yaml:"dhcp_port"`
+	// DHCP6Port is the DHCPv6 server port (547).
+	DHCP6Port int `yaml:"dhcp6_port"`
 
 	// Cluster (HA). Cluster mode is on when a cluster key and peers are set.
 	NodeName      string   `yaml:"node_name"`
@@ -131,6 +133,7 @@ func Defaults() Config {
 		ClusterListen: ":7443",
 		PreferredRole: "secondary",
 		DHCPPort:      67,
+		DHCP6Port:     547,
 		AdminUser:     "admin",
 	}
 }
@@ -203,6 +206,13 @@ func Load(getenv func(string) string) (*Config, error) {
 			return nil, fmt.Errorf("LEAZONE_DHCP_PORT: port invalide %q", v)
 		}
 		c.DHCPPort = p
+	}
+	if v := getenv("LEAZONE_DHCP6_PORT"); v != "" {
+		p, err := strconv.Atoi(v)
+		if err != nil || p < 1 || p > 65535 {
+			return nil, fmt.Errorf("LEAZONE_DHCP6_PORT: port invalide %q", v)
+		}
+		c.DHCP6Port = p
 	}
 	if v := getenv("LEAZONE_TRUSTED_PROXIES"); v != "" {
 		c.TrustedProxies = splitList(v)

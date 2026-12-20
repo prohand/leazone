@@ -347,6 +347,21 @@ En HA, mettez les **deux** nœuds en `helper-address`.
 - Aucune étendue trouvée → pas de réponse. Une demande d'adresse d'un autre réseau → refus (NAK).
 - Deux étendues ne peuvent pas avoir des réseaux qui se chevauchent.
 
+### IPv6 : DHCPv6 sans état
+
+Les appareils IPv6 prennent leur adresse eux-mêmes (SLAAC). Leazone peut leur donner **les serveurs DNS et le
+domaine de recherche** (DHCPv6 *Information-Request*, RFC 3736), réglé en bas de la page *Étendues* :
+
+- Cochez les interfaces servies. Serveurs DNS vides : Leazone donne ses propres IPv6 globales ou ULA sur
+  l'interface d'arrivée (pas les lien-local).
+- Le routeur doit annoncer le drapeau **O** (*other configuration*) dans ses RA, sinon les clients ne demandent
+  rien. Les requêtes relayées (*Relay-Forward*) sont acceptées.
+- Pas d'attribution d'adresses (DHCPv6 avec état) : les *Solicit/Request* sont comptés puis ignorés, pour laisser
+  répondre un autre serveur s'il y en a un.
+- Port UDP **547** (`LEAZONE_DHCP6_PORT` pour les tests), réseau de l'hôte et `CAP_NET_BIND_SERVICE` comme pour le
+  DHCP IPv4. Limite : 2 réponses/s par client (20 d'affilée), 100/s par relais. En HA, réglages partagés, les deux nœuds répondent
+  (même contenu).
+
 ### Pour chaque étendue
 
 Plage, exclusions, durée du bail, passerelle, DNS, domaine, NTP, options personnalisées (code + type + valeur),
@@ -815,7 +830,7 @@ lecture seule (« réglé par LEAZONE_… »).
 | `LEAZONE_CLUSTER_KEY_FILE`, `LEAZONE_CLUSTER_ADDR`, `LEAZONE_CLUSTER_PEERS`, `LEAZONE_CLUSTER_LISTEN`, `LEAZONE_WITNESS`, `LEAZONE_VIP`, `LEAZONE_VIP_INTERFACE`, `LEAZONE_NODE_NAME`, `LEAZONE_PREFERRED_ROLE` | HA sans l'interface (installation automatisée). Préférez la page *Cluster* : une seule de ces variables rend la HA non modifiable dans l'interface |
 | `LEAZONE_WITNESS_KEY_FILE` | Clé du témoin (conteneur `leazone witness` seulement) |
 | `LEAZONE_LOG_FORMAT` | Format de `docker logs` : `text` (défaut) ou `json` |
-| `LEAZONE_DNS_PORT` / `LEAZONE_DHCP_PORT` | Ports DNS et DHCP (tests seulement) |
+| `LEAZONE_DNS_PORT` / `LEAZONE_DHCP_PORT` / `LEAZONE_DHCP6_PORT` | Ports DNS, DHCP et DHCPv6 (tests seulement) |
 | `LEAZONE_DATA_DIR` / `LEAZONE_LOG_DIR` / `LEAZONE_CONFIG_DIR` | Dossiers (`/data`, `/logs`, `/config`) |
 
 Les secrets ne se passent **que** par fichier (`LEAZONE_*_FILE`). Les mêmes réglages peuvent aussi être écrits dans

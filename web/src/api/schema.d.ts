@@ -3830,6 +3830,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dhcp/v6": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stateless DHCPv6 (RFC 3736) settings, shared by the nodes, and state of the server on this node */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DHCP6View"];
+                    };
+                };
+            };
+        };
+        /** Change the DHCPv6 settings (config.write). Applied at once on this node, within 15 s on the other one. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DHCP6Settings"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DHCP6View"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dhcp/devices": {
         parameters: {
             query?: never;
@@ -6876,6 +6937,39 @@ export interface components {
             scopeName?: string;
             /** Format: date-time */
             createdAt?: string;
+        };
+        DHCP6Settings: {
+            enabled: boolean;
+            /** @description Interfaces served (32 at most); required when enabled */
+            interfaces: string[];
+            /** @description IPv6 DNS servers given (8 at most). Empty: this node's global or ULA IPv6 addresses on the receiving interface */
+            dnsServers: string[];
+            /** @description DNS search list (6 at most) */
+            domains: string[];
+            /** @description Information refresh time (option 32), 24 by default */
+            refreshHours: number;
+        };
+        DHCP6Status: {
+            enabled: boolean;
+            listening: boolean;
+            port: number;
+            error?: string;
+            interfaces: {
+                name: string;
+                /** @description Multicast group ff02::1:2 joined on this node */
+                joined: boolean;
+                error?: string;
+            }[];
+            answered: number;
+            /** @description Address requests received (Solicit, Request...): not served, stateless only */
+            stateful: number;
+            ignored: number;
+            /** Format: date-time */
+            lastRequest: string | null;
+        };
+        DHCP6View: {
+            settings: components["schemas"]["DHCP6Settings"];
+            status: components["schemas"]["DHCP6Status"];
         };
         Device: {
             mac: string;

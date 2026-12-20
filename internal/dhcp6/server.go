@@ -1,0 +1,305 @@
+package dhcp6
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/insomniacslk/dhcp/dhcpv6"
+	"github.com/insomniacslk/dhcp/iana"
+	"golang.org/x/net/ipv6"
+
+	"github.com/prohand/leazone/internal/ratelimit"
+)
+
+// DefaultPort is the DHCPv6 server port.
+const DefaultPort = 547
+
+// allServers is All_DHCP_Relay_Agents_and_Servers (link scope).
+var allServers = net.ParseIP("ff02::1:2")
+
+// Status is the state of the server on this node.
+type Status struct {
+	Enabled    bool          `json:"enabled"`
+	Listening  bool          `json:"listening"`
+	Port       int           `json:"port"`
+	Error      string        `json:"error,omitempty"`
+	Interfaces []IfaceStatus `json:"interfaces"`
+	Answered   uint64        `json:"answered"`
+	// Stateful: Solicit/Request... received (address assignment asked,
+	// not done here).
+	Stateful    uint64     `json:"stateful"`
+	Ignored     uint64     `json:"ignored"`
+	LastRequest *time.Time `json:"lastRequest"`
+}
+
+// IfaceStatus is one configured interface on this node.
+type IfaceStatus struct {
+	Name   string `json:"name"`
+	Joined bool   `json:"joined"`
+	Error  string `json:"error,omitempty"`
+}
+
+// Server answers on UDP port 547 of the configured interfaces.
+type Server struct {
+	Port int
+	Log  *slog.Logger
+
+	mu       sync.Mutex
+	cfg      Config
+	pc       *ipv6.PacketConn
+	conn     net.PacketConn
+	listenEr string
+	joined   map[string]int // name -> index (multicast group joined)
+	present  map[int]bool   // indexes of the configured interfaces on this node
+	ifErr    map[string]string
+	duid     dhcpv6.DUID
+
+	answered, stateful, ignored atomic.Uint64
+	last                        atomic.Int64
+	limit                       *ratelimit.Limiter[string] // per client
+	relayLimit                  *ratelimit.Limiter[string] // per relay agent (many clients behind one address)
+}
+
+// New returns a stopped server.
+func New(port int, log *slog.Logger) *Server {
+	if port == 0 {
+		port = DefaultPort
+	}
+	return &Server{Port: port, Log: log, cfg: Default(), joined: map[string]int{}, ifErr: map[string]string{},
+		limit: ratelimit.New[string](2, 20, 10000), relayLimit: ratelimit.New[string](100, 200, 1000)}
+}
+
+// Apply puts a setup in effect: opens or closes the socket, joins the
+// multicast group on the configured interfaces present on this node.
+func (s *Server) Apply(cfg Config) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg = cfg
+	if !cfg.Enabled {
+		s.closeLocked()
+		return
+	}
+	if s.pc == nil {
+		conn, err := net.ListenPacket("udp6", net.JoinHostPort("::", strconv.Itoa(s.Port)))
+		if err != nil {
+			s.listenEr = err.Error()
+			return
+		}
+		pc := ipv6.NewPacketConn(conn)
+		if err := pc.SetControlMessage(ipv6.FlagInterface|ipv6.FlagDst, true); err != nil {
+			conn.Close()
+			s.listenEr = err.Error()
+			return
+		}
+		s.conn, s.pc, s.listenEr = conn, pc, ""
+		s.joined, s.ifErr = map[string]int{}, map[string]string{}
+		go s.serve(pc)
+		if s.Log != nil {
+			s.Log.Info("DHCPv6 server listening", "port", s.Port)
+		}
+	}
+	// Join the group on the interfaces added (or created) since, leave the removed ones.
+	for name, idx := range s.joined {
+		if !slices.Contains(cfg.Interfaces, name) {
+			if ifi, err := net.InterfaceByIndex(idx); err == nil {
+				_ = s.pc.LeaveGroup(ifi, &net.UDPAddr{IP: allServers})
+			}
+			delete(s.joined, name)
+		}
+	}
+	s.ifErr, s.present = map[string]string{}, map[int]bool{}
+	for _, name := range cfg.Interfaces {
+		ifi, err := net.InterfaceByName(name)
+		if err != nil {
+			s.ifErr[name] = "interface absente sur ce nœud"
+			delete(s.joined, name)
+			continue
+		}
+		s.present[ifi.Index] = true
+		if idx, ok := s.joined[name]; ok && idx == ifi.Index {
+			continue
+		}
+		if err := s.pc.JoinGroup(ifi, &net.UDPAddr{IP: allServers}); err != nil {
+			s.ifErr[name] = err.Error()
+			continue
+		}
+		s.joined[name] = ifi.Index
+		if s.duid == nil && len(ifi.HardwareAddr) == 6 {
+			s.duid = &dhcpv6.DUIDLL{HWType: iana.HWTypeEthernet, LinkLayerAddr: ifi.HardwareAddr}
+		}
+	}
+	if s.duid == nil {
+		s.duid = anyDUID()
+	}
+}
+
+// anyDUID: DUID-LL of the first interface with an Ethernet address.
+func anyDUID() dhcpv6.DUID {
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if len(i.HardwareAddr) == 6 && i.Flags&net.FlagLoopback == 0 {
+			return &dhcpv6.DUIDLL{HWType: iana.HWTypeEthernet, LinkLayerAddr: i.HardwareAddr}
+		}
+	}
+	return &dhcpv6.DUIDLL{HWType: iana.HWTypeEthernet, LinkLayerAddr: net.HardwareAddr{2, 0, 0, 0, 0, 1}}
+}
+
+func (s *Server) closeLocked() {
+	if s.conn != nil {
+		s.conn.Close()
+		if s.Log != nil {
+			s.Log.Info("DHCPv6 server stopped")
+		}
+	}
+	s.conn, s.pc, s.listenEr = nil, nil, ""
+	s.joined, s.ifErr, s.present = map[string]int{}, map[string]string{}, map[int]bool{}
+}
+
+// Close stops the server.
+func (s *Server) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeLocked()
+}
+
+// Run reads the setup every 15 s (changes from the other node, interfaces
+// created later) until ctx is done.
+func (s *Server) Run(ctx context.Context, load func(context.Context) (Config, error)) {
+	apply := func() {
+		if c, err := load(ctx); err == nil {
+			s.Apply(c)
+		}
+	}
+	apply()
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.Close()
+			return
+		case <-t.C:
+			apply()
+		}
+	}
+}
+
+// Status returns the state of the server.
+func (s *Server) Status() Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := Status{Enabled: s.cfg.Enabled, Listening: s.pc != nil, Port: s.Port, Error: s.listenEr, Interfaces: []IfaceStatus{},
+		Answered: s.answered.Load(), Stateful: s.stateful.Load(), Ignored: s.ignored.Load()}
+	for _, n := range s.cfg.Interfaces {
+		_, ok := s.joined[n]
+		st.Interfaces = append(st.Interfaces, IfaceStatus{Name: n, Joined: ok, Error: s.ifErr[n]})
+	}
+	if ms := s.last.Load(); ms > 0 {
+		t := time.UnixMilli(ms).UTC()
+		st.LastRequest = &t
+	}
+	return st
+}
+
+func (s *Server) serve(pc *ipv6.PacketConn) {
+	buf := make([]byte, 8192)
+	for {
+		n, cm, src, err := pc.ReadFrom(buf)
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			continue
+		}
+		s.handle(pc, append([]byte(nil), buf[:n]...), cm, src)
+	}
+}
+
+// info returns what to give to a client that asked on the interface ifIndex.
+func (s *Server) info(ifIndex int) (Info, dhcpv6.DUID, bool) {
+	s.mu.Lock()
+	cfg, duid := s.cfg, s.duid
+	served := s.present[ifIndex]
+	s.mu.Unlock()
+	inf := Info{Domains: cfg.Domains, Refresh: time.Duration(cfg.RefreshHours) * time.Hour}
+	for _, d := range cfg.DNSServers {
+		inf.DNS = append(inf.DNS, net.ParseIP(d))
+	}
+	if len(inf.DNS) == 0 {
+		inf.DNS = ownAddresses(ifIndex)
+	}
+	return inf, duid, served
+}
+
+// ownAddresses: global or ULA IPv6 addresses of this node on an interface.
+func ownAddresses(ifIndex int) []net.IP {
+	ifi, err := net.InterfaceByIndex(ifIndex)
+	if err != nil {
+		return nil
+	}
+	addrs, _ := ifi.Addrs()
+	var out []net.IP
+	for _, a := range addrs {
+		pfx, err := netip.ParsePrefix(a.String())
+		if err != nil {
+			continue
+		}
+		ip := pfx.Addr()
+		if ip.Is6() && !ip.Is4In6() && ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast() {
+			out = append(out, net.IP(ip.AsSlice()))
+		}
+	}
+	return out
+}
+
+func (s *Server) handle(pc *ipv6.PacketConn, data []byte, cm *ipv6.ControlMessage, src net.Addr) {
+	ua, ok := src.(*net.UDPAddr)
+	if !ok || cm == nil {
+		return
+	}
+	// A client's packet must arrive on a served interface; a relay may
+	// reach this node on any of them.
+	relayed := len(data) > 0 && dhcpv6.MessageType(data[0]) == dhcpv6.MessageTypeRelayForward
+	limit := s.limit
+	if relayed {
+		limit = s.relayLimit
+	}
+	if !limit.Allow(ua.IP.String()) {
+		s.ignored.Add(1)
+		return
+	}
+	inf, duid, served := s.info(cm.IfIndex)
+	if !served && !relayed {
+		s.ignored.Add(1)
+		return
+	}
+	s.last.Store(time.Now().UnixMilli())
+	out, why := Answer(data, duid, inf)
+	if out == nil {
+		if why == IgnoredStateful {
+			s.stateful.Add(1)
+		} else {
+			s.ignored.Add(1)
+		}
+		return
+	}
+	var wcm *ipv6.ControlMessage
+	if ua.IP.IsLinkLocalUnicast() {
+		wcm = &ipv6.ControlMessage{IfIndex: cm.IfIndex}
+	}
+	if _, err := pc.WriteTo(out.ToBytes(), wcm, ua); err != nil {
+		if s.Log != nil {
+			s.Log.Debug("DHCPv6: reply not sent", "to", ua.String(), "err", err)
+		}
+		return
+	}
+	s.answered.Add(1)
+}

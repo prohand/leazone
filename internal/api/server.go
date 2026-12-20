@@ -21,6 +21,7 @@ import (
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/devices"
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpmgr"
 	"github.com/prohand/leazone/internal/dnsmgr"
 	"github.com/prohand/leazone/internal/notify"
@@ -71,6 +72,7 @@ type Server struct {
 	setupCode string
 	update    *update.Checker
 	devices   *devices.Store
+	dhcp6     *dhcp6.Server
 	setupMu   sync.Mutex
 	hasUsers  atomic.Bool
 }
@@ -113,6 +115,8 @@ type Deps struct {
 	Update *update.Checker
 	// Devices remembers the devices seen (built from DB when nil).
 	Devices *devices.Store
+	// DHCP6 is the stateless DHCPv6 server (nil: settings saved only).
+	DHCP6 *dhcp6.Server
 }
 
 // New builds the server and registers all routes.
@@ -123,6 +127,7 @@ func New(d Deps) *Server {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
 	}
 	s.devices = d.Devices
+	s.dhcp6 = d.DHCP6
 	if s.devices == nil {
 		s.devices = &devices.Store{DB: d.DB}
 	}

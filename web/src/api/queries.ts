@@ -34,6 +34,7 @@ export const qk = {
   vlans: ["vlans"] as const,
   dhcp: ["dhcp"] as const,
   dhcpStatus: ["dhcp", "status"] as const,
+  dhcp6: ["dhcp", "v6"] as const,
   scopes: ["dhcp", "scopes"] as const,
   reservations: (scope?: string) => ["dhcp", "reservations", scope ?? ""] as const,
   leasesAll: ["dhcp", "leases"] as const,
@@ -101,6 +102,12 @@ export const updateQuery = queryOptions({
   queryKey: qk.update,
   queryFn: () => api.get("/system/update"),
   staleTime: 60 * 60_000,
+})
+
+export const dhcp6Query = queryOptions({
+  queryKey: qk.dhcp6,
+  queryFn: () => api.get("/dhcp/v6"),
+  refetchInterval: 30_000,
 })
 
 export const clusterSetupQuery = queryOptions({

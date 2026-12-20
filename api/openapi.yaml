@@ -1466,6 +1466,29 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation" }
+  /dhcp/v6:
+    get:
+      summary: Stateless DHCPv6 (RFC 3736) settings, shared by the nodes, and state of the server on this node
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DHCP6View" }
+    put:
+      summary: Change the DHCPv6 settings (config.write). Applied at once on this node, within 15 s on the other one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DHCP6Settings" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DHCP6View" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dhcp/devices:
     get:
       summary: Devices seen on the network (MAC of an active lease), the newest first. Learned on each node every 30 s; devices present at the first check are dated from that check.
@@ -3086,6 +3109,45 @@ components:
             id: { type: string }
             scopeName: { type: string }
             createdAt: { type: string, format: date-time }
+
+    DHCP6Settings:
+      type: object
+      required: [enabled, interfaces, dnsServers, domains, refreshHours]
+      properties:
+        enabled: { type: boolean }
+        interfaces: { type: array, items: { type: string }, description: "Interfaces served (32 at most); required when enabled" }
+        dnsServers: { type: array, items: { type: string }, description: "IPv6 DNS servers given (8 at most). Empty: this node's global or ULA IPv6 addresses on the receiving interface" }
+        domains: { type: array, items: { type: string }, description: "DNS search list (6 at most)" }
+        refreshHours: { type: integer, minimum: 1, maximum: 168, description: "Information refresh time (option 32), 24 by default" }
+
+    DHCP6Status:
+      type: object
+      required: [enabled, listening, port, interfaces, answered, stateful, ignored, lastRequest]
+      properties:
+        enabled: { type: boolean }
+        listening: { type: boolean }
+        port: { type: integer }
+        error: { type: string }
+        interfaces:
+          type: array
+          items:
+            type: object
+            required: [name, joined]
+            properties:
+              name: { type: string }
+              joined: { type: boolean, description: "Multicast group ff02::1:2 joined on this node" }
+              error: { type: string }
+        answered: { type: integer }
+        stateful: { type: integer, description: "Address requests received (Solicit, Request...): not served, stateless only" }
+        ignored: { type: integer }
+        lastRequest: { type: string, format: date-time, nullable: true }
+
+    DHCP6View:
+      type: object
+      required: [settings, status]
+      properties:
+        settings: { $ref: "#/components/schemas/DHCP6Settings" }
+        status: { $ref: "#/components/schemas/DHCP6Status" }
 
     Device:
       type: object

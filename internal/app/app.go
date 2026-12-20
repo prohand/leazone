@@ -33,6 +33,7 @@ import (
 	"github.com/prohand/leazone/internal/control"
 	"github.com/prohand/leazone/internal/ddns"
 	"github.com/prohand/leazone/internal/devices"
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dhcpmgr"
 	"github.com/prohand/leazone/internal/dhcpsrv"
@@ -397,6 +398,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	go tm.Run(ctx, n.writable)
 
 	known := &devices.Store{DB: n.db}
+	v6 := dhcp6.New(cfg.DHCP6Port, log)
 	checker := &update.Checker{Current: version.Version, Log: log,
 		Enabled: func() bool {
 			c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -407,7 +409,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		OnNew: func(latest, link string) { n.notify.NewVersion(ctx, version.Version, latest, link) }}
 	srv := api.New(api.Deps{Config: cfg, DB: n.db, Auth: n.auth, Audit: n.audit, TLS: tm, DNS: dm, DHCP: hm, Cluster: node,
 		Blocking: bm, Stats: rec, QueryLog: qlog, Backup: n.backup, Notify: n.notify, AfterRestore: reloadAll,
-		Log: log, UI: web.Dist(), Spec: spec, Sys: n.sys, Restart: restart, SetupCode: n.setupCode, Update: checker, Devices: known})
+		Log: log, UI: web.Dist(), Spec: spec, Sys: n.sys, Restart: restart, SetupCode: n.setupCode, Update: checker, Devices: known, DHCP6: v6})
 
 	ln, err := net.Listen("tcp", cfg.HTTPListen)
 	if err != nil {
@@ -424,6 +426,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	}
 	go n.autoBackups(ctx)
 	go checker.Run(ctx)
+	go v6.Run(ctx, func(c context.Context) (dhcp6.Config, error) { return dhcp6.Load(c, n.db) })
 	go n.notify.Run(ctx, notify.SourcesOf(notify.Watched{DB: n.db, Cluster: node, DNS: dm, DHCP: dhcpEngine,
 		DHCPConf: dhcpConf, TLS: tm, Blocking: bm, Devices: known}))
 	go n.housekeeping(ctx)
