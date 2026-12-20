@@ -25,13 +25,14 @@ import {
   type SortFn,
   type SortingState,
 } from "@tanstack/react-table"
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, CircleAlert, RefreshCw, Search } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, CircleAlert, RefreshCw, Rows3, Rows4, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { setDensity, useDensity } from "@/hooks/use-density"
 import { errorMessage } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
@@ -281,6 +282,8 @@ export function DataTable<T extends object>({
 
   const hasRows = !!data && data.length > 0
   const showError = !loading && !!error
+  const density = useDensity()
+  const compact = density === "compact"
 
   return (
     <div className="space-y-3">
@@ -298,7 +301,20 @@ export function DataTable<T extends object>({
             data-table-search=""
           />
         </div>
-        {toolbar && <div className="flex flex-wrap items-center gap-2 sm:ml-auto">{toolbar}</div>}
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          {toolbar}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => setDensity(compact ? "normal" : "compact")}
+            aria-pressed={compact}
+            aria-label="Lignes compactes"
+            title={compact ? "Lignes normales" : "Lignes compactes (une ligne par entrée)"}
+            data-testid="density-toggle"
+          >
+            {compact ? <Rows3 /> : <Rows4 />}
+          </Button>
+        </div>
       </div>
       {selected.length > 0 && (
         <div
@@ -330,7 +346,7 @@ export function DataTable<T extends object>({
           )}
         </div>
       )}
-      <div className="rounded-lg border">
+      <div className="rounded-lg border" data-density={density}>
         <Table>
           <TableHeader>
             {table.getHeaderGroups().map((hg) => (

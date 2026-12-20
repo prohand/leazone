@@ -21,6 +21,8 @@
   clés, graphique, classements, types, étendues). Gardé dans le navigateur.
 - **Cluster : schéma** des deux nœuds, du témoin et de l'IP virtuelle, avec l'état de chaque lien vu depuis ce
   nœud (vert : OK, rouge : coupé, gris : inconnu d'ici) et le nœud qui tient l'IP virtuelle.
+- **Tableaux : lignes compactes** (bouton à droite des filtres) : une ligne par entrée, plus de lignes à l'écran.
+  Réglage commun à tous les tableaux, gardé dans le navigateur.
 
 ## 1.5.1
 
