@@ -19,6 +19,8 @@
   champ `previous` de `GET /stats`.
 - **Tableau de bord personnalisable** (bouton « Personnaliser ») : afficher, cacher et ranger les blocs (chiffres
   clés, graphique, classements, types, étendues). Gardé dans le navigateur.
+- **Cluster : schéma** des deux nœuds, du témoin et de l'IP virtuelle, avec l'état de chaque lien vu depuis ce
+  nœud (vert : OK, rouge : coupé, gris : inconnu d'ici) et le nœud qui tient l'IP virtuelle.
 
 ## 1.5.1
 

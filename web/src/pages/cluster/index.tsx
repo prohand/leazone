@@ -33,6 +33,7 @@ import { formatAgo, formatDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { ConflictsCard } from "./conflicts-card"
 import { SettingsCard } from "./settings-card"
+import { TopologyCard } from "./topology"
 import { ClusterSetupCard, CreateClusterCard } from "./setup-card"
 
 type Confirm = "resync" | "failback" | "promote" | null
@@ -141,6 +142,7 @@ export default function ClusterPage() {
       />
 
       <SummaryCard view={view} />
+      <TopologyCard view={view} />
 
       <h2 className="mt-8 mb-3 text-sm font-medium text-muted-foreground">Nœuds</h2>
       <div className="grid gap-4 md:grid-cols-2">
