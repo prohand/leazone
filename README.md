@@ -376,7 +376,12 @@ poste pourrait se faire passer pour le proxy du réseau) ; une réservation cré
 
 - **VLAN** : une carte par VLAN avec le remplissage de chaque étendue, les baux actifs et le mode (direct/relais).
 - **Baux** : temps réel, filtres par VLAN/étendue/état, option 82 (circuit-id, remote-id) des clients relayés,
-  boutons *Libérer* et *Convertir en réservation*.
+  boutons *Libérer*, *Convertir en réservation* et *Réveiller* (Wake-on-LAN).
+- **Carte des adresses** (*Étendues > Carte des adresses*) : une case par IP (bail, réservée, libre, conflit,
+  exclue, hors plage), avec recherche et détail.
+- **Fiche client** (clic sur une IP ou une MAC) : bail, réservation, domaines demandés et bloqués, historique DHCP.
+  *Réveiller* envoie un paquet Wake-on-LAN vers la diffusion du réseau de l'étendue ; sur un réseau relayé, le
+  routeur doit transmettre les diffusions dirigées (souvent coupé par défaut).
 
 ---
 
