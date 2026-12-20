@@ -10,6 +10,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { t } from "@/lib/i18n"
 
 /**
  * Confirmation dialog. `onConfirm` may be async: the dialog stays open
@@ -20,7 +21,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
-  confirmLabel = "Confirmer",
+  confirmLabel = t("Confirmer"),
   destructive = false,
   onConfirm,
 }: {
@@ -52,7 +53,7 @@ export function ConfirmDialog({
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Annuler</AlertDialogCancel>
+          <AlertDialogCancel disabled={busy}>{t("Annuler")}</AlertDialogCancel>
           <Button variant={destructive ? "destructive" : "default"} onClick={run} disabled={busy}>
             {busy && <Loader2 className="animate-spin" />}
             {confirmLabel}

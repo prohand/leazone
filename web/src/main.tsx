@@ -11,10 +11,13 @@ import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { safeUrl } from "@/hooks/use-cluster"
 import { errorMessage, toastError } from "@/lib/errors"
+import { lang, t } from "@/lib/i18n"
 import { ThemeProvider } from "@/lib/theme"
 import { reloadForNewVersion } from "@/components/route-error"
 import { router } from "./router"
 import "./index.css"
+
+document.documentElement.lang = lang
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -63,7 +66,7 @@ let lostNotified = 0
 setAuthLostHandler(() => {
   if (Date.now() - lostNotified > 5000) {
     lostNotified = Date.now()
-    toast.info("Session expirée. Reconnectez-vous.")
+    toast.info(t("Session expirée. Reconnectez-vous."))
   }
   void queryClient.invalidateQueries({ queryKey: qk.session })
 })
@@ -73,10 +76,10 @@ setAuthLostHandler(() => {
 // the read-only banner and disabled buttons show up at once.
 setReadOnlyHandler((err) => {
   const primary = err.is(ProblemType.notPrimary) ? safeUrl(err.primaryUrl) : ""
-  toast.error(err.is(ProblemType.notPrimary) ? "Nœud secondaire" : "Configuration en lecture seule", {
+  toast.error(err.is(ProblemType.notPrimary) ? t("Nœud secondaire") : t("Configuration en lecture seule"), {
     id: "read-only",
     description: errorMessage(err),
-    action: primary ? { label: "Ouvrir le primaire", onClick: () => window.open(primary, "_blank", "noopener,noreferrer") } : undefined,
+    action: primary ? { label: t("Ouvrir le primaire"), onClick: () => window.open(primary, "_blank", "noopener,noreferrer") } : undefined,
   })
   void queryClient.invalidateQueries({ queryKey: qk.cluster })
 })

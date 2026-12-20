@@ -10,20 +10,21 @@ import {
   toggleBlock,
   type DashboardLayout,
 } from "@/lib/dashboard-layout"
+import { t } from "@/lib/i18n"
 
-/** "Personnaliser" button: show, hide and order the blocks of the dashboard (this browser only). */
+/** t("Personnaliser") button: show, hide and order the blocks of the dashboard (this browser only). */
 export function CustomizeDashboard({ layout, onChange }: { layout: DashboardLayout; onChange: (l: DashboardLayout) => void }) {
   const label = (id: string) => dashboardBlocks.find((b) => b.id === id)?.label ?? id
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" data-testid="customize-dashboard">
-          <SlidersHorizontal /> Personnaliser
+          <SlidersHorizontal /> {t("Personnaliser")}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-96">
-        <p className="text-sm font-medium">Blocs du tableau de bord</p>
-        <p className="mb-3 text-xs text-muted-foreground">Gardé dans ce navigateur.</p>
+        <p className="text-sm font-medium">{t("Blocs du tableau de bord")}</p>
+        <p className="mb-3 text-xs text-muted-foreground">{t("Gardé dans ce navigateur.")}</p>
         <ul className="space-y-1">
           {layout.order.map((id, i) => {
             const visible = !layout.hidden.includes(id)
@@ -42,7 +43,7 @@ export function CustomizeDashboard({ layout, onChange }: { layout: DashboardLayo
                   size="icon-sm"
                   disabled={i === 0}
                   onClick={() => onChange(moveBlock(layout, id, -1))}
-                  aria-label={`Monter « ${label(id)} »`}
+                  aria-label={t("Monter « {b} »", { b: label(id) })}
                 >
                   <ArrowUp />
                 </Button>
@@ -51,7 +52,7 @@ export function CustomizeDashboard({ layout, onChange }: { layout: DashboardLayo
                   size="icon-sm"
                   disabled={i === layout.order.length - 1}
                   onClick={() => onChange(moveBlock(layout, id, 1))}
-                  aria-label={`Descendre « ${label(id)} »`}
+                  aria-label={t("Descendre « {b} »", { b: label(id) })}
                 >
                   <ArrowDown />
                 </Button>
@@ -60,7 +61,7 @@ export function CustomizeDashboard({ layout, onChange }: { layout: DashboardLayo
           })}
         </ul>
         <Button variant="ghost" size="sm" className="mt-2 w-full" disabled={isDefaultLayout(layout)} onClick={() => onChange(defaultLayout)}>
-          <RotateCcw /> Disposition par défaut
+          <RotateCcw /> {t("Disposition par défaut")}
         </Button>
       </PopoverContent>
     </Popover>

@@ -45,6 +45,7 @@ import { useModules } from "@/lib/modules"
 import { visibleGroups } from "@/lib/nav"
 import { useTheme } from "@/lib/theme"
 import { useDnsLookup } from "./dns-lookup"
+import { t } from "@/lib/i18n"
 
 // Predictable matching: every typed word must start a word of the item
 // (case and accent insensitive). Title matches rank above keyword matches.
@@ -109,7 +110,7 @@ function CommandPalette({ open, setOpen }: Ctx) {
     mutationFn: () => api.post("/dns/cache/flush", { body: {} }),
     onSuccess: (r) => {
       const n = r?.removed ?? 0
-      toast.success(`Cache DNS vidé : ${n} entrée${n > 1 ? "s" : ""} supprimée${n > 1 ? "s" : ""}.`)
+      toast.success(t(n > 1 ? "Cache DNS vidé : {n} entrées supprimées." : "Cache DNS vidé : {n} entrée supprimée.", { n }))
     },
   })
 
@@ -132,9 +133,9 @@ function CommandPalette({ open, setOpen }: Ctx) {
         keepFocus.current = false
       }}
     >
-      <CommandInput placeholder="Chercher une page ou une action…" />
+      <CommandInput placeholder={t("Chercher une page ou une action…")} />
       <CommandList>
-        <CommandEmpty>Aucun résultat.</CommandEmpty>
+        <CommandEmpty>{t("Aucun résultat.")}</CommandEmpty>
         {groups.map((g) => (
           <CommandGroup key={g.label} heading={g.label}>
             {g.items.map((item) => (
@@ -150,7 +151,7 @@ function CommandPalette({ open, setOpen }: Ctx) {
           </CommandGroup>
         ))}
         {(zones.data?.items ?? []).length > 0 && (
-          <CommandGroup heading="Zones DNS">
+          <CommandGroup heading={t("Zones DNS")}>
             {(zones.data?.items ?? []).map((z) => (
               <CommandItem
                 key={z.id}
@@ -164,7 +165,7 @@ function CommandPalette({ open, setOpen }: Ctx) {
           </CommandGroup>
         )}
         {(scopes.data?.items ?? []).length > 0 && (
-          <CommandGroup heading="Étendues DHCP">
+          <CommandGroup heading={t("Étendues DHCP")}>
             {(scopes.data?.items ?? []).map((sc) => (
               <CommandItem
                 key={sc.id}
@@ -179,130 +180,130 @@ function CommandPalette({ open, setOpen }: Ctx) {
           </CommandGroup>
         )}
         <CommandSeparator />
-        <CommandGroup heading="Actions DHCP">
+        <CommandGroup heading={t("Actions DHCP")}>
           <CommandItem
-            value="Rechercher un bail"
+            value={t("Rechercher un bail")}
             keywords={["lease", "client", "IP", "MAC", "trouver", "appareil"]}
             onSelect={() => run(() => navigate("/dhcp/leases?search=1"), true)}
           >
-            <TextSearch /> Rechercher un bail
+            <TextSearch /> {t("Rechercher un bail")}
           </CommandItem>
           {can("config.write") && (
-            <CommandItem value="Nouvelle étendue" keywords={["créer", "ajouter", "scope", "plage", "dhcp"]} onSelect={() => run(() => navigate("/dhcp/scopes?new=1"), true)}>
-              <Plus /> Nouvelle étendue
+            <CommandItem value={t("Nouvelle étendue")} keywords={["créer", "ajouter", "scope", "plage", "dhcp"]} onSelect={() => run(() => navigate("/dhcp/scopes?new=1"), true)}>
+              <Plus /> {t("Nouvelle étendue")}
             </CommandItem>
           )}
           {can("leases.write") && (
             <CommandItem
-              value="Nouvelle réservation"
+              value={t("Nouvelle réservation")}
               keywords={["créer", "ajouter", "IP fixe", "MAC", "dhcp"]}
               onSelect={() => run(() => navigate("/dhcp/reservations?new=1"), true)}
             >
-              <BookmarkPlus /> Nouvelle réservation
+              <BookmarkPlus /> {t("Nouvelle réservation")}
             </CommandItem>
           )}
           {can("config.write") && (
-            <CommandItem value="Nommer un VLAN" keywords={["vlan", "nom", "étiquette", "label"]} onSelect={() => run(() => navigate("/vlans?new=1"), true)}>
-              <Tag /> Nommer un VLAN
+            <CommandItem value={t("Nommer un VLAN")} keywords={["vlan", "nom", "étiquette", "label"]} onSelect={() => run(() => navigate("/vlans?new=1"), true)}>
+              <Tag /> {t("Nommer un VLAN")}
             </CommandItem>
           )}
           {can("admin") && (
             <CommandItem
-              value="Importer depuis Technitium"
+              value={t("Importer depuis Technitium")}
               keywords={["import", "migration", "technitium", "zones", "redirecteurs"]}
               onSelect={() => run(() => navigate("/settings?tab=import"))}
             >
-              <Download /> Importer depuis Technitium
+              <Download /> {t("Importer depuis Technitium")}
             </CommandItem>
           )}
         </CommandGroup>
         <CommandSeparator />
-        <CommandGroup heading="Actions DNS">
+        <CommandGroup heading={t("Actions DNS")}>
           <CommandItem
-            value="Tester une résolution DNS"
+            value={t("Tester une résolution DNS")}
             keywords={["lookup", "dig", "nslookup", "résoudre", "nom"]}
             onSelect={() => run(() => openLookup(), true)}
           >
-            <SearchCheck /> Tester une résolution DNS
+            <SearchCheck /> {t("Tester une résolution DNS")}
           </CommandItem>
           {can("config.write") && (
-            <CommandItem value="Nouvelle zone DNS" keywords={["créer", "ajouter", "domaine"]} onSelect={() => run(() => navigate("/dns/zones?new=1"), true)}>
-              <Plus /> Nouvelle zone DNS
+            <CommandItem value={t("Nouvelle zone DNS")} keywords={["créer", "ajouter", "domaine"]} onSelect={() => run(() => navigate("/dns/zones?new=1"), true)}>
+              <Plus /> {t("Nouvelle zone DNS")}
             </CommandItem>
           )}
           {can("config.write") && (
             <CommandItem
-              value="Ajouter un redirecteur"
+              value={t("Ajouter un redirecteur")}
               keywords={["forwarder", "DoH", "DoT", "nouveau"]}
               onSelect={() => run(() => navigate("/dns/forwarders?new=1"), true)}
             >
-              <Forward /> Ajouter un redirecteur
+              <Forward /> {t("Ajouter un redirecteur")}
             </CommandItem>
           )}
           {can("cache.flush") && (
-            <CommandItem value="Vider le cache DNS" keywords={["flush", "effacer"]} onSelect={() => run(() => flush.mutate())}>
-              <Eraser /> Vider le cache DNS
+            <CommandItem value={t("Vider le cache DNS")} keywords={["flush", "effacer"]} onSelect={() => run(() => flush.mutate())}>
+              <Eraser /> {t("Vider le cache DNS")}
             </CommandItem>
           )}
           {allowed("admin") && (
             <CommandItem
-              value="Paramètres DNS"
+              value={t("Paramètres DNS")}
               keywords={["cache", "TTL", "récursion", "écoute"]}
               onSelect={() => run(() => navigate("/settings?tab=dns"))}
             >
-              <SlidersHorizontal /> Paramètres DNS
+              <SlidersHorizontal /> {t("Paramètres DNS")}
             </CommandItem>
           )}
         </CommandGroup>
         {modules.blocking && (
           <>
             <CommandSeparator />
-            <CommandGroup heading="Blocage">
+            <CommandGroup heading={t("Blocage")}>
               {can("records.write") && (
                 <CommandItem
-                  value="Mettre en pause le blocage 5 min"
+                  value={t("Mettre en pause le blocage 5 min")}
                   keywords={["pause", "publicité", "désactiver", "suspendre"]}
                   onSelect={() => run(() => pause.mutate(5))}
                 >
-                  <CirclePause /> Mettre en pause le blocage 5 min
+                  <CirclePause /> {t("Mettre en pause le blocage 5 min")}
                 </CommandItem>
               )}
               <CommandItem
-                value="Tester un domaine"
+                value={t("Tester un domaine")}
                 keywords={["blocage", "bloqué", "vérifier", "publicité", "pourquoi"]}
                 onSelect={() => run(() => navigate("/blocking?test=1"), true)}
               >
-                <FlaskConical /> Tester un domaine
+                <FlaskConical /> {t("Tester un domaine")}
               </CommandItem>
             </CommandGroup>
           </>
         )}
         <CommandSeparator />
-        <CommandGroup heading="Journaux">
-          <CommandItem value="Journaux DNS" keywords={["logs", "requêtes", "historique", "query log"]} onSelect={() => run(() => navigate("/logs?tab=dns"))}>
-            <ScrollText /> Journaux DNS
+        <CommandGroup heading={t("Journaux")}>
+          <CommandItem value={t("Journaux DNS")} keywords={["logs", "requêtes", "historique", "query log"]} onSelect={() => run(() => navigate("/logs?tab=dns"))}>
+            <ScrollText /> {t("Journaux DNS")}
           </CommandItem>
-          <CommandItem value="Journaux DHCP" keywords={["logs", "baux", "événements", "ack", "nak"]} onSelect={() => run(() => navigate("/logs?tab=dhcp"))}>
-            <ScrollText /> Journaux DHCP
+          <CommandItem value={t("Journaux DHCP")} keywords={["logs", "baux", "événements", "ack", "nak"]} onSelect={() => run(() => navigate("/logs?tab=dhcp"))}>
+            <ScrollText /> {t("Journaux DHCP")}
           </CommandItem>
           <CommandItem
-            value="Suivre les requêtes en direct"
+            value={t("Suivre les requêtes en direct")}
             keywords={["live", "temps réel", "logs", "dns", "journaux"]}
             onSelect={() => run(() => navigate("/logs?tab=dns&live=1"))}
           >
-            <Radio /> Suivre les requêtes en direct
+            <Radio /> {t("Suivre les requêtes en direct")}
           </CommandItem>
         </CommandGroup>
         {allowed("admin") && (
           <>
             <CommandSeparator />
-            <CommandGroup heading="Sauvegarde">
+            <CommandGroup heading={t("Sauvegarde")}>
               <CommandItem
-                value="Télécharger une sauvegarde"
+                value={t("Télécharger une sauvegarde")}
                 keywords={["backup", "export", "configuration", "yaml", "restaurer"]}
                 onSelect={() => run(() => navigate("/settings?tab=backup&download=1"), true)}
               >
-                <DatabaseBackup /> Télécharger une sauvegarde
+                <DatabaseBackup /> {t("Télécharger une sauvegarde")}
               </CommandItem>
             </CommandGroup>
           </>
@@ -310,54 +311,54 @@ function CommandPalette({ open, setOpen }: Ctx) {
         {cluster?.enabled && user?.role === "admin" && (
           <>
             <CommandSeparator />
-            <CommandGroup heading="Haute disponibilité">
+            <CommandGroup heading={t("Haute disponibilité")}>
               <CommandItem
-                value="Forcer la resynchro"
+                value={t("Forcer la resynchro")}
                 keywords={["cluster", "HA", "synchro", "resync", "copier"]}
                 onSelect={() => run(() => navigate("/cluster", { state: { confirm: "resync" } }), true)}
               >
-                <RefreshCw /> Forcer la resynchro
+                <RefreshCw /> {t("Forcer la resynchro")}
               </CommandItem>
               {cluster.role === "primary" && (
                 <CommandItem
-                  value="Rebasculer"
+                  value={t("Rebasculer")}
                   keywords={["cluster", "HA", "failback", "bascule", "primaire"]}
                   onSelect={() => run(() => navigate("/cluster", { state: { confirm: "failback" } }), true)}
                 >
-                  <ArrowLeftRight /> Rebasculer vers l'autre nœud
+                  <ArrowLeftRight /> {t("Rebasculer vers l'autre nœud")}
                 </CommandItem>
               )}
             </CommandGroup>
           </>
         )}
         <CommandSeparator />
-        <CommandGroup heading="Actions">
-          <CommandItem value="Mon compte" keywords={["profil", "passkey", "mot de passe", "jeton"]} onSelect={() => run(() => navigate("/account"))}>
-            <UserRound /> Mon compte
+        <CommandGroup heading={t("Actions")}>
+          <CommandItem value={t("Mon compte")} keywords={["profil", "passkey", "mot de passe", "jeton"]} onSelect={() => run(() => navigate("/account"))}>
+            <UserRound /> {t("Mon compte")}
           </CommandItem>
-          <CommandItem value="Thème clair" keywords={["changer de thème", "light"]} onSelect={() => run(() => setTheme("light"))}>
-            <Sun /> Changer de thème : clair
+          <CommandItem value={t("Thème clair")} keywords={["changer de thème", "light"]} onSelect={() => run(() => setTheme("light"))}>
+            <Sun /> {t("Changer de thème : clair")}
           </CommandItem>
-          <CommandItem value="Thème sombre" keywords={["changer de thème", "dark"]} onSelect={() => run(() => setTheme("dark"))}>
-            <Moon /> Changer de thème : sombre
+          <CommandItem value={t("Thème sombre")} keywords={["changer de thème", "dark"]} onSelect={() => run(() => setTheme("dark"))}>
+            <Moon /> {t("Changer de thème : sombre")}
           </CommandItem>
-          <CommandItem value="Thème système" keywords={["changer de thème", "auto"]} onSelect={() => run(() => setTheme("system"))}>
-            <Monitor /> Changer de thème : système
+          <CommandItem value={t("Thème système")} keywords={["changer de thème", "auto"]} onSelect={() => run(() => setTheme("system"))}>
+            <Monitor /> {t("Changer de thème : système")}
           </CommandItem>
-          <CommandItem value="Se déconnecter" keywords={["logout", "quitter"]} onSelect={() => run(() => void logout())}>
-            <LogOut /> Se déconnecter
+          <CommandItem value={t("Se déconnecter")} keywords={["logout", "quitter"]} onSelect={() => run(() => void logout())}>
+            <LogOut /> {t("Se déconnecter")}
           </CommandItem>
         </CommandGroup>
       </CommandList>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-2 text-xs text-muted-foreground" data-testid="shortcuts-help">
         <span>
-          <Kbd>/</Kbd> chercher dans le tableau de la page
+          <Kbd>/</Kbd> {t("chercher dans le tableau de la page")}
         </span>
         <span>
-          <Kbd>n</Kbd> nouvel élément (zone, réservation…)
+          <Kbd>n</Kbd> {t("nouvel élément (zone, réservation…)")}
         </span>
         <span>
-          <Kbd>{isMac ? "⌘" : "Ctrl"} K</Kbd> cette fenêtre
+          <Kbd>{isMac ? "⌘" : "Ctrl"} K</Kbd> {t("cette fenêtre")}
         </span>
       </div>
     </CommandDialog>

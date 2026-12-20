@@ -10,6 +10,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { t } from "@/lib/i18n"
 
 /*
  * Unsaved changes: one "Abandonner les modifications ?" question for the
@@ -148,13 +149,13 @@ export function UnsavedChangesHost() {
     <AlertDialog open={!!current} onOpenChange={(o) => !o && current?.answer(false)}>
       <AlertDialogContent data-testid="discard-changes">
         <AlertDialogHeader>
-          <AlertDialogTitle>Abandonner les modifications ?</AlertDialogTitle>
-          <AlertDialogDescription>Les changements pas encore enregistrés seront perdus.</AlertDialogDescription>
+          <AlertDialogTitle>{t("Abandonner les modifications ?")}</AlertDialogTitle>
+          <AlertDialogDescription>{t("Les changements pas encore enregistrés seront perdus.")}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Continuer la saisie</AlertDialogCancel>
+          <AlertDialogCancel>{t("Continuer la saisie")}</AlertDialogCancel>
           <Button variant="destructive" onClick={() => current?.answer(true)}>
-            Abandonner
+            {t("Abandonner")}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

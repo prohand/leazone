@@ -31,6 +31,7 @@ import { ipToInt, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
 import { formatDateTime, formatRelative, formatRelativeShort, LOCALE } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useWake } from "@/pages/clients/wake-button"
+import { t } from "@/lib/i18n"
 
 const leaseKey = (l: Lease) => `${l.scopeId}/${l.ip}`
 
@@ -59,8 +60,8 @@ const leaseMatches = (l: Lease, q: string) =>
     .includes(q.trim().toLowerCase())
 
 function exportLeases(items: Lease[], inCluster: boolean) {
-  const header = ["IP", "MAC", "Identifiant client", "Nom d'hôte", "Nom DNS", "État", "Étendue", "VLAN", "Début", "Fin", "Réservé", "Relais", "Circuit-id", "Remote-id"]
-  if (inCluster) header.push("Nœud")
+  const header = ["IP", "MAC", t("Identifiant client"), t("Nom d'hôte"), t("Nom DNS"), t("État"), t("Étendue"), "VLAN", t("Début"), t("Fin"), t("Réservé"), t("Relais"), "Circuit-id", "Remote-id"]
+  if (inCluster) header.push(t("Nœud"))
   const rows = [...items]
     .sort((a, b) => (a.scopeName ?? "").localeCompare(b.scopeName ?? "") || (ipToInt(a.ip ?? "") ?? 0) - (ipToInt(b.ip ?? "") ?? 0))
     .map((l) => {
@@ -75,7 +76,7 @@ function exportLeases(items: Lease[], inCluster: boolean) {
         l.vlanId ?? "",
         csvDate(l.starts),
         csvDate(l.ends),
-        l.reserved ? "oui" : "non",
+        l.reserved ? t("oui") : t("non"),
         l.giaddr,
         l.circuitId,
         l.remoteId,
@@ -97,9 +98,9 @@ function Option82({ l }: { l: Lease }) {
         </span>
       </TooltipTrigger>
       <TooltipContent className="max-w-xs">
-        <p className="font-medium">Option 82 (infos du relais)</p>
-        {l.circuitId && <p className="font-mono">circuit-id : {l.circuitId}</p>}
-        {l.remoteId && <p className="font-mono">remote-id : {l.remoteId}</p>}
+        <p className="font-medium">{t("Option 82 (infos du relais)")}</p>
+        {l.circuitId && <p className="font-mono">{t("circuit-id : {v}", { v: l.circuitId })}</p>}
+        {l.remoteId && <p className="font-mono">{t("remote-id : {v}", { v: l.remoteId })}</p>}
       </TooltipContent>
     </Tooltip>
   )
@@ -183,7 +184,7 @@ export default function LeasesPage() {
   const release = useMutation({
     mutationFn: (l: Lease) => api.delete("/dhcp/leases/{scope}/{ip}", { params: { scope: l.scopeId ?? "", ip: l.ip ?? "" } }),
     onSuccess: (_, l) => {
-      toast.success(`Bail ${l.ip} libéré.`, { description: "Le client redemandera une adresse à son prochain renouvellement." })
+      toast.success(t("Bail {ip} libéré.", { ip: l.ip ?? "" }), { description: t("Le client redemandera une adresse à son prochain renouvellement.") })
       refresh()
     },
   })
@@ -191,10 +192,10 @@ export default function LeasesPage() {
     mutationFn: (l: Lease) =>
       api.post("/dhcp/leases/{scope}/{ip}/reserve", { params: { scope: l.scopeId ?? "", ip: l.ip ?? "" } }),
     onSuccess: (r, l) => {
-      toast.success(`${l.ip} est maintenant réservée`, {
-        description: `Pour ${r.mac || r.clientId || l.mac}${r.hostname ? ` (${r.hostname})` : ""}.`,
+      toast.success(t("{ip} est maintenant réservée", { ip: l.ip ?? "" }), {
+        description: r.hostname ? t("Pour {c} ({h}).", { c: r.mac || r.clientId || l.mac || "", h: r.hostname }) : t("Pour {c}.", { c: r.mac || r.clientId || l.mac || "" }),
         action: {
-          label: "Voir",
+          label: t("Voir"),
           onClick: () => navigate(`/dhcp/reservations?scope=${encodeURIComponent(l.scopeId ?? "")}`),
         },
       })
@@ -221,22 +222,22 @@ export default function LeasesPage() {
         cell: ({ row }) => (
           <div>
             <div className="flex items-center gap-1.5">
-              <Link to={clientPath(row.original)} className="font-mono text-sm hover:underline" title="Fiche du client">
+              <Link to={clientPath(row.original)} className="font-mono text-sm hover:underline" title={t("Fiche du client")}>
                 {row.original.ip}
               </Link>
               {row.original.reserved && (
                 <Badge variant="outline" className="border-brand/40 text-brand">
-                  réservé
+                  {t("réservé")}
                 </Badge>
               )}
               {!row.original.reserved && row.original.mac && newMacs.has(row.original.mac.toLowerCase()) && (
                 <Badge
                   variant="outline"
                   className="border-warning/50 text-warning"
-                  title={`Appareil vu pour la première fois ${formatRelative(newMacs.get(row.original.mac.toLowerCase()))}`}
+                  title={t("Appareil vu pour la première fois {t}", { t: formatRelative(newMacs.get(row.original.mac.toLowerCase())) })}
                   data-testid="new-device"
                 >
-                  nouveau
+                  {t("nouveau")}
                 </Badge>
               )}
             </div>
@@ -255,7 +256,7 @@ export default function LeasesPage() {
           <div>
             <span className="font-mono text-xs">{row.original.mac || "—"}</span>
             {row.original.clientId && (
-              <span className="block max-w-36 truncate font-mono text-xs text-muted-foreground" title={`Identifiant client : ${row.original.clientId}`}>
+              <span className="block max-w-36 truncate font-mono text-xs text-muted-foreground" title={t("Identifiant client : {c}", { c: row.original.clientId })}>
                 id {row.original.clientId}
               </span>
             )}
@@ -266,7 +267,7 @@ export default function LeasesPage() {
         id: "hostname",
         // The DNS name is shown (and searched) under the host name: one column less.
         accessorFn: (l) => `${l.hostname ?? ""} ${l.dnsName ?? ""}`,
-        header: ({ column }) => <SortHeader column={column} title="Nom d'hôte" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Nom d'hôte")} />,
         cell: ({ row }) => {
           const { hostname, dnsName } = row.original
           const dns = dnsName?.replace(/\.$/, "")
@@ -280,7 +281,7 @@ export default function LeasesPage() {
                 <span className="text-muted-foreground">—</span>
               )}
               {dns && (
-                <span className="block truncate font-mono text-xs text-muted-foreground" title={`Nom DNS : ${dns}`}>
+                <span className="block truncate font-mono text-xs text-muted-foreground" title={t("Nom DNS : {n}", { n: dns })}>
                   {dns}
                 </span>
               )}
@@ -291,13 +292,13 @@ export default function LeasesPage() {
       {
         id: "state",
         accessorFn: (l) => leaseStateLabel[l.state ?? "bound"],
-        header: ({ column }) => <SortHeader column={column} title="État" />,
+        header: ({ column }) => <SortHeader column={column} title={t("État")} />,
         cell: ({ row }) => <LeaseStateBadge state={row.original.state} />,
       },
       {
         id: "scope",
         accessorFn: (l) => `${l.scopeName ?? ""} ${l.vlanId ?? ""}`,
-        header: ({ column }) => <SortHeader column={column} title="Étendue" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Étendue")} />,
         meta: { className: "hidden @3xl:table-cell" },
         cell: ({ row }) => (
           <div className="text-sm">
@@ -311,7 +312,7 @@ export default function LeasesPage() {
       {
         id: "ends",
         accessorFn: (l) => (l.ends ? new Date(l.ends).getTime() : 0),
-        header: ({ column }) => <SortHeader column={column} title="Expire" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Expire")} />,
         enableGlobalFilter: false,
         meta: { className: "hidden @2xl:table-cell" },
         cell: ({ row }) => {
@@ -319,7 +320,7 @@ export default function LeasesPage() {
           return (
             <span
               className={cn("text-sm whitespace-nowrap", !isLive(l) && "text-muted-foreground")}
-              title={`Début : ${formatDateTime(l.starts)}\nFin : ${formatDateTime(l.ends)}`}
+              title={t("Début : {s}\nFin : {e}", { s: formatDateTime(l.starts), e: formatDateTime(l.ends) })}
             >
               {formatRelativeShort(l.ends)}
             </span>
@@ -331,11 +332,11 @@ export default function LeasesPage() {
             {
               id: "servedBy",
               accessorFn: (l) => l.servedBy ?? "",
-              header: ({ column }) => <SortHeader column={column} title="Nœud" />,
+              header: ({ column }) => <SortHeader column={column} title={t("Nœud")} />,
               meta: { className: "hidden @5xl:table-cell" },
               cell: ({ row }) =>
                 row.original.servedBy ? (
-                  <span className="text-sm whitespace-nowrap" title="Dernier nœud qui a donné ou renouvelé ce bail">
+                  <span className="text-sm whitespace-nowrap" title={t("Dernier nœud qui a donné ou renouvelé ce bail")}>
                     {row.original.servedBy}
                   </span>
                 ) : (
@@ -347,7 +348,7 @@ export default function LeasesPage() {
       {
         id: "relay",
         accessorFn: (l) => `${l.giaddr ?? ""} ${l.circuitId ?? ""} ${l.remoteId ?? ""}`,
-        header: "Relais",
+        header: t("Relais"),
         enableSorting: false,
         meta: { className: "hidden @4xl:table-cell" },
         cell: ({ row }) => (
@@ -355,7 +356,7 @@ export default function LeasesPage() {
             {row.original.giaddr ? (
               <span className="font-mono text-xs">{row.original.giaddr}</span>
             ) : (
-              <span className="text-xs text-muted-foreground">direct</span>
+              <span className="text-xs text-muted-foreground">{t("direct")}</span>
             )}
             <Option82 l={row.original} />
           </div>
@@ -363,7 +364,7 @@ export default function LeasesPage() {
       },
       {
         id: "actions",
-        header: () => <span className="sr-only">Actions</span>,
+        header: () => <span className="sr-only">{t("Actions")}</span>,
         enableSorting: false,
         enableGlobalFilter: false,
         cell: ({ row }) => {
@@ -375,7 +376,7 @@ export default function LeasesPage() {
             <div className="flex justify-end">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label={`Actions pour ${l.ip}`}>
+                  <Button variant="ghost" size="icon-sm" aria-label={t("Actions pour {ip}", { ip: l.ip ?? "" })}>
                     <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
@@ -383,30 +384,30 @@ export default function LeasesPage() {
                   <DropdownMenuLabel className="font-mono">{l.ip}</DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => navigate(clientPath(l))}>
-                    <MonitorSmartphone /> Fiche du client
+                    <MonitorSmartphone /> {t("Fiche du client")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => navigate(`/logs?tab=dns&client=${encodeURIComponent(l.ip ?? "")}`)}>
-                    <SearchCode /> Requêtes DNS de ce client
+                    <SearchCode /> {t("Requêtes DNS de ce client")}
                   </DropdownMenuItem>
                   {l.mac && (
                     <DropdownMenuItem onSelect={() => navigate(`/logs?tab=dhcp&q=${encodeURIComponent(l.mac ?? "")}`)}>
-                      <History /> Historique DHCP
+                      <History /> {t("Historique DHCP")}
                     </DropdownMenuItem>
                   )}
                   {l.mac && canWrite && (
                     <DropdownMenuItem onSelect={() => wakeMutate({ mac: l.mac ?? "", scopeId: l.scopeId })}>
-                      <Power /> Réveiller (Wake-on-LAN)
+                      <Power /> {t("Réveiller (Wake-on-LAN)")}
                     </DropdownMenuItem>
                   )}
                   {(reservable || releasable) && <DropdownMenuSeparator />}
                   {reservable && (
                     <DropdownMenuItem onSelect={() => reserveMutate(l)}>
-                      <BookmarkPlus /> Convertir en réservation
+                      <BookmarkPlus /> {t("Convertir en réservation")}
                     </DropdownMenuItem>
                   )}
                   {releasable && (
                     <DropdownMenuItem variant="destructive" onSelect={() => setReleasing(l)}>
-                      <Unplug /> Libérer
+                      <Unplug /> {t("Libérer")}
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
@@ -424,11 +425,11 @@ export default function LeasesPage() {
   return (
     <>
       <PageHeader
-        title="Baux"
-        description="Adresses données aux clients, en temps réel."
+        title={t("Baux")}
+        description={t("Adresses données aux clients, en temps réel.")}
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground" title={updated ? `Mis à jour à ${updated}` : undefined}>
+            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground" title={updated ? t("Mis à jour à {t}", { t: updated }) : undefined}>
               <span className="relative flex size-2">
                 <span
                   className={cn(
@@ -438,7 +439,7 @@ export default function LeasesPage() {
                 />
                 <span className={cn("relative inline-flex size-2 rounded-full", list.isError ? "bg-destructive" : "bg-success")} />
               </span>
-              {list.isError ? "Mise à jour en échec" : "Temps réel · toutes les 5 s"}
+              {list.isError ? t("Mise à jour en échec") : t("Temps réel · toutes les 5 s")}
             </span>
             <Button
               variant="outline"
@@ -446,7 +447,7 @@ export default function LeasesPage() {
               disabled={!list.data}
               onClick={() => exportLeases((list.data?.items ?? []).filter((l) => leaseMatches(l, q)), inCluster)}
             >
-              <Download /> Exporter CSV
+              <Download /> {t("Exporter CSV")}
             </Button>
           </div>
         }
@@ -463,20 +464,20 @@ export default function LeasesPage() {
           getRowId={leaseKey}
           search={q}
           onSearchChange={setQ}
-          searchPlaceholder={inCluster ? "IP, MAC, nom, nœud, circuit-id…" : "IP, MAC, nom, circuit-id…"}
+          searchPlaceholder={inCluster ? t("IP, MAC, nom, nœud, circuit-id…") : t("IP, MAC, nom, circuit-id…")}
           initialSorting={[{ id: "ip", desc: false }]}
           empty={
-            scopes.data && scopeItems.length === 0 ? "Aucune étendue : créez-en une pour distribuer des adresses." : "Aucun bail pour ces filtres."
+            scopes.data && scopeItems.length === 0 ? t("Aucune étendue : créez-en une pour distribuer des adresses.") : t("Aucun bail pour ces filtres.")
           }
           toolbar={
             <>
               <Select value={scope || "all"} onValueChange={(v) => setParam("scope", v === "all" ? undefined : v)}>
-                <SelectTrigger className="w-48" aria-label="Filtrer par étendue">
+                <SelectTrigger className="w-48" aria-label={t("Filtrer par étendue")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Toutes les étendues</SelectItem>
-                  {scope && !scopeItems.some((s) => s.id === scope) && <SelectItem value={scope}>Étendue {scope}</SelectItem>}
+                  <SelectItem value="all">{t("Toutes les étendues")}</SelectItem>
+                  {scope && !scopeItems.some((s) => s.id === scope) && <SelectItem value={scope}>{t("Étendue {s}", { s: scope })}</SelectItem>}
                   {scopeItems.map((s) => (
                     <SelectItem key={s.id} value={s.id ?? ""}>
                       {s.name}
@@ -485,11 +486,11 @@ export default function LeasesPage() {
                 </SelectContent>
               </Select>
               <Select value={vlan ? String(vlan) : "all"} onValueChange={(v) => setParam("vlan", v === "all" ? undefined : v)}>
-                <SelectTrigger className="w-40" aria-label="Filtrer par VLAN">
+                <SelectTrigger className="w-40" aria-label={t("Filtrer par VLAN")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Tous les VLAN</SelectItem>
+                  <SelectItem value="all">{t("Tous les VLAN")}</SelectItem>
                   {vlan && !vlanOptions.some(([id]) => id === vlan) && <SelectItem value={String(vlan)}>{vlanLabel(vlan)}</SelectItem>}
                   {vlanOptions.map(([id, name]) => (
                     <SelectItem key={id} value={String(id)}>
@@ -499,11 +500,11 @@ export default function LeasesPage() {
                 </SelectContent>
               </Select>
               <Select value={state ?? "all"} onValueChange={(v) => setParam("state", v === "all" ? undefined : v)}>
-                <SelectTrigger className="w-36" aria-label="Filtrer par état">
+                <SelectTrigger className="w-36" aria-label={t("Filtrer par état")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Tous les états</SelectItem>
+                  <SelectItem value="all">{t("Tous les états")}</SelectItem>
                   {leaseStates.map((s) => (
                     <SelectItem key={s} value={s}>
                       {leaseStateLabel[s]}
@@ -512,27 +513,28 @@ export default function LeasesPage() {
                 </SelectContent>
               </Select>
               <label className="flex items-center gap-2 text-sm whitespace-nowrap">
-                <Switch checked={showOld} onCheckedChange={(v) => setParam("all", v ? "1" : undefined)} aria-label="Afficher les anciens baux" />
-                Anciens baux
+                <Switch checked={showOld} onCheckedChange={(v) => setParam("all", v ? "1" : undefined)} aria-label={t("Afficher les anciens baux")} />
+                {t("Anciens baux")}
               </label>
             </>
           }
         />
       </div>
-      {showOld && <p className="mt-2 text-xs text-muted-foreground">Les baux libérés ou expirés restent visibles 24 h.</p>}
+      {showOld && <p className="mt-2 text-xs text-muted-foreground">{t("Les baux libérés ou expirés restent visibles 24 h.")}</p>}
       {releasing && (
         <ConfirmDialog
           open={!!releasing}
           onOpenChange={(o) => !o && setReleasing(null)}
-          title={`Libérer ${releasing.ip} ?`}
+          title={t("Libérer {ip} ?", { ip: releasing.ip ?? "" })}
           description={
             <>
-              {releasing.hostname || releasing.mac} perd cette adresse : à son prochain renouvellement, il reçoit un refus et redemande une
-              adresse.
-              {releasing.reserved && " La réservation reste en place."}
+              {t("{n} perd cette adresse : à son prochain renouvellement, il reçoit un refus et redemande une adresse.", {
+                n: releasing.hostname || releasing.mac || "",
+              })}
+              {releasing.reserved && t(" La réservation reste en place.")}
             </>
           }
-          confirmLabel="Libérer"
+          confirmLabel={t("Libérer")}
           destructive
           onConfirm={() => release.mutateAsync(releasing)}
         />

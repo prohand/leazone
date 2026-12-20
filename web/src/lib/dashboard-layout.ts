@@ -1,4 +1,5 @@
 import * as React from "react"
+import { t } from "./i18n"
 
 /*
  * Layout of the dashboard chosen by the user: order of the blocks and hidden
@@ -7,11 +8,11 @@ import * as React from "react"
  */
 
 export const dashboardBlocks = [
-  { id: "kpis", label: "Chiffres clés" },
-  { id: "chart", label: "Requêtes DNS (dernière heure)" },
-  { id: "tops", label: "Classements (domaines, clients, bloqués)" },
-  { id: "types", label: "Types de requêtes et redirecteurs" },
-  { id: "dhcp", label: "Étendues DHCP, cluster et blocage" },
+  { id: "kpis", label: t("Chiffres clés") },
+  { id: "chart", label: t("Requêtes DNS (dernière heure)") },
+  { id: "tops", label: t("Classements (domaines, clients, bloqués)") },
+  { id: "types", label: t("Types de requêtes et redirecteurs") },
+  { id: "dhcp", label: t("Étendues DHCP, cluster et blocage") },
 ] as const
 
 export type BlockId = (typeof dashboardBlocks)[number]["id"]

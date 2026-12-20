@@ -1,6 +1,7 @@
 import type { paths } from "./schema"
 import { LOCALE } from "@/lib/format"
 import { isGatewayDown, reportReachable, reportUnreachable } from "./connectivity"
+import { t } from "@/lib/i18n"
 
 /*
  * Small typed fetch wrapper around the Leazone REST API.
@@ -301,7 +302,7 @@ async function send<P extends Path, M extends Method>(
     throw new ApiError({
       type: "urn:leazone:network",
       status: 0,
-      detail: "Le serveur ne répond pas. Vérifiez la connexion.",
+      detail: t("Le serveur ne répond pas. Vérifiez la connexion."),
     })
   }
 

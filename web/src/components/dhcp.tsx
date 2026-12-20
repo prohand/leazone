@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { fmtInt, formatPercent, leaseStateLabel, modeHelp, modeLabel } from "@/lib/dhcp"
 import { cn } from "@/lib/utils"
+import { t } from "@/lib/i18n"
 
 /* Small DHCP building blocks shared by the VLAN, scope, lease and dashboard pages. */
 
@@ -112,7 +113,7 @@ export function ScopeUsageLine({ usage, compact = false }: { usage?: ScopeUsage;
         percent={usage.percent}
         alert={usage.alert}
         threshold={usage.alertThreshold}
-        label={`Remplissage de ${usage.name ?? "l'étendue"}`} />
+        label={t("Remplissage de {n}", { n: usage.name ?? t("l'étendue") })} />
       <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
         <span className={cn("font-medium", usage.alert ? "text-destructive" : "text-foreground")}>
           {usage.alert && <TriangleAlert className="mr-1 inline size-3 -translate-y-px" aria-hidden />}

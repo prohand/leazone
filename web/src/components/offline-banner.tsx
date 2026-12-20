@@ -4,6 +4,7 @@ import { Loader2, RefreshCw, WifiOff } from "lucide-react"
 import { getConnectivity, probe, subscribe } from "@/api/connectivity"
 import { Button } from "@/components/ui/button"
 import { LOCALE } from "@/lib/format"
+import { t } from "@/lib/i18n"
 
 /** Delays between two checks while the server does not answer (seconds). */
 const RETRY = [3, 5, 10, 15, 30]
@@ -90,10 +91,10 @@ export function OfflineBanner() {
     >
       <span className="inline-flex items-center gap-2">
         <WifiOff className="size-4 shrink-0" />
-        {online ? `Le serveur Leazone ne répond plus (depuis ${time}).` : "Votre appareil n'est plus connecté au réseau."}
+        {online ? t("Le serveur Leazone ne répond plus (depuis {t}).", { t: time }) : t("Votre appareil n'est plus connecté au réseau.")}
       </span>
       <span className="text-white/85">
-        {checking ? "Nouvel essai…" : `Nouvel essai dans ${next} s.`} Les données affichées peuvent être anciennes.
+        {checking ? t("Nouvel essai…") : t("Nouvel essai dans {n} s.", { n: next })} {t("Les données affichées peuvent être anciennes.")}
       </span>
       <Button
         size="sm"
@@ -103,7 +104,7 @@ export function OfflineBanner() {
         onClick={() => void check()}
       >
         {checking ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-        Réessayer
+        {t("Réessayer")}
       </Button>
     </div>
   )

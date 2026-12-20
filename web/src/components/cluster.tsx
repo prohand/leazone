@@ -1,15 +1,16 @@
 import type { ClusterRole } from "@/api/types"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
+import { t } from "@/lib/i18n"
 
 export const clusterRoleLabel: Record<ClusterRole, string> = {
-  standalone: "nœud seul",
-  joining: "en démarrage",
-  secondary: "secondaire",
-  primary: "primaire",
-  isolated: "isolé",
-  incompatible: "incompatible",
-  offline: "hors ligne",
+  standalone: t("nœud seul"),
+  joining: t("en démarrage"),
+  secondary: t("secondaire"),
+  primary: t("primaire"),
+  isolated: t("isolé"),
+  incompatible: t("incompatible"),
+  offline: t("hors ligne"),
 }
 
 const roleTone: Record<ClusterRole, string> = {

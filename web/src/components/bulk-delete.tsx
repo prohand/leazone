@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 
 /**
  * Runs `fn` on every item, a few at a time. Returns the number of successes
@@ -36,7 +37,7 @@ export async function runAll<T>(items: T[], fn: (item: T) => Promise<unknown>, c
  */
 export function BulkDeleteButton<T>({
   items,
-  label = "Supprimer",
+  label = t("Supprimer"),
   title,
   description,
   remove,
@@ -66,7 +67,7 @@ export function BulkDeleteButton<T>({
     clear()
     if (r.failed === 0) toast.success(summary(r.ok))
     else
-      toast.error(r.ok ? `${summary(r.ok)} Échec pour ${r.failed} sur ${n}.` : `Échec pour ${r.failed} sur ${n}.`, {
+      toast.error(r.ok ? t("{s} Échec pour {f} sur {n}.", { s: summary(r.ok), f: r.failed, n }) : t("Échec pour {f} sur {n}.", { f: r.failed, n }), {
         description: errorMessage(r.firstError),
       })
   }

@@ -2,6 +2,7 @@ import * as React from "react"
 import { compact, fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { LOCALE } from "@/lib/format"
+import { t } from "@/lib/i18n"
 
 /*
  * Time series chart for the statistics page: stacked areas, lines or stacked
@@ -304,7 +305,7 @@ export function TimeChart({
               })}
               {showTotal && (
                 <li className="mt-1 border-t pt-1 font-semibold tabular-nums">
-                  {format(total(h))} <span className="font-normal text-muted-foreground">au total</span>
+                  {format(total(h))} <span className="font-normal text-muted-foreground">{t("au total")}</span>
                 </li>
               )}
             </ul>
@@ -313,13 +314,13 @@ export function TimeChart({
       </div>
       {n > 0 && (
         <details className="group text-xs">
-          <summary className="w-fit cursor-pointer text-muted-foreground select-none hover:text-foreground">Voir les valeurs</summary>
+          <summary className="w-fit cursor-pointer text-muted-foreground select-none hover:text-foreground">{t("Voir les valeurs")}</summary>
           <div className="mt-2 max-h-56 overflow-auto rounded-md border">
             <table className="w-full text-left tabular-nums">
               <caption className="sr-only">{valuesCaption ?? label}</caption>
               <thead className="sticky top-0 bg-muted text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-1.5 font-medium">{bucketSeconds >= 86400 ? "Jour" : "Heure"}</th>
+                  <th className="px-3 py-1.5 font-medium">{bucketSeconds >= 86400 ? t("Jour") : t("Heure")}</th>
                   {series.map((s) => (
                     <th key={s.key} className="px-3 py-1.5 text-right font-medium">
                       {s.label}

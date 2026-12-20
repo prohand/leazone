@@ -15,6 +15,7 @@ import { ReadOnlyBanner } from "./read-only"
 import { BlockSpinner } from "./spinner"
 import { ThemeToggle } from "./theme-toggle"
 import { UnsavedChangesHost } from "./unsaved-changes"
+import { t } from "@/lib/i18n"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -27,7 +28,7 @@ export type RouteHandle = {
 /** Title of the current page, from the navigation. */
 function usePageTitle(): string | undefined {
   const { pathname } = useLocation()
-  return pathname === "/account" ? "Mon compte" : findNavItem(pathname)?.title
+  return pathname === "/account" ? t("Mon compte") : findNavItem(pathname)?.title
 }
 
 function TopBar() {
@@ -43,10 +44,10 @@ function TopBar() {
           variant="outline"
           className="h-8 w-9 justify-start gap-2 px-2 text-muted-foreground sm:w-56 sm:px-3"
           onClick={() => setOpen(true)}
-          aria-label="Rechercher"
+          aria-label={t("Rechercher")}
         >
           <Search className="size-4" />
-          <span className="hidden flex-1 text-left text-sm font-normal sm:inline">Rechercher…</span>
+          <span className="hidden flex-1 text-left text-sm font-normal sm:inline">{t("Rechercher…")}</span>
           <kbd className="pointer-events-none hidden h-5 items-center gap-0.5 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium sm:inline-flex">
             {isMac ? "⌘" : "Ctrl"} K
           </kbd>
@@ -135,7 +136,7 @@ export function AppLayout() {
             }}
             className="sr-only rounded-md bg-background px-3 py-2 text-sm font-medium shadow-md ring-2 ring-ring focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
           >
-            Aller au contenu
+            {t("Aller au contenu")}
           </a>
           <AppSidebar />
           <SidebarInset className="min-w-0">

@@ -3,20 +3,21 @@ import { ExternalLink, Info, Lock, TriangleAlert } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useClusterView, useWritable, writabilityOf } from "@/hooks/use-cluster"
 import { cn } from "@/lib/utils"
+import { t } from "@/lib/i18n"
 
 /** Headline of the read-only banner, by role of this node. */
 function headline(role?: string, reason?: string): string {
   switch (role) {
     case "secondary":
-      return "Ce nœud est secondaire : configuration en lecture seule."
+      return t("Ce nœud est secondaire : configuration en lecture seule.")
     case "joining":
-      return "Ce nœud démarre et rejoint le cluster : configuration en lecture seule."
+      return t("Ce nœud démarre et rejoint le cluster : configuration en lecture seule.")
     case "isolated":
-      return "Ce nœud est isolé (primaire injoignable) : configuration en lecture seule."
+      return t("Ce nœud est isolé (primaire injoignable) : configuration en lecture seule.")
     case "incompatible":
-      return "Versions incompatibles entre les nœuds : configuration en lecture seule."
+      return t("Versions incompatibles entre les nœuds : configuration en lecture seule.")
   }
-  return reason ? `Configuration en lecture seule : ${reason}` : "Configuration en lecture seule."
+  return reason ? t("Configuration en lecture seule : {r}", { r: reason }) : t("Configuration en lecture seule.")
 }
 
 /**
@@ -49,7 +50,7 @@ export function ReadOnlyBanner() {
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 underline underline-offset-4 hover:no-underline"
         >
-          Ouvrir le primaire <ExternalLink className="size-3.5" />
+          {t("Ouvrir le primaire")} <ExternalLink className="size-3.5" />
         </a>
       )}
     </div>

@@ -35,6 +35,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { setDensity, useDensity } from "@/hooks/use-density"
 import { errorMessage } from "@/lib/errors"
 import { cn } from "@/lib/utils"
+import { t } from "@/lib/i18n"
 
 /** Extra settings of a column. */
 type ColumnMetaInfo = {
@@ -124,7 +125,7 @@ function selectColumn<T extends object>(): ColumnDef<T> {
           checked={all ? true : some ? "indeterminate" : false}
           onCheckedChange={(v) => table.toggleAllPageRowsSelected(!!v)}
           disabled={!any}
-          aria-label="Sélectionner toutes les lignes de la page"
+          aria-label={t("Sélectionner toutes les lignes de la page")}
           className="translate-y-0.5"
         />
       )
@@ -134,7 +135,7 @@ function selectColumn<T extends object>(): ColumnDef<T> {
         <Checkbox
           checked={row.getIsSelected()}
           onCheckedChange={(v) => row.toggleSelected(!!v)}
-          aria-label="Sélectionner la ligne"
+          aria-label={t("Sélectionner la ligne")}
           className="translate-y-0.5"
         />
       ) : null,
@@ -147,11 +148,11 @@ export function TableError({ error, onRetry, retrying }: { error: unknown; onRet
     <div role="alert" className="flex min-h-24 flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm" data-testid="table-error">
       <p className="flex items-start gap-2 text-destructive">
         <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-        <span>Chargement impossible : {errorMessage(error)}</span>
+        <span>{t("Chargement impossible : {e}", { e: errorMessage(error) })}</span>
       </p>
       {onRetry && (
         <Button type="button" variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
-          <RefreshCw className={cn(retrying && "animate-spin")} /> Réessayer
+          <RefreshCw className={cn(retrying && "animate-spin")} /> {t("Réessayer")}
         </Button>
       )}
     </div>
@@ -167,8 +168,8 @@ export function DataTable<T extends object>({
   retrying,
   searchPlaceholder = "Rechercher…",
   toolbar,
-  empty = "Aucun élément.",
-  emptyFiltered = "Aucun résultat.",
+  empty = t("Aucun élément."),
+  emptyFiltered = t("Aucun résultat."),
   initialSorting = [],
   getRowId,
   onRowClick,
@@ -296,7 +297,7 @@ export function DataTable<T extends object>({
             placeholder={searchPlaceholder}
             autoFocus={searchAutoFocus}
             className="pl-8"
-            aria-label="Rechercher"
+            aria-label={t("Rechercher")}
             aria-keyshortcuts="/"
             data-table-search=""
           />
@@ -308,8 +309,8 @@ export function DataTable<T extends object>({
             size="icon-sm"
             onClick={() => setDensity(compact ? "normal" : "compact")}
             aria-pressed={compact}
-            aria-label="Lignes compactes"
-            title={compact ? "Lignes normales" : "Lignes compactes (une ligne par entrée)"}
+            aria-label={t("Lignes compactes")}
+            title={compact ? t("Lignes normales") : t("Lignes compactes (une ligne par entrée)")}
             data-testid="density-toggle"
           >
             {compact ? <Rows3 /> : <Rows4 />}
@@ -322,15 +323,15 @@ export function DataTable<T extends object>({
           data-testid="table-selection"
         >
           <span className="font-medium" aria-live="polite">
-            {selected.length} sélectionné{selected.length > 1 ? "s" : ""}
+            {t(selected.length > 1 ? "{n} sélectionnés" : "{n} sélectionné", { n: selected.length })}
           </span>
           {allPageSelected && selected.length < selectableFiltered.length && (
             <Button variant="link" size="sm" className="h-auto px-1" onClick={selectAllFiltered}>
-              Sélectionner les {selectableFiltered.length} lignes
+              {t("Sélectionner les {n} lignes", { n: selectableFiltered.length })}
             </Button>
           )}
           <Button variant="ghost" size="sm" onClick={clearSelection}>
-            Tout désélectionner
+            {t("Tout désélectionner")}
           </Button>
           {bulkActions && <div className="ml-auto flex flex-wrap items-center gap-2">{bulkActions(selected, clearSelection)}</div>}
         </div>
@@ -338,10 +339,10 @@ export function DataTable<T extends object>({
       {showError && hasRows && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
           <CircleAlert className="size-4 shrink-0" aria-hidden />
-          <span>Mise à jour impossible : {errorMessage(error)}</span>
+          <span>{t("Mise à jour impossible : {e}", { e: errorMessage(error) })}</span>
           {onRetry && (
             <Button type="button" variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
-              <RefreshCw className={cn(retrying && "animate-spin")} /> Réessayer
+              <RefreshCw className={cn(retrying && "animate-spin")} /> {t("Réessayer")}
             </Button>
           )}
         </div>
@@ -425,13 +426,13 @@ export function DataTable<T extends object>({
         <div className="flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
           <p data-testid="table-count">
             {showPager
-              ? `${pagination.pageIndex * pagination.pageSize + 1}–${pagination.pageIndex * pagination.pageSize + rows.length} sur ${filteredCount}`
-              : `${filteredCount} sur ${data.length}`}
-            {showPager && filteredCount !== data.length && ` (${data.length} au total)`}
+              ? t("{a}–{b} sur {n}", { a: pagination.pageIndex * pagination.pageSize + 1, b: pagination.pageIndex * pagination.pageSize + rows.length, n: filteredCount })
+              : t("{n} sur {total}", { n: filteredCount, total: data.length })}
+            {showPager && filteredCount !== data.length && t(" ({n} au total)", { n: data.length })}
           </p>
           {showPager && (
-            <nav className="flex items-center gap-2" aria-label="Pages du tableau">
-              <span className="hidden sm:inline">Lignes par page</span>
+            <nav className="flex items-center gap-2" aria-label={t("Pages du tableau")}>
+              <span className="hidden sm:inline">{t("Lignes par page")}</span>
               <Select
                 value={String(pagination.pageSize)}
                 onValueChange={(v) => {
@@ -445,7 +446,7 @@ export function DataTable<T extends object>({
                   setPagination((p) => ({ pageSize: size, pageIndex: Math.floor((p.pageIndex * p.pageSize) / size) }))
                 }}
               >
-                <SelectTrigger size="sm" className="w-20" aria-label="Lignes par page">
+                <SelectTrigger size="sm" className="w-20" aria-label={t("Lignes par page")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -457,14 +458,14 @@ export function DataTable<T extends object>({
                 </SelectContent>
               </Select>
               <span className="tabular-nums" aria-live="polite">
-                Page {pagination.pageIndex + 1} / {pageCount}
+                {t("Page {p} / {n}", { p: pagination.pageIndex + 1, n: pageCount })}
               </span>
               <Button
                 variant="outline"
                 size="icon-sm"
                 onClick={() => table.previousPage()}
                 disabled={!table.getCanPreviousPage()}
-                aria-label="Page précédente"
+                aria-label={t("Page précédente")}
               >
                 <ChevronLeft />
               </Button>
@@ -473,7 +474,7 @@ export function DataTable<T extends object>({
                 size="icon-sm"
                 onClick={() => table.nextPage()}
                 disabled={!table.getCanNextPage()}
-                aria-label="Page suivante"
+                aria-label={t("Page suivante")}
               >
                 <ChevronRight />
               </Button>

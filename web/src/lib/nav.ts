@@ -19,6 +19,7 @@ import {
 import type { Role } from "@/api/types"
 import type { ModuleName } from "./modules"
 import { can } from "./permissions"
+import { t } from "./i18n"
 
 export type NavItem = {
   title: string
@@ -34,38 +35,38 @@ export type NavGroup = { label: string; items: NavItem[] }
 
 export const navGroups: NavGroup[] = [
   {
-    label: "Vue d'ensemble",
+    label: t("Vue d'ensemble"),
     items: [
-      { title: "Tableau de bord", path: "/", icon: LayoutDashboard, keywords: ["accueil", "dashboard"] },
-      { title: "Statistiques", path: "/stats", icon: ChartColumn, keywords: ["graphiques", "historique", "NXDOMAIN", "latence", "top", "remplissage"] },
-      { title: "Interfaces", path: "/interfaces", icon: EthernetPort, keywords: ["réseau", "carte"] },
+      { title: t("Tableau de bord"), path: "/", icon: LayoutDashboard, keywords: ["accueil", "dashboard"] },
+      { title: t("Statistiques"), path: "/stats", icon: ChartColumn, keywords: ["graphiques", "historique", "NXDOMAIN", "latence", "top", "remplissage"] },
+      { title: t("Interfaces"), path: "/interfaces", icon: EthernetPort, keywords: ["réseau", "carte"] },
       { title: "VLAN", path: "/vlans", icon: Layers },
     ],
   },
   {
     label: "DNS",
     items: [
-      { title: "Zones DNS", path: "/dns/zones", icon: Globe, keywords: ["enregistrements", "domaine"] },
-      { title: "Redirecteurs", path: "/dns/forwarders", icon: Forward, keywords: ["forwarders", "DoH", "DoT"] },
-      { title: "Blocage", path: "/blocking", icon: ShieldBan, module: "blocking", keywords: ["publicité", "pub", "traqueurs", "adblock", "liste noire"] },
+      { title: t("Zones DNS"), path: "/dns/zones", icon: Globe, keywords: ["enregistrements", "domaine"] },
+      { title: t("Redirecteurs"), path: "/dns/forwarders", icon: Forward, keywords: ["forwarders", "DoH", "DoT"] },
+      { title: t("Blocage"), path: "/blocking", icon: ShieldBan, module: "blocking", keywords: ["publicité", "pub", "traqueurs", "adblock", "liste noire"] },
       { title: "DNSSEC", path: "/dnssec", icon: ShieldCheck, module: "dnssec", keywords: ["signature", "DS", "clés", "KSK", "ZSK"] },
     ],
   },
   {
     label: "DHCP",
     items: [
-      { title: "Étendues", path: "/dhcp/scopes", icon: Network, keywords: ["scopes", "plages"] },
-      { title: "Baux", path: "/dhcp/leases", icon: Timer, keywords: ["leases", "clients"] },
-      { title: "Réservations", path: "/dhcp/reservations", icon: BookmarkCheck, keywords: ["IP fixe", "MAC"] },
+      { title: t("Étendues"), path: "/dhcp/scopes", icon: Network, keywords: ["scopes", "plages"] },
+      { title: t("Baux"), path: "/dhcp/leases", icon: Timer, keywords: ["leases", "clients"] },
+      { title: t("Réservations"), path: "/dhcp/reservations", icon: BookmarkCheck, keywords: ["IP fixe", "MAC"] },
     ],
   },
   {
-    label: "Système",
+    label: t("Système"),
     items: [
       { title: "Cluster", path: "/cluster", icon: Server, keywords: ["HA", "haute disponibilité", "témoin"] },
-      { title: "Journaux", path: "/logs", icon: ScrollText, keywords: ["audit", "logs", "requêtes", "DHCP", "historique"] },
-      { title: "Utilisateurs", path: "/users", icon: Users, adminOnly: true, keywords: ["comptes"] },
-      { title: "Paramètres", path: "/settings", icon: Settings, adminOnly: true, keywords: ["sécurité", "HTTPS", "certificat", "sauvegarde", "restaurer", "notifications", "alertes"] },
+      { title: t("Journaux"), path: "/logs", icon: ScrollText, keywords: ["audit", "logs", "requêtes", "DHCP", "historique"] },
+      { title: t("Utilisateurs"), path: "/users", icon: Users, adminOnly: true, keywords: ["comptes"] },
+      { title: t("Paramètres"), path: "/settings", icon: Settings, adminOnly: true, keywords: ["sécurité", "HTTPS", "certificat", "sauvegarde", "restaurer", "notifications", "alertes"] },
     ],
   },
 ]

@@ -2,6 +2,7 @@ import * as React from "react"
 import type { SeriesPoint } from "@/api/types"
 import { compact, fmtInt, hhmm } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import { t } from "@/lib/i18n"
 
 /*
  * DNS queries of the last hour, one point per minute: overlaid areas
@@ -15,9 +16,9 @@ type Key = "queries" | "cached" | "blocked"
 type Series = { key: Key; label: string; stroke: string; fill: string; swatch: string }
 
 const ALL: Series[] = [
-  { key: "queries", label: "Requêtes", stroke: "stroke-series-1", fill: "fill-series-1", swatch: "bg-series-1" },
-  { key: "blocked", label: "Bloquées", stroke: "stroke-series-2", fill: "fill-series-2", swatch: "bg-series-2" },
-  { key: "cached", label: "Depuis le cache", stroke: "stroke-series-3", fill: "fill-series-3", swatch: "bg-series-3" },
+  { key: "queries", label: t("Requêtes"), stroke: "stroke-series-1", fill: "fill-series-1", swatch: "bg-series-1" },
+  { key: "blocked", label: t("Bloquées"), stroke: "stroke-series-2", fill: "fill-series-2", swatch: "bg-series-2" },
+  { key: "cached", label: t("Depuis le cache"), stroke: "stroke-series-3", fill: "fill-series-3", swatch: "bg-series-3" },
 ]
 
 const HEIGHT = 220
@@ -117,7 +118,7 @@ export function QueryChart({ points, showBlocked }: { points: SeriesPoint[]; sho
             height={HEIGHT}
             role="img"
             tabIndex={0}
-            aria-label="Requêtes DNS par minute sur la dernière heure. Flèches gauche et droite pour lire les valeurs."
+            aria-label={t("Requêtes DNS par minute sur la dernière heure. Flèches gauche et droite pour lire les valeurs.")}
             className="block touch-pan-y rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             onPointerMove={(e) => setHover(indexAt(e.clientX, e.currentTarget.getBoundingClientRect()))}
             onPointerDown={(e) => setHover(indexAt(e.clientX, e.currentTarget.getBoundingClientRect()))}
@@ -165,7 +166,7 @@ export function QueryChart({ points, showBlocked }: { points: SeriesPoint[]; sho
         )}
         {n <= 1 && (
           <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
-            Pas encore de données pour la dernière heure.
+            {t("Pas encore de données pour la dernière heure.")}
           </div>
         )}
         {h && (
@@ -190,13 +191,13 @@ export function QueryChart({ points, showBlocked }: { points: SeriesPoint[]; sho
       </div>
       {n > 0 && (
         <details className="group text-xs">
-          <summary className="w-fit cursor-pointer text-muted-foreground select-none hover:text-foreground">Voir les valeurs</summary>
+          <summary className="w-fit cursor-pointer text-muted-foreground select-none hover:text-foreground">{t("Voir les valeurs")}</summary>
           <div className="mt-2 max-h-56 overflow-auto rounded-md border">
             <table className="w-full text-left tabular-nums">
-              <caption className="sr-only">Requêtes DNS par minute</caption>
+              <caption className="sr-only">{t("Requêtes DNS par minute")}</caption>
               <thead className="sticky top-0 bg-muted text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-1.5 font-medium">Minute</th>
+                  <th className="px-3 py-1.5 font-medium">{t("Minute")}</th>
                   {series.map((s) => (
                     <th key={s.key} className="px-3 py-1.5 text-right font-medium">
                       {s.label}

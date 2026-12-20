@@ -2,20 +2,21 @@ import * as React from "react"
 import { Check, Copy } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
+import { t } from "@/lib/i18n"
 
 export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text)
     return true
   } catch {
-    toast.error("Copie impossible. Sélectionnez le texte et copiez-le à la main.")
+    toast.error(t("Copie impossible. Sélectionnez le texte et copiez-le à la main."))
     return false
   }
 }
 
 export function CopyButton({
   value,
-  label = "Copier",
+  label = t("Copier"),
   iconOnly = false,
   variant = "outline",
   size,
@@ -44,7 +45,7 @@ export function CopyButton({
       title={label}
     >
       <Icon />
-      {!iconOnly && (done ? "Copié" : label)}
+      {!iconOnly && (done ? t("Copié") : label)}
     </Button>
   )
 }

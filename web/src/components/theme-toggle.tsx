@@ -8,11 +8,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useTheme, type Theme } from "@/lib/theme"
+import { t } from "@/lib/i18n"
 
 export const themeOptions: { value: Theme; label: string; icon: typeof Sun }[] = [
-  { value: "light", label: "Clair", icon: Sun },
-  { value: "dark", label: "Sombre", icon: Moon },
-  { value: "system", label: "Système", icon: Monitor },
+  { value: "light", label: t("Clair"), icon: Sun },
+  { value: "dark", label: t("Sombre"), icon: Moon },
+  { value: "system", label: t("Système"), icon: Monitor },
 ]
 
 export function ThemeToggle() {
@@ -21,7 +22,7 @@ export function ThemeToggle() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="Changer de thème" title="Changer de thème">
+        <Button variant="ghost" size="icon" aria-label={t("Changer de thème")} title={t("Changer de thème")}>
           <Icon />
         </Button>
       </DropdownMenuTrigger>

@@ -1,14 +1,15 @@
 import type { DhcpOptionType, LeaseState, Scope, ScopeInput, ScopeMode } from "@/api/types"
 import { isIPv4 } from "./net"
 import { LOCALE } from "./format"
+import { t } from "./i18n"
 
 /* DHCP labels and small IPv4 helpers (client-side hints only; the server validates). */
 
 export const modeLabel: Record<ScopeMode, string> = {
   direct: "Direct",
-  relay: "Relais",
-  both: "Les deux",
-  none: "Inactif",
+  relay: t("Relais"),
+  both: t("Les deux"),
+  none: t("Inactif"),
 }
 
 export const modeHelp: Record<ScopeMode, string> = {
@@ -19,11 +20,11 @@ export const modeHelp: Record<ScopeMode, string> = {
 }
 
 export const leaseStateLabel: Record<LeaseState, string> = {
-  offered: "offert",
-  bound: "actif",
-  released: "libéré",
-  expired: "expiré",
-  declined: "refusé",
+  offered: t("offert"),
+  bound: t("actif"),
+  released: t("libéré"),
+  expired: t("expiré"),
+  declined: t("refusé"),
 }
 
 export const leaseStates: LeaseState[] = ["bound", "offered", "declined", "released", "expired"]

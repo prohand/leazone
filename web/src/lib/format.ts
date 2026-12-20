@@ -1,5 +1,7 @@
+import { lang, t } from "./i18n"
+
 /** Locale of every date and number shown in the interface. */
-export const LOCALE = "fr-FR"
+export const LOCALE = lang === "en" ? "en-GB" : "fr-FR"
 
 const dateTime = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" })
 const dateOnly = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium" })
@@ -19,12 +21,12 @@ export function formatDate(value?: string | null): string {
 }
 
 export function formatRelative(value?: string | null): string {
-  if (!value) return "jamais"
+  if (!value) return t("jamais")
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return "—"
   const diff = (d.getTime() - Date.now()) / 1000
   const abs = Math.abs(diff)
-  if (abs < 60) return "à l'instant"
+  if (abs < 60) return t("à l'instant")
   if (abs < 3600) return rtf.format(Math.round(diff / 60), "minute")
   if (abs < 86400) return rtf.format(Math.round(diff / 3600), "hour")
   if (abs < 86400 * 30) return rtf.format(Math.round(diff / 86400), "day")
@@ -33,7 +35,7 @@ export function formatRelative(value?: string | null): string {
 
 /** Short, readable label for a browser user agent string. */
 export function describeUserAgent(ua?: string): string {
-  if (!ua) return "Inconnu"
+  if (!ua) return t("Inconnu")
   const browser = /Edg\//.test(ua)
     ? "Edge"
     : /Firefox\//.test(ua)
@@ -44,7 +46,7 @@ export function describeUserAgent(ua?: string): string {
           ? "Safari"
           : /curl|Go-http|python|wget/i.test(ua)
             ? "Script"
-            : "Navigateur"
+            : t("Navigateur")
   const os = /Windows/.test(ua)
     ? "Windows"
     : /Android/.test(ua)
@@ -66,7 +68,7 @@ export function formatRelativeShort(value?: string | null): string {
   if (Number.isNaN(d.getTime())) return "—"
   const diff = (d.getTime() - Date.now()) / 1000
   const abs = Math.abs(diff)
-  if (abs < 60) return diff >= 0 ? "dans moins d'1 min" : "à l'instant"
+  if (abs < 60) return diff >= 0 ? t("dans moins d'1 min") : t("à l'instant")
   if (abs < 3600) return rtfShort.format(Math.round(diff / 60), "minute")
   if (abs < 86400) return rtfShort.format(Math.round(diff / 3600), "hour")
   return rtfShort.format(Math.round(diff / 86400), "day")
@@ -74,12 +76,12 @@ export function formatRelativeShort(value?: string | null): string {
 
 /** Past time with second precision for live views: "il y a 3 s", then like formatRelative. */
 export function formatAgo(value?: string | null): string {
-  if (!value) return "jamais"
+  if (!value) return t("jamais")
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return "—"
   const s = Math.round((Date.now() - d.getTime()) / 1000)
-  if (s < 2) return "à l'instant"
-  if (s < 60) return `il y a ${s} s`
+  if (s < 2) return t("à l'instant")
+  if (s < 60) return t("il y a {n} s", { n: s })
   return formatRelative(value)
 }
 

@@ -1,6 +1,6 @@
 import { NavLink, useLocation, useNavigate } from "react-router"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowUpCircle, ChevronsUpDown, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react"
+import { ArrowUpCircle, ChevronsUpDown, Languages, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react"
 import { updateQuery } from "@/api/queries"
 import type { Role } from "@/api/types"
 import {
@@ -34,6 +34,7 @@ import { visibleGroups } from "@/lib/nav"
 import { roleLabel } from "@/lib/permissions"
 import { useTheme, type Theme } from "@/lib/theme"
 import { LogoMark } from "./logo"
+import { lang, languages, setLang, t, type Lang } from "@/lib/i18n"
 
 function isActive(current: string, path: string) {
   return path === "/" ? current === "/" : current === path || current.startsWith(path + "/")
@@ -94,7 +95,7 @@ export function AppSidebar() {
 function UpdateNotice({ onNavigate }: { onNavigate: () => void }) {
   const { data } = useQuery(updateQuery)
   if (!data?.available) return null
-  const label = `Leazone ${data.latest} disponible`
+  const label = t("Leazone {v} disponible", { v: data.latest })
   return (
     <SidebarMenu>
       <SidebarMenuItem>
@@ -144,29 +145,43 @@ function AccountMenu({ username, role, onNavigate }: { username: string; role?: 
                 navigate("/account")
               }}
             >
-              <UserRound /> Mon compte
+              <UserRound /> {t("Mon compte")}
             </DropdownMenuItem>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
-                <Sun /> Thème
+                <Sun /> {t("Thème")}
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
                   <DropdownMenuRadioItem value="light">
-                    <Sun /> Clair
+                    <Sun /> {t("Clair")}
                   </DropdownMenuRadioItem>
                   <DropdownMenuRadioItem value="dark">
-                    <Moon /> Sombre
+                    <Moon /> {t("Sombre")}
                   </DropdownMenuRadioItem>
                   <DropdownMenuRadioItem value="system">
-                    <Monitor /> Système
+                    <Monitor /> {t("Système")}
                   </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Languages /> {t("Langue")}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuRadioGroup value={lang} onValueChange={(v) => setLang(v as Lang)}>
+                  {languages.map((l) => (
+                    <DropdownMenuRadioItem key={l.id} value={l.id} lang={l.id}>
+                      {l.label}
+                    </DropdownMenuRadioItem>
+                  ))}
                 </DropdownMenuRadioGroup>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => void logout()}>
-              <LogOut /> Se déconnecter
+              <LogOut /> {t("Se déconnecter")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
