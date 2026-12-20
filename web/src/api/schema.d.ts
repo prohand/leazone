@@ -6522,6 +6522,8 @@ export interface components {
             recursionNetworks?: string[];
             /** @description Extra IPs to listen on (e.g. 127.0.0.1). The unspecified addresses 0.0.0.0 and :: are refused. */
             extraListenAddresses?: string[];
+            /** @description Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false. */
+            recursive?: boolean;
         };
         DnsStatus: {
             port?: number;

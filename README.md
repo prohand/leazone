@@ -298,6 +298,18 @@ Exemples :
 | Cloudflare | DoH | 1.1.1.1 | https://cloudflare-dns.com/dns-query |
 | Google | DoT | 8.8.8.8 | dns.google |
 
+**Sans redirecteur : résolution récursive** (*Paramètres > DNS*, désactivée par défaut). Leazone interroge lui-même
+les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur (Quad9, Cloudflare…).
+
+- Les redirecteurs **globaux** sont alors ignorés ; les **conditionnels** restent utilisés.
+- Le serveur doit pouvoir sortir en **UDP et TCP 53** vers Internet (pare-feu, box).
+- Requêtes en clair (pas de DoT/DoH vers les serveurs des domaines) : c'est le fonctionnement normal du DNS.
+- Protections : identifiant et port source au hasard, seules les données de la zone du serveur interrogé sont
+  gardées, limites de délégations, de CNAME et de requêtes par nom, 8 s maximum par résolution.
+- Fonctionne avec la validation DNSSEC (module DNSSEC). Une délégation dans une zone locale reste une simple
+  référence (les serveurs racine ne la connaissent pas).
+- *Vider le cache* (tout) oublie aussi les délégations apprises.
+
 ### 4. Cache
 
 TTL minimum / maximum, TTL négatif maximum et taille dans *Paramètres > DNS*. Bouton **Vider le cache**

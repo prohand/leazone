@@ -63,6 +63,21 @@ type state struct {
 	zones     *zoneSet
 	fwd       *forwarders
 	recursion []netip.Prefix
+	recursive bool // resolve from the root servers instead of the global forwarders
+}
+
+// upstreamFor reports whether a name not in the local zones can be resolved:
+// a conditional forwarder, the global forwarders, or recursive resolution.
+// local is true for a delegation inside a local zone, which the root
+// servers do not know: recursive resolution does not count then.
+func (st *state) upstreamFor(name string, local bool) bool {
+	if len(st.fwd.pickConditional(name)) > 0 {
+		return true
+	}
+	if st.recursive {
+		return !local
+	}
+	return len(st.fwd.global) > 0
 }
 
 // Engine answers DNS queries and manages listeners.
@@ -74,6 +89,7 @@ type Engine struct {
 	st    atomic.Pointer[state]
 	cache *cache
 	sf    singleflight.Group
+	iter  *iterator // recursive resolution
 
 	mu        sync.Mutex
 	listeners map[string]*listener // by IP
@@ -163,7 +179,7 @@ func (e *Engine) acquireRecursion(client netip.Addr) (release func(), ok bool) {
 
 // New creates an engine listening on the given port (53 in production).
 func New(log *slog.Logger, port int) *Engine {
-	e := &Engine{log: log, port: port, cache: newCache(), listeners: map[string]*listener{}, sigs: newSigCache(),
+	e := &Engine{log: log, port: port, cache: newCache(), iter: newIterator(), listeners: map[string]*listener{}, sigs: newSigCache(),
 		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), inflight: make(chan struct{}, maxInflight),
 		perCli: map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
 	e.anchors, _ = ParseAnchors(RootAnchors)
@@ -221,7 +237,11 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 	} else {
 		e.signedWin.Store(0)
 	}
-	e.st.Store(&state{zones: buildZones(zones, recs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets})
+	e.st.Store(&state{zones: buildZones(zones, recs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets,
+		recursive: st.Recursive})
+	if old.recursive && !st.Recursive {
+		e.iter.flush()
+	}
 	if c != nil && c.Validate {
 		e.validator.Store(newValidator(e.anchors, func(ctx context.Context, name string, qtype uint16) (*dns.Msg, error) {
 			m, _, err := e.forward(ctx, e.st.Load(), dns.Question{Name: name, Qtype: qtype, Qclass: dns.ClassINET}, true, true)
@@ -345,7 +365,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	// only a referral for clients that may not recurse (or when no forwarder
 	// serves it): the others get it resolved like any recursive query.
 	res := st.zones.answer(q.Name, q.Qtype, !e.mayRecurse(st, client))
-	if res.authorized && !(res.referral && e.mayRecurse(st, client) && len(st.fwd.pick(q.Name)) > 0) {
+	if res.authorized && !(res.referral && e.mayRecurse(st, client) && st.upstreamFor(q.Name, true)) {
 		e.local.Add(1)
 		m.Authoritative = res.msg.Authoritative
 		m.Rcode = res.msg.Rcode
@@ -528,7 +548,13 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 		qm.RecursionDesired = true
 		qm.CheckingDisabled = cd
 		qm.SetEdns0(ednsSize, do)
-		r, _, err := st.fwd.resolve(sctx, qm)
+		var r *dns.Msg
+		var err error
+		if st.recursive && len(st.fwd.pickConditional(q.Name)) == 0 {
+			r, err = e.iter.resolve(sctx, qm)
+		} else {
+			r, _, err = st.fwd.resolve(sctx, qm)
+		}
 		if err != nil {
 			e.logResolveFailure(q, err)
 			return nil, err
@@ -561,7 +587,11 @@ func (e *Engine) logResolveFailure(q dns.Question, err error) {
 		e.resolveLogSkip.Add(1)
 		return
 	}
-	e.log.Warn("DNS: aucun redirecteur n'a répondu", "name", q.Name, "type", dns.TypeToString[q.Qtype],
+	msg := "DNS: aucun redirecteur n'a répondu"
+	if st := e.st.Load(); st.recursive && len(st.fwd.pickConditional(q.Name)) == 0 {
+		msg = "DNS: résolution récursive impossible"
+	}
+	e.log.Warn(msg, "name", q.Name, "type", dns.TypeToString[q.Qtype],
 		"err", err.Error(), "similar_failures_not_logged", e.resolveLogSkip.Swap(0))
 }
 
@@ -591,8 +621,11 @@ func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16) LookupRe
 	for _, rr := range r.Ns {
 		res.Authority = append(res.Authority, rr.String())
 	}
-	if src == SourceForwarder {
-		if ups := e.st.Load().fwd.pick(name); len(ups) > 0 {
+	st := e.st.Load()
+	if src == SourceForwarder && st.recursive && len(st.fwd.pickConditional(name)) == 0 {
+		res.Forwarder = "résolution récursive (serveurs racine)"
+	} else if src == SourceForwarder {
+		if ups := st.fwd.pick(name); len(ups) > 0 {
 			for _, u := range ups {
 				if h := u.health(); h.Healthy && h.LastCheckAt != nil {
 					res.Forwarder = u.label()
@@ -608,6 +641,9 @@ func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16) LookupRe
 func (e *Engine) FlushCache(name string) int {
 	if v := e.validator.Load(); v != nil {
 		v.flush()
+	}
+	if name == "" {
+		e.iter.flush()
 	}
 	return e.cache.flush(name)
 }

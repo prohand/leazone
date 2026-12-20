@@ -2725,6 +2725,7 @@ components:
         cacheNegativeMaxTtl: { type: integer, minimum: 0, maximum: 86400 }
         recursionNetworks: { type: array, items: { type: string }, description: "CIDR allowed to use recursion (forwarders). Local zones answer everyone." }
         extraListenAddresses: { type: array, items: { type: string }, description: "Extra IPs to listen on (e.g. 127.0.0.1). The unspecified addresses 0.0.0.0 and :: are refused." }
+        recursive: { type: boolean, description: "Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false." }
 
     DnsStatus:
       type: object

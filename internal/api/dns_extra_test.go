@@ -29,3 +29,24 @@ func TestDHCP6Settings(t *testing.T) {
 		t.Fatalf("saved: %+v", v)
 	}
 }
+
+func TestDNSRecursiveSetting(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	var st struct {
+		Recursive         bool
+		RecursionNetworks []string
+		CacheMaxTTL       int `json:"cacheMaxTtl"`
+	}
+	if s := c.do("GET", "/api/v1/dns/settings", nil, &st); s != 200 || st.Recursive {
+		t.Fatalf("default: %d %+v", s, st)
+	}
+	body := map[string]any{"cacheSize": 100, "cacheMaxTtl": 3600, "recursionNetworks": []string{"10.0.0.0/8"}, "recursive": true}
+	if s := c.do("PUT", "/api/v1/dns/settings", body, &st); s != 200 || !st.Recursive {
+		t.Fatalf("put: %d %+v", s, st)
+	}
+	st.Recursive = false
+	if c.do("GET", "/api/v1/dns/settings", nil, &st); !st.Recursive || st.CacheMaxTTL != 3600 {
+		t.Fatalf("saved: %+v", st)
+	}
+}

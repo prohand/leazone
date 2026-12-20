@@ -31,6 +31,10 @@
   haut, connexion et double vérification, bandeaux, tableaux (recherche, pages, sélection), palette ⌘K, tableau de
   bord et page *Baux* ; dates et nombres au format anglais. Les autres pages et les messages d'erreur envoyés par
   le serveur restent en français pour l'instant (un texte non traduit s'affiche en français).
+- **Résolution récursive** (*Paramètres > DNS*, désactivée par défaut) : Leazone peut résoudre les noms lui-même
+  depuis les serveurs racine, sans redirecteur. Les redirecteurs globaux sont alors ignorés, les conditionnels
+  restent utilisés. Protégé contre l'empoisonnement (contrôle de la zone de chaque réponse, port et identifiant au
+  hasard) et les boucles. Il faut une sortie UDP/TCP 53 vers Internet. API : champ `recursive` de `/dns/settings`.
 - **DHCPv6 sans état** (en bas de la page *Étendues*) : donne aux appareils IPv6 les serveurs DNS et le domaine de
   recherche (RFC 3736), sur les interfaces choisies ou par relais. Pas d'attribution d'adresses (SLAAC s'en
   charge ; le routeur doit mettre le drapeau O dans ses annonces). Port UDP 547. API : `GET/PUT /dhcp/v6`.
