@@ -652,6 +652,7 @@ paths:
                 trustedProxies: { type: array, items: { type: string } }
                 logLevel: { type: string, enum: [debug, info, warn, error] }
                 autoBackup: { type: boolean }
+                updateCheck: { type: boolean, description: "Check once a day for a new release" }
                 backupPassword: { type: string, description: "empty = keep the saved password" }
       responses:
         "200":
@@ -682,6 +683,26 @@ paths:
       summary: Restart this node (admin, step-up)
       responses:
         "200": { $ref: "#/components/responses/Restarting" }
+
+  /system/update:
+    get:
+      summary: Result of the last check for a new release (admin). Checked one minute after the start, then once a day, unless turned off in the general settings.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateState" }
+
+  /system/update/check:
+    post:
+      summary: Check now for a new release (admin). Nothing is downloaded or installed.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateState" }
 
   /settings/security:
     get:
@@ -2240,19 +2261,32 @@ components:
 
     GeneralSettings:
       type: object
-      required: [publicUrl, trustedProxies, logLevel, autoBackup, backupPasswordSet, httpListen, nodeName, fixed]
+      required: [publicUrl, trustedProxies, logLevel, autoBackup, backupPasswordSet, updateCheck, httpListen, nodeName, fixed]
       properties:
         publicUrl: { type: string }
         trustedProxies: { type: array, items: { type: string } }
         logLevel: { type: string }
         autoBackup: { type: boolean }
         backupPasswordSet: { type: boolean }
+        updateCheck: { type: boolean, description: "Daily check for a new release" }
         httpListen: { type: string, description: "Address of the web interface of this node" }
         nodeName: { type: string }
         fixed:
           type: object
           description: "Setting name (publicUrl, trustedProxies, logLevel, httpListen, backupPassword, cluster) -> environment variable or file that sets it"
           additionalProperties: { type: string }
+
+    UpdateState:
+      type: object
+      required: [enabled, current, latest, url, available, checkedAt]
+      properties:
+        enabled: { type: boolean }
+        current: { type: string, description: "Installed version" }
+        latest: { type: string, description: "Latest published version (empty before the first check)" }
+        url: { type: string, description: "Release notes (GitHub), may be empty" }
+        available: { type: boolean, description: "latest is newer than current (never for a development build)" }
+        checkedAt: { type: string, format: date-time, nullable: true }
+        error: { type: string, description: "Why the last check failed" }
 
     ClusterSetupView:
       type: object

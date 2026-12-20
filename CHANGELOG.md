@@ -26,6 +26,10 @@
 - **Blocage selon l'heure** (*Blocage > Où bloquer*) : une règle peut ne s'appliquer qu'à certains jours et heures
   (ex : VLAN des enfants bloqué de 21 h à 7 h). Passage de minuit géré, heure du serveur (`TZ`). Hors de ces heures,
   la règle moins précise suivante ou le réglage par défaut s'applique. API : champ `schedule` des règles.
+- **Alerte de nouvelle version** : une fois par jour, Leazone regarde sur GitHub la dernière version publiée. Les
+  administrateurs voient « Leazone X disponible » en bas du menu, et l'alerte « Nouvelle version disponible » part
+  par les canaux de notification. Rien n'est téléchargé ni installé. Désactivable dans *Paramètres > Général >
+  Mises à jour* (bouton « Vérifier maintenant »). API : `GET /system/update`, `POST /system/update/check`.
 
 ## 1.5.1
 

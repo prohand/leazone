@@ -523,7 +523,7 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 Canaux : **webhook** (JSON, compatible Slack/Mattermost/Discord), **ntfy**, **e-mail** (SMTP) et **syslog**
 (RFC 5424, UDP ou TCP), plusieurs à la fois, avec un bouton **Tester**. Événements : bascule HA, changement de rôle,
 autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat bientôt expiré, liste de
-blocage pas à jour, sauvegarde en échec. Un message « résolu » suit quand le problème disparaît ; la même alerte
+blocage pas à jour, sauvegarde en échec, nouvelle version publiée. Un message « résolu » suit quand le problème disparaît ; la même alerte
 n'est pas renvoyée avant 30 min (réglable). Les mots de passe et jetons des canaux sont chiffrés et jamais
 réaffichés.
 
@@ -708,6 +708,10 @@ passkeys créées avant ce changement ne marchent plus : reconnectez-vous avec u
 puis recréez votre passkey. Seules les adresses de la liste sont acceptées (pas tous les sous-domaines).
 
 ### Mise à jour sans coupure
+
+Leazone regarde une fois par jour sur GitHub si une nouvelle version existe (seule la version installée est
+envoyée, dans l'en-tête `User-Agent`). Les administrateurs le voient en bas du menu. Pour couper cette vérification
+(serveur sans accès à Internet) : *Paramètres > Général > Mises à jour*.
 
 1. Mettez à jour le **secondaire** :
    ```bash

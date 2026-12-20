@@ -1,5 +1,7 @@
 import { NavLink, useLocation, useNavigate } from "react-router"
-import { ChevronsUpDown, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react"
+import { useQuery } from "@tanstack/react-query"
+import { ArrowUpCircle, ChevronsUpDown, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-react"
+import { updateQuery } from "@/api/queries"
 import type { Role } from "@/api/types"
 import {
   DropdownMenu,
@@ -81,9 +83,29 @@ export function AppSidebar() {
         ))}
       </SidebarContent>
       <SidebarFooter>
+        {user?.role === "admin" && <UpdateNotice onNavigate={closeOnMobile} />}
         <AccountMenu username={user?.username ?? ""} role={user?.role} onNavigate={closeOnMobile} />
       </SidebarFooter>
     </Sidebar>
+  )
+}
+
+/** Admins: a new release is published (daily check). */
+function UpdateNotice({ onNavigate }: { onNavigate: () => void }) {
+  const { data } = useQuery(updateQuery)
+  if (!data?.available) return null
+  const label = `Leazone ${data.latest} disponible`
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton asChild tooltip={label} className="text-brand hover:text-brand" data-testid="update-notice">
+          <NavLink to="/settings?tab=general" onClick={onNavigate}>
+            <ArrowUpCircle />
+            <span>{label}</span>
+          </NavLink>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
   )
 }
 

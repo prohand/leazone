@@ -44,6 +44,8 @@ type General struct {
 	TrustedProxies []string `json:"trustedProxies"`
 	LogLevel       string   `json:"logLevel"`
 	AutoBackup     bool     `json:"autoBackup"`
+	// NoUpdateCheck turns off the daily check for a new release.
+	NoUpdateCheck bool `json:"noUpdateCheck,omitempty"`
 	// BackupPassword is sealed with the data key (shared by the nodes).
 	BackupPassword string `json:"backupPasswordSealed,omitempty"`
 }
@@ -140,6 +142,7 @@ type GeneralUpdate struct {
 	TrustedProxies *[]string `json:"trustedProxies"`
 	LogLevel       *string   `json:"logLevel"`
 	AutoBackup     *bool     `json:"autoBackup"`
+	UpdateCheck    *bool     `json:"updateCheck"`
 	// BackupPassword: "" keeps the saved password.
 	BackupPassword string `json:"backupPassword"`
 }
@@ -216,6 +219,9 @@ func (m *Manager) SetGeneral(ctx context.Context, in GeneralUpdate) (General, er
 	}
 	if in.AutoBackup != nil {
 		g.AutoBackup = *in.AutoBackup
+	}
+	if in.UpdateCheck != nil {
+		g.NoUpdateCheck = !*in.UpdateCheck
 	}
 	if in.BackupPassword != "" {
 		if len([]rune(in.BackupPassword)) < MinBackupPassword {

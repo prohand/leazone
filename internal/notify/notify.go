@@ -50,6 +50,7 @@ const (
 	EvTLS       = "tls.expiry"
 	EvBlocklist = "blocking.update"
 	EvBackup    = "backup.failed"
+	EvUpdate    = "system.update"
 )
 
 // EventType describes an event offered in the UI.
@@ -72,6 +73,7 @@ var EventTypes = []EventType{
 	{EvTLS, "Certificat HTTPS bientôt expiré", "Le certificat expire dans moins de 14 jours.", true},
 	{EvBlocklist, "Liste de blocage pas à jour", "Le téléchargement d'une liste de blocage a échoué.", true},
 	{EvBackup, "Sauvegarde automatique en échec", "La sauvegarde quotidienne n'a pas pu être écrite.", true},
+	{EvUpdate, "Nouvelle version disponible", "Une nouvelle version de Leazone est publiée (vérification quotidienne).", false},
 }
 
 func knownEvent(t string) bool {

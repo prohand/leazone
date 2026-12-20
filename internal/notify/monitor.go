@@ -295,6 +295,17 @@ func (s *Service) BackupResult(ctx context.Context, err error) {
 		Text: fmt.Sprintf("Le nœud %s a de nouveau écrit sa sauvegarde automatique.", s.Node)})
 }
 
+// NewVersion tells that a newer release is published. Cluster-wide: the
+// primary sends it once.
+func (s *Service) NewVersion(ctx context.Context, current, latest, link string) {
+	text := fmt.Sprintf("La version %s de Leazone est publiée (installée : %s).", latest, current)
+	if link != "" {
+		text += " Notes de version : " + link
+	}
+	s.Notify(ctx, Event{Type: EvUpdate, Key: latest, Scope: ScopeCluster, Severity: SevInfo,
+		Title: "Leazone " + latest + " disponible", Text: text})
+}
+
 // Failover reason given by the cluster when the primary stopped answering.
 const failoverReason = "le primaire ne répond plus"
 

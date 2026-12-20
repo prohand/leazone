@@ -28,6 +28,7 @@ import (
 	"github.com/prohand/leazone/internal/store"
 	"github.com/prohand/leazone/internal/sysconf"
 	"github.com/prohand/leazone/internal/tlsmgr"
+	"github.com/prohand/leazone/internal/update"
 )
 
 // Server holds the dependencies of the HTTP handlers.
@@ -67,6 +68,7 @@ type Server struct {
 	restart func()
 	// setupCode is asked by the first start page ("" = no setup).
 	setupCode string
+	update    *update.Checker
 	setupMu   sync.Mutex
 	hasUsers  atomic.Bool
 }
@@ -105,12 +107,14 @@ type Deps struct {
 	Restart func()
 	// SetupCode is the code of the first start page ("" when accounts exist).
 	SetupCode string
+	// Update checks for a new release (nil: no check).
+	Update *update.Checker
 }
 
 // New builds the server and registers all routes.
 func New(d Deps) *Server {
 	s := &Server{cfg: d.Config, db: d.DB, auth: d.Auth, audit: d.Audit, tls: d.TLS, dns: d.DNS, dhcp: d.DHCP, cluster: d.Cluster, blocking: d.Blocking, stats: d.Stats, qlog: d.QueryLog, backup: d.Backup, afterRestore: d.AfterRestore, log: d.Log, ui: d.UI,
-		spec: d.Spec, mux: http.NewServeMux(), sys: d.Sys, restart: d.Restart, setupCode: d.SetupCode}
+		spec: d.Spec, mux: http.NewServeMux(), sys: d.Sys, restart: d.Restart, setupCode: d.SetupCode, update: d.Update}
 	if s.sys == nil {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
 	}

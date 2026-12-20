@@ -107,7 +107,7 @@ func localRoute(method, path string) bool {
 		return true
 	case path == "/dns/lookup", path == "/dns/forwarders/test", path == "/dns/forwarders/{id}/test", path == "/dns/cache/flush",
 		path == "/blocking/refresh", path == "/blocking/check", path == "/logs/purge", path == "/backup",
-		path == "/settings/notifications/test", path == "/dhcp/wake":
+		path == "/settings/notifications/test", path == "/dhcp/wake", path == "/system/update/check":
 		return true
 	case method == http.MethodDelete && (path == "/me/sessions/{id}" || path == "/dhcp/leases/{scope}/{ip}"):
 		return true

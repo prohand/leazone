@@ -130,6 +130,7 @@ export type RestoreResult = S["RestoreResult"]
 
 // ---- Settings saved from the interface (formerly environment variables) ----
 export type GeneralSettings = S["GeneralSettings"]
+export type UpdateState = S["UpdateState"]
 export type ClusterSetup = S["ClusterSetup"]
 export type ClusterSetupView = S["ClusterSetupView"]
 export type ClusterSetupRequest = S["ClusterSetupRequest"]

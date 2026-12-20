@@ -16,6 +16,7 @@ export const qk = {
   users: ["users"] as const,
   securitySettings: ["settings", "security"] as const,
   generalSettings: ["settings", "general"] as const,
+  update: ["system", "update"] as const,
   clusterSetup: ["cluster", "setup"] as const,
   tls: ["settings", "tls"] as const,
   acme: ["settings", "tls", "acme"] as const,
@@ -85,6 +86,13 @@ export const systemInfoQuery = queryOptions({
 export const generalSettingsQuery = queryOptions({
   queryKey: qk.generalSettings,
   queryFn: () => api.get("/settings/general"),
+})
+
+/** Last check for a new release (admins only). */
+export const updateQuery = queryOptions({
+  queryKey: qk.update,
+  queryFn: () => api.get("/system/update"),
+  staleTime: 60 * 60_000,
 })
 
 export const clusterSetupQuery = queryOptions({

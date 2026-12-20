@@ -1625,6 +1625,8 @@ export interface paths {
                         /** @enum {string} */
                         logLevel?: "debug" | "info" | "warn" | "error";
                         autoBackup?: boolean;
+                        /** @description Check once a day for a new release */
+                        updateCheck?: boolean;
                         /** @description empty = keep the saved password */
                         backupPassword?: string;
                     };
@@ -1706,6 +1708,78 @@ export interface paths {
             requestBody?: never;
             responses: {
                 200: components["responses"]["Restarting"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Result of the last check for a new release (admin). Checked one minute after the start, then once a day, unless turned off in the general settings. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UpdateState"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/update/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check now for a new release (admin). Nothing is downloaded or installed. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UpdateState"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -5884,6 +5958,8 @@ export interface components {
             logLevel: string;
             autoBackup: boolean;
             backupPasswordSet: boolean;
+            /** @description Daily check for a new release */
+            updateCheck: boolean;
             /** @description Address of the web interface of this node */
             httpListen: string;
             nodeName: string;
@@ -5891,6 +5967,21 @@ export interface components {
             fixed: {
                 [key: string]: string;
             };
+        };
+        UpdateState: {
+            enabled: boolean;
+            /** @description Installed version */
+            current: string;
+            /** @description Latest published version (empty before the first check) */
+            latest: string;
+            /** @description Release notes (GitHub), may be empty */
+            url: string;
+            /** @description latest is newer than current (never for a development build) */
+            available: boolean;
+            /** Format: date-time */
+            checkedAt: string | null;
+            /** @description Why the last check failed */
+            error?: string;
         };
         ClusterSetupView: {
             nodeName: string;
