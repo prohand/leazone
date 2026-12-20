@@ -1,6 +1,6 @@
 # Changements
 
-## 1.6.0 (en cours)
+## 1.6.0
 
 ### Nouveautés
 
