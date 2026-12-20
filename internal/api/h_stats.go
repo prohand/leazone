@@ -51,6 +51,35 @@ type statsResp struct {
 	// primary in the period (newest first).
 	HA        []haNode           `json:"ha"`
 	Failovers []proto.EpochStart `json:"failovers"`
+	// Previous: totals of the period of the same length just before, for
+	// the comparison (since is nil when there is no data then).
+	Previous statsPrev `json:"previous"`
+}
+
+type statsPrev struct {
+	From  time.Time        `json:"from"`
+	To    time.Time        `json:"to"`
+	Since *time.Time       `json:"since"`
+	DNS   statsPrevDNS     `json:"dns"`
+	DHCP  stats.DHCPCounts `json:"dhcp"`
+}
+
+type statsPrevDNS struct {
+	Queries      uint64  `json:"queries"`
+	Cached       uint64  `json:"cached"`
+	Blocked      uint64  `json:"blocked"`
+	Failed       uint64  `json:"failed"`
+	NXDomain     uint64  `json:"nxdomain"`
+	PeakQPS      float64 `json:"peakQps"`
+	LatencyP50Ms float64 `json:"latencyP50Ms"`
+	LatencyP95Ms float64 `json:"latencyP95Ms"`
+}
+
+func prevOf(r stats.Report) statsPrev {
+	d := r.DNS
+	return statsPrev{From: r.From, To: r.To, Since: r.Since, DHCP: r.DHCP.Totals, DNS: statsPrevDNS{Queries: d.Queries,
+		Cached: d.Cached, Blocked: d.Blocked, Failed: d.Failed, NXDomain: d.NXDomain, PeakQPS: d.PeakQPS,
+		LatencyP50Ms: d.LatencyP50Ms, LatencyP95Ms: d.LatencyP95Ms}}
 }
 
 type statsNode struct {
@@ -111,7 +140,10 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	from, to, bucket := statsRange(time.Now(), period, off)
-	self, err := s.localStatsHours(ctx, from.Unix(), to.Unix())
+	// The hours of the previous period too (same length, just before): one
+	// read for both, split by Aggregate.
+	prevFrom := from.Add(-to.Sub(from))
+	self, err := s.localStatsHours(ctx, prevFrom.Unix(), to.Unix())
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -152,7 +184,7 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 		known := scope == "all" || scope == "self" || scope == selfNode.ID
 		var peers []cluster.PeerHours
 		if scope != "self" && scope != selfNode.ID {
-			peers = s.cluster.PeerStats(ctx, from.Unix(), to.Unix())
+			peers = s.cluster.PeerStats(ctx, prevFrom.Unix(), to.Unix())
 		}
 		for _, p := range peers {
 			if scope != "all" && scope != p.ID {
@@ -188,7 +220,9 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 			out.HA = append(out.HA, haNode{ID: n.ID, Name: n.Name, Self: n.Self, HAReport: rep})
 		}
 	}
-	out.Report = stats.Aggregate(stats.Sum(lists...), from, to, bucket, 20)
+	all := stats.Sum(lists...)
+	out.Report = stats.Aggregate(all, from, to, bucket, 20)
+	out.Previous = prevOf(stats.Aggregate(all, prevFrom, from, bucket, 1))
 	if s.dhcp != nil {
 		out.ClientNames = s.leaseNames(out.DNS.TopClients)
 		scopes, err := s.dhcp.Conf.Scopes(ctx)

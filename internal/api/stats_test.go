@@ -31,7 +31,11 @@ func TestStatsEndpoint(t *testing.T) {
 	old := now.Add(-72 * time.Hour).Unix()
 	old -= old % 3600
 	b, _ := json.Marshal(stats.Hour{Start: old, Queries: 500, Sources: map[string]uint64{"forwarder": 500}, Domains: map[string]uint64{"old.example": 500}})
-	if err := h.qlog.SaveStatsHours(context.Background(), map[int64][]byte{old: b}); err != nil {
+	// Saved: 33 days ago, only in the period before "30 days" (comparison).
+	older := now.Add(-33 * 24 * time.Hour).Unix()
+	older -= older % 3600
+	b2, _ := json.Marshal(stats.Hour{Start: older, Queries: 200, Sources: map[string]uint64{"blocked": 200}})
+	if err := h.qlog.SaveStatsHours(context.Background(), map[int64][]byte{old: b, older: b2}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -56,7 +60,12 @@ func TestStatsEndpoint(t *testing.T) {
 				AvgMs *float64
 			}
 		}
-		DHCP struct{ Totals struct{ Ack uint64 } }
+		DHCP     struct{ Totals struct{ Ack uint64 } }
+		Previous struct {
+			From, To time.Time
+			Since    *time.Time
+			DNS      struct{ Queries, Blocked uint64 }
+		}
 	}
 	var r24 resp
 	if s := ro.do("GET", "/api/v1/stats", nil, &r24); s != 200 {
@@ -74,6 +83,9 @@ func TestStatsEndpoint(t *testing.T) {
 	if r24.DNS.Queries != 11 || r24.DNS.Cached != 10 || r24.DNS.NXDomain != 1 || r24.DNS.Forwarded != 0 || r24.DHCP.Totals.Ack != 1 {
 		t.Fatalf("24h totals: %+v", r24.DNS)
 	}
+	if r24.Previous.Since != nil || r24.Previous.DNS.Queries != 0 || !r24.Previous.To.Equal(r24.Previous.From.Add(24*time.Hour)) {
+		t.Fatalf("24h previous: %+v", r24.Previous)
+	}
 	var r7 resp
 	if s := c.do("GET", "/api/v1/stats?period=7d&utcOffset=60", nil, &r7); s != 200 {
 		t.Fatalf("stats 7d: %d", s)
@@ -84,6 +96,9 @@ func TestStatsEndpoint(t *testing.T) {
 	var r30 resp
 	if s := c.do("GET", "/api/v1/stats?period=30d&utcOffset=60", nil, &r30); s != 200 || r30.BucketSeconds != 86400 || len(r30.DNS.Series) != 30 || r30.DNS.Queries != 511 {
 		t.Fatalf("30d: %d %+v", s, r30)
+	}
+	if r30.Previous.Since == nil || r30.Previous.DNS.Queries != 200 || r30.Previous.DNS.Blocked != 200 {
+		t.Fatalf("30d previous: %+v", r30.Previous)
 	}
 	for _, q := range []string{"period=1y", "utcOffset=abc", "utcOffset=9999"} {
 		if s := c.do("GET", "/api/v1/stats?"+q, nil, nil); s != 400 && s != 422 {

@@ -13,6 +13,10 @@
 - **Carte des adresses d'une étendue** (*Étendues > Carte des adresses*, ou clic sur le remplissage) : une case par
   IP du réseau. Bail actif, offerte, réservée, libre, conflit, exclue, hors plage, passerelle. Recherche (IP, MAC,
   nom), filtre par légende, détail au survol et lien vers la fiche du client. Le tableau de bord y mène aussi.
+- **Statistiques : comparaison avec la période d'avant.** Chaque chiffre clé (requêtes, pic, cache, NXDOMAIN,
+  échecs, temps de réponse, attributions, refus, conflits) montre l'écart avec la période de même durée juste
+  avant : ▲/▼ en %, ou en points pour les taux ; vert quand c'est mieux, rouge quand c'est moins bien. API :
+  champ `previous` de `GET /stats`.
 
 ## 1.5.1
 

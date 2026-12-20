@@ -7215,6 +7215,26 @@ export interface components {
                     total?: number | null;
                 }[];
             }[];
+            /** @description Totals of the period of the same length just before (comparison). since is null without data. */
+            previous?: {
+                /** Format: date-time */
+                from?: string;
+                /** Format: date-time */
+                to?: string;
+                /** Format: date-time */
+                since?: string | null;
+                dns?: {
+                    queries?: number;
+                    cached?: number;
+                    blocked?: number;
+                    failed?: number;
+                    nxdomain?: number;
+                    peakQps?: number;
+                    latencyP50Ms?: number;
+                    latencyP95Ms?: number;
+                };
+                dhcp?: components["schemas"]["DhcpCounts"];
+            };
             /** @description Changes of primary in the period, newest first */
             failovers?: {
                 epoch?: number;

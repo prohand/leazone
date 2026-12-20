@@ -34,18 +34,57 @@ export function ms(v?: number): string {
 export const when = (t?: string | null) => (t ? whenFmt.format(new Date(t)) : "")
 export const day = (t?: string | null) => (t ? dayFmt.format(new Date(t)) : "")
 
+export type Delta = {
+  /** Change: percent of the previous value ("pct") or difference of two percentages ("pts"). */
+  value: number
+  unit: "pct" | "pts"
+  /** Which way is good news (colours the arrow); none: neutral. */
+  good?: "up" | "down"
+}
+
+/** Change in percent of the previous value; null when there is nothing to compare with. */
+export function deltaPct(cur?: number, prev?: number, good?: Delta["good"]): Delta | null {
+  if (cur === undefined || prev === undefined || !prev) return null
+  return { value: ((cur - prev) / prev) * 100, unit: "pct", good }
+}
+
+/** Change of a share (a / b), in points; null without previous data. */
+export function deltaPts(a?: number, b?: number, pa?: number, pb?: number, good?: Delta["good"]): Delta | null {
+  if (!b || !pb) return null
+  return { value: (((a ?? 0) / b) * 100 - ((pa ?? 0) / pb) * 100), unit: "pts", good }
+}
+
+const fmtDelta = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1, signDisplay: "exceptZero" })
+
+/** "▲ 12 %" / "▼ 0,8 pt", green or red when one way is good news. */
+export function DeltaBadge({ d, period }: { d: Delta; period?: string }) {
+  const v = Math.abs(d.value) < 0.05 ? 0 : d.value
+  const up = v > 0
+  const tone = !v || !d.good ? "text-muted-foreground" : (up ? d.good === "up" : d.good === "down") ? "text-success" : "text-destructive"
+  const text = d.unit === "pct" ? `${fmtDelta.format(v)} %` : `${fmtDelta.format(v)} pt${Math.abs(v) >= 2 ? "s" : ""}`
+  return (
+    <span className={cn("inline-flex items-center gap-0.5 text-xs font-medium tabular-nums", tone)} title={`Par rapport ${period ?? "à la période précédente"}`}>
+      <span aria-hidden>{!v ? "=" : up ? "▲" : "▼"}</span>
+      <span className="sr-only">{!v ? "stable" : up ? "en hausse" : "en baisse"}</span>
+      {text}
+    </span>
+  )
+}
+
 export function Kpi({
   title,
   value,
   hint,
   tone,
   loading,
+  delta,
 }: {
   title: string
   value: string
   hint?: React.ReactNode
   tone?: "warning" | "alert"
   loading?: boolean
+  delta?: Delta | null
 }) {
   return (
     <Card className="gap-1 py-4" data-testid={`stat-${title}`}>
@@ -54,8 +93,11 @@ export function Kpi({
         {loading ? (
           <Skeleton className="my-1 h-8 w-20" />
         ) : (
-          <p className={cn("mt-1 text-2xl font-semibold tracking-tight tabular-nums", tone === "warning" && "text-warning", tone === "alert" && "text-destructive")}>
-            {value}
+          <p className="mt-1 flex flex-wrap items-baseline gap-x-2">
+            <span className={cn("text-2xl font-semibold tracking-tight tabular-nums", tone === "warning" && "text-warning", tone === "alert" && "text-destructive")}>
+              {value}
+            </span>
+            {delta && <DeltaBadge d={delta} />}
           </p>
         )}
         <p className="mt-0.5 min-h-4 text-xs text-muted-foreground">{loading ? "" : hint}</p>

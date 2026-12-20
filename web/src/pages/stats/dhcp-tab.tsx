@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
-import { Kpi, share } from "./common"
+import { Kpi, deltaPct, share } from "./common"
 import { LOCALE } from "@/lib/format"
 
 const pct = (used?: number | null, size?: number | null) => (used === null || used === undefined || !size ? null : Math.round((used / size) * 1000) / 10)
@@ -19,6 +19,7 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
   const used = scopes.reduce((a, x) => a + (x.used ?? 0), 0)
   const size = scopes.reduce((a, x) => a + (x.size ?? 0), 0)
   const requests = (t?.ack ?? 0) + (t?.nak ?? 0)
+  const p = s?.previous?.since ? s.previous.dhcp : undefined
   const history = new Map((s?.dhcp?.scopes ?? []).map((h) => [h.id, h.series ?? []]))
   // The 5 fullest scopes get a line in the chart (5 colours), in name order
   // so a scope keeps its colour; the table shows the same colour.
@@ -46,13 +47,20 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
           hint={size ? `${fmtInt.format(used)} sur ${fmtInt.format(size)} maintenant` : "aucune étendue"}
           loading={loading}
         />
-        <Kpi title="Attributions" value={fmtInt.format(t?.ack ?? 0)} hint="baux donnés ou renouvelés (ACK)" loading={loading} />
-        <Kpi title="Offres" value={fmtInt.format(t?.offer ?? 0)} hint="réponses aux DISCOVER (OFFER)" loading={loading} />
+        <Kpi
+          title="Attributions"
+          value={fmtInt.format(t?.ack ?? 0)}
+          hint="baux donnés ou renouvelés (ACK)"
+          delta={deltaPct(t?.ack ?? 0, p?.ack)}
+          loading={loading}
+        />
+        <Kpi title="Offres" value={fmtInt.format(t?.offer ?? 0)} hint="réponses aux DISCOVER (OFFER)" delta={deltaPct(t?.offer ?? 0, p?.offer)} loading={loading} />
         <Kpi
           title="Refus (NAK)"
           value={fmtInt.format(t?.nak ?? 0)}
           hint={requests ? `${share(t?.nak, requests)} des demandes` : "adresse demandée refusée"}
           tone={requests && (t?.nak ?? 0) / requests >= 0.05 ? "warning" : undefined}
+          delta={deltaPct(t?.nak ?? 0, p?.nak, "down")}
           loading={loading}
         />
         <Kpi
@@ -60,6 +68,7 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
           value={fmtInt.format(t?.decline ?? 0)}
           hint="adresse déjà utilisée sur le réseau"
           tone={(t?.decline ?? 0) > 0 ? "warning" : undefined}
+          delta={deltaPct(t?.decline ?? 0, p?.decline, "down")}
           loading={loading}
         />
         <Kpi title="Ignorées" value={fmtInt.format(t?.ignored ?? 0)} hint="pas d'étendue ou trop de demandes" loading={loading} />

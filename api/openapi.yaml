@@ -3503,6 +3503,25 @@ components:
                     witnessPct: { type: [number, "null"] }
                     leases: { type: [integer, "null"], description: "Active leases last given or renewed by this node" }
                     total: { type: [integer, "null"] }
+        previous:
+          type: object
+          description: "Totals of the period of the same length just before (comparison). since is null without data."
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+            since: { type: [string, "null"], format: date-time }
+            dns:
+              type: object
+              properties:
+                queries: { type: integer }
+                cached: { type: integer }
+                blocked: { type: integer }
+                failed: { type: integer }
+                nxdomain: { type: integer }
+                peakQps: { type: number }
+                latencyP50Ms: { type: number }
+                latencyP95Ms: { type: number }
+            dhcp: { $ref: "#/components/schemas/DhcpCounts" }
         failovers:
           type: array
           description: "Changes of primary in the period, newest first"

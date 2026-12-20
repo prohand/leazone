@@ -56,6 +56,7 @@ export default function StatsPage() {
               {scopeName.charAt(0).toUpperCase() + scopeName.slice(1)} · une valeur par {s.bucketSeconds && s.bucketSeconds >= 86400 ? "jour" : "heure"} · historique gardé{" "}
               {s.retentionDays} jours
               {s.since ? `, données depuis le ${day(s.since)}` : ""}
+              {s.previous?.since ? ` · ▲▼ : écart avec les ${periods.find((x) => x.value === period)?.label} d'avant` : ""}
             </span>
           ) : (
             "DNS et DHCP sur une période."
