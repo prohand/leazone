@@ -1466,6 +1466,33 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation" }
+  /dhcp/devices:
+    get:
+      summary: Devices seen on the network (MAC of an active lease), the newest first. Learned on each node every 30 s; devices present at the first check are dated from that check.
+      parameters:
+        - { name: days, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 3650, default: 7 }, description: "First seen within these days" }
+      responses:
+        "200":
+          description: OK (1000 devices at most)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Device" } }
+  /dhcp/devices/{mac}:
+    get:
+      summary: When a device was first seen
+      parameters:
+        - { name: mac, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "404": { $ref: "#/components/responses/Problem" }
   /dhcp/wake:
     post:
       summary: Wake-on-LAN (leases.write)
@@ -3059,6 +3086,16 @@ components:
             id: { type: string }
             scopeName: { type: string }
             createdAt: { type: string, format: date-time }
+
+    Device:
+      type: object
+      required: [mac, firstSeen, ip, hostname, scopeId]
+      properties:
+        mac: { type: string }
+        firstSeen: { type: string, format: date-time }
+        ip: { type: string, description: "Address at first sight" }
+        hostname: { type: string }
+        scopeId: { type: string }
 
     Lease:
       type: object

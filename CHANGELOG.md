@@ -26,6 +26,11 @@
 - **Blocage selon l'heure** (*Blocage > Où bloquer*) : une règle peut ne s'appliquer qu'à certains jours et heures
   (ex : VLAN des enfants bloqué de 21 h à 7 h). Passage de minuit géré, heure du serveur (`TZ`). Hors de ces heures,
   la règle moins précise suivante ou le réglage par défaut s'applique. API : champ `schedule` des règles.
+- **Alerte « nouvel appareil »** (*Paramètres > Notifications*, désactivée au départ) : un message quand une MAC
+  jamais vue prend une adresse DHCP (pas celles qui ont une réservation). Les appareils déjà là au premier
+  démarrage de cette version sont appris sans alerte ; au-delà de 5 nouveaux d'un coup, un seul message les liste.
+  Badge « nouveau » dans les baux (vu depuis moins de 24 h) et date du premier bail sur la fiche client.
+  API : `GET /dhcp/devices`, `GET /dhcp/devices/{mac}`.
 - **Alerte de nouvelle version** : une fois par jour, Leazone regarde sur GitHub la dernière version publiée. Les
   administrateurs voient « Leazone X disponible » en bas du menu, et l'alerte « Nouvelle version disponible » part
   par les canaux de notification. Rien n'est téléchargé ni installé. Désactivable dans *Paramètres > Général >

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookmarkPlus, Download, History, MonitorSmartphone, MoreHorizontal, Power, SearchCode, Unplug } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
-import { leasesQuery, qk, scopesQuery, type LeaseFilters } from "@/api/queries"
+import { leasesQuery, newDevicesQuery, qk, scopesQuery, type LeaseFilters } from "@/api/queries"
 import type { Lease, LeaseState } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
@@ -28,7 +28,7 @@ import { useClusterView, usePermissions } from "@/hooks/use-cluster"
 import { clientPath } from "@/lib/clients"
 import { downloadCsv, fileDate } from "@/lib/csv"
 import { ipToInt, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
-import { formatDateTime, formatRelativeShort, LOCALE } from "@/lib/format"
+import { formatDateTime, formatRelative, formatRelativeShort, LOCALE } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useWake } from "@/pages/clients/wake-button"
 
@@ -171,6 +171,8 @@ export default function LeasesPage() {
   }
   const list = useQuery(leasesQuery(filters))
   const scopes = useQuery(scopesQuery)
+  const recent = useQuery(newDevicesQuery(1))
+  const newMacs = React.useMemo(() => new Map((recent.data?.items ?? []).map((d) => [d.mac, d.firstSeen])), [recent.data])
 
   const [releasing, setReleasing] = React.useState<Lease | null>(null)
 
@@ -225,6 +227,16 @@ export default function LeasesPage() {
               {row.original.reserved && (
                 <Badge variant="outline" className="border-brand/40 text-brand">
                   réservé
+                </Badge>
+              )}
+              {!row.original.reserved && row.original.mac && newMacs.has(row.original.mac.toLowerCase()) && (
+                <Badge
+                  variant="outline"
+                  className="border-warning/50 text-warning"
+                  title={`Appareil vu pour la première fois ${formatRelative(newMacs.get(row.original.mac.toLowerCase()))}`}
+                  data-testid="new-device"
+                >
+                  nouveau
                 </Badge>
               )}
             </div>
@@ -404,7 +416,7 @@ export default function LeasesPage() {
         },
       },
     ],
-    [canWrite, canReserve, reserveMutate, wakeMutate, vlanNames, inCluster, navigate],
+    [canWrite, canReserve, reserveMutate, wakeMutate, vlanNames, newMacs, inCluster, navigate],
   )
 
   const updated = list.dataUpdatedAt ? new Date(list.dataUpdatedAt).toLocaleTimeString(LOCALE) : ""

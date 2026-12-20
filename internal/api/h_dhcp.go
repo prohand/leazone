@@ -39,6 +39,8 @@ func (s *Server) registerDHCPRoutes() {
 	s.handle("DELETE /dhcp/reservations/{id}", need(lw), s.deleteReservation)
 
 	s.handle("GET /dhcp/leases", need(auth.PermRead), s.listLeases)
+	s.handle("GET /dhcp/devices", need(auth.PermRead), s.listDevices)
+	s.handle("GET /dhcp/devices/{mac}", need(auth.PermRead), s.getDevice)
 	s.handle("DELETE /dhcp/leases/{scope}/{ip}", need(lw), s.releaseLease)
 	s.handle("POST /dhcp/leases/{scope}/{ip}/reserve", need(lw), s.reserveLease)
 	s.handle("POST /dhcp/wake", need(lw), s.wake)

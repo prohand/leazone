@@ -51,6 +51,7 @@ const (
 	EvBlocklist = "blocking.update"
 	EvBackup    = "backup.failed"
 	EvUpdate    = "system.update"
+	EvDevice    = "dhcp.device"
 )
 
 // EventType describes an event offered in the UI.
@@ -73,6 +74,7 @@ var EventTypes = []EventType{
 	{EvTLS, "Certificat HTTPS bientôt expiré", "Le certificat expire dans moins de 14 jours.", true},
 	{EvBlocklist, "Liste de blocage pas à jour", "Le téléchargement d'une liste de blocage a échoué.", true},
 	{EvBackup, "Sauvegarde automatique en échec", "La sauvegarde quotidienne n'a pas pu être écrite.", true},
+	{EvDevice, "Nouvel appareil sur le réseau", "Un appareil jamais vu prend une adresse DHCP (pas ceux qui ont une réservation). Désactivé au départ : bavard sur un réseau invités.", false},
 	{EvUpdate, "Nouvelle version disponible", "Une nouvelle version de Leazone est publiée (vérification quotidienne).", false},
 }
 
@@ -147,14 +149,21 @@ type ChannelInput struct {
 // config is stored as JSON under SettingsKey.
 type config struct {
 	Channels []storedChannel `json:"channels"`
-	// Events: a type missing from the map is on (new types are on by default).
+	// Events: a type missing from the map is on (new types are on by
+	// default), except those of offByDefault.
 	Events          map[string]bool `json:"events,omitempty"`
 	CooldownMinutes int             `json:"cooldownMinutes,omitempty"`
 }
 
+// offByDefault are the events off until the admin turns them on (noisy).
+var offByDefault = map[string]bool{EvDevice: true}
+
 func (c config) enabled(event string) bool {
 	on, ok := c.Events[event]
-	return !ok || on
+	if !ok {
+		return !offByDefault[event]
+	}
+	return on
 }
 
 func (c config) cooldown() time.Duration {

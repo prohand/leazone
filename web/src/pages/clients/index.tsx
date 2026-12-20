@@ -75,6 +75,14 @@ export default function ClientPage() {
     enabled: !!ip && !!modules.blocking,
     refetchInterval: 30_000,
   })
+  // First sight of the device (404: never seen with an active lease).
+  const device = useQuery({
+    queryKey: ["dhcp", "devices", "one", mac],
+    queryFn: () => api.get("/dhcp/devices/{mac}", { params: { mac: mac ?? "" } }),
+    enabled: !!mac,
+    retry: false,
+    staleTime: 5 * 60_000,
+  })
   const dhcpLog = useQuery({
     queryKey: [...qk.logs, "client", mac, "dhcp"],
     queryFn: () => api.get("/logs/dhcp", { query: { q: mac, limit: 30 } }),
@@ -193,6 +201,9 @@ export default function ClientPage() {
                   {lease.remoteId && <Field label="Remote-id" value={lease.remoteId} mono />}
                   {lease.servedBy && <Field label="Nœud" value={lease.servedBy} />}
                 </>
+              )}
+              {device.data?.firstSeen && (
+                <Field label="Premier bail" value={`${formatDateTime(device.data.firstSeen)} (${formatRelativeShort(device.data.firstSeen)})`} />
               )}
               {reservation?.description && <Field label="Note" value={reservation.description} />}
             </dl>

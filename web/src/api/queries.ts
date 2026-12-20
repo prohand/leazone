@@ -88,6 +88,14 @@ export const generalSettingsQuery = queryOptions({
   queryFn: () => api.get("/settings/general"),
 })
 
+/** Devices first seen in the last `days` days (new device badge). */
+export const newDevicesQuery = (days = 1) =>
+  queryOptions({
+    queryKey: ["dhcp", "devices", days] as const,
+    queryFn: () => api.get("/dhcp/devices", { query: { days } }),
+    staleTime: 60_000,
+  })
+
 /** Last check for a new release (admins only). */
 export const updateQuery = queryOptions({
   queryKey: qk.update,

@@ -20,6 +20,7 @@ import (
 	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/config"
+	"github.com/prohand/leazone/internal/devices"
 	"github.com/prohand/leazone/internal/dhcpmgr"
 	"github.com/prohand/leazone/internal/dnsmgr"
 	"github.com/prohand/leazone/internal/notify"
@@ -69,6 +70,7 @@ type Server struct {
 	// setupCode is asked by the first start page ("" = no setup).
 	setupCode string
 	update    *update.Checker
+	devices   *devices.Store
 	setupMu   sync.Mutex
 	hasUsers  atomic.Bool
 }
@@ -109,6 +111,8 @@ type Deps struct {
 	SetupCode string
 	// Update checks for a new release (nil: no check).
 	Update *update.Checker
+	// Devices remembers the devices seen (built from DB when nil).
+	Devices *devices.Store
 }
 
 // New builds the server and registers all routes.
@@ -117,6 +121,10 @@ func New(d Deps) *Server {
 		spec: d.Spec, mux: http.NewServeMux(), sys: d.Sys, restart: d.Restart, setupCode: d.SetupCode, update: d.Update}
 	if s.sys == nil {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
+	}
+	s.devices = d.Devices
+	if s.devices == nil {
+		s.devices = &devices.Store{DB: d.DB}
 	}
 	s.notify = d.Notify
 	if s.notify == nil && s.sys.Box != nil && d.Config != nil {

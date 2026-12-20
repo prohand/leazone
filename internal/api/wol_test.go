@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/netip"
 	"testing"
+
+	"github.com/prohand/leazone/internal/devices"
 )
 
 func TestWakeOnLAN(t *testing.T) {
@@ -52,4 +54,23 @@ func TestWakeOnLAN(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("refused requests must not send: %d sends", len(got))
 	}
+}
+
+func TestDevicesAPI(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	ctx := context.Background()
+	if _, err := h.srv.devices.Learn(ctx, []devices.Seen{{MAC: "aa:bb:cc:00:00:01", IP: "10.0.0.5"}}); err != nil {
+		t.Fatal(err)
+	}
+	var list struct{ Items []devices.Device }
+	if s := c.do("GET", "/api/v1/dhcp/devices?days=1", nil, &list); s != 200 || len(list.Items) != 1 || list.Items[0].IP != "10.0.0.5" {
+		t.Fatalf("list: %d %+v", s, list)
+	}
+	var d devices.Device
+	if s := c.do("GET", "/api/v1/dhcp/devices/AA:BB:CC:00:00:01", nil, &d); s != 200 || d.MAC != "aa:bb:cc:00:00:01" {
+		t.Fatalf("get: %d %+v", s, d)
+	}
+	c.expect("GET", "/api/v1/dhcp/devices/aa:bb:cc:00:00:09", nil, 404, TNotFound)
+	c.expect("GET", "/api/v1/dhcp/devices?days=0", nil, 400, TBadRequest)
 }
