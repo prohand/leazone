@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Info, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
+import { Clock, Info, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { blockingSettingsQuery, blockPoliciesQuery, interfacesQuery, qk, vlansQuery } from "@/api/queries"
@@ -18,7 +18,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { usePermissions } from "@/hooks/use-cluster"
-import { targetKindLabel } from "@/lib/blocking"
+import { scheduleLabel, targetKindLabel, weekDays, type PolicySchedule } from "@/lib/blocking"
+import { Switch } from "@/components/ui/switch"
 import { fieldError, formError } from "@/lib/errors"
 import { isCidr } from "@/lib/net"
 import { cn } from "@/lib/utils"
@@ -78,7 +79,8 @@ export function PoliciesTab() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <p className="flex max-w-2xl items-start gap-2 text-sm text-muted-foreground">
           <Info className="mt-0.5 size-4 shrink-0" />
-          La règle la plus précise gagne : réseau client, puis VLAN, puis interface. Sinon : réglage par défaut.
+          La règle la plus précise gagne : réseau client, puis VLAN, puis interface. Sinon : réglage par défaut. Une règle
+          limitée à certaines heures ne compte qu'à ces heures (heure du serveur).
         </p>
         {perms.allowed("config.write") && (
           <WriteGuard>
@@ -99,6 +101,7 @@ export function PoliciesTab() {
               <TableRow className="hover:bg-transparent">
                 <TableHead className="text-xs text-muted-foreground">Cible</TableHead>
                 <TableHead className="text-xs text-muted-foreground">Blocage</TableHead>
+                <TableHead className="text-xs text-muted-foreground">Horaires</TableHead>
                 <TableHead className="text-xs text-muted-foreground">Commentaire</TableHead>
                 <TableHead className="w-0" />
               </TableRow>
@@ -114,6 +117,16 @@ export function PoliciesTab() {
                   </TableCell>
                   <TableCell>
                     <EffectBadge enabled={p.enabled} />
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    {p.schedule ? (
+                      <span className="inline-flex items-center gap-1.5" data-testid="policy-schedule">
+                        <Clock className="size-3.5 text-muted-foreground" />
+                        {scheduleLabel(p.schedule)}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">Toujours</span>
+                    )}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">{p.comment || "—"}</TableCell>
                   <TableCell>
@@ -141,6 +154,7 @@ export function PoliciesTab() {
                   <span className="text-sm font-medium">Partout ailleurs</span>
                 </TableCell>
                 <TableCell>{settings.data ? <EffectBadge enabled={settings.data.defaultEnabled !== false} /> : "—"}</TableCell>
+                <TableCell />
                 <TableCell className="text-sm text-muted-foreground">Réglage par défaut (onglet Réglages)</TableCell>
                 <TableCell />
               </TableRow>
@@ -169,7 +183,18 @@ export function PoliciesTab() {
   )
 }
 
-type Form = { targetKind: BlockTargetKind; iface: string; vlan: string; network: string; enabled: "on" | "off"; comment: string }
+type Form = {
+  targetKind: BlockTargetKind
+  iface: string
+  vlan: string
+  network: string
+  enabled: "on" | "off"
+  comment: string
+  scheduled: boolean
+  schedule: PolicySchedule
+}
+
+const defaultSchedule: PolicySchedule = { days: [1, 2, 3, 4, 5, 6, 7], from: "21:00", to: "07:00" }
 
 function PolicyDialog({
   open,
@@ -186,7 +211,16 @@ function PolicyDialog({
   const qc = useQueryClient()
   const ifaces = useQuery({ ...interfacesQuery, enabled: open, refetchInterval: false })
   const vlanNames = useVlanNames()
-  const [form, setForm] = React.useState<Form>({ targetKind: "interface", iface: "", vlan: "", network: "", enabled: "off", comment: "" })
+  const [form, setForm] = React.useState<Form>({
+    targetKind: "interface",
+    iface: "",
+    vlan: "",
+    network: "",
+    enabled: "off",
+    comment: "",
+    scheduled: false,
+    schedule: defaultSchedule,
+  })
   const [local, setLocal] = React.useState<Record<string, string>>({})
 
   const save = useMutation({
@@ -210,6 +244,8 @@ function PolicyDialog({
         network: p?.targetKind === "network" ? p.target : "",
         enabled: p ? (p.enabled ? "on" : "off") : defaultEnabled ? "off" : "on",
         comment: p?.comment ?? "",
+        scheduled: !!p?.schedule,
+        schedule: p?.schedule ? { ...p.schedule, days: [...p.schedule.days] } : defaultSchedule,
       })
       setLocal({})
       save.reset()
@@ -241,9 +277,21 @@ function PolicyDialog({
       target = form.network.trim()
       if (!isCidr(target)) errs.target = "Réseau non valide (ex. : 192.168.20.0/24)."
     }
+    if (form.scheduled) {
+      if (form.schedule.days.length === 0) errs["schedule.days"] = "Choisissez au moins un jour."
+      if (!/^\d{2}:\d{2}$/.test(form.schedule.from)) errs["schedule.from"] = "Heure de début requise."
+      if (!/^\d{2}:\d{2}$/.test(form.schedule.to)) errs["schedule.to"] = "Heure de fin requise."
+      else if (form.schedule.to === form.schedule.from) errs["schedule.to"] = "La fin doit différer du début."
+    }
     setLocal(errs)
     if (Object.keys(errs).length) return
-    save.mutate({ targetKind: form.targetKind, target, enabled: form.enabled === "on", comment: form.comment.trim() || undefined })
+    save.mutate({
+      targetKind: form.targetKind,
+      target,
+      enabled: form.enabled === "on",
+      comment: form.comment.trim() || undefined,
+      schedule: form.scheduled ? form.schedule : null,
+    })
   }
 
   return (
@@ -322,10 +370,69 @@ function PolicyDialog({
               ))}
             </RadioGroup>
           </Field>
+          <div className="space-y-3 rounded-lg border p-3">
+            <label className="flex items-center justify-between gap-3 text-sm font-medium">
+              <span>
+                Seulement à certaines heures
+                <span className="block text-xs font-normal text-muted-foreground">
+                  Ex. : bloquer de 21 h à 7 h sur le VLAN des enfants. Heure du serveur.
+                </span>
+              </span>
+              <Switch checked={form.scheduled} onCheckedChange={(v) => set({ scheduled: v })} aria-label="Seulement à certaines heures" />
+            </label>
+            {form.scheduled && (
+              <>
+                <Field label="Jours" error={err("schedule.days")}>
+                  <div className="flex flex-wrap gap-1" role="group" aria-label="Jours">
+                    {weekDays.map((d) => {
+                      const on = form.schedule.days.includes(d.n)
+                      return (
+                        <Button
+                          key={d.n}
+                          type="button"
+                          size="icon-sm"
+                          variant={on ? "default" : "outline"}
+                          aria-pressed={on}
+                          aria-label={d.label}
+                          title={d.label}
+                          onClick={() =>
+                            set({
+                              schedule: {
+                                ...form.schedule,
+                                days: on ? form.schedule.days.filter((x) => x !== d.n) : [...form.schedule.days, d.n].sort((a, b) => a - b),
+                              },
+                            })
+                          }
+                        >
+                          {d.short}
+                        </Button>
+                      )
+                    })}
+                  </div>
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="De" htmlFor="pol-from" error={err("schedule.from")}>
+                    <Input
+                      id="pol-from"
+                      type="time"
+                      value={form.schedule.from}
+                      onChange={(e) => set({ schedule: { ...form.schedule, from: e.target.value } })}
+                    />
+                  </Field>
+                  <Field label="À" htmlFor="pol-to" error={err("schedule.to")}>
+                    <Input id="pol-to" type="time" value={form.schedule.to} onChange={(e) => set({ schedule: { ...form.schedule, to: e.target.value } })} />
+                  </Field>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {scheduleLabel(form.schedule)}. Hors de ces heures, la règle suivante (moins précise) ou le réglage par défaut s'applique.
+                </p>
+              </>
+            )}
+          </div>
           <Field label="Commentaire (facultatif)" htmlFor="pol-comment" error={err("comment")}>
             <Input id="pol-comment" value={form.comment} onChange={(e) => set({ comment: e.target.value })} placeholder="Ex. : pas de blocage pour le bureau" />
           </Field>
-          <FormError message={formError(save.error, ["targetKind", "target", "enabled", "comment"])} />
+          <FormError message={formError(save.error, ["targetKind", "target", "enabled", "comment", "schedule.days", "schedule.from", "schedule.to"])} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Annuler

@@ -3,7 +3,9 @@ package notify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -142,5 +144,41 @@ func TestRoleAndBackupEvents(t *testing.T) {
 		if b.Event == EvFailover && b.Severity != SevCritical {
 			t.Fatalf("failover: %+v", b)
 		}
+	}
+}
+
+func TestMonitorNewDevices(t *testing.T) {
+	s, h, _, m := monitored(t)
+	ctx := context.Background()
+	var fresh []DeviceState
+	m.Src = Sources{NewDevices: func(context.Context) ([]DeviceState, error) { return fresh, nil }}
+	fresh = []DeviceState{{MAC: "aa:bb:cc:00:00:02", IP: "10.0.0.11", Hostname: "tel", Scope: "Maison"}}
+
+	// Off until the admin turns it on.
+	m.Check(ctx)
+	s.Wait()
+	if got := events(h); len(got) != 0 {
+		t.Fatalf("off by default: %v", got)
+	}
+	if _, err := s.Save(ctx, Input{Channels: []ChannelInput{webhookInput(h.srv.URL, "", "")}, Events: map[string]bool{EvDevice: true}}); err != nil {
+		t.Fatal(err)
+	}
+	m.Check(ctx)
+	s.Wait()
+	if got := events(h); !same(got, []string{"dhcp.device:aa:bb:cc:00:00:02"}) {
+		t.Fatalf("one device: %v", got)
+	}
+	if b := h.got()[0]; b.Title != "Nouvel appareil : tel" || !strings.Contains(b.Text, "10.0.0.11 dans l'étendue Maison") {
+		t.Fatalf("message: %+v", b)
+	}
+	// Many at once: one message.
+	fresh = nil
+	for i := range 8 {
+		fresh = append(fresh, DeviceState{MAC: fmt.Sprintf("aa:bb:cc:00:01:%02x", i)})
+	}
+	m.Check(ctx)
+	s.Wait()
+	if got := events(h); len(got) != 2 || got[1] != "dhcp.device:many" {
+		t.Fatalf("many: %v", got)
 	}
 }

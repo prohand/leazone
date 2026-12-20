@@ -98,7 +98,7 @@ func (s *Server) handle(pattern string, a access, h http.HandlerFunc) {
 
 // localRoute lists the state-changing routes that do not change the
 // replicated configuration: they work on every node of a cluster (login,
-// MFA checks, tests, cache, lease release, cluster operations).
+// MFA checks, tests, cache, lease release, Wake-on-LAN, cluster operations).
 func localRoute(method, path string) bool {
 	switch {
 	case method == http.MethodGet || method == http.MethodHead:
@@ -107,7 +107,7 @@ func localRoute(method, path string) bool {
 		return true
 	case path == "/dns/lookup", path == "/dns/forwarders/test", path == "/dns/forwarders/{id}/test", path == "/dns/cache/flush",
 		path == "/blocking/refresh", path == "/blocking/check", path == "/logs/purge", path == "/backup",
-		path == "/settings/notifications/test":
+		path == "/settings/notifications/test", path == "/dhcp/wake", path == "/system/update/check":
 		return true
 	case method == http.MethodDelete && (path == "/me/sessions/{id}" || path == "/dhcp/leases/{scope}/{ip}"):
 		return true

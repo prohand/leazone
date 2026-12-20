@@ -5,6 +5,7 @@ import { Sparkline } from "@/components/time-chart"
 import { forwarderTarget, protocolLabel } from "@/lib/dns"
 import { cn } from "@/lib/utils"
 import { LOCALE } from "@/lib/format"
+import { t } from "@/lib/i18n"
 
 /*
  * Health of the forwarders: availability and answer time over a period
@@ -31,16 +32,16 @@ export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRo
   const byId = new Map<string | undefined, Forwarder>((fq.data?.items ?? []).map((f) => [f.id, f]))
   // Forwarders deleted since: left out (no name to show).
   const list = rows.filter((r) => byId.has(r.id) || !fq.data)
-  if (list.length === 0) return <p className="text-sm text-muted-foreground">Aucun redirecteur configuré.</p>
+  if (list.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucun redirecteur configuré.")}</p>
   return (
     <div className="-mx-2 overflow-x-auto">
       <table className="w-full min-w-[420px] text-sm">
         <thead className="text-xs text-muted-foreground">
           <tr className="border-b">
-            <th className="px-2 py-2 text-left font-medium">Redirecteur</th>
-            {live && <th className="px-2 py-2 text-right font-medium">Maintenant</th>}
-            <th className="px-2 py-2 text-right font-medium">Disponible</th>
-            <th className="px-2 py-2 text-right font-medium">Moyenne</th>
+            <th className="px-2 py-2 text-left font-medium">{t("Redirecteur")}</th>
+            {live && <th className="px-2 py-2 text-right font-medium">{t("Maintenant")}</th>}
+            <th className="px-2 py-2 text-right font-medium">{t("Disponible")}</th>
+            <th className="px-2 py-2 text-right font-medium">{t("Moyenne")}</th>
             <th className="w-[28%] px-2 py-2 text-left font-medium">{periodLabel}</th>
           </tr>
         </thead>
@@ -55,7 +56,7 @@ export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRo
                     {live && (
                       <span
                         className={cn("size-2 shrink-0 rounded-full", r.healthy ? "bg-success" : "bg-destructive")}
-                        aria-label={r.healthy ? "répond" : "ne répond pas"}
+                        aria-label={r.healthy ? t("répond") : t("ne répond pas")}
                       />
                     )}
                     <span className="truncate font-mono text-xs" title={f ? forwarderTarget(f) : r.id}>
@@ -70,13 +71,13 @@ export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRo
                         <span className="font-mono">{f.address}</span>
                       </>
                     ) : null}
-                    {f?.domain ? ` · pour ${f.domain.replace(/\.$/, "")}` : ""}
-                    {f && f.enabled === false ? " · désactivé" : ""}
+                    {f?.domain ? t(" · pour {d}", { d: f.domain.replace(/\.$/, "") }) : ""}
+                    {f && f.enabled === false ? t(" · désactivé") : ""}
                   </div>
                 </td>
                 {live && (
                   <td className={cn("px-2 py-2 text-right text-xs tabular-nums", !r.healthy && "text-destructive")} title={r.error || undefined}>
-                    {r.healthy ? ms(r.latencyMs) : r.error || "en échec"}
+                    {r.healthy ? ms(r.latencyMs) : r.error || t("en échec")}
                   </td>
                 )}
                 <td className={cn("px-2 py-2 text-right text-xs tabular-nums", (r.upPct ?? 100) < 99 && "text-warning", down && "text-destructive")}>

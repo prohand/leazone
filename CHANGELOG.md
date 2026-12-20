@@ -1,5 +1,59 @@
 # Changements
 
+## 1.6.0
+
+### Nouveautés
+
+- **Fiche client** (`/clients/<MAC ou IP>`) : tout sur un appareil en une page. Bail, réservation, domaines les plus
+  demandés, dernières requêtes DNS, domaines bloqués et historique DHCP. On l'ouvre en cliquant sur une IP (baux,
+  journal DNS), une MAC (réservations) ou un client du tableau de bord.
+- **Wake-on-LAN** : bouton « Réveiller » sur la fiche client et dans le menu des baux. Le paquet part vers l'adresse
+  de diffusion du réseau de l'étendue (sur un réseau relayé, le routeur doit transmettre les diffusions dirigées).
+  API : `POST /dhcp/wake`. Noté dans l'audit.
+- **Carte des adresses d'une étendue** (*Étendues > Carte des adresses*, ou clic sur le remplissage) : une case par
+  IP du réseau. Bail actif, offerte, réservée, libre, conflit, exclue, hors plage, passerelle. Recherche (IP, MAC,
+  nom), filtre par légende, détail au survol et lien vers la fiche du client. Le tableau de bord y mène aussi.
+- **Statistiques : comparaison avec la période d'avant.** Chaque chiffre clé (requêtes, pic, cache, NXDOMAIN,
+  échecs, temps de réponse, attributions, refus, conflits) montre l'écart avec la période de même durée juste
+  avant : ▲/▼ en %, ou en points pour les taux ; vert quand c'est mieux, rouge quand c'est moins bien. API :
+  champ `previous` de `GET /stats`.
+- **Tableau de bord personnalisable** (bouton « Personnaliser ») : afficher, cacher et ranger les blocs (chiffres
+  clés, graphique, classements, types, étendues). Gardé dans le navigateur.
+- **Cluster : schéma** des deux nœuds, du témoin et de l'IP virtuelle, avec l'état de chaque lien vu depuis ce
+  nœud (vert : OK, rouge : coupé, gris : inconnu d'ici) et le nœud qui tient l'IP virtuelle.
+- **Tableaux : lignes compactes** (bouton à droite des filtres) : une ligne par entrée, plus de lignes à l'écran.
+  Réglage commun à tous les tableaux, gardé dans le navigateur.
+- **Blocage selon l'heure** (*Blocage > Où bloquer*) : une règle peut ne s'appliquer qu'à certains jours et heures
+  (ex : VLAN des enfants bloqué de 21 h à 7 h). Passage de minuit géré, heure du serveur (`TZ`). Hors de ces heures,
+  la règle moins précise suivante ou le réglage par défaut s'applique. API : champ `schedule` des règles.
+- **Interface en anglais (début)** : choix de la langue sur la page de connexion (icône en haut à droite) et dans le menu du
+  compte (*Langue*), gardé dans le navigateur ; le français reste la langue par défaut. Traduits : menus, barre du
+  haut, connexion et double vérification, bandeaux, tableaux (recherche, pages, sélection), palette ⌘K, tableau de
+  bord et page *Baux* ; dates et nombres au format anglais. Les autres pages et les messages d'erreur envoyés par
+  le serveur restent en français pour l'instant (un texte non traduit s'affiche en français).
+- **Résolution récursive** (*Paramètres > DNS*, désactivée par défaut) : Leazone peut résoudre les noms lui-même
+  depuis les serveurs racine, sans redirecteur. Les redirecteurs globaux sont alors ignorés, les conditionnels
+  restent utilisés. Protégé contre l'empoisonnement (contrôle de la zone de chaque réponse, port et identifiant au
+  hasard) et les boucles. Il faut une sortie UDP/TCP 53 vers Internet. API : champ `recursive` de `/dns/settings`.
+- **DHCPv6 sans état** (en bas de la page *Étendues*) : donne aux appareils IPv6 les serveurs DNS et le domaine de
+  recherche (RFC 3736), sur les interfaces choisies ou par relais. Pas d'attribution d'adresses (SLAAC s'en
+  charge ; le routeur doit mettre le drapeau O dans ses annonces). Port UDP 547. API : `GET/PUT /dhcp/v6`.
+- **Tests de l'interface web** (Vitest, `cd web && npm test`) : adresses, carte des étendues, horaires de blocage,
+  disposition du tableau de bord, fiche client, écarts des statistiques, détection du serveur injoignable. Lancés
+  par la CI.
+- **Bandeau « serveur injoignable »** : barre rouge en haut de l'interface quand Leazone ne répond plus (serveur
+  arrêté, réseau coupé, reverse proxy en 502/503/504), avec l'heure de la coupure et un nouvel essai automatique
+  (3 s, 5 s… puis toutes les 30 s). Au retour du serveur, la barre disparaît et la page se recharge toute seule.
+- **Alerte « nouvel appareil »** (*Paramètres > Notifications*, désactivée au départ) : un message quand une MAC
+  jamais vue prend une adresse DHCP (pas celles qui ont une réservation). Les appareils déjà là au premier
+  démarrage de cette version sont appris sans alerte ; au-delà de 5 nouveaux d'un coup, un seul message les liste.
+  Badge « nouveau » dans les baux (vu depuis moins de 24 h) et date du premier bail sur la fiche client.
+  API : `GET /dhcp/devices`, `GET /dhcp/devices/{mac}`.
+- **Alerte de nouvelle version** : une fois par jour, Leazone regarde sur GitHub la dernière version publiée. Les
+  administrateurs voient « Leazone X disponible » en bas du menu, et l'alerte « Nouvelle version disponible » part
+  par les canaux de notification. Rien n'est téléchargé ni installé. Désactivable dans *Paramètres > Général >
+  Mises à jour* (bouton « Vérifier maintenant »). API : `GET /system/update`, `POST /system/update/check`.
+
 ## 1.5.1
 
 ### Corrections

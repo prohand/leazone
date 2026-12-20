@@ -3,6 +3,7 @@ import { clusterQuery } from "@/api/queries"
 import type { ClusterView } from "@/api/types"
 import { useCurrentUser } from "@/hooks/use-session"
 import { can, type Action } from "@/lib/permissions"
+import { t } from "@/lib/i18n"
 
 /** Cluster state, shared with the read-only banner (polled every 10 s, 60 s without HA). */
 export function useClusterView() {
@@ -23,7 +24,7 @@ export type Writability = {
   view?: ClusterView
 }
 
-export const READ_ONLY_HINT = "Lecture seule sur le nœud secondaire"
+export const READ_ONLY_HINT = t("Lecture seule sur le nœud secondaire")
 
 /** Pure helper (also used outside React). */
 export function writabilityOf(view?: ClusterView): Writability {
@@ -34,7 +35,7 @@ export function writabilityOf(view?: ClusterView): Writability {
   return {
     writable,
     secondary,
-    hint: writable ? "" : secondary ? READ_ONLY_HINT : reason ? `Lecture seule : ${reason}` : "Configuration en lecture seule",
+    hint: writable ? "" : secondary ? READ_ONLY_HINT : reason ? t("Lecture seule : {r}", { r: reason }) : t("Configuration en lecture seule"),
     reason,
     primaryUrl: safeUrl(view?.primaryUrl),
     view,

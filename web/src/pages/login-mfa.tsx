@@ -15,6 +15,7 @@ import { useCooldown } from "@/hooks/use-cooldown"
 import { useApplySession, useLogout, useSession } from "@/hooks/use-session"
 import { errorMessage } from "@/lib/errors"
 import { authenticate, webauthnSupported } from "@/lib/webauthn"
+import { t } from "@/lib/i18n"
 
 export default function LoginMfaPage() {
   const { data: session } = useSession()
@@ -43,9 +44,9 @@ export default function LoginMfaPage() {
       if (isApiError(e, ProblemType.rateLimited)) cooldown.start(e.retryAfter ?? 60)
       // Pending MFA session expired (10 min): the API client refreshes the
       // session state, and the route guard goes back to the login page.
-      else if (isSessionMissing(e)) setError("Session expirée, reconnectez-vous.")
+      else if (isSessionMissing(e)) setError(t("Session expirée, reconnectez-vous."))
       else if (isApiError(e) && (e.status === 401 || e.status === 422))
-        setError(kind === "passkey" ? "Passkey non reconnue." : "Code incorrect.")
+        setError(kind === "passkey" ? t("Passkey non reconnue.") : t("Code incorrect."))
       else setError(errorMessage(e))
       setCode("")
     } finally {
@@ -75,17 +76,17 @@ export default function LoginMfaPage() {
     <AuthShell>
       <Card>
         <CardHeader>
-          <CardTitle className="text-xl">Double vérification</CardTitle>
+          <CardTitle className="text-xl">{t("Double vérification")}</CardTitle>
           <CardDescription>
             {mode === "recovery"
-              ? "Saisissez un de vos codes de secours. Chaque code ne marche qu'une fois."
-              : `Confirmez votre identité${session?.user?.username ? ` (${session.user.username})` : ""}.`}
+              ? t("Saisissez un de vos codes de secours. Chaque code ne marche qu'une fois.")
+              : session?.user?.username ? t("Confirmez votre identité ({u}).", { u: session.user.username }) : t("Confirmez votre identité.")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
           {locked && (
             <Alert variant="destructive">
-              <AlertDescription>Trop de tentatives, réessayez dans {cooldown.remaining} s.</AlertDescription>
+              <AlertDescription>{t("Trop de tentatives, réessayez dans {n} s.", { n: cooldown.remaining })}</AlertDescription>
             </Alert>
           )}
 
@@ -94,12 +95,12 @@ export default function LoginMfaPage() {
               {hasPasskey && (
                 <Button className="w-full" onClick={viaPasskey} disabled={disabled}>
                   {busy === "passkey" ? <Loader2 className="animate-spin" /> : <Fingerprint />}
-                  Utiliser ma passkey
+                  {t("Utiliser ma passkey")}
                 </Button>
               )}
               {hasPasskey && hasTotp && (
                 <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                  <Separator className="flex-1" /> ou <Separator className="flex-1" />
+                  <Separator className="flex-1" /> {t("ou")} <Separator className="flex-1" />
                 </div>
               )}
               {hasTotp && (
@@ -110,7 +111,7 @@ export default function LoginMfaPage() {
                     viaTotp()
                   }}
                 >
-                  <Label htmlFor="mfa-code">Code de l'application (6 chiffres)</Label>
+                  <Label htmlFor="mfa-code">{t("Code de l'application (6 chiffres)")}</Label>
                   <CodeInput
                     id="mfa-code"
                     autoFocus={!hasPasskey}
@@ -126,19 +127,19 @@ export default function LoginMfaPage() {
                     disabled={disabled || code.length !== 6}
                   >
                     {busy === "totp" && <Loader2 className="animate-spin" />}
-                    Vérifier
+                    {t("Vérifier")}
                   </Button>
                 </form>
               )}
               {!hasPasskey && !hasTotp && methods.includes("passkey") && (
                 <p className="text-sm text-muted-foreground">
-                  Les passkeys ne sont pas disponibles ici. Utilisez un code de secours.
+                  {t("Les passkeys ne sont pas disponibles ici. Utilisez un code de secours.")}
                 </p>
               )}
             </>
           ) : (
             <form onSubmit={viaRecovery} className="space-y-2">
-              <Label htmlFor="recovery-code">Code de secours</Label>
+              <Label htmlFor="recovery-code">{t("Code de secours")}</Label>
               <Input
                 id="recovery-code"
                 autoFocus
@@ -151,7 +152,7 @@ export default function LoginMfaPage() {
               />
               <Button type="submit" className="w-full" disabled={disabled || !recovery.trim()}>
                 {busy === "recovery" && <Loader2 className="animate-spin" />}
-                Vérifier
+                {t("Vérifier")}
               </Button>
             </form>
           )}
@@ -161,16 +162,16 @@ export default function LoginMfaPage() {
         <CardFooter className="flex flex-col gap-2 text-sm">
           {hasRecovery && mode === "main" && (
             <Button variant="link" className="h-auto p-0" onClick={() => setMode("recovery")}>
-              Utiliser un code de secours
+              {t("Utiliser un code de secours")}
             </Button>
           )}
           {mode === "recovery" && (
             <Button variant="link" className="h-auto p-0" onClick={() => setMode("main")}>
-              Retour
+              {t("Retour")}
             </Button>
           )}
           <Button variant="link" className="h-auto p-0 text-muted-foreground" onClick={() => void logout()}>
-            Changer de compte
+            {t("Changer de compte")}
           </Button>
         </CardFooter>
       </Card>

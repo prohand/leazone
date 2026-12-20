@@ -408,17 +408,27 @@ func (f *forwarders) pick(qname string) []*upstream {
 	if f == nil {
 		return nil
 	}
+	if g := f.pickConditional(qname); len(g) > 0 {
+		return g
+	}
+	return f.global
+}
+
+// pickConditional returns the most specific conditional group for qname.
+func (f *forwarders) pickConditional(qname string) []*upstream {
+	if f == nil {
+		return nil
+	}
 	for n := strings.ToLower(dns.Fqdn(qname)); ; {
 		if g := f.conditional[n]; len(g) > 0 {
 			return g
 		}
 		i := strings.IndexByte(n, '.')
 		if i < 0 || i == len(n)-1 {
-			break
+			return nil
 		}
 		n = n[i+1:]
 	}
-	return f.global
 }
 
 // errNoForwarder is returned when nothing is configured for a name.

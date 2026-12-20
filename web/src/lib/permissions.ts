@@ -1,4 +1,5 @@
 import type { Role } from "@/api/types"
+import { t } from "./i18n"
 
 /*
  * Client-side mirror of the role table (PLAN §4). The server enforces it;
@@ -28,7 +29,7 @@ export function can(role: Role | undefined, action: Action): boolean {
 }
 
 export const roleLabel: Record<Role, string> = {
-  admin: "Administrateur",
-  operator: "Opérateur",
-  readonly: "Lecture seule",
+  admin: t("Administrateur"),
+  operator: t("Opérateur"),
+  readonly: t("Lecture seule"),
 }

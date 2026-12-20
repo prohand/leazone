@@ -5,10 +5,12 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/cluster/proto"
+	"github.com/prohand/leazone/internal/devices"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/dnsconf"
@@ -28,6 +30,8 @@ type Watched struct {
 	DHCPConf *dhcpconf.Store
 	TLS      *tlsmgr.Manager
 	Blocking *blocking.Manager
+	// Devices remembers the devices seen (new device alert).
+	Devices *devices.Store
 }
 
 // SourcesOf builds the sources of the monitor from the components.
@@ -103,6 +107,46 @@ func SourcesOf(w Watched) Sources {
 				if l.Enabled {
 					out = append(out, ListState{ID: l.ID, Name: l.Name, Error: l.Error})
 				}
+			}
+			return out, nil
+		}
+	}
+	if w.Devices != nil && w.DHCP != nil && w.DHCPConf != nil {
+		src.NewDevices = func(ctx context.Context) ([]DeviceState, error) {
+			scopes, err := w.DHCPConf.Scopes(ctx)
+			if err != nil {
+				return nil, err
+			}
+			names := map[string]string{}
+			for _, sc := range scopes {
+				names[sc.ID] = sc.Name
+			}
+			res, err := w.DHCPConf.Reservations(ctx, "")
+			if err != nil {
+				return nil, err
+			}
+			reserved := map[string]bool{}
+			for _, r := range res {
+				if r.MAC != "" {
+					reserved[strings.ToLower(r.MAC)] = true
+				}
+			}
+			now := time.Now()
+			var seen []devices.Seen
+			for _, l := range w.DHCP.Leases() {
+				if l.State != dhcpsrv.StateBound || !l.Active(now) || l.MAC == "" {
+					continue
+				}
+				seen = append(seen, devices.Seen{MAC: l.MAC, IP: l.IP.String(), Hostname: l.Hostname, ScopeID: l.ScopeID,
+					Reserved: reserved[strings.ToLower(l.MAC)]})
+			}
+			fresh, err := w.Devices.Learn(ctx, seen)
+			if err != nil {
+				return nil, err
+			}
+			var out []DeviceState
+			for _, d := range fresh {
+				out = append(out, DeviceState{MAC: d.MAC, IP: d.IP, Hostname: d.Hostname, Scope: names[d.ScopeID]})
 			}
 			return out, nil
 		}

@@ -298,6 +298,18 @@ Exemples :
 | Cloudflare | DoH | 1.1.1.1 | https://cloudflare-dns.com/dns-query |
 | Google | DoT | 8.8.8.8 | dns.google |
 
+**Sans redirecteur : résolution récursive** (*Paramètres > DNS*, désactivée par défaut). Leazone interroge lui-même
+les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur (Quad9, Cloudflare…).
+
+- Les redirecteurs **globaux** sont alors ignorés ; les **conditionnels** restent utilisés.
+- Le serveur doit pouvoir sortir en **UDP et TCP 53** vers Internet (pare-feu, box).
+- Requêtes en clair (pas de DoT/DoH vers les serveurs des domaines) : c'est le fonctionnement normal du DNS.
+- Protections : identifiant et port source au hasard, seules les données de la zone du serveur interrogé sont
+  gardées, limites de délégations, de CNAME et de requêtes par nom, 8 s maximum par résolution.
+- Fonctionne avec la validation DNSSEC (module DNSSEC). Une délégation dans une zone locale reste une simple
+  référence (les serveurs racine ne la connaissent pas).
+- *Vider le cache* (tout) oublie aussi les délégations apprises.
+
 ### 4. Cache
 
 TTL minimum / maximum, TTL négatif maximum et taille dans *Paramètres > DNS*. Bouton **Vider le cache**
@@ -347,6 +359,21 @@ En HA, mettez les **deux** nœuds en `helper-address`.
 - Aucune étendue trouvée → pas de réponse. Une demande d'adresse d'un autre réseau → refus (NAK).
 - Deux étendues ne peuvent pas avoir des réseaux qui se chevauchent.
 
+### IPv6 : DHCPv6 sans état
+
+Les appareils IPv6 prennent leur adresse eux-mêmes (SLAAC). Leazone peut leur donner **les serveurs DNS et le
+domaine de recherche** (DHCPv6 *Information-Request*, RFC 3736), réglé en bas de la page *Étendues* :
+
+- Cochez les interfaces servies. Serveurs DNS vides : Leazone donne ses propres IPv6 globales ou ULA sur
+  l'interface d'arrivée (pas les lien-local).
+- Le routeur doit annoncer le drapeau **O** (*other configuration*) dans ses RA, sinon les clients ne demandent
+  rien. Les requêtes relayées (*Relay-Forward*) sont acceptées.
+- Pas d'attribution d'adresses (DHCPv6 avec état) : les *Solicit/Request* sont comptés puis ignorés, pour laisser
+  répondre un autre serveur s'il y en a un.
+- Port UDP **547** (`LEAZONE_DHCP6_PORT` pour les tests), réseau de l'hôte et `CAP_NET_BIND_SERVICE` comme pour le
+  DHCP IPv4. Limite : 2 réponses/s par client (20 d'affilée), 100/s par relais. En HA, réglages partagés, les deux nœuds répondent
+  (même contenu).
+
 ### Pour chaque étendue
 
 Plage, exclusions, durée du bail, passerelle, DNS, domaine, NTP, options personnalisées (code + type + valeur),
@@ -376,7 +403,12 @@ poste pourrait se faire passer pour le proxy du réseau) ; une réservation cré
 
 - **VLAN** : une carte par VLAN avec le remplissage de chaque étendue, les baux actifs et le mode (direct/relais).
 - **Baux** : temps réel, filtres par VLAN/étendue/état, option 82 (circuit-id, remote-id) des clients relayés,
-  boutons *Libérer* et *Convertir en réservation*.
+  boutons *Libérer*, *Convertir en réservation* et *Réveiller* (Wake-on-LAN).
+- **Carte des adresses** (*Étendues > Carte des adresses*) : une case par IP (bail, réservée, libre, conflit,
+  exclue, hors plage), avec recherche et détail.
+- **Fiche client** (clic sur une IP ou une MAC) : bail, réservation, domaines demandés et bloqués, historique DHCP.
+  *Réveiller* envoie un paquet Wake-on-LAN vers la diffusion du réseau de l'étendue ; sur un réseau relayé, le
+  routeur doit transmettre les diffusions dirigées (souvent coupé par défaut).
 
 ---
 
@@ -415,6 +447,8 @@ Les pages *Blocage* et *DNSSEC* n'apparaissent que si le module est actif.
    **La liste blanche gagne toujours.** Les exceptions AdBlock (`@@||domaine^`) sont respectées.
 3. **Où bloquer** : par réseau client (ex : `192.168.30.0/24`), par VLAN ou par interface.
    La règle la plus précise gagne (réseau, puis VLAN, puis interface), sinon le réglage par défaut.
+   Une règle peut être **limitée à certaines heures** (ex : VLAN des enfants bloqué de 21 h à 7 h, tous les jours),
+   à l'heure du serveur (variable `TZ`). Hors de ces heures, la règle suivante ou le réglage par défaut s'applique.
 4. **Réponse** : `NXDOMAIN` (défaut) ou adresse nulle `0.0.0.0` / `::`. La réponse porte le code EDE « Blocked ».
 5. **Pause** : 5 min, 1 h, 24 h (les deux nœuds), bouton *Reprendre*.
 
@@ -516,7 +550,8 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 Canaux : **webhook** (JSON, compatible Slack/Mattermost/Discord), **ntfy**, **e-mail** (SMTP) et **syslog**
 (RFC 5424, UDP ou TCP), plusieurs à la fois, avec un bouton **Tester**. Événements : bascule HA, changement de rôle,
 autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat bientôt expiré, liste de
-blocage pas à jour, sauvegarde en échec. Un message « résolu » suit quand le problème disparaît ; la même alerte
+blocage pas à jour, sauvegarde en échec, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
+désactivé au départ). Un message « résolu » suit quand le problème disparaît ; la même alerte
 n'est pas renvoyée avant 30 min (réglable). Les mots de passe et jetons des canaux sont chiffrés et jamais
 réaffichés.
 
@@ -702,6 +737,10 @@ puis recréez votre passkey. Seules les adresses de la liste sont acceptées (pa
 
 ### Mise à jour sans coupure
 
+Leazone regarde une fois par jour sur GitHub si une nouvelle version existe (seule la version installée est
+envoyée, dans l'en-tête `User-Agent`). Les administrateurs le voient en bas du menu. Pour couper cette vérification
+(serveur sans accès à Internet) : *Paramètres > Général > Mises à jour*.
+
 1. Mettez à jour le **secondaire** :
    ```bash
    docker compose -f compose/single.yml pull
@@ -803,7 +842,7 @@ lecture seule (« réglé par LEAZONE_… »).
 | `LEAZONE_CLUSTER_KEY_FILE`, `LEAZONE_CLUSTER_ADDR`, `LEAZONE_CLUSTER_PEERS`, `LEAZONE_CLUSTER_LISTEN`, `LEAZONE_WITNESS`, `LEAZONE_VIP`, `LEAZONE_VIP_INTERFACE`, `LEAZONE_NODE_NAME`, `LEAZONE_PREFERRED_ROLE` | HA sans l'interface (installation automatisée). Préférez la page *Cluster* : une seule de ces variables rend la HA non modifiable dans l'interface |
 | `LEAZONE_WITNESS_KEY_FILE` | Clé du témoin (conteneur `leazone witness` seulement) |
 | `LEAZONE_LOG_FORMAT` | Format de `docker logs` : `text` (défaut) ou `json` |
-| `LEAZONE_DNS_PORT` / `LEAZONE_DHCP_PORT` | Ports DNS et DHCP (tests seulement) |
+| `LEAZONE_DNS_PORT` / `LEAZONE_DHCP_PORT` / `LEAZONE_DHCP6_PORT` | Ports DNS, DHCP et DHCPv6 (tests seulement) |
 | `LEAZONE_DATA_DIR` / `LEAZONE_LOG_DIR` / `LEAZONE_CONFIG_DIR` | Dossiers (`/data`, `/logs`, `/config`) |
 
 Les secrets ne se passent **que** par fichier (`LEAZONE_*_FILE`). Les mêmes réglages peuvent aussi être écrits dans
@@ -957,6 +996,16 @@ IP virtuelle égale à l'adresse de l'hôte est refusée (erreur sur la page Clu
 
 ```bash
 cd web && npm ci && npm run build && cd ..
+```
+
+Traduction anglaise : les textes sont écrits en français dans le code et passent par `t("…")`
+(`web/src/lib/i18n.ts`) ; leur version anglaise est dans `web/src/locales/en.ts` (un texte absent reste en
+français). Un test vérifie que chaque traduction garde les mêmes `{variables}`.
+
+Tests de l'interface (fonctions utiles, sans navigateur) :
+
+```bash
+cd web && npm test && cd ..
 ```
 
 ```bash

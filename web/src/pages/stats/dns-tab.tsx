@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { fmtInt, fmtOneDecimal } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { ForwarderHealth } from "@/components/forwarder-health"
-import { Kpi, ShareBars, TopList, fmtCompact, ms, ratio, share, when } from "./common"
+import { Kpi, ShareBars, TopList, deltaPct, deltaPts, fmtCompact, ms, ratio, share, when } from "./common"
 import { LOCALE } from "@/lib/format"
 
 const rcodeColor: Record<string, ChartColor> = { NOERROR: 3, NXDOMAIN: 2, SERVFAIL: 5, REFUSED: 4 }
@@ -25,6 +25,9 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
   const nxPct = ratio(d?.nxdomain, q)
   const failPct = ratio(d?.failed, q)
   const logsPeriod = s?.period === "24h" ? "24h" : "7d"
+  // Comparison with the period just before (only when it has data).
+  const p = s?.previous?.since ? s.previous.dns : undefined
+  const pq = p?.queries
 
   return (
     <div className="space-y-6">
@@ -33,18 +36,21 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           title="Requêtes"
           value={fmtCompact.format(q)}
           hint={hours > 0 ? `${fmtOneDecimal.format(q / hours)} /s en moyenne` : undefined}
+          delta={deltaPct(q, pq)}
           loading={loading}
         />
         <Kpi
           title="Pic horaire"
           value={d?.peakAt ? `${fmtOneDecimal.format(d.peakQps ?? 0)} /s` : "—"}
           hint={d?.peakAt ? `heure du ${when(d.peakAt)}` : "pas de données"}
+          delta={d?.peakAt ? deltaPct(d.peakQps, p?.peakQps) : null}
           loading={loading}
         />
         <Kpi
           title="Taux de cache"
           value={share(d?.cached, q)}
           hint={q ? `local ${share(d?.local, q)} · redirecteurs ${share(d?.forwarded, q)}` : undefined}
+          delta={deltaPts(d?.cached, q, p?.cached, pq, "up")}
           loading={loading}
         />
         <Kpi
@@ -52,6 +58,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           value={share(d?.nxdomain, q)}
           hint={`${fmtInt.format(d?.nxdomain ?? 0)} noms inexistants`}
           tone={nxPct >= 10 ? "warning" : undefined}
+          delta={deltaPts(d?.nxdomain, q, p?.nxdomain, pq, "down")}
           loading={loading}
         />
         <Kpi
@@ -59,9 +66,16 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           value={share(d?.failed, q)}
           hint={`${fmtInt.format(d?.servfail ?? 0)} SERVFAIL`}
           tone={failPct >= 5 ? "alert" : failPct >= 1 ? "warning" : undefined}
+          delta={deltaPts(d?.failed, q, p?.failed, pq, "down")}
           loading={loading}
         />
-        <Kpi title="Temps de réponse" value={ms(d?.latencyP50Ms)} hint={d?.latencyP95Ms ? `médiane · 95 % sous ${ms(d.latencyP95Ms)}` : "médiane"} loading={loading} />
+        <Kpi
+          title="Temps de réponse"
+          value={ms(d?.latencyP50Ms)}
+          hint={d?.latencyP95Ms ? `médiane · 95 % sous ${ms(d.latencyP95Ms)}` : "médiane"}
+          delta={d?.latencyP50Ms ? deltaPct(d.latencyP50Ms, p?.latencyP50Ms || undefined, "down") : null}
+          loading={loading}
+        />
       </div>
 
       <Card className="gap-4" data-testid="dns-origin-chart">

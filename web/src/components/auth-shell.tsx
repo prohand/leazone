@@ -4,6 +4,8 @@ import { ShieldAlert } from "lucide-react"
 import { systemInfoQuery } from "@/api/queries"
 import { Logo } from "./logo"
 import { ThemeToggle } from "./theme-toggle"
+import { t } from "@/lib/i18n"
+import { LanguageToggle } from "./language-toggle"
 
 export function SelfSignedBanner() {
   const { data } = useQuery(systemInfoQuery)
@@ -11,7 +13,7 @@ export function SelfSignedBanner() {
   return (
     <div role="alert" className="flex items-center justify-center gap-2 bg-red-600 px-4 py-2 text-center text-sm font-medium text-white dark:bg-red-700">
       <ShieldAlert className="size-4 shrink-0" />
-      Certificat auto-signé : à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.
+      {t("Certificat auto-signé : à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.")}
     </div>
   )
 }
@@ -22,7 +24,8 @@ export function AuthShell({ children, wide = false }: { children: React.ReactNod
   return (
     <div className="flex min-h-svh flex-col bg-muted/30">
       <SelfSignedBanner />
-      <div className="flex justify-end p-3">
+      <div className="flex justify-end gap-1 p-3">
+        <LanguageToggle />
         <ThemeToggle />
       </div>
       <main className="flex flex-1 flex-col items-center px-4 pt-4 pb-12 sm:pt-12">

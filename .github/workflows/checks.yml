@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   web:
-    name: Web UI (types and build)
+    name: Web UI (types, tests and build)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -32,6 +32,9 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
+      - name: Web UI unit tests
+        working-directory: web
+        run: npm test
 
   go:
     name: Go (format, vet, tests)

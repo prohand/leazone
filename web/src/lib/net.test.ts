@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest"
+import { isCidr, isIP, isIPOrCidr, isIPv4, isIPv6, reverseName, urlHost } from "./net"
+
+describe("adresses", () => {
+  it("IPv4", () => {
+    expect(isIPv4("192.168.1.10")).toBe(true)
+    expect(isIPv4("256.1.1.1")).toBe(false)
+    expect(isIPv4("01.1.1.1")).toBe(false)
+    expect(isIPv4("1.1.1")).toBe(false)
+  })
+  it("IPv6", () => {
+    expect(isIPv6("fd00::10")).toBe(true)
+    expect(isIPv6("::ffff:192.0.2.1")).toBe(true)
+    expect(isIPv6("1:2:3:4:5:6:7:8")).toBe(true)
+    expect(isIPv6("1::2::3")).toBe(false)
+    expect(isIPv6(":1:2")).toBe(false)
+    expect(isIP("example.lan")).toBe(false)
+  })
+  it("réseaux", () => {
+    expect(isCidr("10.0.0.0/8")).toBe(true)
+    expect(isCidr("10.0.0.0/33")).toBe(false)
+    expect(isCidr("fd00::/64")).toBe(true)
+    expect(isIPOrCidr("127.0.0.1")).toBe(true)
+    expect(isIPOrCidr("nginx")).toBe(false)
+  })
+  it("nom inverse", () => {
+    expect(reverseName("192.168.1.10")).toBe("10.1.168.192.in-addr.arpa")
+    expect(reverseName("fd00::1")).toBe("1.0.0.0." + "0.0.0.0.".repeat(6) + "0.0.d.f.ip6.arpa")
+    expect(reverseName("x")).toBeNull()
+  })
+  it("hôte d'une URL", () => {
+    expect(urlHost("https://[fd00::1]:8443/x")).toBe("fd00::1")
+    expect(urlHost("pas une url")).toBeNull()
+  })
+})

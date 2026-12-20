@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError, toastError } from "@/lib/errors"
 import { isIPOrCidr } from "@/lib/net"
+import { UpdateCard } from "./update-card"
 
 /** Help text of a setting set by an environment variable or leazone.yaml. */
 export function fixedHelp(s: GeneralSettings | undefined, name: string): string | undefined {
@@ -38,6 +39,7 @@ export function GeneralTab() {
     <div className="space-y-6">
       <SharedCard settings={settings.data} />
       <NodeCard settings={settings.data} />
+      <UpdateCard settings={settings.data} />
     </div>
   )
 }

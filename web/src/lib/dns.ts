@@ -1,12 +1,13 @@
 import type { Forwarder, ForwarderProtocol, InterfaceType, RecordType } from "@/api/types"
+import { t } from "./i18n"
 
 /** "86400" -> "1 jour", "5400" -> "1 h 30 min". */
 export function humanDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return ""
   if (seconds === 0) return "0 s"
   const units: [number, string, string][] = [
-    [604800, "semaine", "semaines"],
-    [86400, "jour", "jours"],
+    [604800, t("semaine"), t("semaines")],
+    [86400, t("jour"), t("jours")],
     [3600, "h", "h"],
     [60, "min", "min"],
     [1, "s", "s"],

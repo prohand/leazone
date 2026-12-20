@@ -1,0 +1,432 @@
+import * as React from "react"
+import { Link, useNavigate, useParams } from "react-router"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  ArrowLeft,
+  BookmarkCheck,
+  BookmarkPlus,
+  CircleHelp,
+  History,
+  MonitorSmartphone,
+  SearchCode,
+  ShieldBan,
+  Unplug,
+} from "lucide-react"
+import { toast } from "sonner"
+import { api } from "@/api/client"
+import { leasesQuery, logSettingsQuery, qk, reservationsQuery } from "@/api/queries"
+import type { DhcpLogEntry, DnsLogEntry, Lease } from "@/api/types"
+import { ConfirmDialog } from "@/components/confirm-dialog"
+import { CopyButton } from "@/components/copy-button"
+import { LeaseStateBadge } from "@/components/dhcp"
+import { EmptyState } from "@/components/empty-state"
+import { PageHeader } from "@/components/page-header"
+import { BlockSpinner } from "@/components/spinner"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { usePermissions } from "@/hooks/use-cluster"
+import { clientLeases, parseClientKey, topNames } from "@/lib/clients"
+import { vlanLabel } from "@/lib/dhcp"
+import { formatDateTime, formatRelativeShort } from "@/lib/format"
+import { dhcpEventClass, dhcpEventShort, dnsSourceClass, dnsSourceLabel, fmtInt, logTime, rcodeClass } from "@/lib/logs"
+import { useModules } from "@/lib/modules"
+import { cn } from "@/lib/utils"
+import { WakeButton } from "./wake-button"
+
+const DNS_SAMPLE = 200
+
+export default function ClientPage() {
+  const { id = "" } = useParams()
+  const key = parseClientKey(decodeURIComponent(id))
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const perms = usePermissions()
+  const modules = useModules()
+
+  const leases = useQuery({ ...leasesQuery({ all: true }), enabled: key.kind !== "invalid" })
+  const reservations = useQuery({ ...reservationsQuery(), enabled: key.kind !== "invalid" })
+  const logSettings = useQuery(logSettingsQuery)
+
+  const mine = React.useMemo(() => clientLeases(leases.data?.items ?? [], key), [leases.data, JSON.stringify(key)])
+  const lease: Lease | undefined = mine[0]
+  const mac = key.kind === "mac" ? key.mac : lease?.mac
+  const ip = key.kind === "ip" ? key.ip : lease?.ip
+  const reservation = (reservations.data?.items ?? []).find((r) =>
+    mac ? r.mac?.toLowerCase() === mac.toLowerCase() : ip ? r.ip === ip : false,
+  )
+  const name = lease?.hostname || reservation?.hostname || lease?.dnsName?.replace(/\.$/, "")
+
+  React.useEffect(() => {
+    document.title = `${name || mac || ip || "Client"} · Leazone`
+  }, [name, mac, ip])
+
+  // The client's queries are searched by its current IP (the DNS log only knows IPs).
+  const dns = useQuery({
+    queryKey: [...qk.logs, "client", ip, "dns"],
+    queryFn: () => api.get("/logs/dns", { query: { client: ip, limit: DNS_SAMPLE } }),
+    enabled: !!ip,
+    refetchInterval: 15_000,
+  })
+  const blocked = useQuery({
+    queryKey: [...qk.logs, "client", ip, "blocked"],
+    queryFn: () => api.get("/logs/dns", { query: { client: ip, source: "blocked", limit: 100 } }),
+    enabled: !!ip && !!modules.blocking,
+    refetchInterval: 30_000,
+  })
+  // First sight of the device (404: never seen with an active lease).
+  const device = useQuery({
+    queryKey: ["dhcp", "devices", "one", mac],
+    queryFn: () => api.get("/dhcp/devices/{mac}", { params: { mac: mac ?? "" } }),
+    enabled: !!mac,
+    retry: false,
+    staleTime: 5 * 60_000,
+  })
+  const dhcpLog = useQuery({
+    queryKey: [...qk.logs, "client", mac, "dhcp"],
+    queryFn: () => api.get("/logs/dhcp", { query: { q: mac, limit: 30 } }),
+    enabled: !!mac,
+    refetchInterval: 15_000,
+  })
+
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: qk.dhcp })
+    void qc.invalidateQueries({ queryKey: qk.vlans })
+  }
+  const [releasing, setReleasing] = React.useState(false)
+  const release = useMutation({
+    mutationFn: (l: Lease) => api.delete("/dhcp/leases/{scope}/{ip}", { params: { scope: l.scopeId ?? "", ip: l.ip ?? "" } }),
+    onSuccess: (_, l) => {
+      toast.success(`Bail ${l.ip} libéré.`)
+      refresh()
+    },
+  })
+  const reserve = useMutation({
+    mutationFn: (l: Lease) => api.post("/dhcp/leases/{scope}/{ip}/reserve", { params: { scope: l.scopeId ?? "", ip: l.ip ?? "" } }),
+    onSuccess: (_, l) => {
+      toast.success(`${l.ip} est maintenant réservée.`)
+      refresh()
+    },
+  })
+
+  if (key.kind === "invalid") {
+    return (
+      <EmptyState
+        icon={CircleHelp}
+        title="Client inconnu"
+        description="L'adresse de cette page n'est ni une adresse MAC ni une IP."
+        action={
+          <Button asChild variant="outline">
+            <Link to="/dhcp/leases">Voir les baux</Link>
+          </Button>
+        }
+      />
+    )
+  }
+  if (leases.isPending || reservations.isPending) return <BlockSpinner />
+
+  const live = lease && (lease.state === "bound" || lease.state === "offered")
+  const dnsItems = dns.data?.items ?? []
+  const top = topNames(dnsItems.map((e) => e.name?.replace(/\.$/, "")))
+  const topBlocked = topNames((blocked.data?.items ?? []).map((e) => e.name?.replace(/\.$/, "")), 8)
+  const dnsLogOff = logSettings.data && logSettings.data.dnsQueries === false
+
+  return (
+    <>
+      <Button asChild variant="ghost" size="sm" className="mb-2 -ml-2 text-muted-foreground">
+        <Link to="/dhcp/leases">
+          <ArrowLeft /> Baux
+        </Link>
+      </Button>
+      <PageHeader
+        title={name || mac || ip || "Client"}
+        description={
+          <span className="flex flex-wrap items-center gap-2">
+            {lease ? <LeaseStateBadge state={lease.state} /> : <Badge variant="outline">sans bail</Badge>}
+            {reservation && (
+              <Badge variant="outline" className="border-brand/40 text-brand">
+                réservé
+              </Badge>
+            )}
+            {lease?.scopeName && (
+              <span>
+                {lease.scopeName} · {vlanLabel(lease.vlanId)}
+              </span>
+            )}
+          </span>
+        }
+        actions={
+          <>
+            {mac && <WakeButton mac={mac} scopeId={lease?.scopeId ?? reservation?.scopeId} />}
+            {lease && !reservation && lease.mac && perms.can("leases.write") && (
+              <Button variant="outline" size="sm" disabled={reserve.isPending} onClick={() => reserve.mutate(lease)}>
+                <BookmarkPlus /> Réserver cette IP
+              </Button>
+            )}
+            {reservation && (
+              <Button variant="outline" size="sm" onClick={() => navigate(`/dhcp/reservations?scope=${encodeURIComponent(reservation.scopeId)}`)}>
+                <BookmarkCheck /> Voir la réservation
+              </Button>
+            )}
+            {lease && live && perms.can("leases.release") && (
+              <Button variant="outline" size="sm" onClick={() => setReleasing(true)}>
+                <Unplug /> Libérer
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      <div className="grid gap-4 lg:grid-cols-5">
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <MonitorSmartphone className="size-4" /> Appareil
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+              <Field label="IP" value={ip} mono copy />
+              <Field label="MAC" value={mac} mono copy />
+              {lease?.clientId && <Field label="Id. client" value={lease.clientId} mono />}
+              <Field label="Nom d'hôte" value={lease?.hostname || reservation?.hostname} />
+              {lease?.dnsName && <Field label="Nom DNS" value={lease.dnsName.replace(/\.$/, "")} mono copy />}
+              {lease && (
+                <>
+                  <Field label="Bail depuis" value={formatDateTime(lease.starts)} />
+                  <Field label="Fin du bail" value={`${formatDateTime(lease.ends)} (${formatRelativeShort(lease.ends)})`} />
+                  <Field label="Arrivée" value={lease.giaddr ? `relais ${lease.giaddr}` : "directe"} />
+                  {lease.circuitId && <Field label="Circuit-id" value={lease.circuitId} mono />}
+                  {lease.remoteId && <Field label="Remote-id" value={lease.remoteId} mono />}
+                  {lease.servedBy && <Field label="Nœud" value={lease.servedBy} />}
+                </>
+              )}
+              {device.data?.firstSeen && (
+                <Field label="Premier bail" value={`${formatDateTime(device.data.firstSeen)} (${formatRelativeShort(device.data.firstSeen)})`} />
+              )}
+              {reservation?.description && <Field label="Note" value={reservation.description} />}
+            </dl>
+            {!lease && !reservation && (
+              <p className="mt-4 text-sm text-muted-foreground">
+                Aucun bail ni réservation pour ce client. Il a peut-être une IP fixe, ou son bail a expiré il y a plus de 24 h.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-3">
+          <CardHeader className="flex flex-row items-start justify-between gap-2">
+            <div className="space-y-1.5">
+              <CardTitle className="text-base">Domaines les plus demandés</CardTitle>
+              <CardDescription>Sur ses {fmtInt.format(dnsItems.length)} dernières requêtes DNS (ce nœud).</CardDescription>
+            </div>
+            {ip && (
+              <Button asChild variant="ghost" size="sm">
+                <Link to={`/logs?tab=dns&client=${encodeURIComponent(ip)}`}>
+                  <SearchCode /> Journal complet
+                </Link>
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent>
+            {dnsLogOff ? (
+              <p className="text-sm text-muted-foreground">Le journal des requêtes DNS est coupé (Journaux &gt; Réglages).</p>
+            ) : !ip ? (
+              <p className="text-sm text-muted-foreground">IP inconnue : pas de requêtes à montrer.</p>
+            ) : (
+              <BarList items={top} loading={dns.isPending} empty="Aucune requête récente de ce client." />
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <Card className="min-w-0">
+          <CardHeader>
+            <CardTitle className="text-base">Dernières requêtes DNS</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <DnsMini items={dnsItems.slice(0, 15)} loading={!!ip && dns.isPending} />
+          </CardContent>
+        </Card>
+        <Card className="min-w-0">
+          <CardHeader className="flex flex-row items-start justify-between gap-2">
+            <CardTitle className="text-base">Historique DHCP</CardTitle>
+            {mac && (
+              <Button asChild variant="ghost" size="sm">
+                <Link to={`/logs?tab=dhcp&q=${encodeURIComponent(mac)}`}>
+                  <History /> Tout voir
+                </Link>
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent>
+            <DhcpMini items={(dhcpLog.data?.items ?? []).slice(0, 15)} loading={!!mac && dhcpLog.isPending} />
+          </CardContent>
+        </Card>
+        {modules.blocking && ip && (
+          <Card className="min-w-0">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ShieldBan className="size-4" /> Domaines bloqués
+              </CardTitle>
+              <CardDescription>Sur ses 100 derniers blocages.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <BarList items={topBlocked} loading={blocked.isPending} empty="Rien de bloqué récemment." tone="warning" />
+            </CardContent>
+          </Card>
+        )}
+        {mine.length > 1 && (
+          <Card className="min-w-0">
+            <CardHeader>
+              <CardTitle className="text-base">Autres baux (24 h)</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>IP</TableHead>
+                    <TableHead>Étendue</TableHead>
+                    <TableHead>État</TableHead>
+                    <TableHead>Fin</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {mine.slice(1).map((l) => (
+                    <TableRow key={`${l.scopeId}/${l.ip}`}>
+                      <TableCell className="font-mono text-sm">{l.ip}</TableCell>
+                      <TableCell>{l.scopeName}</TableCell>
+                      <TableCell>
+                        <LeaseStateBadge state={l.state} />
+                      </TableCell>
+                      <TableCell className="text-sm text-muted-foreground">{formatRelativeShort(l.ends)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
+      {releasing && lease && (
+        <ConfirmDialog
+          open={releasing}
+          onOpenChange={setReleasing}
+          title={`Libérer ${lease.ip} ?`}
+          description="À son prochain renouvellement, le client reçoit un refus et redemande une adresse."
+          confirmLabel="Libérer"
+          destructive
+          onConfirm={() => release.mutateAsync(lease)}
+        />
+      )}
+    </>
+  )
+}
+
+function Field({ label, value, mono, copy }: { label: string; value?: string | null; mono?: boolean; copy?: boolean }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className={cn("flex min-w-0 items-center gap-1", mono && "font-mono text-xs")}>
+        <span className="truncate" title={value ?? undefined}>
+          {value || "—"}
+        </span>
+        {copy && value && <CopyButton value={value} iconOnly variant="ghost" size="icon-sm" label={`Copier ${label}`} />}
+      </dd>
+    </>
+  )
+}
+
+function BarList({ items, loading, empty, tone }: { items: [string, number][]; loading: boolean; empty: string; tone?: "warning" }) {
+  if (loading) return <p className="text-sm text-muted-foreground">Chargement…</p>
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>
+  const max = items[0][1]
+  return (
+    <ul className="space-y-1.5">
+      {items.map(([n, c]) => (
+        <li key={n} className="relative flex items-center justify-between gap-3 overflow-hidden rounded-md px-2 py-1 text-sm">
+          <span
+            aria-hidden
+            className={cn("absolute inset-y-0 left-0 rounded-md", tone === "warning" ? "bg-warning/15" : "bg-brand/10")}
+            style={{ width: `${(c / max) * 100}%` }}
+          />
+          <span className="relative truncate font-mono text-xs" title={n}>
+            {n}
+          </span>
+          <span className="relative tabular-nums text-muted-foreground">{fmtInt.format(c)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function DnsMini({ items, loading }: { items: DnsLogEntry[]; loading: boolean }) {
+  if (loading) return <p className="text-sm text-muted-foreground">Chargement…</p>
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">Aucune requête.</p>
+  return (
+    <Table>
+      <TableBody>
+        {items.map((e) => {
+          const t = logTime(e.time)
+          return (
+            <TableRow key={e.id}>
+              <TableCell className="w-16 text-xs whitespace-nowrap text-muted-foreground" title={t.title}>
+                {t.short}
+              </TableCell>
+              <TableCell className="max-w-56 truncate font-mono text-xs" title={e.name}>
+                {e.name}
+              </TableCell>
+              <TableCell className="text-xs">{e.type}</TableCell>
+              <TableCell className="text-right">
+                {e.source === "blocked" || e.source === "refused" || e.source === "error" ? (
+                  <Badge variant="outline" className={dnsSourceClass[e.source]}>
+                    {dnsSourceLabel[e.source]}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className={rcodeClass(e.rcode)}>
+                    {e.rcode}
+                  </Badge>
+                )}
+              </TableCell>
+            </TableRow>
+          )
+        })}
+      </TableBody>
+    </Table>
+  )
+}
+
+function DhcpMini({ items, loading }: { items: DhcpLogEntry[]; loading: boolean }) {
+  if (loading) return <p className="text-sm text-muted-foreground">Chargement…</p>
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">Aucun événement.</p>
+  return (
+    <Table>
+      <TableBody>
+        {items.map((e) => {
+          const t = logTime(e.time)
+          return (
+            <TableRow key={e.id}>
+              <TableCell className="w-16 text-xs whitespace-nowrap text-muted-foreground" title={t.title}>
+                {t.short}
+              </TableCell>
+              <TableCell>
+                {e.event && (
+                  <Badge variant="outline" className={dhcpEventClass[e.event]}>
+                    {dhcpEventShort[e.event]}
+                  </Badge>
+                )}
+              </TableCell>
+              <TableCell className="font-mono text-xs">{e.ip}</TableCell>
+              <TableCell className="max-w-40 truncate text-xs text-muted-foreground" title={e.detail || e.scopeName}>
+                {e.detail || e.scopeName}
+              </TableCell>
+            </TableRow>
+          )
+        })}
+      </TableBody>
+    </Table>
+  )
+}

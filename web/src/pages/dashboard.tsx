@@ -1,3 +1,4 @@
+import type * as React from "react"
 import { Link } from "react-router"
 import { useQuery } from "@tanstack/react-query"
 import {
@@ -32,9 +33,14 @@ import { useCurrentUser } from "@/hooks/use-session"
 import { humanDuration } from "@/lib/dns"
 import { fmtInt, fmtOneDecimal, formatPct, hhmm } from "@/lib/logs"
 import { can } from "@/lib/permissions"
+import { clientPath } from "@/lib/clients"
+import { useDashboardLayout, type BlockId } from "@/lib/dashboard-layout"
+import { CustomizeDashboard } from "./dashboard-customize"
 import { cn } from "@/lib/utils"
 import type { ClusterRole } from "@/api/types"
 import { LOCALE } from "@/lib/format"
+import { t } from "@/lib/i18n"
+import { t as translate } from "@/lib/i18n"
 
 /* Dashboard of this node: live figures from the /events stream (polling as a fallback). */
 
@@ -45,132 +51,170 @@ export default function DashboardPage() {
   // Polling failed while the stream is down: the figures shown are those of the last answer.
   const stale = dash.isError && !dash.live && !!d
   const side = !!d?.ha || !!blocking
+  const [layout, setLayout] = useDashboardLayout()
+
+  const blocks: Record<BlockId, React.ReactNode> = {
+    kpis: (
+      <>
+        <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
+          <Kpi title={t("Requêtes/s")} icon={Gauge} value={d ? fmtOneDecimal.format(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} />
+          <Kpi
+            title={t("Requêtes 24 h")}
+            icon={Activity}
+            value={d ? fmtInt.format(d.dns?.queries24h ?? 0) : undefined}
+            hint={queriesHint(d)}
+            tone={(d?.dns?.failed24h ?? 0) > 0 ? "warning" : undefined}
+          />
+          <Kpi title={t("Taux de cache")} icon={DatabaseZap} value={d ? formatPct(d.dns?.cacheHitRate) : undefined} hint={t("réponses depuis le cache (1 h)")} />
+          <Kpi
+            title={t("Temps de réponse")}
+            icon={Hourglass}
+            value={d ? latency(d.dns?.latencyP50Ms) : undefined}
+            hint={d?.dns?.latencyP95Ms ? t("médiane 24 h · 95 % sous {v}", { v: latency(d.dns.latencyP95Ms) }) : t("médiane sur 24 h")}
+            to="/stats"
+          />
+          {blocking && (
+            <Kpi title={t("Bloquées 24 h")} icon={ShieldBan} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint={t("publicités et traqueurs")} to="/blocking" />
+          )}
+          <Kpi
+            title={t("Baux actifs")}
+            icon={Timer}
+            value={d ? fmtInt.format(d.dhcp?.activeLeases ?? 0) : undefined}
+            hint={d ? scopesHint(d) : ""}
+            to="/dhcp/leases"
+          />
+        </div>
+      </>
+    ),
+    chart: (
+      <>
+        <Card className="gap-4" data-testid="queries-chart">
+          <CardHeader className="flex flex-row items-start justify-between gap-2">
+            <div className="space-y-1.5">
+              <CardTitle>{t("Requêtes DNS (dernière heure)")}</CardTitle>
+              <CardDescription>{t("Une valeur par minute.")}</CardDescription>
+            </div>
+            <Link to="/stats" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+              {t("Statistiques détaillées")} <ArrowRight className="size-4" />
+            </Link>
+          </CardHeader>
+          <CardContent>
+            {d ? (
+              <div className={cn("transition-opacity", dash.isFetching && !dash.live && "opacity-90")}>
+                <QueryChart points={d.dns?.series ?? []} showBlocked={!!blocking} />
+              </div>
+            ) : (
+              <Skeleton className="h-[240px] w-full" />
+            )}
+          </CardContent>
+        </Card>
+      </>
+    ),
+    tops: (
+      <>
+        <div className={cn("grid gap-4", blocking ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
+          <TopCard
+            testId="top-domains"
+            title={t("Top domaines (24 h)")}
+            items={d?.dns?.topDomains}
+            mono
+            linkOf={(t) => `/logs?tab=dns&period=24h&q=${encodeURIComponent(t.name ?? "")}`}
+            linkLabel={(x) => t("Voir les requêtes pour {n}", { n: x.name ?? "" })}
+            loading={!d}
+          />
+          <TopCard
+            testId="top-clients"
+            title={t("Top clients (24 h)")}
+            items={d?.dns?.topClients}
+            sub={(t) => d?.clientNames?.[t.name ?? ""]}
+            mono
+            linkOf={(t) => clientPath({ ip: t.name })}
+            linkLabel={(x) => t("Fiche du client {n}", { n: x.name ?? "" })}
+            loading={!d}
+          />
+          {blocking && (
+            <TopCard
+              testId="top-blocked"
+              title={t("Top bloqués (24 h)")}
+              items={d?.dns?.topBlocked}
+              mono
+              barClass="bg-series-2"
+              linkOf={(t) => `/logs?tab=dns&period=24h&source=blocked&q=${encodeURIComponent(t.name ?? "")}`}
+              linkLabel={(x) => t("Voir les requêtes bloquées pour {n}", { n: x.name ?? "" })}
+              loading={!d}
+            />
+          )}
+        </div>
+      </>
+    ),
+    types: (
+      <>
+        <div className={cn("grid gap-4", (d?.forwarders?.length ?? 0) > 0 && "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
+          <TypesCard items={d?.dns?.types24h} total={d?.dns?.queries24h ?? 0} loading={!d} />
+          {(d?.forwarders?.length ?? 0) > 0 && <ForwardersCard list={d?.forwarders ?? []} />}
+        </div>
+      </>
+    ),
+    dhcp: (
+      <>
+        {/* The scopes take the whole width when there is nothing beside them (no HA, no blocking). */}
+        <div className={cn("grid gap-4", side && "lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]")}>
+          <ScopesCard scopes={d?.dhcp?.scopes} loading={!d} />
+          {side && (
+            <div className="grid content-start gap-4">
+              {d?.ha && <HaCard ha={d.ha} />}
+              {blocking && <BlockingCard b={blocking} />}
+            </div>
+          )}
+        </div>
+      </>
+    ),
+  }
 
   return (
     <>
       <PageHeader
-        title="Tableau de bord"
+        title={t("Tableau de bord")}
         description={
           d ? (
             <span data-testid="node-note">
-              Statistiques de ce nœud ({d.node || "?"}), depuis {humanDuration(d.uptimeSeconds ?? 0) || "quelques secondes"}
+              {t("Statistiques de ce nœud ({n}), depuis {d}", { n: d.node || "?", d: humanDuration(d.uptimeSeconds ?? 0) || t("quelques secondes") })}
             </span>
           ) : (
-            "État général du serveur DNS et DHCP."
+            t("État général du serveur DNS et DHCP.")
           )
         }
-        actions={<LiveIndicator live={dash.live} hasData={!!d} error={dash.isError && !dash.live} />}
+        actions={
+          <>
+            <LiveIndicator live={dash.live} hasData={!!d} error={dash.isError && !dash.live} />
+            <CustomizeDashboard layout={layout} onChange={setLayout} />
+          </>
+        }
       />
       {stale && (
         <Alert className="mb-4 border-warning/50" data-testid="dashboard-stale">
           <TriangleAlert className="text-warning" />
-          <AlertTitle>Données périmées : serveur injoignable</AlertTitle>
+          <AlertTitle>{t("Données périmées : serveur injoignable")}</AlertTitle>
           <AlertDescription>
-            Les chiffres ci-dessous datent de {dash.dataUpdatedAt ? hhmm.format(new Date(dash.dataUpdatedAt)) : "la dernière réponse"}. Nouvel essai
-            automatique toutes les 5 s.
+            {t("Les chiffres ci-dessous datent de {t}. Nouvel essai automatique toutes les 5 s.", {
+              t: dash.dataUpdatedAt ? hhmm.format(new Date(dash.dataUpdatedAt)) : t("la dernière réponse"),
+            })}
           </AlertDescription>
         </Alert>
       )}
       <ListenerAlert />
-      <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
-        <Kpi title="Requêtes/s" icon={Gauge} value={d ? fmtOneDecimal.format(d.dns?.qps ?? 0) : undefined} hint="sur la dernière minute" />
-        <Kpi
-          title="Requêtes 24 h"
-          icon={Activity}
-          value={d ? fmtInt.format(d.dns?.queries24h ?? 0) : undefined}
-          hint={queriesHint(d)}
-          tone={(d?.dns?.failed24h ?? 0) > 0 ? "warning" : undefined}
-        />
-        <Kpi title="Taux de cache" icon={DatabaseZap} value={d ? formatPct(d.dns?.cacheHitRate) : undefined} hint="réponses depuis le cache (1 h)" />
-        <Kpi
-          title="Temps de réponse"
-          icon={Hourglass}
-          value={d ? latency(d.dns?.latencyP50Ms) : undefined}
-          hint={d?.dns?.latencyP95Ms ? `médiane 24 h · 95 % sous ${latency(d.dns.latencyP95Ms)}` : "médiane sur 24 h"}
-          to="/stats"
-        />
-        {blocking && (
-          <Kpi title="Bloquées 24 h" icon={ShieldBan} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint="publicités et traqueurs" to="/blocking" />
-        )}
-        <Kpi
-          title="Baux actifs"
-          icon={Timer}
-          value={d ? fmtInt.format(d.dhcp?.activeLeases ?? 0) : undefined}
-          hint={d ? scopesHint(d) : ""}
-          to="/dhcp/leases"
-        />
+      <div className="space-y-6">
+        {layout.order
+          .filter((id) => !layout.hidden.includes(id))
+          .map((id) => (
+            <section key={id} data-block={id}>
+              {blocks[id]}
+            </section>
+          ))}
       </div>
-
-      <Card className="mt-6 gap-4" data-testid="queries-chart">
-        <CardHeader className="flex flex-row items-start justify-between gap-2">
-          <div className="space-y-1.5">
-            <CardTitle>Requêtes DNS (dernière heure)</CardTitle>
-            <CardDescription>Une valeur par minute.</CardDescription>
-          </div>
-          <Link to="/stats" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-            Statistiques détaillées <ArrowRight className="size-4" />
-          </Link>
-        </CardHeader>
-        <CardContent>
-          {d ? (
-            <div className={cn("transition-opacity", dash.isFetching && !dash.live && "opacity-90")}>
-              <QueryChart points={d.dns?.series ?? []} showBlocked={!!blocking} />
-            </div>
-          ) : (
-            <Skeleton className="h-[240px] w-full" />
-          )}
-        </CardContent>
-      </Card>
-
-      <div className={cn("mt-6 grid gap-4", blocking ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
-        <TopCard
-          testId="top-domains"
-          title="Top domaines (24 h)"
-          items={d?.dns?.topDomains}
-          mono
-          linkOf={(t) => `/logs?tab=dns&period=24h&q=${encodeURIComponent(t.name ?? "")}`}
-          linkLabel={(t) => `Voir les requêtes pour ${t.name}`}
-          loading={!d}
-        />
-        <TopCard
-          testId="top-clients"
-          title="Top clients (24 h)"
-          items={d?.dns?.topClients}
-          sub={(t) => d?.clientNames?.[t.name ?? ""]}
-          mono
-          linkOf={(t) => `/logs?tab=dns&period=24h&client=${encodeURIComponent(t.name ?? "")}`}
-          linkLabel={(t) => `Voir les requêtes de ${t.name}`}
-          loading={!d}
-        />
-        {blocking && (
-          <TopCard
-            testId="top-blocked"
-            title="Top bloqués (24 h)"
-            items={d?.dns?.topBlocked}
-            mono
-            barClass="bg-series-2"
-            linkOf={(t) => `/logs?tab=dns&period=24h&source=blocked&q=${encodeURIComponent(t.name ?? "")}`}
-            linkLabel={(t) => `Voir les requêtes bloquées pour ${t.name}`}
-            loading={!d}
-          />
-        )}
-      </div>
-
-      <div className={cn("mt-6 grid gap-4", (d?.forwarders?.length ?? 0) > 0 && "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
-        <TypesCard items={d?.dns?.types24h} total={d?.dns?.queries24h ?? 0} loading={!d} />
-        {(d?.forwarders?.length ?? 0) > 0 && <ForwardersCard list={d?.forwarders ?? []} />}
-      </div>
-
-      {/* The scopes take the whole width when there is nothing beside them (no HA, no blocking). */}
-      <div className={cn("mt-6 grid gap-4", side && "lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]")}>
-        <ScopesCard scopes={d?.dhcp?.scopes} loading={!d} />
-        {side && (
-          <div className="grid content-start gap-4">
-            {d?.ha && <HaCard ha={d.ha} />}
-            {blocking && <BlockingCard b={blocking} />}
-          </div>
-        )}
-      </div>
+      {layout.hidden.length === layout.order.length && (
+        <p className="text-sm text-muted-foreground">{t("Tous les blocs sont cachés : utilisez « Personnaliser » pour en afficher.")}</p>
+      )}
 
       <GettingStarted dashboard={d} />
     </>
@@ -185,14 +229,14 @@ function scopeTone(s: DashboardScope) {
   return tone
 }
 
-/** "Requêtes 24 h" hint: failures and NXDOMAIN share. */
+/** t("Requêtes 24 h") hint: failures and NXDOMAIN share. */
 function queriesHint(d?: Dashboard): string {
   const dns = d?.dns
   if (!dns) return ""
   const parts: string[] = []
-  if (dns.failed24h) parts.push(`${fmtInt.format(dns.failed24h)} en échec`)
+  if (dns.failed24h) parts.push(t("{n} en échec", { n: fmtInt.format(dns.failed24h) }))
   if (dns.queries24h && dns.nxdomain24h) parts.push(`${formatPct((dns.nxdomain24h / dns.queries24h) * 100)} NXDOMAIN`)
-  return parts.length ? `dont ${parts.join(" · ")}` : "dernières 24 heures"
+  return parts.length ? t("dont {x}", { x: parts.join(" · ") }) : t("dernières 24 heures")
 }
 
 /** Milliseconds: "0,3 ms", "4,5 ms", "38 ms" ("—" without data). */
@@ -203,11 +247,11 @@ function latency(v?: number): string {
 
 function scopesHint(d: Dashboard): string {
   const n = d.dhcp?.scopes?.length ?? 0
-  if (n === 0) return "aucune étendue DHCP"
+  if (n === 0) return t("aucune étendue DHCP")
   // "Almost full" = the scope's own alert threshold is reached.
   const full = (d.dhcp?.scopes ?? []).filter((s) => scopeTone(s) === "alert").length
-  if (full > 0) return `${full} étendue${full > 1 ? "s" : ""} presque pleine${full > 1 ? "s" : ""}`
-  return `dans ${n} étendue${n > 1 ? "s" : ""}`
+  if (full > 0) return t(full > 1 ? "{n} étendues presque pleines" : "{n} étendue presque pleine", { n: full })
+  return t(n > 1 ? "dans {n} étendues" : "dans {n} étendue", { n })
 }
 
 function LiveIndicator({ live, hasData, error }: { live: boolean; hasData: boolean; error: boolean }) {
@@ -217,7 +261,7 @@ function LiveIndicator({ live, hasData, error }: { live: boolean; hasData: boole
         {live && <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:hidden" />}
         <span className={cn("relative inline-flex size-2 rounded-full", live ? "bg-success" : error ? "bg-destructive" : "bg-muted-foreground/40")} />
       </span>
-      {live ? "en direct" : error ? (hasData ? "serveur injoignable" : "indisponible") : hasData ? "mise à jour toutes les 5 s" : "connexion…"}
+      {live ? t("en direct") : error ? (hasData ? t("serveur injoignable") : t("indisponible")) : hasData ? t("mise à jour toutes les 5 s") : t("connexion…")}
     </span>
   )
 }
@@ -302,14 +346,14 @@ function TopCard({
             ))}
           </div>
         ) : list.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Rien pour l'instant.</p>
+          <p className="text-sm text-muted-foreground">{t("Rien pour l'instant.")}</p>
         ) : (
           <ol className="-mx-2 space-y-0.5">
             {list.map((t, i) => (
               <li key={t.name ?? i}>
                 <Link
                   to={linkOf(t)}
-                  aria-label={`${linkLabel(t)} (${fmtInt.format(t.count ?? 0)} requête${(t.count ?? 0) > 1 ? "s" : ""})`}
+                  aria-label={translate((t.count ?? 0) > 1 ? "{l} ({n} requêtes)" : "{l} ({n} requête)", { l: linkLabel(t), n: fmtInt.format(t.count ?? 0) })}
                   className="group flex items-center gap-2 rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
                   <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
@@ -341,18 +385,18 @@ function ScopesCard({ scopes, loading }: { scopes?: DashboardScope[]; loading: b
     <Card className="min-w-0 gap-4" data-testid="scopes-card">
       <CardHeader className="flex flex-row items-start justify-between gap-2">
         <div className="space-y-1.5">
-          <CardTitle>Étendues DHCP</CardTitle>
-          <CardDescription>Remplissage : orange 20 points avant le seuil d'alerte de l'étendue, rouge une fois atteint (80 % par défaut).</CardDescription>
+          <CardTitle>{t("Étendues DHCP")}</CardTitle>
+          <CardDescription>{t("Remplissage : orange 20 points avant le seuil d'alerte de l'étendue, rouge une fois atteint (80 % par défaut).")}</CardDescription>
         </div>
         <Link to="/dhcp/scopes" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          Étendues <ArrowRight className="size-4" />
+          {t("Étendues")} <ArrowRight className="size-4" />
         </Link>
       </CardHeader>
       <CardContent>
         {loading ? (
           <Skeleton className="h-16 w-full" />
         ) : list.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucune étendue DHCP pour l'instant.</p>
+          <p className="text-sm text-muted-foreground">{t("Aucune étendue DHCP pour l'instant.")}</p>
         ) : (
           <ul className="-mx-2 space-y-1">
             {list.map((s) => {
@@ -360,13 +404,13 @@ function ScopesCard({ scopes, loading }: { scopes?: DashboardScope[]; loading: b
               return (
                 <li key={s.id}>
                   <Link
-                    to={`/dhcp/leases?scope=${encodeURIComponent(s.id ?? "")}`}
+                    to={`/dhcp/scopes/${encodeURIComponent(s.id ?? "")}/map`}
                     className="block space-y-1.5 rounded-md px-2 py-1.5 transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                     data-testid={`scope-${s.id}`}
                   >
                     <div className="flex items-center gap-2 text-sm">
                       {tone === "alert" && (
-                        <TriangleAlert className="size-3.5 shrink-0 text-destructive" aria-label={`Seuil d'alerte atteint (${s.alertThreshold || 80} %)`} />
+                        <TriangleAlert className="size-3.5 shrink-0 text-destructive" aria-label={t("Seuil d'alerte atteint ({n} %)", { n: s.alertThreshold || 80 })} />
                       )}
                       <span className="min-w-0 truncate font-medium">{s.name}</span>
                       {s.vlanId != null && (
@@ -384,7 +428,7 @@ function ScopesCard({ scopes, loading }: { scopes?: DashboardScope[]; loading: b
                         {formatPct(s.percent)}
                       </span>
                     </div>
-                    <UsageBar percent={s.percent} alert={s.alert} threshold={s.alertThreshold || 80} label={`Remplissage de ${s.name}`} />
+                    <UsageBar percent={s.percent} alert={s.alert} threshold={s.alertThreshold || 80} label={t("Remplissage de {n}", { n: s.name ?? "" })} />
                   </Link>
                 </li>
               )
@@ -401,39 +445,39 @@ function HaCard({ ha }: { ha: DashboardHa }) {
   const nodes = ha.nodes ?? []
   const unknown = ha.unknownLeases ?? 0
   const total = nodes.reduce((a, n) => a + (n.leases ?? 0), 0) + unknown
-  const splitLabel = `Baux actifs : ${nodes.map((n) => `${n.name} ${n.leases ?? 0}`).join(", ")}${unknown ? `, sans nœud connu ${unknown}` : ""}`
+  const splitLabel = t("Baux actifs : {list}", { list: nodes.map((n) => `${n.name} ${n.leases ?? 0}`).join(", ") }) + (unknown ? t(", sans nœud connu {n}", { n: unknown }) : "")
   return (
     <Link to="/cluster" data-testid="ha-card" className="block rounded-xl focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
       <Card className="gap-3 transition-colors hover:bg-muted/40">
         <CardHeader className="flex flex-row items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
-            <HeartPulse className="size-4 text-muted-foreground" /> Haute disponibilité
+            <HeartPulse className="size-4 text-muted-foreground" /> {t("Haute disponibilité")}
           </CardTitle>
           <ClusterRoleBadge role={(ha.role as ClusterRole) || undefined} />
         </CardHeader>
         <CardContent>
           <ul className="space-y-1 text-sm">
             <li>
-              <StatusDot tone={ha.peerOnline ? "ok" : "error"} label={ha.peerOnline ? "Autre nœud en ligne" : "Autre nœud hors ligne"} />
+              <StatusDot tone={ha.peerOnline ? "ok" : "error"} label={ha.peerOnline ? t("Autre nœud en ligne") : t("Autre nœud hors ligne")} />
             </li>
             {ha.witnessMode !== "none" && (
               <li>
                 {ha.witnessChecked || ha.role === "primary" ? (
-                  <StatusDot tone={ha.witnessReachable ? "ok" : "error"} label={ha.witnessReachable ? "Témoin joignable" : "Témoin injoignable"} />
+                  <StatusDot tone={ha.witnessReachable ? "ok" : "error"} label={ha.witnessReachable ? t("Témoin joignable") : t("Témoin injoignable")} />
                 ) : (
                   // A secondary does not contact a witness container: nothing to report here.
-                  <StatusDot tone="off" label="Témoin suivi par le primaire" />
+                  <StatusDot tone="off" label={t("Témoin suivi par le primaire")} />
                 )}
               </li>
             )}
             <li className={cn(gaps > 0 && "text-warning")}>
-              <StatusDot tone={gaps > 0 ? "warning" : "ok"} label={gaps === 0 ? "Aucun écart" : `${gaps} écart${gaps > 1 ? "s" : ""}`} />
+              <StatusDot tone={gaps > 0 ? "warning" : "ok"} label={gaps === 0 ? t("Aucun écart") : t(gaps > 1 ? "{n} écarts" : "{n} écart", { n: gaps })} />
             </li>
-            {ha.lastSync && <li className="pl-4 text-xs text-muted-foreground">Dernière synchro {sinceLabel(ha.lastSync)}</li>}
+            {ha.lastSync && <li className="pl-4 text-xs text-muted-foreground">{t("Dernière synchro {t}", { t: sinceLabel(ha.lastSync) })}</li>}
           </ul>
           {total > 0 && (
             <div className="mt-3 space-y-1" data-testid="ha-split">
-              <div className="text-xs text-muted-foreground">Baux actifs servis par nœud</div>
+              <div className="text-xs text-muted-foreground">{t("Baux actifs servis par nœud")}</div>
               <div className="flex h-5 overflow-hidden rounded-md text-[11px] font-medium text-white" role="img" aria-label={splitLabel}>
                 {nodes.map((n, i) =>
                   n.leases ? (
@@ -448,7 +492,7 @@ function HaCard({ ha }: { ha: DashboardHa }) {
                   ) : null,
                 )}
                 {unknown > 0 && (
-                  <div className="flex items-center justify-center bg-muted-foreground/40 px-1" style={{ width: `${(unknown / total) * 100}%` }} title="Baux donnés par une version précédente">
+                  <div className="flex items-center justify-center bg-muted-foreground/40 px-1" style={{ width: `${(unknown / total) * 100}%` }} title={t("Baux donnés par une version précédente")}>
                     ?
                   </div>
                 )}
@@ -477,20 +521,20 @@ function TypesCard({ items, total, loading }: { items?: TopCount[]; total: numbe
   return (
     <Card className="min-w-0 gap-3" data-testid="types-card">
       <CardHeader>
-        <CardTitle className="text-base">Types de requêtes (24 h)</CardTitle>
+        <CardTitle className="text-base">{t("Types de requêtes (24 h)")}</CardTitle>
       </CardHeader>
       <CardContent>
         {loading ? (
           <Skeleton className="h-24 w-full" />
         ) : list.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Rien pour l'instant.</p>
+          <p className="text-sm text-muted-foreground">{t("Rien pour l'instant.")}</p>
         ) : (
           <ul className="-mx-2 space-y-0.5">
             {list.map((t) => (
               <li key={t.name}>
                 <Link
                   to={`/logs?tab=dns&period=24h&type=${encodeURIComponent(t.name ?? "")}`}
-                  aria-label={`Voir les requêtes ${t.name} (${fmtInt.format(t.count ?? 0)})`}
+                  aria-label={translate("Voir les requêtes {n} ({c})", { n: t.name ?? "", c: fmtInt.format(t.count ?? 0) })}
                   className="flex items-center gap-3 rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
                   <span className="w-14 shrink-0 font-mono text-xs">{t.name}</span>
@@ -514,11 +558,11 @@ function ForwardersCard({ list }: { list: DashboardForwarder[] }) {
     <Card className="min-w-0 gap-3" data-testid="forwarders-card">
       <CardHeader className="flex flex-row items-start justify-between gap-2">
         <div className="space-y-1.5">
-          <CardTitle className="text-base">Redirecteurs</CardTitle>
-          <CardDescription>État maintenant ; disponibilité et temps de réponse sur 24 h.</CardDescription>
+          <CardTitle className="text-base">{t("Redirecteurs")}</CardTitle>
+          <CardDescription>{t("État maintenant ; disponibilité et temps de réponse sur 24 h.")}</CardDescription>
         </div>
         <Link to="/dns/forwarders" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          Redirecteurs <ArrowRight className="size-4" />
+          {t("Redirecteurs")} <ArrowRight className="size-4" />
         </Link>
       </CardHeader>
       <CardContent>
@@ -538,22 +582,22 @@ function BlockingCard({ b }: { b: DashboardBlocking }) {
       <Card className="gap-3 transition-colors hover:bg-muted/40">
         <CardHeader className="flex flex-row items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldBan className="size-4 text-muted-foreground" /> Blocage
+            <ShieldBan className="size-4 text-muted-foreground" /> {t("Blocage")}
           </CardTitle>
           {b.paused ? (
             <Badge variant="outline" className="border-warning/50 text-warning">
-              <CirclePause /> en pause
+              <CirclePause /> {t("en pause")}
             </Badge>
           ) : (
             <Badge variant="outline" className="border-success/40 text-success">
-              <ShieldBan /> actif
+              <ShieldBan /> {t("actif")}
             </Badge>
           )}
         </CardHeader>
         <CardContent>
           <div className="text-3xl font-semibold tracking-tight">{formatPct(b.percent)}</div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {fmtInt.format(b.blocked ?? 0)} bloquées sur {fmtInt.format(b.queries ?? 0)} requêtes
+            {t("{b} bloquées sur {q} requêtes", { b: fmtInt.format(b.blocked ?? 0), q: fmtInt.format(b.queries ?? 0) })}
           </p>
         </CardContent>
       </Card>
@@ -570,13 +614,13 @@ function ListenerAlert() {
     <Alert variant="destructive" className="mb-4" data-testid="listener-alert">
       <TriangleAlert />
       <AlertTitle>
-        {failed.length} écoute{failed.length > 1 ? "s" : ""} DNS en erreur
+        {t(failed.length > 1 ? "{n} écoutes DNS en erreur" : "{n} écoute DNS en erreur", { n: failed.length })}
       </AlertTitle>
       <AlertDescription>
         <p>
           {failed[0].error || `${failed[0].address} (${failed[0].protocol})`}{" "}
           <Link to="/interfaces" className="underline underline-offset-4">
-            Voir les interfaces
+            {t("Voir les interfaces")}
           </Link>
         </p>
       </AlertDescription>
@@ -602,22 +646,22 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
     label,
     done,
     to: isAdmin ? to : undefined,
-    note: !isAdmin && !done ? "Administrateur" : undefined,
+    note: !isAdmin && !done ? t("Administrateur") : undefined,
   })
   const steps: Step[] = [
-    { label: "Configurer le MFA", done: !!me.data.totpEnabled || (me.data.passkeyCount ?? 0) > 0, to: "/account?tab=passkeys" },
-    adminStep("Importer un certificat", !info.data.selfSignedCertificate, "/settings?tab=https"),
-    adminStep("Activer le DNS sur une interface", listening, "/interfaces"),
-    adminStep("Ajouter un redirecteur (ex. : Quad9)", forwarders, "/dns/forwarders?new=1"),
-    adminStep("Créer une étendue DHCP", scopes, "/dhcp/scopes?new=1"),
+    { label: t("Configurer le MFA"), done: !!me.data.totpEnabled || (me.data.passkeyCount ?? 0) > 0, to: "/account?tab=passkeys" },
+    adminStep(t("Importer un certificat"), !info.data.selfSignedCertificate, "/settings?tab=https"),
+    adminStep(t("Activer le DNS sur une interface"), listening, "/interfaces"),
+    adminStep(t("Ajouter un redirecteur (ex. : Quad9)"), forwarders, "/dns/forwarders?new=1"),
+    adminStep(t("Créer une étendue DHCP"), scopes, "/dhcp/scopes?new=1"),
   ]
   if (steps.every((s) => s.done)) return null
 
   return (
     <Card className="mt-6">
       <CardHeader>
-        <CardTitle>Bien démarrer{user?.username ? `, ${user.username}` : ""}</CardTitle>
-        <CardDescription>Quelques étapes pour finir l'installation de Leazone.</CardDescription>
+        <CardTitle>{user?.username ? t("Bien démarrer, {u}", { u: user.username }) : t("Bien démarrer")}</CardTitle>
+        <CardDescription>{t("Quelques étapes pour finir l'installation de Leazone.")}</CardDescription>
       </CardHeader>
       <CardContent>
         <ul className="divide-y rounded-lg border">

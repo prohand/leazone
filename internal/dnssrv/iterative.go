@@ -1,0 +1,428 @@
+package dnssrv
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/miekg/dns"
+)
+
+/*
+ * Recursive resolution: instead of asking forwarders, Leazone asks the root
+ * servers, follows the referrals down to the servers of the zone and
+ * returns their answer (RFC 1034 §5.3.3, simplified).
+ *
+ * Protections against cache poisoning and loops:
+ *   - random query id and source port (one socket per query), question checked;
+ *   - only the records inside the zone of the server asked are kept
+ *     (bailiwick); a CNAME leaving it is resolved again from its own zone;
+ *   - glue is only taken for name servers inside the zone being left;
+ *   - limits on referrals, CNAME hops, nested name server lookups, queries
+ *     and time for one resolution.
+ */
+
+const (
+	iterTimeout     = 8 * time.Second         // one whole resolution
+	iterTryTimeout  = 1500 * time.Millisecond // one server
+	iterServerTries = 4                       // servers tried per step
+	maxReferrals    = 24
+	maxCNAMEHops    = 10
+	maxNSDepth      = 4 // name server address lookups inside a lookup
+	maxIterQueries  = 80
+	maxCuts         = 20000
+	minCutTTL       = 60 * time.Second
+	maxCutTTL       = 24 * time.Hour
+)
+
+// rootHints are the root servers (IANA named.root).
+var rootHints = []string{
+	"198.41.0.4", "2001:503:ba3e::2:30", // a
+	"170.247.170.2", "2801:1b8:10::b", // b
+	"192.33.4.12", "2001:500:2::c", // c
+	"199.7.91.13", "2001:500:2d::d", // d
+	"192.203.230.10", "2001:500:a8::e", // e
+	"192.5.5.241", "2001:500:2f::f", // f
+	"192.112.36.4", "2001:500:12::d0d", // g
+	"198.97.190.53", "2001:500:1::53", // h
+	"192.36.148.17", "2001:7fe::53", // i
+	"192.58.128.30", "2001:503:c27::2:30", // j
+	"193.0.14.129", "2001:7fd::1", // k
+	"199.7.83.42", "2001:500:9f::42", // l
+	"202.12.27.33", "2001:dc3::35", // m
+}
+
+// iterator resolves names from the root. It keeps the zone cuts it learns
+// (zone -> name server addresses) between resolutions.
+type iterator struct {
+	roots    []netip.Addr
+	port     uint16
+	exchange func(ctx context.Context, m *dns.Msg, server netip.AddrPort) (*dns.Msg, error)
+
+	mu   sync.Mutex
+	cuts map[string]zoneCut
+}
+
+type zoneCut struct {
+	addrs   []netip.Addr
+	expires time.Time
+}
+
+func newIterator() *iterator {
+	it := &iterator{port: 53, exchange: exchangeUDP, cuts: map[string]zoneCut{}}
+	for _, s := range rootHints {
+		it.roots = append(it.roots, netip.MustParseAddr(s))
+	}
+	return it
+}
+
+// exchangeUDP sends one query over UDP (a new socket, so a random source
+// port), then over TCP when the answer is truncated.
+func exchangeUDP(ctx context.Context, m *dns.Msg, server netip.AddrPort) (*dns.Msg, error) {
+	c := &dns.Client{Net: "udp", Timeout: iterTryTimeout, UDPSize: ednsSize}
+	r, _, err := c.ExchangeContext(ctx, m, server.String())
+	if err == nil && r.Truncated {
+		c.Net = "tcp"
+		r, _, err = c.ExchangeContext(ctx, m, server.String())
+	}
+	return r, err
+}
+
+// flush forgets the learned zone cuts.
+func (it *iterator) flush() {
+	it.mu.Lock()
+	it.cuts = map[string]zoneCut{}
+	it.mu.Unlock()
+}
+
+// run is the budget of one resolution.
+type run struct {
+	queries int
+}
+
+// resolve answers q (one question) like a forwarder would: answer, or
+// NXDOMAIN / NODATA with the zone's SOA (and proofs when DO is set).
+func (it *iterator) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
+	ctx, cancel := context.WithTimeout(ctx, iterTimeout)
+	defer cancel()
+	do := false
+	if o := q.IsEdns0(); o != nil {
+		do = o.Do()
+	}
+	r, err := it.lookup(ctx, &run{queries: maxIterQueries}, q.Question[0], do, 0)
+	if err != nil {
+		return nil, err
+	}
+	r.Id = q.Id
+	r.Question = q.Question
+	r.Response, r.RecursionAvailable, r.Authoritative = true, true, false
+	return r, nil
+}
+
+// lookup resolves a question and follows the CNAME chain.
+func (it *iterator) lookup(ctx context.Context, b *run, q dns.Question, do bool, depth int) (*dns.Msg, error) {
+	var answer []dns.RR
+	name := q.Name
+	for hop := 0; ; hop++ {
+		r, err := it.query(ctx, b, dns.Question{Name: name, Qtype: q.Qtype, Qclass: q.Qclass}, do, depth)
+		if err != nil {
+			return nil, err
+		}
+		answer = append(answer, r.Answer...)
+		next := chainEnd(r.Answer, name, q.Qtype)
+		if next == "" || hop >= maxCNAMEHops || r.Rcode != dns.RcodeSuccess {
+			r.Answer = answer
+			return r, nil
+		}
+		name = next
+	}
+}
+
+// chainEnd follows the CNAME records of answer from name: it returns the
+// name the chain ends on when that name has no record of type qtype in
+// answer (to resolve next), or "" when the answer is complete.
+func chainEnd(answer []dns.RR, name string, qtype uint16) string {
+	if qtype == dns.TypeCNAME || qtype == dns.TypeANY {
+		return ""
+	}
+	cur := name
+	for i := 0; i <= maxCNAMEHops; i++ {
+		var target string
+		for _, rr := range answer {
+			h := rr.Header()
+			if !strings.EqualFold(h.Name, cur) {
+				continue
+			}
+			if h.Rrtype == qtype {
+				return ""
+			}
+			if c, ok := rr.(*dns.CNAME); ok {
+				target = c.Target
+			}
+		}
+		if target == "" {
+			if cur == name {
+				return ""
+			}
+			return cur
+		}
+		cur = target
+	}
+	return ""
+}
+
+// query resolves one name (no CNAME chasing) by following the referrals
+// from the closest known zone cut.
+func (it *iterator) query(ctx context.Context, b *run, q dns.Question, do bool, depth int) (*dns.Msg, error) {
+	q.Name = dns.Fqdn(strings.ToLower(q.Name))
+	zone, servers := it.closest(q.Name, q.Qtype == dns.TypeDS)
+	for step := 0; step < maxReferrals; step++ {
+		r, err := it.ask(ctx, b, zone, servers, q, do)
+		if err != nil {
+			return nil, err
+		}
+		extra := r.Extra
+		r.Answer = inZone(r.Answer, zone)
+		r.Ns = inZone(r.Ns, zone)
+		r.Extra = nil
+		if r.Rcode == dns.RcodeNameError || len(r.Answer) > 0 {
+			return r, nil
+		}
+		child, nsNames, ttl := referral(r.Ns, zone, q.Name)
+		if child == "" {
+			return r, nil // NODATA
+		}
+		addrs := glue(extra, zone, nsNames)
+		if len(addrs) == 0 {
+			if addrs, err = it.nsAddresses(ctx, b, nsNames, do, depth); err != nil {
+				return nil, err
+			}
+		}
+		if len(addrs) == 0 {
+			return nil, fmt.Errorf("aucune adresse pour les serveurs de %s", child)
+		}
+		it.learn(child, addrs, ttl)
+		zone, servers = child, addrs
+	}
+	return nil, errors.New("trop de délégations")
+}
+
+// inZone keeps the records whose owner is in zone.
+func inZone(rrs []dns.RR, zone string) []dns.RR {
+	out := rrs[:0:0]
+	for _, rr := range rrs {
+		if dns.IsSubDomain(zone, rr.Header().Name) {
+			out = append(out, rr)
+		}
+	}
+	return out
+}
+
+// referral finds the delegation in an authority section: a child zone below
+// zone that contains qname, its name servers and the smallest NS TTL.
+func referral(ns []dns.RR, zone, qname string) (child string, names []string, ttl uint32) {
+	for _, rr := range ns {
+		n, ok := rr.(*dns.NS)
+		if !ok {
+			continue
+		}
+		owner := strings.ToLower(n.Hdr.Name)
+		if dns.CompareDomainName(owner, zone) == dns.CountLabel(owner) || !dns.IsSubDomain(owner, qname) {
+			continue // same zone (or above), or not on the way to qname
+		}
+		if child == "" {
+			child, ttl = owner, n.Hdr.Ttl
+		}
+		if owner != child {
+			continue
+		}
+		names = append(names, strings.ToLower(dns.Fqdn(n.Ns)))
+		ttl = min(ttl, n.Hdr.Ttl)
+	}
+	return child, names, ttl
+}
+
+// glue returns the addresses given with a referral for the name servers
+// that are inside zone (the server asked is authoritative for them).
+func glue(extra []dns.RR, zone string, names []string) []netip.Addr {
+	var out []netip.Addr
+	for _, n := range names {
+		if dns.IsSubDomain(zone, n) {
+			out = append(out, addresses(extra, n)...)
+		}
+	}
+	return out
+}
+
+// nsAddresses resolves the addresses of the name servers of a delegation
+// that came without usable glue, stopping at the first one that has some.
+func (it *iterator) nsAddresses(ctx context.Context, b *run, names []string, do bool, depth int) ([]netip.Addr, error) {
+	if depth >= maxNSDepth {
+		return nil, errors.New("trop de serveurs de noms imbriqués")
+	}
+	var lastErr error
+	for _, n := range shuffled(names) {
+		var out []netip.Addr
+		for _, t := range []uint16{dns.TypeA, dns.TypeAAAA} {
+			r, err := it.lookup(ctx, b, dns.Question{Name: n, Qtype: t, Qclass: dns.ClassINET}, false, depth+1)
+			if err != nil {
+				lastErr = err
+				if ctx.Err() != nil || b.queries <= 0 {
+					return nil, err
+				}
+				continue
+			}
+			out = append(out, addresses(r.Answer, "")...)
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("serveurs de noms sans adresse")
+	}
+	return nil, lastErr
+}
+
+// addresses returns the A and AAAA of rrs (owned by name when not "").
+func addresses(rrs []dns.RR, name string) []netip.Addr {
+	var out []netip.Addr
+	for _, rr := range rrs {
+		if name != "" && !strings.EqualFold(rr.Header().Name, name) {
+			continue
+		}
+		var ip net.IP
+		switch v := rr.(type) {
+		case *dns.A:
+			ip = v.A
+		case *dns.AAAA:
+			ip = v.AAAA
+		}
+		if a, ok := netip.AddrFromSlice(ip); ok && usableServer(a.Unmap()) {
+			out = append(out, a.Unmap())
+		}
+	}
+	return out
+}
+
+// usableServer refuses the addresses a public delegation must not send us
+// to (this host, unspecified, multicast).
+func usableServer(a netip.Addr) bool {
+	return a.IsValid() && !a.IsUnspecified() && !a.IsMulticast() && !a.IsLoopback() && !a.IsLinkLocalUnicast()
+}
+
+// closest returns the deepest known zone cut above name (strictly above it
+// for DS, which the parent zone holds), else the root.
+func (it *iterator) closest(name string, ds bool) (string, []netip.Addr) {
+	now := time.Now()
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	n := name
+	if ds {
+		n = parent(n)
+	}
+	for ; n != "."; n = parent(n) {
+		if c, ok := it.cuts[n]; ok {
+			if now.Before(c.expires) {
+				return n, c.addrs
+			}
+			delete(it.cuts, n)
+		}
+	}
+	return ".", it.roots
+}
+
+func parent(n string) string {
+	if n == "." {
+		return "."
+	}
+	i := strings.IndexByte(n, '.')
+	if i < 0 || i == len(n)-1 {
+		return "."
+	}
+	return n[i+1:]
+}
+
+// learn keeps a zone cut for its NS TTL (bounded).
+func (it *iterator) learn(zone string, addrs []netip.Addr, ttl uint32) {
+	d := min(max(time.Duration(ttl)*time.Second, minCutTTL), maxCutTTL)
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	if len(it.cuts) >= maxCuts {
+		it.cuts = map[string]zoneCut{}
+	}
+	it.cuts[zone] = zoneCut{addrs: addrs, expires: time.Now().Add(d)}
+}
+
+// shuffled returns a copy of names in random order.
+func shuffled[T any](list []T) []T {
+	out := append([]T(nil), list...)
+	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
+}
+
+// ask sends q to the servers of zone (IPv4 first, random order) until one
+// gives a usable answer.
+func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []netip.Addr, q dns.Question, do bool) (*dns.Msg, error) {
+	var v4, v6 []netip.Addr
+	for _, a := range servers {
+		if a.Is4() {
+			v4 = append(v4, a)
+		} else {
+			v6 = append(v6, a)
+		}
+	}
+	order := append(shuffled(v4), shuffled(v6)...)
+	var lastErr error
+	for i, a := range order {
+		if i >= iterServerTries {
+			break
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		if b.queries <= 0 {
+			return nil, errors.New("trop de requêtes pour un seul nom")
+		}
+		b.queries--
+		m := new(dns.Msg)
+		m.SetQuestion(q.Name, q.Qtype)
+		m.Question[0].Qclass = q.Qclass
+		m.RecursionDesired = false
+		m.SetEdns0(ednsSize, do)
+		tctx, cancel := context.WithTimeout(ctx, iterTryTimeout)
+		r, err := it.exchange(tctx, m, netip.AddrPortFrom(a, it.port))
+		cancel()
+		if err != nil {
+			lastErr = fmt.Errorf("%s : %s", a, humanError(err))
+			continue
+		}
+		if r.Id != m.Id || len(r.Question) != 1 || !strings.EqualFold(r.Question[0].Name, q.Name) || r.Question[0].Qtype != q.Qtype {
+			lastErr = fmt.Errorf("%s : réponse à une autre question", a)
+			continue
+		}
+		if r.Rcode != dns.RcodeSuccess && r.Rcode != dns.RcodeNameError {
+			lastErr = fmt.Errorf("%s : %s", a, dns.RcodeToString[r.Rcode])
+			continue
+		}
+		return r, nil
+	}
+	if lastErr == nil {
+		lastErr = context.DeadlineExceeded
+	}
+	return nil, fmt.Errorf("serveurs %s : %w", zoneLabel(zone), lastErr)
+}
+
+// zoneLabel names a zone in messages: "racine" or "de example.com".
+func zoneLabel(zone string) string {
+	if zone == "." {
+		return "racine"
+	}
+	return "de " + strings.TrimSuffix(zone, ".")
+}

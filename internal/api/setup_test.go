@@ -156,9 +156,10 @@ func TestGeneralSettings(t *testing.T) {
 		LogLevel          string
 		AutoBackup        bool
 		BackupPasswordSet bool
+		UpdateCheck       bool
 		Fixed             map[string]string
 	}
-	if c.do("GET", "/api/v1/settings/general", nil, &g); g.Fixed["logLevel"] != "LEAZONE_LOG_LEVEL" || g.LogLevel != "warn" {
+	if c.do("GET", "/api/v1/settings/general", nil, &g); g.Fixed["logLevel"] != "LEAZONE_LOG_LEVEL" || g.LogLevel != "warn" || !g.UpdateCheck {
 		t.Fatalf("fixed log level: %+v", g)
 	}
 	c.expect("PUT", "/api/v1/settings/general", map[string]any{"logLevel": "debug"}, 422, TValidation)
@@ -180,6 +181,16 @@ func TestGeneralSettings(t *testing.T) {
 	var list struct{ Enabled bool }
 	if c.do("GET", "/api/v1/backups", nil, &list); !list.Enabled {
 		t.Fatal("automatic backups not reported as enabled")
+	}
+	if c.do("PUT", "/api/v1/settings/general", map[string]any{"updateCheck": false}, &g); g.UpdateCheck || !g.AutoBackup {
+		t.Fatalf("update check off: %+v", g)
+	}
+	var up struct {
+		Current string
+		Enabled bool
+	}
+	if s := c.do("GET", "/api/v1/system/update", nil, &up); s != 200 || up.Current == "" {
+		t.Fatalf("update state: %d %+v", s, up)
 	}
 
 	// Web interface port of this node: saved, then the node restarts.

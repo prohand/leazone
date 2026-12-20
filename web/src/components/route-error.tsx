@@ -3,6 +3,7 @@ import { isRouteErrorResponse, useRouteError } from "react-router"
 import { RefreshCw, TriangleAlert } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FullScreenSpinner } from "@/components/spinner"
+import { t } from "@/lib/i18n"
 
 /*
  * After an update of Leazone, a tab opened before it still runs the old
@@ -57,16 +58,16 @@ export function RouteError() {
       <div className="max-w-md space-y-4 text-center">
         <TriangleAlert className="mx-auto size-10 text-warning" />
         <h1 className="text-lg font-semibold">
-          {chunk ? "Une nouvelle version de Leazone est disponible" : "Une erreur est survenue"}
+          {chunk ? t("Une nouvelle version de Leazone est disponible") : t("Une erreur est survenue")}
         </h1>
         <p className="text-sm text-muted-foreground">
           {chunk
-            ? "La page n'a pas pu charger un de ses fichiers. Rechargez la page. Si l'erreur revient, videz le cache du navigateur ou vérifiez le reverse proxy."
-            : "Rechargez la page. Si l'erreur revient, consultez les journaux de Leazone."}
+            ? t("La page n'a pas pu charger un de ses fichiers. Rechargez la page. Si l'erreur revient, videz le cache du navigateur ou vérifiez le reverse proxy.")
+            : t("Rechargez la page. Si l'erreur revient, consultez les journaux de Leazone.")}
         </p>
         {detail && <p className="font-mono text-xs break-all text-muted-foreground">{detail}</p>}
         <Button onClick={() => window.location.reload()}>
-          <RefreshCw /> Recharger la page
+          <RefreshCw /> {t("Recharger la page")}
         </Button>
       </div>
     </div>

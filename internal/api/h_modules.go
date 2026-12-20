@@ -319,10 +319,11 @@ func (s *Server) listBlockPolicies(w http.ResponseWriter, r *http.Request) {
 }
 
 type policyInput struct {
-	TargetKind string `json:"targetKind"`
-	Target     string `json:"target"`
-	Enabled    *bool  `json:"enabled"`
-	Comment    string `json:"comment"`
+	TargetKind string             `json:"targetKind"`
+	Target     string             `json:"target"`
+	Enabled    *bool              `json:"enabled"`
+	Comment    string             `json:"comment"`
+	Schedule   *blocking.Schedule `json:"schedule"`
 }
 
 func (s *Server) savePolicy(w http.ResponseWriter, r *http.Request, id string) {
@@ -336,7 +337,7 @@ func (s *Server) savePolicy(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	p, err := s.blocking.Store.SavePolicy(r.Context(), id, blocking.Policy{TargetKind: in.TargetKind, Target: in.Target,
-		Enabled: *in.Enabled, Comment: strings.TrimSpace(in.Comment)})
+		Enabled: *in.Enabled, Comment: strings.TrimSpace(in.Comment), Schedule: in.Schedule})
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -346,7 +347,7 @@ func (s *Server) savePolicy(w http.ResponseWriter, r *http.Request, id string) {
 	if id == "" {
 		status, action = http.StatusCreated, "blocking.policy.create"
 	}
-	s.record(r, action, p.TargetKind+":"+p.Target, audit.Success, map[string]any{"enabled": p.Enabled})
+	s.record(r, action, p.TargetKind+":"+p.Target, audit.Success, map[string]any{"enabled": p.Enabled, "schedule": p.Schedule.String()})
 	writeJSON(w, status, p)
 }
 

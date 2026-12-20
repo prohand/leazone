@@ -100,3 +100,33 @@ export function useAddRule({ silent = false }: { silent?: boolean } = {}) {
     },
   })
 }
+
+export type PolicySchedule = { days: number[]; from: string; to: string }
+
+/** Day names, 1 = Monday … 7 = Sunday. */
+export const weekDays = [
+  { n: 1, short: "L", label: "lundi" },
+  { n: 2, short: "M", label: "mardi" },
+  { n: 3, short: "M", label: "mercredi" },
+  { n: 4, short: "J", label: "jeudi" },
+  { n: 5, short: "V", label: "vendredi" },
+  { n: 6, short: "S", label: "samedi" },
+  { n: 7, short: "D", label: "dimanche" },
+] as const
+
+const shortDay = ["", "lun", "mar", "mer", "jeu", "ven", "sam", "dim"]
+
+/** "Tous les jours", "Lun → ven", "Sam, dim", "Lun, mer, ven". */
+export function daysLabel(days: number[]): string {
+  const d = [...new Set(days)].filter((x) => x >= 1 && x <= 7).sort((a, b) => a - b)
+  if (d.length === 7) return "Tous les jours"
+  if (d.length >= 3 && d.every((x, i) => i === 0 || x === d[i - 1] + 1)) return `${cap(shortDay[d[0]])} → ${shortDay[d[d.length - 1]]}`
+  return cap(d.map((x) => shortDay[x]).join(", "))
+}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** "Tous les jours · 21:00 → 07:00 (lendemain)", or "Toujours". */
+export function scheduleLabel(s?: PolicySchedule | null): string {
+  if (!s) return "Toujours"
+  return `${daysLabel(s.days)} · ${s.from} → ${s.to}${s.to < s.from ? " (lendemain)" : ""}`
+}

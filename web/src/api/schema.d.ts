@@ -1625,6 +1625,8 @@ export interface paths {
                         /** @enum {string} */
                         logLevel?: "debug" | "info" | "warn" | "error";
                         autoBackup?: boolean;
+                        /** @description Check once a day for a new release */
+                        updateCheck?: boolean;
                         /** @description empty = keep the saved password */
                         backupPassword?: string;
                     };
@@ -1706,6 +1708,78 @@ export interface paths {
             requestBody?: never;
             responses: {
                 200: components["responses"]["Restarting"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Result of the last check for a new release (admin). Checked one minute after the start, then once a day, unless turned off in the general settings. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UpdateState"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/update/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check now for a new release (admin). Nothing is downloaded or installed. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UpdateState"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -3748,6 +3822,201 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation"];
                     };
                 };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stateless DHCPv6 (RFC 3736) settings, shared by the nodes, and state of the server on this node */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DHCP6View"];
+                    };
+                };
+            };
+        };
+        /** Change the DHCPv6 settings (config.write). Applied at once on this node, within 15 s on the other one. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DHCP6Settings"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DHCP6View"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Devices seen on the network (MAC of an active lease), the newest first. Learned on each node every 30 s; devices present at the first check are dated from that check. */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description First seen within these days */
+                    days?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK (1000 devices at most) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Device"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/devices/{mac}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When a device was first seen */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    mac: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Device"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wake-on-LAN (leases.write)
+         * @description Sends a magic packet (UDP port 9, three copies) to the broadcast address of the scope network, or to 255.255.255.255 without a scope. A relayed network needs a router that forwards directed broadcasts.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @example aa:bb:cc:dd:ee:ff */
+                        mac: string;
+                        /** @description Scope of the client (its network gives the broadcast address) */
+                        scopeId?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Sent */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Broadcast address used */
+                            sentTo?: string;
+                        };
+                    };
+                };
+                404: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+                502: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -5830,6 +6099,8 @@ export interface components {
             logLevel: string;
             autoBackup: boolean;
             backupPasswordSet: boolean;
+            /** @description Daily check for a new release */
+            updateCheck: boolean;
             /** @description Address of the web interface of this node */
             httpListen: string;
             nodeName: string;
@@ -5837,6 +6108,21 @@ export interface components {
             fixed: {
                 [key: string]: string;
             };
+        };
+        UpdateState: {
+            enabled: boolean;
+            /** @description Installed version */
+            current: string;
+            /** @description Latest published version (empty before the first check) */
+            latest: string;
+            /** @description Release notes (GitHub), may be empty */
+            url: string;
+            /** @description latest is newer than current (never for a development build) */
+            available: boolean;
+            /** Format: date-time */
+            checkedAt: string | null;
+            /** @description Why the last check failed */
+            error?: string;
         };
         ClusterSetupView: {
             nodeName: string;
@@ -6236,6 +6522,8 @@ export interface components {
             recursionNetworks?: string[];
             /** @description Extra IPs to listen on (e.g. 127.0.0.1). The unspecified addresses 0.0.0.0 and :: are refused. */
             extraListenAddresses?: string[];
+            /** @description Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false. */
+            recursive?: boolean;
         };
         DnsStatus: {
             port?: number;
@@ -6652,6 +6940,48 @@ export interface components {
             /** Format: date-time */
             createdAt?: string;
         };
+        DHCP6Settings: {
+            enabled: boolean;
+            /** @description Interfaces served (32 at most); required when enabled */
+            interfaces: string[];
+            /** @description IPv6 DNS servers given (8 at most). Empty: this node's global or ULA IPv6 addresses on the receiving interface */
+            dnsServers: string[];
+            /** @description DNS search list (6 at most) */
+            domains: string[];
+            /** @description Information refresh time (option 32), 24 by default */
+            refreshHours: number;
+        };
+        DHCP6Status: {
+            enabled: boolean;
+            listening: boolean;
+            port: number;
+            error?: string;
+            interfaces: {
+                name: string;
+                /** @description Multicast group ff02::1:2 joined on this node */
+                joined: boolean;
+                error?: string;
+            }[];
+            answered: number;
+            /** @description Address requests received (Solicit, Request...): not served, stateless only */
+            stateful: number;
+            ignored: number;
+            /** Format: date-time */
+            lastRequest: string | null;
+        };
+        DHCP6View: {
+            settings: components["schemas"]["DHCP6Settings"];
+            status: components["schemas"]["DHCP6Status"];
+        };
+        Device: {
+            mac: string;
+            /** Format: date-time */
+            firstSeen: string;
+            /** @description Address at first sight */
+            ip: string;
+            hostname: string;
+            scopeId: string;
+        };
         Lease: {
             scopeId?: string;
             scopeName?: string;
@@ -6902,6 +7232,15 @@ export interface components {
             /** @description true: blocking on for this target, false: off */
             enabled: boolean;
             comment?: string;
+            /** @description Hours when the policy applies, in the server time zone (null = always). Outside them, the next policy that matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days name the day the window starts). */
+            schedule?: {
+                /** @description 1 = Monday … 7 = Sunday */
+                days: number[];
+                /** @example 21:00 */
+                from: string;
+                /** @example 07:00 */
+                to: string;
+            } | null;
         };
         BlockPolicy: components["schemas"]["BlockPolicyInput"] & {
             id?: string;
@@ -7161,6 +7500,26 @@ export interface components {
                     total?: number | null;
                 }[];
             }[];
+            /** @description Totals of the period of the same length just before (comparison). since is null without data. */
+            previous?: {
+                /** Format: date-time */
+                from?: string;
+                /** Format: date-time */
+                to?: string;
+                /** Format: date-time */
+                since?: string | null;
+                dns?: {
+                    queries?: number;
+                    cached?: number;
+                    blocked?: number;
+                    failed?: number;
+                    nxdomain?: number;
+                    peakQps?: number;
+                    latencyP50Ms?: number;
+                    latencyP95Ms?: number;
+                };
+                dhcp?: components["schemas"]["DhcpCounts"];
+            };
             /** @description Changes of primary in the period, newest first */
             failovers?: {
                 epoch?: number;

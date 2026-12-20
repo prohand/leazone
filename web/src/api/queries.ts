@@ -16,6 +16,7 @@ export const qk = {
   users: ["users"] as const,
   securitySettings: ["settings", "security"] as const,
   generalSettings: ["settings", "general"] as const,
+  update: ["system", "update"] as const,
   clusterSetup: ["cluster", "setup"] as const,
   tls: ["settings", "tls"] as const,
   acme: ["settings", "tls", "acme"] as const,
@@ -33,6 +34,7 @@ export const qk = {
   vlans: ["vlans"] as const,
   dhcp: ["dhcp"] as const,
   dhcpStatus: ["dhcp", "status"] as const,
+  dhcp6: ["dhcp", "v6"] as const,
   scopes: ["dhcp", "scopes"] as const,
   reservations: (scope?: string) => ["dhcp", "reservations", scope ?? ""] as const,
   leasesAll: ["dhcp", "leases"] as const,
@@ -85,6 +87,27 @@ export const systemInfoQuery = queryOptions({
 export const generalSettingsQuery = queryOptions({
   queryKey: qk.generalSettings,
   queryFn: () => api.get("/settings/general"),
+})
+
+/** Devices first seen in the last `days` days (new device badge). */
+export const newDevicesQuery = (days = 1) =>
+  queryOptions({
+    queryKey: ["dhcp", "devices", days] as const,
+    queryFn: () => api.get("/dhcp/devices", { query: { days } }),
+    staleTime: 60_000,
+  })
+
+/** Last check for a new release (admins only). */
+export const updateQuery = queryOptions({
+  queryKey: qk.update,
+  queryFn: () => api.get("/system/update"),
+  staleTime: 60 * 60_000,
+})
+
+export const dhcp6Query = queryOptions({
+  queryKey: qk.dhcp6,
+  queryFn: () => api.get("/dhcp/v6"),
+  refetchInterval: 30_000,
 })
 
 export const clusterSetupQuery = queryOptions({

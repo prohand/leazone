@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { errorMessage } from "@/lib/errors"
 import { cn } from "@/lib/utils"
+import { t } from "@/lib/i18n"
 
 type ControlProps = { "aria-describedby"?: string; "aria-invalid"?: React.AriaAttributes["aria-invalid"] }
 
@@ -89,10 +90,10 @@ export function LoadError({
   return (
     <Alert variant="destructive" className={className}>
       <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <span>Chargement impossible : {errorMessage(error)}</span>
+        <span>{t("Chargement impossible : {e}", { e: errorMessage(error) })}</span>
         {onRetry && (
           <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={onRetry} disabled={retrying}>
-            <RefreshCw className={cn(retrying && "animate-spin")} /> Réessayer
+            <RefreshCw className={cn(retrying && "animate-spin")} /> {t("Réessayer")}
           </Button>
         )}
       </AlertDescription>

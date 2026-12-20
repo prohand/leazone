@@ -1,5 +1,6 @@
 import { toast } from "sonner"
 import { ApiError, isOriginRefused, ProblemType } from "@/api/client"
+import { t } from "@/lib/i18n"
 
 /**
  * Human readable French message for any error thrown by the API layer or
@@ -10,44 +11,44 @@ export function errorMessage(err: unknown): string {
     switch (err.type) {
       case ProblemType.rateLimited:
         return err.retryAfter
-          ? `Trop de tentatives, réessayez dans ${err.retryAfter} s.`
-          : "Trop de tentatives, réessayez plus tard."
+          ? t("Trop de tentatives, réessayez dans {n} s.", { n: err.retryAfter })
+          : t("Trop de tentatives, réessayez plus tard.")
       case ProblemType.stepUpRequired:
-        return "Action annulée : confirmation d'identité requise."
+        return t("Action annulée : confirmation d'identité requise.")
       case ProblemType.forbidden:
-        return err.detail || "Vous n'avez pas le droit de faire cette action."
+        return err.detail || t("Vous n'avez pas le droit de faire cette action.")
       case ProblemType.unauthenticated:
-        return err.detail || "Session expirée. Reconnectez-vous."
+        return err.detail || t("Session expirée. Reconnectez-vous.")
       case ProblemType.badCredentials:
-        return err.detail || "Code ou identifiants incorrects."
+        return err.detail || t("Code ou identifiants incorrects.")
       case ProblemType.csrf:
         // Refused origin (proxy or address problem): the server explains it.
-        if (isOriginRefused(err)) return err.detail || "Origine de la requête refusée."
-        return "Session expirée. Rechargez la page."
+        if (isOriginRefused(err)) return err.detail || t("Origine de la requête refusée.")
+        return t("Session expirée. Rechargez la page.")
       case ProblemType.notFound:
-        return err.detail || "Élément introuvable."
+        return err.detail || t("Élément introuvable.")
       case ProblemType.conflict:
-        return err.detail || "Conflit : l'élément existe déjà ou a changé."
+        return err.detail || t("Conflit : l'élément existe déjà ou a changé.")
       case ProblemType.notPrimary:
-        return err.detail || "Ce nœud est secondaire : modifiez la configuration sur le primaire."
+        return err.detail || t("Ce nœud est secondaire : modifiez la configuration sur le primaire.")
       case ProblemType.readOnly:
-        return err.detail || "Configuration en lecture seule pour le moment."
+        return err.detail || t("Configuration en lecture seule pour le moment.")
       case ProblemType.validation: {
         // The detail is generic ("Vérifiez les champs."): the field messages say what is wrong.
         const fields = fieldMessages(err.errors)
-        return fields || err.detail || "Certaines valeurs ne sont pas valides."
+        return fields || err.detail || t("Certaines valeurs ne sont pas valides.")
       }
     }
-    return err.detail || err.title || `Erreur ${err.status}`
+    return err.detail || err.title || t("Erreur {n}", { n: err.status })
   }
   if (err instanceof DOMException || (err instanceof Error && err.name === "NotAllowedError")) {
     const name = (err as Error).name
-    if (name === "NotAllowedError" || name === "AbortError") return "Opération annulée ou délai dépassé."
-    if (name === "InvalidStateError") return "Cette passkey est déjà enregistrée sur cet appareil."
-    if (name === "SecurityError") return "Passkeys refusées : nom de domaine ou certificat non valide."
+    if (name === "NotAllowedError" || name === "AbortError") return t("Opération annulée ou délai dépassé.")
+    if (name === "InvalidStateError") return t("Cette passkey est déjà enregistrée sur cet appareil.")
+    if (name === "SecurityError") return t("Passkeys refusées : nom de domaine ou certificat non valide.")
   }
   if (err instanceof Error) return err.message
-  return "Erreur inconnue."
+  return t("Erreur inconnue.")
 }
 
 /** Field messages of a validation problem as one text (each one ends with a period). */

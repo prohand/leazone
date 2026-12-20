@@ -26,6 +26,7 @@ func (s *Server) registerSystemRoutes() {
 	s.handle("DELETE /cluster/setup", needStepUp(adm), s.leaveCluster)
 	s.handle("GET /cluster/credentials", needStepUp(adm), s.clusterCredentials)
 	s.handle("POST /system/restart", needStepUp(adm), s.restartNode)
+	s.registerUpdateRoutes()
 }
 
 // restartSoon restarts the node once the response is sent.
@@ -55,6 +56,7 @@ type generalView struct {
 	LogLevel          string   `json:"logLevel"`
 	AutoBackup        bool     `json:"autoBackup"`
 	BackupPasswordSet bool     `json:"backupPasswordSet"`
+	UpdateCheck       bool     `json:"updateCheck"`
 	// HTTPListen is the address of the web interface of this node.
 	HTTPListen string `json:"httpListen"`
 	NodeName   string `json:"nodeName"`
@@ -69,7 +71,7 @@ func (s *Server) generalView(r *http.Request) (generalView, error) {
 		return generalView{}, err
 	}
 	v := generalView{PublicURL: s.cfg.Public(), TrustedProxies: g.TrustedProxies, LogLevel: g.LogLevel,
-		AutoBackup: g.AutoBackup || s.cfg.BackupPass != "", BackupPasswordSet: g.BackupPassword != "" || s.cfg.BackupPass != "",
+		AutoBackup: g.AutoBackup || s.cfg.BackupPass != "", BackupPasswordSet: g.BackupPassword != "" || s.cfg.BackupPass != "", UpdateCheck: !g.NoUpdateCheck,
 		HTTPListen: s.cfg.HTTPListen, NodeName: s.cfg.NodeName, Fixed: s.cfg.Fixed}
 	if _, ok := s.cfg.Fixed[config.FixedTrustedProxies]; ok {
 		v.TrustedProxies = s.cfg.TrustedProxies
@@ -117,6 +119,9 @@ func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.AutoBackup != nil {
 		details["autoBackup"] = *in.AutoBackup
+	}
+	if in.UpdateCheck != nil {
+		details["updateCheck"] = *in.UpdateCheck
 	}
 	if in.BackupPassword != "" {
 		details["backupPassword"] = "changed"

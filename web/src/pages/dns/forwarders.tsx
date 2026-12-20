@@ -1,11 +1,12 @@
 import * as React from "react"
 import { useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowDown, ArrowUp, FlaskConical, Forward, Loader2, Pencil, Plus, ShieldCheck, Trash2, TriangleAlert } from "lucide-react"
+import { ArrowDown, ArrowUp, FlaskConical, Forward, Globe, Loader2, Pencil, Plus, ShieldCheck, Trash2, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
-import { forwardersQuery, qk } from "@/api/queries"
+import { dnsSettingsQuery, forwardersQuery, qk } from "@/api/queries"
 import type { Forwarder, ForwarderInput } from "@/api/types"
+import { Link } from "react-router"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
@@ -165,6 +166,7 @@ export default function ForwardersPage() {
   const canEdit = perms.can("config.write")
   const [params, setParams] = useSearchParams()
   const list = useQuery(forwardersQuery)
+  const recursive = useQuery(dnsSettingsQuery).data?.recursive ?? false
   const [editing, setEditing] = React.useState<{ forwarder: Forwarder | null; domain?: string } | null>(null)
   const [deleting, setDeleting] = React.useState<Forwarder | null>(null)
 
@@ -274,7 +276,19 @@ export default function ForwardersPage() {
               <h2 className="text-lg font-semibold">Redirecteurs globaux</h2>
               <p className="text-sm text-muted-foreground">Utilisés pour tous les noms qui ne sont pas dans une zone locale.</p>
             </div>
-            {groups.global.length === 0 ? (
+            {recursive && (
+              <div className="flex items-start gap-3 rounded-md border border-brand/30 bg-brand/5 p-3 text-sm" data-testid="recursive-note">
+                <Globe className="mt-0.5 size-4 shrink-0 text-brand" />
+                <p>
+                  <span className="font-medium">Résolution récursive active :</span> Leazone interroge lui-même les serveurs racine, les
+                  redirecteurs globaux ne sont pas utilisés. Les redirecteurs conditionnels restent utilisés.{" "}
+                  <Link to="/settings?tab=dns" className="text-brand hover:underline">
+                    Paramètres DNS
+                  </Link>
+                </p>
+              </div>
+            )}
+            {groups.global.length === 0 && recursive ? null : groups.global.length === 0 ? (
               <EmptyState
                 icon={Forward}
                 title="Aucun redirecteur global"

@@ -16,6 +16,9 @@ type Settings struct {
 	CacheNegativeMaxTTL  uint32   `json:"cacheNegativeMaxTtl"`
 	RecursionNetworks    []string `json:"recursionNetworks"`
 	ExtraListenAddresses []string `json:"extraListenAddresses"`
+	// Recursive: resolve from the root servers instead of the global
+	// forwarders (conditional forwarders still apply).
+	Recursive bool `json:"recursive"`
 }
 
 // SettingsKey is the settings table key.

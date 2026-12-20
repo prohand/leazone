@@ -1,5 +1,7 @@
 import type { paths } from "./schema"
 import { LOCALE } from "@/lib/format"
+import { isGatewayDown, reportReachable, reportUnreachable } from "./connectivity"
+import { t } from "@/lib/i18n"
 
 /*
  * Small typed fetch wrapper around the Leazone REST API.
@@ -296,12 +298,16 @@ async function send<P extends Path, M extends Method>(
     })
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e
+    reportUnreachable()
     throw new ApiError({
       type: "urn:leazone:network",
       status: 0,
-      detail: "Le serveur ne répond pas. Vérifiez la connexion.",
+      detail: t("Le serveur ne répond pas. Vérifiez la connexion."),
     })
   }
+
+  if (isGatewayDown(res.status) && !res.headers.get("content-type")?.includes("problem+json")) reportUnreachable()
+  else reportReachable()
 
   if (!res.ok) {
     const err = await parseError(res)

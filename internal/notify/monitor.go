@@ -20,6 +20,14 @@ type Sources struct {
 	Scopes     func(ctx context.Context) ([]ScopeState, error)
 	TLS        func() CertState
 	BlockLists func(ctx context.Context) ([]ListState, error)
+	// NewDevices learns the devices with an active lease and returns those
+	// never seen before.
+	NewDevices func(ctx context.Context) ([]DeviceState, error)
+}
+
+// DeviceState is a device seen for the first time.
+type DeviceState struct {
+	MAC, IP, Hostname, Scope string
 }
 
 // ClusterState is the cluster seen from this node.
@@ -149,6 +157,59 @@ func (m *Monitor) Check(ctx context.Context) {
 			m.checkLists(ctx, list)
 		}
 	}
+	if m.Src.NewDevices != nil {
+		if list, err := m.Src.NewDevices(ctx); err == nil {
+			m.checkDevices(ctx, list)
+		} else {
+			m.S.Log.Warn("notifications: known devices", "err", err)
+		}
+	}
+}
+
+// maxDeviceMessages: past this number of new devices in one check, a
+// single message lists them (a whole network that appears at once).
+const maxDeviceMessages = 5
+
+func (m *Monitor) checkDevices(ctx context.Context, list []DeviceState) {
+	if len(list) == 0 {
+		return
+	}
+	if len(list) > maxDeviceMessages {
+		var lines []string
+		for i, d := range list {
+			if i == 20 {
+				lines = append(lines, fmt.Sprintf("… et %d autres", len(list)-20))
+				break
+			}
+			lines = append(lines, deviceLabel(d))
+		}
+		m.S.Notify(ctx, Event{Type: EvDevice, Key: "many", Scope: ScopeCluster, Severity: SevInfo,
+			Title: fmt.Sprintf("%d nouveaux appareils sur le réseau", len(list)), Text: strings.Join(lines, "\n")})
+		return
+	}
+	for _, d := range list {
+		name := d.Hostname
+		if name == "" {
+			name = d.MAC
+		}
+		m.S.Notify(ctx, Event{Type: EvDevice, Key: d.MAC, Scope: ScopeCluster, Severity: SevInfo,
+			Title: "Nouvel appareil : " + name, Text: "Appareil jamais vu : " + deviceLabel(d) + "."})
+	}
+}
+
+// deviceLabel: "aa:bb:… (tel) a reçu 10.0.0.11 dans l'étendue Maison".
+func deviceLabel(d DeviceState) string {
+	s := d.MAC
+	if d.Hostname != "" {
+		s += " (" + d.Hostname + ")"
+	}
+	if d.IP != "" {
+		s += " a reçu " + d.IP
+	}
+	if d.Scope != "" {
+		s += " dans l'étendue " + d.Scope
+	}
+	return s
 }
 
 func (m *Monitor) checkCluster(ctx context.Context, c ClusterState) {
@@ -293,6 +354,17 @@ func (s *Service) BackupResult(ctx context.Context, err error) {
 	}
 	s.Resolve(ctx, Event{Type: EvBackup, Key: "auto", Scope: ScopeLocal, Title: "Sauvegarde automatique rétablie",
 		Text: fmt.Sprintf("Le nœud %s a de nouveau écrit sa sauvegarde automatique.", s.Node)})
+}
+
+// NewVersion tells that a newer release is published. Cluster-wide: the
+// primary sends it once.
+func (s *Service) NewVersion(ctx context.Context, current, latest, link string) {
+	text := fmt.Sprintf("La version %s de Leazone est publiée (installée : %s).", latest, current)
+	if link != "" {
+		text += " Notes de version : " + link
+	}
+	s.Notify(ctx, Event{Type: EvUpdate, Key: latest, Scope: ScopeCluster, Severity: SevInfo,
+		Title: "Leazone " + latest + " disponible", Text: text})
 }
 
 // Failover reason given by the cluster when the primary stopped answering.

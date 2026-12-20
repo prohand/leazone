@@ -1,7 +1,7 @@
 import * as React from "react"
-import { useNavigate, useSearchParams } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BookmarkCheck, MoreHorizontal, Network, Pencil, Plus, Timer, Trash2 } from "lucide-react"
+import { BookmarkCheck, Grid3x3, MoreHorizontal, Network, Pencil, Plus, Timer, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk, scopesQuery } from "@/api/queries"
@@ -24,6 +24,7 @@ import { Switch } from "@/components/ui/switch"
 import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, fmtInt, scopeInputOf } from "@/lib/dhcp"
+import { Dhcp6Card } from "./dhcp6-card"
 import { ScopeDialog } from "./scope-dialog"
 
 /** "192.168.20.100 – 192.168.20.199" -> ".100 – .199" when both share the first three octets. */
@@ -158,7 +159,15 @@ export default function ScopesPage() {
         header: ({ column }) => <SortHeader column={column} title="Remplissage" />,
         enableGlobalFilter: false,
         meta: { className: "hidden @md:table-cell" },
-        cell: ({ row }) => <ScopeUsageLine usage={row.original.usage} compact />,
+        cell: ({ row }) => (
+          <Link
+            to={`/dhcp/scopes/${encodeURIComponent(row.original.id ?? "")}/map`}
+            className="block rounded-md hover:bg-muted/60"
+            title="Carte des adresses"
+          >
+            <ScopeUsageLine usage={row.original.usage} compact />
+          </Link>
+        ),
       },
       {
         id: "active",
@@ -213,6 +222,9 @@ export default function ScopesPage() {
                       <Pencil /> Modifier
                     </DropdownMenuItem>
                   )}
+                  <DropdownMenuItem onSelect={() => navigate(`/dhcp/scopes/${encodeURIComponent(s.id ?? "")}/map`)}>
+                    <Grid3x3 /> Carte des adresses
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => navigate(`/dhcp/leases?scope=${encodeURIComponent(s.id ?? "")}`)}>
                     <Timer /> Voir les baux
                   </DropdownMenuItem>
@@ -288,6 +300,7 @@ export default function ScopesPage() {
           />
         </div>
       )}
+      <Dhcp6Card />
 
       <ScopeDialog
         open={!!editing}

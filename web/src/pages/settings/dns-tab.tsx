@@ -11,6 +11,7 @@ import { StatusDot } from "@/components/status-dot"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { hitRate, humanDuration, percent } from "@/lib/dns"
@@ -22,7 +23,7 @@ import { TsigKeysCard } from "./tsig-keys-card"
 import { LOCALE } from "@/lib/format"
 
 type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl"
-type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string }
+type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean }
 
 const limits: Record<NumKey, [number, number]> = {
   cacheSize: [0, 1_000_000],
@@ -39,6 +40,7 @@ function toForm(s: DnsSettings): Form {
     cacheNegativeMaxTtl: String(s.cacheNegativeMaxTtl ?? 300),
     recursionNetworks: (s.recursionNetworks ?? []).join("\n"),
     extraListenAddresses: (s.extraListenAddresses ?? []).join("\n"),
+    recursive: s.recursive ?? false,
   }
 }
 
@@ -194,7 +196,7 @@ function DnsSettingsForm() {
     if (badIp.length) errs.extraListenAddresses = `Adresse non valide : ${badIp.join(", ")}.`
     setErrors(errs)
     if (Object.keys(errs).length) return
-    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs })
+    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive })
   }
 
   const cacheOff = form.cacheSize.trim() === "0"
@@ -246,6 +248,20 @@ function DnsSettingsForm() {
                 onChange={(e) => set("cacheNegativeMaxTtl", e.target.value)}
               />
             </Field>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Switch id="dns-recursive" checked={form.recursive} onCheckedChange={(v) => set("recursive", v)} className="mt-0.5" />
+            <div className="space-y-1">
+              <label htmlFor="dns-recursive" className="text-sm font-medium">
+                Résolution récursive (sans redirecteur)
+              </label>
+              <p className="text-sm text-muted-foreground">
+                Leazone interroge lui-même les serveurs racine, puis les serveurs de chaque domaine, au lieu de passer par les redirecteurs
+                globaux (qui sont alors ignorés). Les redirecteurs conditionnels restent utilisés. Il faut que le serveur puisse sortir en
+                UDP et TCP 53 vers Internet.
+              </p>
+            </div>
           </div>
 
           <Field

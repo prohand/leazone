@@ -20,6 +20,8 @@ import (
 	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/config"
+	"github.com/prohand/leazone/internal/devices"
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpmgr"
 	"github.com/prohand/leazone/internal/dnsmgr"
 	"github.com/prohand/leazone/internal/notify"
@@ -28,6 +30,7 @@ import (
 	"github.com/prohand/leazone/internal/store"
 	"github.com/prohand/leazone/internal/sysconf"
 	"github.com/prohand/leazone/internal/tlsmgr"
+	"github.com/prohand/leazone/internal/update"
 )
 
 // Server holds the dependencies of the HTTP handlers.
@@ -67,6 +70,9 @@ type Server struct {
 	restart func()
 	// setupCode is asked by the first start page ("" = no setup).
 	setupCode string
+	update    *update.Checker
+	devices   *devices.Store
+	dhcp6     *dhcp6.Server
 	setupMu   sync.Mutex
 	hasUsers  atomic.Bool
 }
@@ -105,14 +111,25 @@ type Deps struct {
 	Restart func()
 	// SetupCode is the code of the first start page ("" when accounts exist).
 	SetupCode string
+	// Update checks for a new release (nil: no check).
+	Update *update.Checker
+	// Devices remembers the devices seen (built from DB when nil).
+	Devices *devices.Store
+	// DHCP6 is the stateless DHCPv6 server (nil: settings saved only).
+	DHCP6 *dhcp6.Server
 }
 
 // New builds the server and registers all routes.
 func New(d Deps) *Server {
 	s := &Server{cfg: d.Config, db: d.DB, auth: d.Auth, audit: d.Audit, tls: d.TLS, dns: d.DNS, dhcp: d.DHCP, cluster: d.Cluster, blocking: d.Blocking, stats: d.Stats, qlog: d.QueryLog, backup: d.Backup, afterRestore: d.AfterRestore, log: d.Log, ui: d.UI,
-		spec: d.Spec, mux: http.NewServeMux(), sys: d.Sys, restart: d.Restart, setupCode: d.SetupCode}
+		spec: d.Spec, mux: http.NewServeMux(), sys: d.Sys, restart: d.Restart, setupCode: d.SetupCode, update: d.Update}
 	if s.sys == nil {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
+	}
+	s.devices = d.Devices
+	s.dhcp6 = d.DHCP6
+	if s.devices == nil {
+		s.devices = &devices.Store{DB: d.DB}
 	}
 	s.notify = d.Notify
 	if s.notify == nil && s.sys.Box != nil && d.Config != nil {

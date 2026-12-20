@@ -652,6 +652,7 @@ paths:
                 trustedProxies: { type: array, items: { type: string } }
                 logLevel: { type: string, enum: [debug, info, warn, error] }
                 autoBackup: { type: boolean }
+                updateCheck: { type: boolean, description: "Check once a day for a new release" }
                 backupPassword: { type: string, description: "empty = keep the saved password" }
       responses:
         "200":
@@ -682,6 +683,26 @@ paths:
       summary: Restart this node (admin, step-up)
       responses:
         "200": { $ref: "#/components/responses/Restarting" }
+
+  /system/update:
+    get:
+      summary: Result of the last check for a new release (admin). Checked one minute after the start, then once a day, unless turned off in the general settings.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateState" }
+
+  /system/update/check:
+    post:
+      summary: Check now for a new release (admin). Nothing is downloaded or installed.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateState" }
 
   /settings/security:
     get:
@@ -1445,6 +1466,84 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation" }
+  /dhcp/v6:
+    get:
+      summary: Stateless DHCPv6 (RFC 3736) settings, shared by the nodes, and state of the server on this node
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DHCP6View" }
+    put:
+      summary: Change the DHCPv6 settings (config.write). Applied at once on this node, within 15 s on the other one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DHCP6Settings" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DHCP6View" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /dhcp/devices:
+    get:
+      summary: Devices seen on the network (MAC of an active lease), the newest first. Learned on each node every 30 s; devices present at the first check are dated from that check.
+      parameters:
+        - { name: days, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 3650, default: 7 }, description: "First seen within these days" }
+      responses:
+        "200":
+          description: OK (1000 devices at most)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Device" } }
+  /dhcp/devices/{mac}:
+    get:
+      summary: When a device was first seen
+      parameters:
+        - { name: mac, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /dhcp/wake:
+    post:
+      summary: Wake-on-LAN (leases.write)
+      description: >
+        Sends a magic packet (UDP port 9, three copies) to the broadcast address of the scope network, or to
+        255.255.255.255 without a scope. A relayed network needs a router that forwards directed broadcasts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mac]
+              properties:
+                mac: { type: string, example: "aa:bb:cc:dd:ee:ff" }
+                scopeId: { type: string, description: "Scope of the client (its network gives the broadcast address)" }
+      responses:
+        "200":
+          description: Sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sentTo: { type: string, description: "Broadcast address used" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
 
   /import/technitium:
     post:
@@ -2212,19 +2311,32 @@ components:
 
     GeneralSettings:
       type: object
-      required: [publicUrl, trustedProxies, logLevel, autoBackup, backupPasswordSet, httpListen, nodeName, fixed]
+      required: [publicUrl, trustedProxies, logLevel, autoBackup, backupPasswordSet, updateCheck, httpListen, nodeName, fixed]
       properties:
         publicUrl: { type: string }
         trustedProxies: { type: array, items: { type: string } }
         logLevel: { type: string }
         autoBackup: { type: boolean }
         backupPasswordSet: { type: boolean }
+        updateCheck: { type: boolean, description: "Daily check for a new release" }
         httpListen: { type: string, description: "Address of the web interface of this node" }
         nodeName: { type: string }
         fixed:
           type: object
           description: "Setting name (publicUrl, trustedProxies, logLevel, httpListen, backupPassword, cluster) -> environment variable or file that sets it"
           additionalProperties: { type: string }
+
+    UpdateState:
+      type: object
+      required: [enabled, current, latest, url, available, checkedAt]
+      properties:
+        enabled: { type: boolean }
+        current: { type: string, description: "Installed version" }
+        latest: { type: string, description: "Latest published version (empty before the first check)" }
+        url: { type: string, description: "Release notes (GitHub), may be empty" }
+        available: { type: boolean, description: "latest is newer than current (never for a development build)" }
+        checkedAt: { type: string, format: date-time, nullable: true }
+        error: { type: string, description: "Why the last check failed" }
 
     ClusterSetupView:
       type: object
@@ -2613,6 +2725,7 @@ components:
         cacheNegativeMaxTtl: { type: integer, minimum: 0, maximum: 86400 }
         recursionNetworks: { type: array, items: { type: string }, description: "CIDR allowed to use recursion (forwarders). Local zones answer everyone." }
         extraListenAddresses: { type: array, items: { type: string }, description: "Extra IPs to listen on (e.g. 127.0.0.1). The unspecified addresses 0.0.0.0 and :: are refused." }
+        recursive: { type: boolean, description: "Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false." }
 
     DnsStatus:
       type: object
@@ -2998,6 +3111,55 @@ components:
             scopeName: { type: string }
             createdAt: { type: string, format: date-time }
 
+    DHCP6Settings:
+      type: object
+      required: [enabled, interfaces, dnsServers, domains, refreshHours]
+      properties:
+        enabled: { type: boolean }
+        interfaces: { type: array, items: { type: string }, description: "Interfaces served (32 at most); required when enabled" }
+        dnsServers: { type: array, items: { type: string }, description: "IPv6 DNS servers given (8 at most). Empty: this node's global or ULA IPv6 addresses on the receiving interface" }
+        domains: { type: array, items: { type: string }, description: "DNS search list (6 at most)" }
+        refreshHours: { type: integer, minimum: 1, maximum: 168, description: "Information refresh time (option 32), 24 by default" }
+
+    DHCP6Status:
+      type: object
+      required: [enabled, listening, port, interfaces, answered, stateful, ignored, lastRequest]
+      properties:
+        enabled: { type: boolean }
+        listening: { type: boolean }
+        port: { type: integer }
+        error: { type: string }
+        interfaces:
+          type: array
+          items:
+            type: object
+            required: [name, joined]
+            properties:
+              name: { type: string }
+              joined: { type: boolean, description: "Multicast group ff02::1:2 joined on this node" }
+              error: { type: string }
+        answered: { type: integer }
+        stateful: { type: integer, description: "Address requests received (Solicit, Request...): not served, stateless only" }
+        ignored: { type: integer }
+        lastRequest: { type: string, format: date-time, nullable: true }
+
+    DHCP6View:
+      type: object
+      required: [settings, status]
+      properties:
+        settings: { $ref: "#/components/schemas/DHCP6Settings" }
+        status: { $ref: "#/components/schemas/DHCP6Status" }
+
+    Device:
+      type: object
+      required: [mac, firstSeen, ip, hostname, scopeId]
+      properties:
+        mac: { type: string }
+        firstSeen: { type: string, format: date-time }
+        ip: { type: string, description: "Address at first sight" }
+        hostname: { type: string }
+        scopeId: { type: string }
+
     Lease:
       type: object
       properties:
@@ -3216,6 +3378,17 @@ components:
         target: { type: string, description: "eno1.20, 20, or 192.168.20.0/24" }
         enabled: { type: boolean, description: "true: blocking on for this target, false: off" }
         comment: { type: string }
+        schedule:
+          type: [object, "null"]
+          description: >
+            Hours when the policy applies, in the server time zone (null = always). Outside them, the next policy that
+            matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days
+            name the day the window starts).
+          required: [days, from, to]
+          properties:
+            days: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "1 = Monday … 7 = Sunday" }
+            from: { type: string, example: "21:00" }
+            to: { type: string, example: "07:00" }
 
     BlockPolicy:
       allOf:
@@ -3475,6 +3648,25 @@ components:
                     witnessPct: { type: [number, "null"] }
                     leases: { type: [integer, "null"], description: "Active leases last given or renewed by this node" }
                     total: { type: [integer, "null"] }
+        previous:
+          type: object
+          description: "Totals of the period of the same length just before (comparison). since is null without data."
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+            since: { type: [string, "null"], format: date-time }
+            dns:
+              type: object
+              properties:
+                queries: { type: integer }
+                cached: { type: integer }
+                blocked: { type: integer }
+                failed: { type: integer }
+                nxdomain: { type: integer }
+                peakQps: { type: number }
+                latencyP50Ms: { type: number }
+                latencyP95Ms: { type: number }
+            dhcp: { $ref: "#/components/schemas/DhcpCounts" }
         failovers:
           type: array
           description: "Changes of primary in the period, newest first"

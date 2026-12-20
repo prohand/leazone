@@ -66,8 +66,15 @@ type IfInfo struct {
 }
 
 type netPolicy struct {
-	prefix  netip.Prefix
-	enabled bool
+	prefix   netip.Prefix
+	enabled  bool
+	schedule *Schedule
+}
+
+// rule is the setting of a VLAN or interface policy.
+type rule struct {
+	enabled  bool
+	schedule *Schedule
 }
 
 // snapshot is the immutable blocking configuration.
@@ -79,8 +86,8 @@ type snapshot struct {
 	lists       int
 	domains     int
 	nets        []netPolicy // most specific first
-	vlans       map[int]bool
-	ifaces      map[string]bool
+	vlans       map[int]rule
+	ifaces      map[string]rule
 	settings    Settings
 }
 
@@ -129,21 +136,23 @@ func (e *Engine) setPause(t time.Time) {
 }
 
 // active tells whether blocking applies to a client reaching us on local.
+// A policy outside its hours is skipped: the next one that matches decides.
 func (e *Engine) active(s *snapshot, client, local netip.Addr) bool {
+	now := e.Now()
 	for _, n := range s.nets {
-		if n.prefix.Contains(client) {
+		if n.prefix.Contains(client) && n.schedule.ActiveAt(now) {
 			return n.enabled
 		}
 	}
 	if lp := e.locals.Load(); lp != nil {
 		if inf, ok := (*lp)[local]; ok {
 			if inf.VLAN > 0 {
-				if v, ok := s.vlans[inf.VLAN]; ok {
-					return v
+				if v, ok := s.vlans[inf.VLAN]; ok && v.schedule.ActiveAt(now) {
+					return v.enabled
 				}
 			}
-			if v, ok := s.ifaces[inf.Name]; ok {
-				return v
+			if v, ok := s.ifaces[inf.Name]; ok && v.schedule.ActiveAt(now) {
+				return v.enabled
 			}
 		}
 	}
@@ -346,7 +355,7 @@ type NamedList struct {
 func (e *Engine) Load(c Config) {
 	e.setPause(c.Pause)
 	s := &snapshot{settings: c.Settings, manualDeny: map[string]bool{}, manualAllow: map[string]bool{},
-		vlans: map[int]bool{}, ifaces: map[string]bool{}}
+		vlans: map[int]rule{}, ifaces: map[string]rule{}}
 	for _, r := range c.Rules {
 		if r.Kind == "allow" {
 			s.manualAllow[r.Domain] = true
@@ -358,14 +367,14 @@ func (e *Engine) Load(c Config) {
 		switch p.TargetKind {
 		case "network":
 			if pf, err := netip.ParsePrefix(p.Target); err == nil {
-				s.nets = append(s.nets, netPolicy{pf, p.Enabled})
+				s.nets = append(s.nets, netPolicy{pf, p.Enabled, p.Schedule})
 			}
 		case "vlan":
 			if v, err := strconv.Atoi(p.Target); err == nil {
-				s.vlans[v] = p.Enabled
+				s.vlans[v] = rule{p.Enabled, p.Schedule}
 			}
 		case "interface":
-			s.ifaces[p.Target] = p.Enabled
+			s.ifaces[p.Target] = rule{p.Enabled, p.Schedule}
 		}
 	}
 	sort.SliceStable(s.nets, func(i, j int) bool { return s.nets[i].prefix.Bits() > s.nets[j].prefix.Bits() })
