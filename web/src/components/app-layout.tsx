@@ -1,11 +1,10 @@
 import * as React from "react"
-import { Outlet, useLocation, useMatches } from "react-router"
+import { Outlet, useLocation } from "react-router"
 import { Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { findNavItem } from "@/lib/nav"
-import { cn } from "@/lib/utils"
 import { AppSidebar } from "./app-sidebar"
 import { SelfSignedBanner } from "./auth-shell"
 import { CommandPaletteProvider, useCommandPalette } from "./command-palette"
@@ -18,12 +17,6 @@ import { UnsavedChangesHost } from "./unsaved-changes"
 import { t } from "@/lib/i18n"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
-
-/** Options of a page, set in the router (`handle`). */
-export type RouteHandle = {
-  /** The page uses the whole width of the screen (long tables), instead of a centered column. */
-  fullWidth?: boolean
-}
 
 /** Title of the current page, from the navigation. */
 function usePageTitle(): string | undefined {
@@ -100,8 +93,6 @@ function usePageShortcuts() {
 
 export function AppLayout() {
   const { pathname } = useLocation()
-  const matches = useMatches()
-  const fullWidth = matches.some((m) => (m.handle as RouteHandle | undefined)?.fullWidth)
   const title = usePageTitle()
   const mainRef = React.useRef<HTMLElement>(null)
   usePageShortcuts()
@@ -148,7 +139,7 @@ export function AppLayout() {
               id="main"
               ref={mainRef}
               tabIndex={-1}
-              className={cn("mx-auto w-full flex-1 px-4 py-6 outline-none sm:px-6 lg:py-8", !fullWidth && "max-w-6xl")}
+              className="w-full flex-1 px-4 py-6 outline-none sm:px-6 lg:py-8"
             >
               <React.Suspense fallback={<BlockSpinner />}>
                 <Outlet />
