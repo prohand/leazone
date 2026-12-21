@@ -47,8 +47,9 @@ export function Field({
       "aria-invalid": error ? true : children.props["aria-invalid"],
     })
   }
+  // max-w-3xl: on a wide screen, a field does not stretch over the whole page (hard to read).
   return (
-    <div className={cn("space-y-2", className)}>
+    <div className={cn("max-w-3xl space-y-2", className)}>
       <Label htmlFor={htmlFor}>{label}</Label>
       {control}
       {help && (
