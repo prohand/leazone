@@ -4637,6 +4637,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every device known (leases, reservations, DNS questions, names given by the users), the most recently active first
+         * @description Built from what this node knows, without scanning the network. A device with a fixed address appears by its IP address when it has asked this node a DNS question within the last 24 hours (memory of this node), or once it has a name.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK (10000 devices at most, `total` counts them all) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["InventoryDevice"][];
+                            total: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description MAC address, or IP address of a device without a known MAC */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One device */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description MAC address, or IP address of a device without a known MAC */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InventoryDevice"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        /** Set the name, note and tags of a device (leases.write). All empty removes them. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description MAC address, or IP address of a device without a known MAC */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DeviceLabel"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceLabel"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        /**
+         * Forget a device (leases.write)
+         * @description Removes its name, note and tags, and hides it until it is active again (it then counts as a new device). Refused (409) for an active device and for one with a reservation.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description MAC address, or IP address of a device without a known MAC */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Forgotten */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dhcp/wake": {
         parameters: {
             query?: never;
@@ -8357,6 +8496,8 @@ export interface components {
             mac?: string;
             clientId?: string;
             hostname?: string;
+            /** @description Name given to the device by a user (page Appareils) */
+            deviceName?: string;
             /** @enum {string} */
             state?: "offered" | "bound" | "released" | "expired" | "declined";
             /** Format: date-time */
@@ -8374,6 +8515,43 @@ export interface components {
             dnsName?: string | null;
             /** @description Cluster only: name of the node that last gave or renewed the lease */
             servedBy?: string;
+        };
+        DeviceLabel: {
+            name: string;
+            note: string;
+            tags: string[];
+        };
+        InventoryDevice: {
+            /** @description MAC address, or IP address when the MAC is not known */
+            id: string;
+            mac: string;
+            /** @description Given by a user */
+            name: string;
+            /** @description Sent by the device (DHCP) or set in its reservation */
+            hostname: string;
+            note: string;
+            tags: string[];
+            /** @description Addresses held now, else the last one known */
+            ips: string[];
+            /** @description From the IEEE listing embedded in Leazone; empty when unknown or for a random MAC */
+            manufacturer: string;
+            /** @description Locally administered MAC address (random, private address) */
+            randomMac: boolean;
+            scopeId: string;
+            scopeName: string;
+            vlanId: number | null;
+            /** Format: date-time */
+            firstSeen: string | null;
+            /**
+             * Format: date-time
+             * @description Last lease given or renewed, or last DNS question to this node
+             */
+            lastSeen: string | null;
+            /** @description Holds a lease now, or asked this node a DNS question within the last hour */
+            active: boolean;
+            reserved: boolean;
+            /** @enum {string} */
+            source: "dhcp" | "reservation" | "dns" | "label";
         };
         TechnitiumImportInput: {
             /** @example http://10.0.0.5:5380 */
@@ -8695,7 +8873,7 @@ export interface components {
             generatedAt?: string;
             node?: string;
             uptimeSeconds?: number;
-            /** @description Top client address -> host name of its active DHCP lease */
+            /** @description Top client address -> name given to the device, else host name of its active DHCP lease */
             clientNames?: {
                 [key: string]: string;
             };
@@ -8816,7 +8994,7 @@ export interface components {
             retentionDays?: number;
             /** @description false: the DNS query log is off, top lists only cover the last 24 h */
             names?: boolean;
-            /** @description Top client address -> host name of its active DHCP lease */
+            /** @description Top client address -> name given to the device, else host name of its active DHCP lease */
             clientNames?: {
                 [key: string]: string;
             };
@@ -8999,7 +9177,7 @@ export interface components {
             /** Format: date-time */
             time?: string;
             client?: string;
-            /** @description Host name of the client's active DHCP lease (now, not at the time of the query). Absent when the client has no active lease with a host name. */
+            /** @description Name given to the device, else host name of the client's active DHCP lease (now, not at the time of the query). Absent when there is neither. */
             clientName?: string;
             name?: string;
             /** @description Type asked by the client (QTYPE) */

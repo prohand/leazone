@@ -38,7 +38,7 @@ var ConfigTables = []struct {
 }{
 	{"settings", ""}, {"users", ""}, {"webauthn_credentials", ""}, {"totp", ""}, {"recovery_codes", ""}, {"sso_links", ""},
 	{"api_tokens", ""}, {"certificates", ""}, {"zones", ""}, {"dns_views", ""}, {"records", "source = 'manual'"}, {"forwarders", ""},
-	{"interface_settings", ""}, {"vlans", ""}, {"dhcp_scopes", ""}, {"dhcp_reservations", ""}, {"epochs", ""},
+	{"interface_settings", ""}, {"vlans", ""}, {"dhcp_scopes", ""}, {"dhcp_reservations", ""}, {"devices", ""}, {"epochs", ""},
 	{"block_lists", ""}, {"block_rules", ""}, {"block_policies", ""}, {"dnssec_keys", ""},
 	{"tsig_keys", ""}, // zone ids are in a JSON column: no foreign key to order by
 }

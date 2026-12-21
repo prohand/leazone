@@ -52,7 +52,7 @@ function csvDate(v?: string | null) {
 }
 
 function exportLeases(items: Lease[], inCluster: boolean) {
-  const header = ["IP", "MAC", t("Identifiant client"), t("Nom d'hôte"), t("Nom DNS"), t("État"), t("Étendue"), "VLAN", t("Début"), t("Fin"), t("Réservé"), t("Relais"), "Circuit-id", "Remote-id"]
+  const header = ["IP", "MAC", t("Identifiant client"), t("Nom d'hôte"), t("Nom DNS"), t("Appareil"), t("État"), t("Étendue"), "VLAN", t("Début"), t("Fin"), t("Réservé"), t("Relais"), "Circuit-id", "Remote-id"]
   if (inCluster) header.push(t("Nœud"))
   const rows = [...items]
     .sort((a, b) => (a.scopeName ?? "").localeCompare(b.scopeName ?? "") || (ipToInt(a.ip ?? "") ?? 0) - (ipToInt(b.ip ?? "") ?? 0))
@@ -63,6 +63,7 @@ function exportLeases(items: Lease[], inCluster: boolean) {
         l.clientId,
         l.hostname,
         l.dnsName?.replace(/\.$/, ""),
+        l.deviceName,
         leaseStateLabel[l.state ?? "bound"],
         l.scopeName,
         l.vlanId ?? "",
@@ -262,13 +263,14 @@ export default function LeasesPage() {
         accessorFn: leaseSearch.hostname,
         header: ({ column }) => <SortHeader column={column} title={t("Nom d'hôte")} />,
         cell: ({ row }) => {
-          const { hostname, dnsName } = row.original
+          // The name given by a user wins over the one sent by the device.
+          const { hostname, dnsName, deviceName } = row.original
           const dns = dnsName?.replace(/\.$/, "")
           return (
             <div className="max-w-44">
-              {hostname ? (
-                <span className="block truncate" title={hostname}>
-                  {hostname}
+              {deviceName || hostname ? (
+                <span className="block truncate" title={deviceName ? [deviceName, hostname].filter(Boolean).join(" · ") : hostname}>
+                  {deviceName || hostname}
                 </span>
               ) : (
                 <span className="text-muted-foreground">—</span>
@@ -522,7 +524,7 @@ export default function LeasesPage() {
           description={
             <>
               {t("{n} perd cette adresse : à son prochain renouvellement, il reçoit un refus et redemande une adresse.", {
-                n: releasing.hostname || releasing.mac || "",
+                n: releasing.deviceName || releasing.hostname || releasing.mac || "",
               })}
               {releasing.reserved && t(" La réservation reste en place.")}
             </>

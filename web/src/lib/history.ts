@@ -59,6 +59,7 @@ const tableLabel: Record<string, string> = {
   vlans: "VLAN",
   dhcp_scopes: t("Étendue"),
   dhcp_reservations: t("Réservation"),
+  devices: t("Appareil"),
   block_lists: t("Liste de blocage"),
   block_rules: t("Domaine (blocage)"),
   block_policies: t("Règle « où bloquer »"),
@@ -151,6 +152,10 @@ const fieldLabel: Record<string, string> = {
   mac: t("Adresse MAC"),
   client_id: t("Identifiant client"),
   hostname: t("Nom d'hôte"),
+  // devices
+  note: t("Note"),
+  tags: t("Étiquettes"),
+  forgotten_at: t("Oublié"),
   // blocking
   url: t("Adresse (URL)"),
   format: "Format",
@@ -197,7 +202,7 @@ export const sortFields = (c: HistoryChange) => [...c.fields].sort((a, b) => ran
 export const fieldName = (table: string, name: string) => fieldLabel[`${table}.${name}`] ?? fieldLabel[name] ?? name
 
 /** Columns that hold 0 or 1. */
-const flags = new Set(["enabled", "dnssec_enabled", "tls_verify", "dns_enabled", "dhcp_enabled", "relay", "ddns_enabled", "ping_check", "known_clients_only"])
+const flags = new Set(["enabled", "dnssec_enabled", "tls_verify", "dns_enabled", "dhcp_enabled", "relay", "ddns_enabled", "ping_check", "known_clients_only", "forgotten_at"])
 
 const words: Record<string, string> = {
   "zones.kind.primary": t("directe"),

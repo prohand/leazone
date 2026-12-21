@@ -105,6 +105,22 @@ export const newDevicesQuery = (days = 1) =>
     staleTime: 60_000,
   })
 
+/** Every device known, active or not. */
+export const inventoryQuery = queryOptions({
+  queryKey: ["dhcp", "inventory"] as const,
+  queryFn: () => api.get("/devices"),
+  refetchInterval: 30_000,
+})
+
+/** One device, by MAC or IP address (404: unknown). */
+export const inventoryDeviceQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["dhcp", "inventory", id] as const,
+    queryFn: () => api.get("/devices/{id}", { params: { id } }),
+    retry: false,
+    staleTime: 30_000,
+  })
+
 /** Last check for a new release (admins only). */
 export const updateQuery = queryOptions({
   queryKey: qk.update,

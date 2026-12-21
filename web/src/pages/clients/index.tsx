@@ -8,13 +8,14 @@ import {
   CircleHelp,
   History,
   MonitorSmartphone,
+  Pencil,
   SearchCode,
   ShieldBan,
   Unplug,
 } from "lucide-react"
 import { toast } from "sonner"
-import { api } from "@/api/client"
-import { leasesQuery, logSettingsQuery, qk, reservationsQuery } from "@/api/queries"
+import { api, ApiError } from "@/api/client"
+import { inventoryDeviceQuery, leasesQuery, logSettingsQuery, qk, reservationsQuery } from "@/api/queries"
 import type { DhcpLogEntry, DnsLogEntry, Lease } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CopyButton } from "@/components/copy-button"
@@ -34,6 +35,8 @@ import { dhcpEventClass, dhcpEventShort, dnsSourceClass, dnsSourceLabel, fmtInt,
 import { useModules } from "@/lib/modules"
 import { useCustomTitle } from "@/lib/page-title"
 import { cn } from "@/lib/utils"
+import { t } from "@/lib/i18n"
+import { DeviceDialog, RandomMacBadge, TagList } from "@/pages/devices/device-dialog"
 import { WakeButton } from "./wake-button"
 
 const DNS_SAMPLE = 200
@@ -55,7 +58,14 @@ export default function ClientPage() {
   const mac = key.kind === "mac" ? key.mac : lease?.mac
   const reservation = clientReservation(reservations.data?.items ?? [], { mac, ip: key.kind === "ip" ? key.ip : lease?.ip, scopeId: lease?.scopeId })
   const ip = key.kind === "ip" ? key.ip : (lease?.ip ?? reservation?.ip)
-  const name = lease?.hostname || reservation?.hostname || lease?.dnsName?.replace(/\.$/, "")
+  // Name, note and tags given by the users.
+  const deviceId = mac ?? ip ?? ""
+  const infoQuery = useQuery({ ...inventoryDeviceQuery(deviceId), enabled: !!deviceId && !leases.isPending })
+  const info = infoQuery.data
+  // Not editable while the saved values are unknown: they would be overwritten.
+  const infoKnown = !!info || (infoQuery.error instanceof ApiError && infoQuery.error.status === 404)
+  const [editing, setEditing] = React.useState(false)
+  const name = info?.name || lease?.hostname || reservation?.hostname || lease?.dnsName?.replace(/\.$/, "")
 
   useCustomTitle(name || mac || ip)
 
@@ -146,6 +156,8 @@ export default function ClientPage() {
                 réservé
               </Badge>
             )}
+            {info?.randomMac && <RandomMacBadge />}
+            {info && <TagList tags={info.tags} />}
             {lease?.scopeName && (
               <span>
                 {lease.scopeName} · {vlanLabel(lease.vlanId)}
@@ -156,6 +168,11 @@ export default function ClientPage() {
         actions={
           <>
             {mac && <WakeButton mac={mac} scopeId={lease?.scopeId ?? reservation?.scopeId} />}
+            {deviceId && perms.can("leases.write") && (
+              <Button variant="outline" size="sm" disabled={!infoKnown} onClick={() => setEditing(true)} data-testid="edit-device">
+                <Pencil /> {t("Nom et étiquettes")}
+              </Button>
+            )}
             {lease && !reservation && lease.mac && perms.can("leases.write") && (
               <Button variant="outline" size="sm" disabled={reserve.isPending} onClick={() => reserve.mutate(lease)}>
                 <BookmarkPlus /> Réserver cette IP
@@ -186,6 +203,7 @@ export default function ClientPage() {
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
               <Field label="IP" value={ip} mono copy />
               <Field label="MAC" value={mac} mono copy />
+              {info?.manufacturer && <Field label={t("Fabricant")} value={info.manufacturer} />}
               {lease?.clientId && <Field label="Id. client" value={lease.clientId} mono />}
               <Field label="Nom d'hôte" value={lease?.hostname || reservation?.hostname} />
               {lease?.dnsName && <Field label="Nom DNS" value={lease.dnsName.replace(/\.$/, "")} mono copy />}
@@ -202,8 +220,14 @@ export default function ClientPage() {
               {device.data?.firstSeen && (
                 <Field label="Premier bail" value={`${formatDateTime(device.data.firstSeen)} (${formatRelativeShort(device.data.firstSeen)})`} />
               )}
-              {reservation?.description && <Field label="Note" value={reservation.description} />}
+              {info?.lastSeen && <Field label={t("Dernière activité")} value={`${formatDateTime(info.lastSeen)} (${formatRelativeShort(info.lastSeen)})`} />}
+              {reservation?.description && <Field label={t("Réservation")} value={reservation.description} />}
             </dl>
+            {info?.note && (
+              <p className="mt-4 border-l-2 pl-3 text-sm break-words whitespace-pre-wrap text-muted-foreground" data-testid="device-note">
+                {info.note}
+              </p>
+            )}
             {!lease && !reservation && (
               <p className="mt-4 text-sm text-muted-foreground">
                 Aucun bail ni réservation pour ce client. Il a peut-être une IP fixe, ou son bail a expiré il y a plus de 24 h.
@@ -308,6 +332,7 @@ export default function ClientPage() {
         )}
       </div>
 
+      {editing && <DeviceDialog id={deviceId} device={info} onClose={() => setEditing(false)} />}
       {releasing && lease && (
         <ConfirmDialog
           open={releasing}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/devices"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/store"
@@ -843,5 +844,32 @@ func TestUndoViews(t *testing.T) {
 	e.mustUndo(Request{ID: del})
 	if list, err := e.dns.Records(ctx, z.ID); err != nil || len(list) != 1 || list[0].ViewID != v.ID {
 		t.Errorf("records %+v %v", list, err)
+	}
+}
+
+// The name of a device and its removal from the list can be undone.
+func TestUndoDevice(t *testing.T) {
+	e := newEnv(t, "n1")
+	ctx := context.Background()
+	st := &devices.Store{DB: e.db}
+	const mac = "02:00:00:00:00:01"
+	label := func(name string) string {
+		return e.act("dhcp.device.update", func(ctx context.Context) error {
+			_, err := st.SetLabel(ctx, mac, devices.Label{Name: name, Tags: []string{"salon"}})
+			return err
+		})
+	}
+	label("Télé")
+	id := label("Radio")
+	if _, list, err := e.h.Get(ctx, id); err != nil || len(list) != 1 || list[0].Label != mac+" (Radio)" || len(list[0].Fields) != 1 {
+		t.Errorf("entry %+v %v", list, err)
+	}
+	forget := e.act("dhcp.device.forget", func(ctx context.Context) error { return st.Forget(ctx, mac) })
+	e.refused(Request{ID: id}, mac)
+	e.mustUndo(Request{ID: forget})
+	e.mustUndo(Request{ID: id})
+	got, err := st.Labels(ctx)
+	if l := got[mac]; err != nil || l.Name != "Télé" || len(l.Tags) != 1 || !l.ForgottenAt.IsZero() {
+		t.Errorf("labels %+v %v", got, err)
 	}
 }

@@ -198,7 +198,7 @@ export function scopeInputOf(s: Scope, patch: Partial<ScopeInput> = {}): ScopeIn
 /** Texts a lease is searched by: the values of the searchable columns of the leases table (one entry per column). */
 export const leaseSearch = {
   mac: (l: Lease) => `${l.mac ?? ""} ${l.clientId ?? ""}`,
-  hostname: (l: Lease) => `${l.hostname ?? ""} ${l.dnsName ?? ""}`,
+  hostname: (l: Lease) => `${l.deviceName ?? ""} ${l.hostname ?? ""} ${l.dnsName ?? ""}`,
   state: (l: Lease) => leaseStateLabel[l.state ?? "bound"],
   scope: (l: Lease) => `${l.scopeName ?? ""} ${l.vlanId ?? ""}`,
   relay: (l: Lease) => `${l.giaddr ?? ""} ${l.circuitId ?? ""} ${l.remoteId ?? ""}`,

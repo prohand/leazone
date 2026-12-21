@@ -122,6 +122,8 @@ export const actionLabel: Record<string, string> = {
   "dhcp.reservation.import": "Réservations importées (CSV)",
   "dhcp.lease.release": "Bail libéré",
   "dhcp.v6.update": "Réglages DHCPv6 modifiés",
+  "dhcp.device.update": "Appareil modifié (nom, note, étiquettes)",
+  "dhcp.device.forget": "Appareil oublié",
   "dhcp.wake": "Appareil réveillé (Wake-on-LAN)",
   "blocking.pause": "Blocage mis en pause",
   "blocking.resume": "Blocage repris",

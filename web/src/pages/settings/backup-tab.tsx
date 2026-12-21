@@ -189,6 +189,8 @@ const tableLabels: [string, string][] = [
   ["forwarders", t("redirecteurs")],
   ["dhcp_scopes", t("étendues")],
   ["dhcp_reservations", t("réservations")],
+  ["dns_views", t("vues DNS")],
+  ["devices", t("appareils nommés")],
   ["dhcp_leases", t("baux")],
   ["vlans", tr("VLAN", "VLANs")],
   ["interface_settings", t("interfaces")],

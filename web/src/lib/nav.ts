@@ -8,6 +8,7 @@ import {
   History,
   Layers,
   LayoutDashboard,
+  MonitorSmartphone,
   Network,
   ScrollText,
   Server,
@@ -40,6 +41,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { title: t("Tableau de bord"), path: "/", icon: LayoutDashboard, keywords: ["accueil", "dashboard"] },
       { title: t("Statistiques"), path: "/stats", icon: ChartColumn, keywords: ["graphiques", "historique", "NXDOMAIN", "latence", "top", "remplissage"] },
+      { title: t("Appareils"), path: "/devices", icon: MonitorSmartphone, keywords: ["inventaire", "machines", "clients", "fabricant", "MAC", "étiquettes"] },
       { title: t("Interfaces"), path: "/interfaces", icon: EthernetPort, keywords: ["réseau", "carte"] },
       { title: "VLAN", path: "/vlans", icon: Layers },
     ],

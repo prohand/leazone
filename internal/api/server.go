@@ -76,6 +76,7 @@ type Server struct {
 	update    *update.Checker
 	devices   *devices.Store
 	history   *history.Store
+	activity  *devices.Activity
 	dhcp6     *dhcp6.Server
 	setupMu   sync.Mutex
 	hasUsers  atomic.Bool
@@ -122,6 +123,8 @@ type Deps struct {
 	Update *update.Checker
 	// Devices remembers the devices seen (built from DB when nil).
 	Devices *devices.Store
+	// Activity: last DNS question of each client address (nil: unknown).
+	Activity *devices.Activity
 	// DHCP6 is the stateless DHCPv6 server (nil: settings saved only).
 	DHCP6 *dhcp6.Server
 }
@@ -138,6 +141,9 @@ func New(d Deps) *Server {
 	s.dhcp6 = d.DHCP6
 	if s.devices == nil {
 		s.devices = &devices.Store{DB: d.DB}
+	}
+	if s.activity = d.Activity; s.activity == nil {
+		s.activity = &devices.Activity{}
 	}
 	s.notify = d.Notify
 	if s.notify == nil && s.sys.Box != nil && d.Config != nil {

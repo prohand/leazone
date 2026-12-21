@@ -1789,6 +1789,58 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Device" }
         "404": { $ref: "#/components/responses/Problem" }
+  /devices:
+    get:
+      summary: Every device known (leases, reservations, DNS questions, names given by the users), the most recently active first
+      description: >
+        Built from what this node knows, without scanning the network. A device with a fixed address appears by its IP address
+        when it has asked this node a DNS question within the last 24 hours (memory of this node), or once it has a name.
+      responses:
+        "200":
+          description: OK (10000 devices at most, `total` counts them all)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/InventoryDevice" } }
+                  total: { type: integer }
+  /devices/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, description: "MAC address, or IP address of a device without a known MAC" }
+    get:
+      summary: One device
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InventoryDevice" }
+        "404": { $ref: "#/components/responses/Problem" }
+    put:
+      summary: Set the name, note and tags of a device (leases.write). All empty removes them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceLabel" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceLabel" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Forget a device (leases.write)
+      description: >
+        Removes its name, note and tags, and hides it until it is active again (it then counts as a new device). Refused (409)
+        for an active device and for one with a reservation.
+      responses:
+        "204": { description: Forgotten }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dhcp/wake:
     post:
       summary: Wake-on-LAN (leases.write)
@@ -3817,6 +3869,7 @@ components:
         mac: { type: string }
         clientId: { type: string }
         hostname: { type: string }
+        deviceName: { type: string, description: "Name given to the device by a user (page Appareils)" }
         state: { type: string, enum: [offered, bound, released, expired, declined] }
         starts: { type: string, format: date-time }
         ends: { type: string, format: date-time }
@@ -3826,6 +3879,36 @@ components:
         reserved: { type: boolean }
         dnsName: { type: [string, "null"], description: "FQDN registered in DNS" }
         servedBy: { type: string, description: "Cluster only: name of the node that last gave or renewed the lease" }
+
+    DeviceLabel:
+      type: object
+      required: [name, note, tags]
+      properties:
+        name: { type: string, maxLength: 64 }
+        note: { type: string, maxLength: 1000 }
+        tags: { type: array, maxItems: 10, items: { type: string, maxLength: 32 } }
+
+    InventoryDevice:
+      type: object
+      required: [id, mac, name, hostname, note, tags, ips, manufacturer, randomMac, scopeId, scopeName, vlanId, firstSeen, lastSeen, active, reserved, source]
+      properties:
+        id: { type: string, description: "MAC address, or IP address when the MAC is not known" }
+        mac: { type: string }
+        name: { type: string, description: "Given by a user" }
+        hostname: { type: string, description: "Sent by the device (DHCP) or set in its reservation" }
+        note: { type: string }
+        tags: { type: array, items: { type: string } }
+        ips: { type: array, items: { type: string }, description: "Addresses held now, else the last one known" }
+        manufacturer: { type: string, description: "From the IEEE listing embedded in Leazone; empty when unknown or for a random MAC" }
+        randomMac: { type: boolean, description: "Locally administered MAC address (random, private address)" }
+        scopeId: { type: string }
+        scopeName: { type: string }
+        vlanId: { type: [integer, "null"] }
+        firstSeen: { type: [string, "null"], format: date-time }
+        lastSeen: { type: [string, "null"], format: date-time, description: "Last lease given or renewed, or last DNS question to this node" }
+        active: { type: boolean, description: "Holds a lease now, or asked this node a DNS question within the last hour" }
+        reserved: { type: boolean }
+        source: { type: string, enum: [dhcp, reservation, dns, label] }
 
     TechnitiumImportInput:
       type: object
@@ -4131,7 +4214,7 @@ components:
         generatedAt: { type: string, format: date-time }
         node: { type: string }
         uptimeSeconds: { type: integer }
-        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> host name of its active DHCP lease" }
+        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> name given to the device, else host name of its active DHCP lease" }
         dns:
           type: object
           properties:
@@ -4246,7 +4329,7 @@ components:
         since: { type: [string, "null"], format: date-time, description: "Start of the oldest hour with data in the period" }
         retentionDays: { type: integer }
         names: { type: boolean, description: "false: the DNS query log is off, top lists only cover the last 24 h" }
-        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> host name of its active DHCP lease" }
+        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> name given to the device, else host name of its active DHCP lease" }
         dns:
           type: object
           properties:
@@ -4451,8 +4534,8 @@ components:
         clientName:
           type: string
           description: >
-            Host name of the client's active DHCP lease (now, not at the time of the query). Absent when the
-            client has no active lease with a host name.
+            Name given to the device, else host name of the client's active DHCP lease (now, not at the time of
+            the query). Absent when there is neither.
         name: { type: string }
         type: { type: string, description: "Type asked by the client (QTYPE)" }
         rcode: { type: string }

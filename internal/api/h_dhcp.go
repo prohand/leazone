@@ -40,6 +40,10 @@ func (s *Server) registerDHCPRoutes() {
 
 	s.handle("GET /dhcp/leases", need(auth.PermRead), s.listLeases)
 	s.handle("GET /dhcp/devices", need(auth.PermRead), s.listDevices)
+	s.handle("GET /devices", need(auth.PermRead), s.listInventory)
+	s.handle("GET /devices/{id}", need(auth.PermRead), s.getInventoryItem)
+	s.handle("PUT /devices/{id}", need(lw), s.putDevice)
+	s.handle("DELETE /devices/{id}", need(lw), s.forgetDevice)
 	s.handle("GET /dhcp/v6", need(auth.PermRead), s.getDHCP6)
 	s.handle("PUT /dhcp/v6", need(cfg), s.putDHCP6)
 	s.handle("GET /dhcp/devices/{mac}", need(auth.PermRead), s.getDevice)
@@ -516,21 +520,23 @@ func (s *Server) importReservations(w http.ResponseWriter, r *http.Request) {
 // ---- leases ----
 
 type leaseResp struct {
-	ScopeID   string    `json:"scopeId"`
-	ScopeName string    `json:"scopeName"`
-	VLANID    *int      `json:"vlanId"`
-	IP        string    `json:"ip"`
-	MAC       string    `json:"mac"`
-	ClientID  string    `json:"clientId"`
-	Hostname  string    `json:"hostname"`
-	State     string    `json:"state"`
-	Starts    time.Time `json:"starts"`
-	Ends      time.Time `json:"ends"`
-	CircuitID string    `json:"circuitId"`
-	RemoteID  string    `json:"remoteId"`
-	GIAddr    string    `json:"giaddr"`
-	Reserved  bool      `json:"reserved"`
-	DNSName   *string   `json:"dnsName"`
+	ScopeID   string `json:"scopeId"`
+	ScopeName string `json:"scopeName"`
+	VLANID    *int   `json:"vlanId"`
+	IP        string `json:"ip"`
+	MAC       string `json:"mac"`
+	ClientID  string `json:"clientId"`
+	Hostname  string `json:"hostname"`
+	// DeviceName: name given to the device by a user (page Appareils).
+	DeviceName string    `json:"deviceName"`
+	State      string    `json:"state"`
+	Starts     time.Time `json:"starts"`
+	Ends       time.Time `json:"ends"`
+	CircuitID  string    `json:"circuitId"`
+	RemoteID   string    `json:"remoteId"`
+	GIAddr     string    `json:"giaddr"`
+	Reserved   bool      `json:"reserved"`
+	DNSName    *string   `json:"dnsName"`
 	// ServedBy: name of the node that last gave or renewed the lease
 	// (cluster only; empty on a single node).
 	ServedBy string `json:"servedBy,omitempty"`
@@ -564,6 +570,7 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 	if s.cluster != nil {
 		nodeNames = s.cluster.NodeNames()
 	}
+	names := s.deviceNames(r.Context())
 	out := []leaseResp{}
 	for _, l := range s.dhcp.Engine.Leases() {
 		sc := byID[l.ScopeID]
@@ -585,7 +592,7 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		lr := leaseResp{ScopeID: l.ScopeID, ScopeName: sc.Name, VLANID: sc.VLANID, IP: l.IP.String(), MAC: l.MAC,
-			ClientID: l.ClientID, Hostname: l.Hostname, State: l.State, Starts: l.Starts, Ends: l.Ends, CircuitID: l.CircuitID,
+			ClientID: l.ClientID, Hostname: l.Hostname, DeviceName: names[l.MAC], State: l.State, Starts: l.Starts, Ends: l.Ends, CircuitID: l.CircuitID,
 			RemoteID: l.RemoteID, GIAddr: l.GIAddr, Reserved: reserved[l.ScopeID+"|"+l.IP.String()]}
 		if l.DNSName != "" {
 			n := l.DNSName
@@ -597,7 +604,7 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 				lr.ServedBy = l.Owner[:min(8, len(l.Owner))]
 			}
 		}
-		if search != "" && !strings.Contains(strings.ToLower(lr.IP+" "+lr.MAC+" "+lr.Hostname+" "+lr.CircuitID+" "+lr.RemoteID+" "+lr.ServedBy), search) {
+		if search != "" && !strings.Contains(strings.ToLower(lr.IP+" "+lr.MAC+" "+lr.Hostname+" "+lr.DeviceName+" "+lr.CircuitID+" "+lr.RemoteID+" "+lr.ServedBy), search) {
 			continue
 		}
 		out = append(out, lr)

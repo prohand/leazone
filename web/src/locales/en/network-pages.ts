@@ -42,7 +42,7 @@ export const networkPages: Record<string, string> = {
   "Aucun VLAN": "No VLAN",
   "Les VLAN de l'hôte (ex. : eno1.20) apparaissent ici tout seuls. Vous pouvez aussi nommer un VLAN servi par un relais.":
     "The VLANs of the host (e.g. eno1.20) show up here by themselves. You can also name a VLAN served through a relay.",
-  "Sans VLAN": "Without VLAN",
+  "Sans VLAN": "No VLAN",
   "Étendues qui ne sont liées à aucun VLAN.": "Scopes that are not linked to any VLAN.",
   "Supprimer le nom du VLAN {n} ?": "Delete the name of VLAN {n}?",
   "Des étendues utilisent ce VLAN : le serveur refusera tant qu'elles existent.": "Scopes use this VLAN: the server will refuse as long as they exist.",

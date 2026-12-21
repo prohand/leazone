@@ -41,8 +41,8 @@ type statsResp struct {
 	// Names is false when the DNS query log is off: no domain or client
 	// name is kept beyond the last 24 hours (memory).
 	Names bool `json:"names"`
-	// ClientNames maps the top clients to the host name of their active
-	// DHCP lease.
+	// ClientNames maps the top clients to the name given to the device, else
+	// to the host name of their active DHCP lease.
 	ClientNames map[string]string `json:"clientNames"`
 	// Scopes are the DHCP scopes now (names, current usage); their history
 	// is in dhcp.scopes, by id.
@@ -224,7 +224,7 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	out.Report = stats.Aggregate(all, from, to, bucket, 20)
 	out.Previous = prevOf(stats.Aggregate(all, prevFrom, from, bucket, 1))
 	if s.dhcp != nil {
-		out.ClientNames = s.leaseNames(out.DNS.TopClients)
+		out.ClientNames = s.clientNames(ctx, out.DNS.TopClients)
 		scopes, err := s.dhcp.Conf.Scopes(ctx)
 		if err != nil {
 			s.fail(w, r, err)

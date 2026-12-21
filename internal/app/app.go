@@ -258,7 +258,11 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	}()
 	// The statistics of the last 24 hours survive a restart (saved every minute below).
 	restoreStats(ctx, rec, qlog, log)
+	activity := &devices.Activity{} // last question of each client (page Appareils)
 	engine.SetObserver(func(qi *dnssrv.QueryInfo) {
+		if qi.Source != dnssrv.SourceRefused {
+			activity.Touch(qi.Client, qi.Time)
+		}
 		failed := qi.Rcode == dns.RcodeServerFailure || qi.Source == dnssrv.SourceError
 		client := qi.Client.String()
 		qtype, rcode := dns.TypeToString[qi.Type], dns.RcodeToString[qi.Rcode]
@@ -420,7 +424,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		OnNew: func(latest, link string) { n.notify.NewVersion(ctx, version.Version, latest, link) }}
 	srv := api.New(api.Deps{Config: cfg, DB: n.db, Auth: n.auth, Audit: n.audit, TLS: tm, DNS: dm, DHCP: hm, Cluster: node,
 		Blocking: bm, Stats: rec, QueryLog: qlog, Backup: n.backup, Offsite: n.offsite, History: n.history, Notify: n.notify, AfterRestore: reloadAll,
-		Log: log, UI: web.Dist(), Spec: spec, Sys: n.sys, Restart: restart, SetupCode: n.setupCode, Update: checker, Devices: known, DHCP6: v6})
+		Log: log, UI: web.Dist(), Spec: spec, Sys: n.sys, Restart: restart, SetupCode: n.setupCode, Update: checker, Devices: known, Activity: activity, DHCP6: v6})
 
 	ln, err := net.Listen("tcp", cfg.HTTPListen)
 	if err != nil {

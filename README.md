@@ -424,6 +424,24 @@ reste à elle : un autre client ne peut pas le prendre, même quand l'appareil r
 Les noms `wpad`, `isatap` et `localhost` ne sont jamais enregistrés pour un client qui les envoie lui-même (un
 poste pourrait se faire passer pour le proxy du réseau) ; une réservation créée par l'admin peut les utiliser.
 
+### Appareils
+
+*Appareils* (menu *Vue d'ensemble*) liste tout ce que Leazone a vu : baux en cours et passés, réservations, et
+appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais scanné.
+
+- Donnez un **nom**, une **note** et des **étiquettes** à un appareil (ici ou depuis sa fiche). Le nom remplace le nom
+  d'hôte dans les baux, le journal DNS, les statistiques et le tableau de bord ; le DNS n'est pas modifié. Ces textes
+  sont dans la sauvegarde et partagés entre les deux nœuds.
+- Filtres par état, VLAN et étiquette, recherche, export CSV. **Oublier** retire un appareil absent : il est annoncé
+  comme nouveau s'il revient.
+- **MAC aléatoire** : adresse privée choisie par le téléphone ou l'ordinateur. Elle n'a pas de fabricant et peut
+  changer : l'appareil apparaît alors une seconde fois. Oubli automatique après 90 jours (400 jours pour les autres),
+  sauf si vous lui avez donné un nom, une note ou une étiquette.
+- La dernière activité vient des baux et des questions DNS **posées à ce nœud** : elle peut différer d'un nœud à
+  l'autre. Les questions DNS sont gardées en mémoire 24 h : un appareil à IP fixe sans nom donné disparaît ensuite.
+- **Fabricant** : listes publiques de l'IEEE (*Registration Authority*, MA-L, MA-M et MA-S), copiées dans le programme ;
+  aucune recherche sur Internet. Pour les mettre à jour : `go generate ./internal/devices/oui`.
+
 ### Pages utiles
 
 - **VLAN** : une carte par VLAN avec le remplissage de chaque étendue, les baux actifs et le mode (direct/relais).
@@ -637,7 +655,7 @@ Exemple d'alerte : `leazone_dhcp_scope_used_addresses / leazone_dhcp_scope_addre
 ## Sauvegarde et restauration
 
 Toute la configuration (utilisateurs, passkeys, TOTP, jetons, certificat, zones, redirecteurs, étendues,
-réservations, VLAN, blocage, clés DNSSEC, réglages) tient dans **un fichier YAML**. Les secrets restent chiffrés ;
+réservations, noms des appareils, VLAN, blocage, clés DNSSEC, réglages) tient dans **un fichier YAML**. Les secrets restent chiffrés ;
 leur clé est chiffrée par **votre mot de passe** (Argon2id + AES-256-GCM). Le fichier est aussi protégé contre
 toute modification. Les baux DHCP et les journaux n'y sont pas (les clients renouvellent leurs adresses).
 

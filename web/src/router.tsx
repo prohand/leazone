@@ -29,6 +29,7 @@ const ScopesPage = React.lazy(() => import("@/pages/dhcp/scopes"))
 const ScopeMapPage = React.lazy(() => import("@/pages/dhcp/scope-map"))
 const LeasesPage = React.lazy(() => import("@/pages/dhcp/leases"))
 const ReservationsPage = React.lazy(() => import("@/pages/dhcp/reservations"))
+const DevicesPage = React.lazy(() => import("@/pages/devices"))
 const ClientPage = React.lazy(() => import("@/pages/clients"))
 const ClusterPage = React.lazy(() => import("@/pages/cluster"))
 const BlockingPage = React.lazy(() => import("@/pages/blocking"))
@@ -77,6 +78,7 @@ export const router = createBrowserRouter([
           { path: "/dhcp/scopes/:id/map", element: <ScopeMapPage /> },
           { path: "/dhcp/leases", element: <LeasesPage /> },
           { path: "/dhcp/reservations", element: <ReservationsPage /> },
+          { path: "/devices", element: <DevicesPage /> },
           { path: "/clients/:id", element: <ClientPage /> },
           { path: "/cluster", element: <ClusterPage /> },
           { path: "/logs", element: <LogsPage /> },

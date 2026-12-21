@@ -85,7 +85,7 @@ const maxShown = 200
 // Kinds groups the tables for the filter of the list.
 var Kinds = map[string][]string{
 	"dns":        {"zones", "dns_views", "records", "forwarders"},
-	"dhcp":       {"dhcp_scopes", "dhcp_reservations", "vlans"},
+	"dhcp":       {"dhcp_scopes", "dhcp_reservations", "devices", "vlans"},
 	"blocking":   {"block_lists", "block_rules", "block_policies"},
 	"interfaces": {"interface_settings"},
 	"settings":   {"settings"},
@@ -498,6 +498,8 @@ func (n *namer) label(c *change) (string, error) {
 			who = get("mac")
 		}
 		return name(get("ip"), who), nil
+	case "devices":
+		return name(c.Key, get("name")), nil
 	case "block_rules":
 		return get("domain"), nil
 	case "block_policies":
