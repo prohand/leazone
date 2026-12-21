@@ -6,6 +6,7 @@
 
 - **Toutes les pages prennent la largeur de l'écran.** Avant, seules les pages de données (baux, réservations,
   journaux, détail d'une zone, carte des adresses) le faisaient ; les autres restaient dans une colonne centrée.
+  Les champs des formulaires gardent une largeur lisible (48rem au plus).
 
 ## 1.6.0
 
