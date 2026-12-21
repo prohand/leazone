@@ -491,7 +491,7 @@ func TestAccessAndSecretsNeverCaptured(t *testing.T) {
 				return fmt.Errorf("%s: %w", q, err)
 			}
 		}
-		for _, k := range []string{"general", "security", "notify", "tls.acme", "tls.acme.status", "cluster", "blocking_pause", "unknown"} {
+		for _, k := range []string{"general", "security", "notify", "tls.acme", "tls.acme.status", "cluster", "blocking_pause", "sso", "backup_destinations", "unknown"} {
 			if err := e.db.PutSetting(ctx, k, map[string]string{"v": s}); err != nil {
 				return err
 			}

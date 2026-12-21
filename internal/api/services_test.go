@@ -85,3 +85,29 @@ func TestBlockServicesAPI(t *testing.T) {
 	}
 	c.expect("DELETE", base+"/rules/"+made.ID, nil, 404, TNotFound)
 }
+
+// The rules are in the configuration history: an undo puts them back and
+// reloads the blocking.
+func TestBlockServicesUndo(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	c.do("PUT", "/api/v1/settings/modules", map[string]bool{"blocking": true}, nil)
+	blocked := func() bool {
+		var d struct{ Blocked bool }
+		if s := c.do("POST", "/api/v1/blocking/check", map[string]string{"name": "www.netflix.com"}, &d); s != 200 {
+			t.Fatalf("check: %d", s)
+		}
+		return d.Blocked
+	}
+	set := map[string]any{"services": []string{"netflix"}, "safeSearch": map[string]any{"youtube": ""}}
+	if s := c.do("PUT", "/api/v1/blocking/services/global", set, nil); s != 200 {
+		t.Fatalf("global: %d", s)
+	}
+	entry := c.header.Get(HistoryHeader)
+	if !blocked() {
+		t.Fatal("not blocked")
+	}
+	if s := c.do("POST", "/api/v1/history/"+entry+"/undo", map[string]any{}, nil); s != 200 || blocked() {
+		t.Fatalf("still blocked after the undo: %d", s)
+	}
+}

@@ -624,6 +624,51 @@ toute modification. Les baux DHCP et les journaux n'y sont pas (les clients reno
 jour » et choisissez le mot de passe. Leazone écrit alors chaque jour `/data/backups/leazone-AAAAMMJJ.yaml` sur chaque
 nœud et garde les 7 derniers.
 
+**Copies hors du serveur** : *Paramètres > Sauvegarde > Copies hors du serveur*, jusqu'à 5 destinations. Le fichier du
+jour, **déjà chiffré**, y est envoyé tel quel.
+
+| Type | À savoir |
+|---|---|
+| Stockage S3 (AWS, MinIO, Backblaze B2, OVHcloud…) | HTTPS seulement. Autorité privée : collez son certificat PEM. La clé doit pouvoir lister, lire, écrire et supprimer |
+| Serveur SFTP | Mot de passe ou clé privée sans phrase secrète. Le premier test montre l'empreinte du serveur : vous la confirmez, puis elle est vérifiée à chaque envoi |
+| Dossier monté | Un partage SMB ou NFS monté dans le conteneur (voir ci-dessous) |
+
+- **Tester** écrit, liste, relit et supprime un petit fichier. **Envoyer maintenant** fait une nouvelle sauvegarde, qui
+  remplace celle du jour.
+- Après un échec : nouvel essai 15 min plus tard, puis de plus en plus espacé (2 h au plus), et alerte « Sauvegarde en
+  échec » (*Notifications*). La sauvegarde locale n'attend jamais ces envois.
+- Les copies s'appellent `leazone-<nœud>-<identifiant>-AAAAMMJJ.yaml`. Leazone ne supprime que celles qui portent
+  l'identifiant de **ce** nœud : plusieurs installations peuvent partager un dossier.
+- En HA, seul le primaire envoie ; chaque nœud a ses propres copies. Testez les destinations **depuis les deux nœuds**.
+- Un secret enregistré n'est jamais réaffiché. Il est à ressaisir si le serveur ou le compte change.
+- Pour restaurer sur une installation neuve : ajoutez la destination, puis *Restaurer > Depuis une destination*. Il faut
+  le mot de passe des sauvegardes.
+
+Monter un partage réseau : ajoutez un volume dans le fichier compose, sur chaque nœud, puis indiquez `/backup` comme
+dossier. Docker monte lui-même le partage : s'il est injoignable, le conteneur ne démarre pas au lieu d'écrire à côté.
+
+```yaml
+services:
+  leazone:
+    volumes:
+      - leazone-backup:/backup      # en plus des volumes existants
+
+volumes:
+  leazone-backup:
+    driver: local
+    driver_opts:
+      # SMB / CIFS (NAS, Windows). uid et gid : ceux de LEAZONE_UID / LEAZONE_GID
+      type: cifs
+      device: //192.168.1.10/sauvegardes
+      o: "addr=192.168.1.10,username=leazone,password=${NAS_PASSWORD},vers=3.0,uid=1000,gid=1000,file_mode=0600,dir_mode=0700"
+      # NFS : remplacez les trois lignes par
+      # type: nfs
+      # device: ":/export/sauvegardes"
+      # o: "addr=192.168.1.10,nfsvers=4,rw,soft,timeo=100"
+```
+
+En NFS, le dossier exporté doit appartenir à l'UID du conteneur (1000 par défaut).
+
 **En ligne de commande** (avec la sauvegarde automatique activée, son mot de passe est pris par défaut) :
 
 ```bash

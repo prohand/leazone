@@ -43,6 +43,7 @@ import (
 	"github.com/prohand/leazone/internal/dnsupdate"
 	"github.com/prohand/leazone/internal/history"
 	"github.com/prohand/leazone/internal/netif"
+	"github.com/prohand/leazone/internal/offsite"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/stats"
@@ -190,9 +191,11 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	h.sys = &sysconf.Manager{DB: db, Box: box, Master: master, Cfg: cfg, Log: log,
 		Ifaces: func() []netif.Interface { return h.ifaces.list }}
 	h.history = history.New(db, rs, "node-test", log)
+	bk := &backup.Service{DB: db, Repl: rs, Box: box, Node: "node-test", Time: 1, MemoryKiB: 64,
+		WrapDEK: func(dek []byte) string { return master.Seal(dek, "dek") }, OnRestore: h.history.Barrier}
 	h.srv = New(Deps{Sys: h.sys, Restart: func() { h.restarts.Add(1) }, SetupCode: env["_setup"], Config: cfg, DB: db, Auth: svc, Audit: h.audit, TLS: tm, DNS: h.dns, DHCP: h.dhcp, Blocking: h.blocking, Stats: h.stats, QueryLog: h.qlog, Log: log,
-		Backup: &backup.Service{DB: db, Repl: rs, Box: box, Node: "node-test", Time: 1, MemoryKiB: 64,
-			WrapDEK: func(dek []byte) string { return master.Seal(dek, "dek") }, OnRestore: h.history.Barrier},
+		Backup: bk, Offsite: &offsite.Service{DB: db, Box: box, Log: log, Node: "node-test", NodeID: "node-test", DataDir: cfg.DataDir,
+			Password: h.sys.BackupPassword, Create: bk.Create},
 		History: h.history,
 		AfterRestore: func(ctx context.Context) {
 			_ = svc.ReloadSettings(ctx)

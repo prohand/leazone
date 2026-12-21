@@ -166,7 +166,7 @@ func (s *Server) applyUndone(r *http.Request, res *history.Result, before []*dhc
 			s.blocking.Forget(id)
 		}
 	}
-	if touched("block_lists", "block_rules", "block_policies") || setting("blocking") || setting("modules") {
+	if touched("block_lists", "block_rules", "block_policies") || setting("blocking") || setting("blocking_services") || setting("modules") {
 		s.reloadBlocking(r)
 	}
 	if touched("zones", "records", "forwarders", "interface_settings", "dhcp_scopes") || setting("dns") || setting("modules") {

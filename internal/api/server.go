@@ -26,6 +26,7 @@ import (
 	"github.com/prohand/leazone/internal/dnsmgr"
 	"github.com/prohand/leazone/internal/history"
 	"github.com/prohand/leazone/internal/notify"
+	"github.com/prohand/leazone/internal/offsite"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
@@ -52,6 +53,7 @@ type Server struct {
 	stats    *stats.Recorder
 	qlog     *querylog.Log
 	backup   *backup.Service
+	offsite  *offsite.Service
 	notify   *notify.Service
 	// afterRestore reloads every service after a restore.
 	afterRestore func(ctx context.Context)
@@ -101,6 +103,7 @@ type Deps struct {
 	Backup   *backup.Service
 	// History keeps the configuration changes and undoes them.
 	History *history.Store
+	Offsite *offsite.Service
 	// Notify stores the alert settings and sends the alerts (built from
 	// Sys when nil).
 	Notify *notify.Service
@@ -125,7 +128,7 @@ type Deps struct {
 
 // New builds the server and registers all routes.
 func New(d Deps) *Server {
-	s := &Server{cfg: d.Config, db: d.DB, auth: d.Auth, audit: d.Audit, tls: d.TLS, dns: d.DNS, dhcp: d.DHCP, cluster: d.Cluster, blocking: d.Blocking, stats: d.Stats, qlog: d.QueryLog, backup: d.Backup, afterRestore: d.AfterRestore, log: d.Log, ui: d.UI,
+	s := &Server{cfg: d.Config, db: d.DB, auth: d.Auth, audit: d.Audit, tls: d.TLS, dns: d.DNS, dhcp: d.DHCP, cluster: d.Cluster, blocking: d.Blocking, stats: d.Stats, qlog: d.QueryLog, backup: d.Backup, offsite: d.Offsite, afterRestore: d.AfterRestore, log: d.Log, ui: d.UI,
 		spec: d.Spec, mux: http.NewServeMux(), sys: d.Sys, restart: d.Restart, setupCode: d.SetupCode, update: d.Update}
 	if s.sys == nil {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}

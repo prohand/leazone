@@ -68,6 +68,7 @@ const settingsLabel: Record<string, string> = {
   dns: "DNS",
   dhcpv6: "DHCPv6",
   blocking: t("Blocage"),
+  blocking_services: t("Services bloqués"),
   modules: t("Modules"),
   logs: t("Journaux"),
 }
@@ -168,6 +169,8 @@ const fieldLabel: Record<string, string> = {
   defaultEnabled: t("Bloquer partout par défaut"),
   blocking: t("Blocage"),
   dnssec: "DNSSEC",
+  global: t("Partout, à toute heure"),
+  rules: t("Règles"),
   dnssecValidation: t("Validation DNSSEC"),
   dnsQueries: t("Journal des requêtes DNS"),
   dhcpEvents: t("Journal des événements DHCP"),
@@ -234,11 +237,30 @@ export function formatValue(table: string, name: string, v: unknown): string {
     const list = Array.isArray(v.days) ? v.days.map((d) => days[Number(d) - 1] ?? String(d)).join(" ") : ""
     return `${list} ${String(v.from ?? "")} – ${String(v.to ?? "")}`.trim()
   }
+  if (isObj(v) && "safeSearch" in v) return serviceSet(v)
   return JSON.stringify(v)
+}
+
+/** Services blocked and searches filtered, by their ids: "tiktok, youtube; google". */
+function serviceSet(v: Obj): string {
+  const services = Array.isArray(v.services) ? v.services.join(", ") : ""
+  const safe = isObj(v.safeSearch)
+    ? Object.entries(v.safeSearch)
+        .filter(([, on]) => on)
+        .map(([k, on]) => (on === true ? k : `${k} ${String(on)}`))
+        .join(", ")
+    : ""
+  return [services, safe && `${t("Recherche sécurisée")} : ${safe}`].filter(Boolean).join(" · ") || t("vide")
 }
 
 function formatItem(x: unknown): string {
   if (!isObj(x)) return String(x)
+  if ("safeSearch" in x) {
+    const kind = String(x.targetKind)
+    const where = kind === "all" ? t("Partout") : `${words[`block_policies.target_kind.${kind}`] ?? kind} ${String(x.target)}`
+    const hours = x.schedule ? `, ${formatValue("", "schedule", x.schedule)}` : ""
+    return `${where} (${serviceSet(x)}${hours}${x.enabled === false ? `, ${t("désactivé")}` : ""})`
+  }
   if ("start" in x && "end" in x) return `${String(x.start)} – ${String(x.end)}` // exclusion
   if ("code" in x && "value" in x) return `${String(x.code)} = ${String(x.value)}` // DHCP option
   // DHCP class: what is set, its name first.

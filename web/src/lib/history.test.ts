@@ -37,5 +37,10 @@ describe("historique", () => {
     expect(formatValue("dhcp_scopes", "classes", [{ name: "PXE", vendorClass: "PXEClient", arch: [7, 9], options: [] }])).toBe("PXE (vendorClass PXEClient; arch 7/9)")
     expect(formatValue("block_rules", "kind", "allow")).toBe("autorisé")
     expect(formatValue("block_policies", "schedule", { days: [1, 7], from: "08:00", to: "18:00" })).toBe("lun. dim. 08:00 – 18:00")
+    const set = { services: ["tiktok"], safeSearch: { google: true, bing: false, youtube: "strict" } }
+    expect(formatValue("settings", "global", set)).toBe("tiktok · Recherche sécurisée : google, youtube strict")
+    expect(formatValue("settings", "rules", [{ ...set, targetKind: "vlan", target: "20", enabled: true }])).toBe(
+      "VLAN 20 (tiktok · Recherche sécurisée : google, youtube strict)",
+    )
   })
 })

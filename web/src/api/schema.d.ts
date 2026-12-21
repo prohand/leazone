@@ -6713,6 +6713,319 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backup/destinations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places outside the server where the daily encrypted backup is copied, with the last result on this node (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["BackupDestination"][];
+                            /** @description This node sends (single node or primary) */
+                            sends: boolean;
+                            /** @description Daily backups are on: without them nothing is sent */
+                            autoBackup: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Add a destination (admin, step-up) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupDestinationInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BackupDestination"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update a destination (admin, step-up)
+         * @description An empty secret keeps the saved one, only for the same server and account (type, endpoint, region, bucket, access key, host, port, user, host key): otherwise it must be typed again.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupDestinationInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BackupDestination"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Remove a destination (admin, step-up); the files already sent stay there */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a destination, saved or not (admin, step-up, any node)
+         * @description Writes a small file, lists it, reads it and deletes it. SFTP: while the key of the server is not the one in hostKey, nothing is sent and the answer carries the key and its fingerprint, to be confirmed.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupDestinationInput"] & {
+                        /** @description Saved destination whose secret is used when secret is empty */
+                        id?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            error: string;
+                            /** @description SFTP: key to confirm, empty otherwise */
+                            hostKey: string;
+                            /** @example SHA256:… */
+                            fingerprint: string;
+                            /** @description Another key had been confirmed for this server */
+                            changed: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/{id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a backup and send it now (admin, step-up, primary only)
+         * @description Replaces the copy of the day. Runs in the background, see sending and state of the destination.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Started */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Leazone backups found on a destination, newest first (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["BackupCopy"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/{id}/files/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Read a backup from a destination, to restore it (admin, step-up, 32 MB max) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/yaml": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backups": {
         parameters: {
             query?: never;
@@ -8573,6 +8886,82 @@ export interface components {
             oldest?: string | null;
             /** @description Entries not written (too many at once) since start */
             dropped?: number;
+        };
+        /** @description Only the fields of the type are used and kept. */
+        BackupDestinationFields: {
+            /** @enum {string} */
+            type: "s3" | "sftp" | "folder";
+            name: string;
+            enabled: boolean;
+            /** @description Copies of this node kept there, one a day */
+            keep: number;
+            /**
+             * @description S3: https://server[:port]; empty = Amazon S3
+             * @example https://minio.lan:9000
+             */
+            endpoint?: string;
+            /** @example eu-west-3 */
+            region?: string;
+            bucket?: string;
+            /** @example leazone */
+            prefix?: string;
+            accessKey?: string;
+            /** @description https://server/bucket instead of https://bucket.server */
+            pathStyle?: boolean;
+            /** @description S3: PEM certificate of a private authority */
+            ca?: string;
+            /** @description SFTP */
+            host?: string;
+            /** @description SFTP, 22 by default */
+            port?: number;
+            user?: string;
+            /** @enum {string} */
+            auth?: "" | "password" | "key";
+            /** @description SFTP: confirmed key of the server (ssh-ed25519 AAAA…) */
+            hostKey?: string;
+            /** @description SFTP: folder on the server. folder: absolute path in the container */
+            path?: string;
+        };
+        BackupDestinationInput: components["schemas"]["BackupDestinationFields"] & {
+            /** @description S3 secret key, password or private key; empty = keep the saved one */
+            secret?: string;
+        };
+        BackupDestination: components["schemas"]["BackupDestinationFields"] & {
+            id: string;
+            secretSet: boolean;
+            /** @description SFTP: fingerprint of hostKey */
+            fingerprint: string;
+            /** @description A send or a test is running */
+            sending: boolean;
+            /** @description Last result on this node (only the primary sends) */
+            state: {
+                /** Format: date-time */
+                triedAt?: string;
+                /**
+                 * Format: date-time
+                 * @description Last success
+                 */
+                sentAt?: string;
+                /** @description File of the last success */
+                name?: string;
+                size?: number;
+                /** @description Of the last try */
+                error?: string;
+                /** @description Sent, but old copies could not be deleted */
+                warning?: string;
+                /** @description Failures in a row; tried again after 15 minutes, then up to 2 hours */
+                fails?: number;
+            };
+        };
+        BackupCopy: {
+            name: string;
+            size: number;
+            /** @description Name of the node, from the file name */
+            node: string;
+            /** Format: date */
+            date: string;
+            /** @description Sent by this node */
+            mine: boolean;
         };
         RestoreResult: {
             dryRun?: boolean;

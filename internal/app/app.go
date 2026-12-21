@@ -46,6 +46,7 @@ import (
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/netif"
 	"github.com/prohand/leazone/internal/notify"
+	"github.com/prohand/leazone/internal/offsite"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/stats"
@@ -72,6 +73,7 @@ type Node struct {
 
 	backup       *backup.Service
 	history      *history.Store
+	offsite      *offsite.Service
 	notify       *notify.Service
 	afterRestore func(context.Context)
 	writable     func() (done func(), err error) // nil on a single node
@@ -382,6 +384,11 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	// can call them.
 	n.backup = &backup.Service{DB: n.db, Repl: n.repl, Box: n.box, Node: cfg.NodeName,
 		WrapDEK: n.wrapDEK, OnRestore: n.history.Barrier}
+	n.offsite = &offsite.Service{DB: n.db, Box: n.box, Log: log, Node: cfg.NodeName, NodeID: nodeID, DataDir: cfg.DataDir,
+		Password: n.sys.BackupPassword, Create: n.backup.Create, Alerts: n.notify}
+	if node != nil {
+		n.offsite.Primary = node.IsPrimary
+	}
 	n.afterRestore = reloadAll
 	if node != nil {
 		n.writable, n.otherPrimary = node.BeginWrite, node.ReachablePrimary
@@ -412,7 +419,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		},
 		OnNew: func(latest, link string) { n.notify.NewVersion(ctx, version.Version, latest, link) }}
 	srv := api.New(api.Deps{Config: cfg, DB: n.db, Auth: n.auth, Audit: n.audit, TLS: tm, DNS: dm, DHCP: hm, Cluster: node,
-		Blocking: bm, Stats: rec, QueryLog: qlog, Backup: n.backup, History: n.history, Notify: n.notify, AfterRestore: reloadAll,
+		Blocking: bm, Stats: rec, QueryLog: qlog, Backup: n.backup, Offsite: n.offsite, History: n.history, Notify: n.notify, AfterRestore: reloadAll,
 		Log: log, UI: web.Dist(), Spec: spec, Sys: n.sys, Restart: restart, SetupCode: n.setupCode, Update: checker, Devices: known, DHCP6: v6})
 
 	ln, err := net.Listen("tcp", cfg.HTTPListen)
@@ -429,6 +436,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		log.Warn("control socket unavailable: CLI commands (healthcheck, admin) will not work", "err", err)
 	}
 	go n.autoBackups(ctx)
+	go n.offsite.Run(ctx)
 	go checker.Run(ctx)
 	go v6.Run(ctx, func(c context.Context) (dhcp6.Config, error) { return dhcp6.Load(c, n.db) })
 	go n.notify.Run(ctx, notify.SourcesOf(notify.Watched{DB: n.db, Cluster: node, DNS: dm, DHCP: dhcpEngine,
@@ -659,6 +667,7 @@ func (n *Node) autoBackups(ctx context.Context) {
 		} else {
 			if path != "" {
 				n.log.Info("automatic backup written", "file", path)
+				n.offsite.Kick() // copies it to the other destinations
 			}
 			n.notify.BackupResult(ctx, nil)
 		}

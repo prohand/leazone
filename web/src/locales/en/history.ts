@@ -236,4 +236,7 @@ export const history: Record<string, string> = {
   "Durée de l'historique enregistrée.": "History retention saved.",
   "Enregistrer": "Save",
   "Voir l'historique": "Show the history",
+  Partout: "Everywhere",
+  Règles: "Rules",
+  désactivé: "disabled",
 }

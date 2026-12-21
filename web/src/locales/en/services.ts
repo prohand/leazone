@@ -33,7 +33,7 @@ export const services: Record<string, string> = {
   "Aucune règle. Exemple : TikTok bloqué pour le VLAN des enfants de 21 h à 7 h.": "No rule. Example: TikTok blocked for the children's VLAN from 21:00 to 07:00.",
   "Cible": "Target",
   "Services bloqués": "Blocked services",
-  "Horaires": "Hours",
+  "Horaires": "Schedule",
   "Désactivée": "Disabled",
   "Modifier {name}": "Edit {name}",
   "Supprimer {name}": "Delete {name}",

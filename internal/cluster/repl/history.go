@@ -48,8 +48,9 @@ var historyTables = map[string]historyRule{
 
 // HistorySettings are the only settings rows of the history: no secret, no
 // access rule. "general" (sealed backup password, trusted proxies),
-// "security", "notify", "tls.acme" and "cluster" are left out on purpose.
-var HistorySettings = []string{"dns", "dhcpv6", "blocking", "modules", "logs"}
+// "security", "sso", "notify", "backup_destinations", "tls.acme" and
+// "cluster" are left out on purpose.
+var HistorySettings = []string{"dns", "dhcpv6", "blocking", "blocking_services", "modules", "logs"}
 
 // InHistoryScope reports whether a row may be in the history.
 func InHistoryScope(tbl, pk string) bool {

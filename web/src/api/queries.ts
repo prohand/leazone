@@ -66,6 +66,7 @@ export const qk = {
   logSettings: ["logs", "settings"] as const,
   logStatus: ["logs", "status"] as const,
   backups: ["backups"] as const,
+  backupDestinations: ["backup-destinations"] as const,
 }
 
 export type LeaseFilters = {
@@ -322,6 +323,13 @@ export const logStatusQuery = queryOptions({
 export const logSettingsQuery = queryOptions({
   queryKey: qk.logSettings,
   queryFn: () => api.get("/logs/settings"),
+})
+
+export const backupDestinationsQuery = queryOptions({
+  queryKey: qk.backupDestinations,
+  queryFn: () => api.get("/backup/destinations"),
+  // A send runs in the background: follow it closely.
+  refetchInterval: (q) => (q.state.data?.items.some((d) => d.sending) ? 2_000 : 30_000),
 })
 
 export const backupsQuery = queryOptions({

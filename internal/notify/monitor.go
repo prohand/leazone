@@ -366,6 +366,26 @@ func (s *Service) BackupResult(ctx context.Context, err error) {
 		Text: fmt.Sprintf("Le nœud %s a de nouveau écrit sa sauvegarde automatique.", s.Node)})
 }
 
+// BackupSent reports the result of a copy of the backup to a destination.
+func (s *Service) BackupSent(ctx context.Context, id, name string, err error) {
+	if err != nil {
+		s.Raise(ctx, Event{Type: EvBackup, Key: destKey(id), Scope: ScopeLocal, Title: "Copie de sauvegarde en échec : " + name,
+			Text: fmt.Sprintf("Le nœud %s n'a pas pu envoyer sa sauvegarde vers « %s » : %s. Nouvel essai automatique.", s.Node, name, err)})
+		return
+	}
+	s.Resolve(ctx, Event{Type: EvBackup, Key: destKey(id), Scope: ScopeLocal, Title: "Copie de sauvegarde rétablie : " + name,
+		Text: fmt.Sprintf("Le nœud %s a de nouveau envoyé sa sauvegarde vers « %s ».", s.Node, name)})
+}
+
+// BackupSendStopped forgets a destination that is no longer used.
+func (s *Service) BackupSendStopped(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.states, stateKey(EvBackup, destKey(id)))
+}
+
+func destKey(id string) string { return "dest:" + id }
+
 // NewVersion tells that a newer release is published. Cluster-wide: the
 // primary sends it once.
 func (s *Service) NewVersion(ctx context.Context, current, latest, link string) {

@@ -23,6 +23,7 @@ import { formatDateTime } from "@/lib/format"
 import { fmtInt, formatSize } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { HistoryCard } from "./history-card"
+import { BackupDestinationsCard, RemoteBackupPicker } from "./backup-destinations"
 
 const MIN_PASSWORD = 12
 const MAX_FILE = 32 * 1024 * 1024
@@ -34,6 +35,7 @@ export function BackupTab() {
       <DownloadCard />
       <RestoreCard />
       <AutoBackupsCard />
+      <BackupDestinationsCard />
       <HistoryCard />
       <DataVolumeCard />
     </div>
@@ -285,10 +287,18 @@ function RestoreCard() {
     <form onSubmit={submitCheck} noValidate className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Fichier de sauvegarde (.yaml)" htmlFor="rs-file" error={fileError}>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
               <FileUp /> Choisir…
             </Button>
+            <RemoteBackupPicker
+              onPick={(f) => {
+                reset()
+                setFileError("")
+                setFile(f)
+                if (fileRef.current) fileRef.current.value = ""
+              }}
+            />
             <span className="min-w-0 truncate text-sm text-muted-foreground" data-testid="restore-file">
               {file ? `${file.name} (${formatSize(file.size)})` : "Aucun fichier"}
             </span>

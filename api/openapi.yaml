@@ -2525,6 +2525,122 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RestoreResult" }
+  /backup/destinations:
+    get:
+      summary: Places outside the server where the daily encrypted backup is copied, with the last result on this node (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, sends, autoBackup]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/BackupDestination" } }
+                  sends: { type: boolean, description: "This node sends (single node or primary)" }
+                  autoBackup: { type: boolean, description: "Daily backups are on: without them nothing is sent" }
+    post:
+      summary: Add a destination (admin, step-up)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupDestinationInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupDestination" }
+  /backup/destinations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Update a destination (admin, step-up)
+      description: >
+        An empty secret keeps the saved one, only for the same server and account (type, endpoint, region, bucket,
+        access key, host, port, user, host key): otherwise it must be typed again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupDestinationInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupDestination" }
+    delete:
+      summary: Remove a destination (admin, step-up); the files already sent stay there
+      responses:
+        "204": { description: Deleted }
+  /backup/destinations/test:
+    post:
+      summary: Test a destination, saved or not (admin, step-up, any node)
+      description: >
+        Writes a small file, lists it, reads it and deletes it. SFTP: while the key of the server is not the one in
+        hostKey, nothing is sent and the answer carries the key and its fingerprint, to be confirmed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/BackupDestinationInput"
+                - type: object
+                  properties:
+                    id: { type: string, description: "Saved destination whose secret is used when secret is empty" }
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, error, hostKey, fingerprint, changed]
+                properties:
+                  ok: { type: boolean }
+                  error: { type: string }
+                  hostKey: { type: string, description: "SFTP: key to confirm, empty otherwise" }
+                  fingerprint: { type: string, example: "SHA256:…" }
+                  changed: { type: boolean, description: "Another key had been confirmed for this server" }
+  /backup/destinations/{id}/send:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Make a backup and send it now (admin, step-up, primary only)
+      description: Replaces the copy of the day. Runs in the background, see sending and state of the destination.
+      responses:
+        "202": { description: Started }
+  /backup/destinations/{id}/files:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Leazone backups found on a destination, newest first (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/BackupCopy" } }
+  /backup/destinations/{id}/files/{name}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Read a backup from a destination, to restore it (admin, step-up, 32 MB max)
+      responses:
+        "200":
+          description: The file
+          content:
+            application/yaml:
+              schema: { type: string }
   /backups:
     get:
       summary: Automatic daily backups kept in /data/backups (admin). Needs LEAZONE_BACKUP_PASSWORD_FILE.
@@ -4296,6 +4412,68 @@ components:
         sizeBytes: { type: integer }
         oldest: { type: [string, "null"], format: date-time }
         dropped: { type: integer, description: "Entries not written (too many at once) since start" }
+
+    BackupDestinationFields:
+      type: object
+      required: [type, name, enabled, keep]
+      description: Only the fields of the type are used and kept.
+      properties:
+        type: { type: string, enum: [s3, sftp, folder] }
+        name: { type: string, maxLength: 60 }
+        enabled: { type: boolean }
+        keep: { type: integer, minimum: 1, maximum: 365, description: "Copies of this node kept there, one a day" }
+        endpoint: { type: string, description: "S3: https://server[:port]; empty = Amazon S3", example: "https://minio.lan:9000" }
+        region: { type: string, example: eu-west-3 }
+        bucket: { type: string }
+        prefix: { type: string, example: leazone }
+        accessKey: { type: string }
+        pathStyle: { type: boolean, description: "https://server/bucket instead of https://bucket.server" }
+        ca: { type: string, description: "S3: PEM certificate of a private authority" }
+        host: { type: string, description: SFTP }
+        port: { type: integer, description: "SFTP, 22 by default" }
+        user: { type: string }
+        auth: { type: string, enum: ["", password, key] }
+        hostKey: { type: string, description: "SFTP: confirmed key of the server (ssh-ed25519 AAAA…)" }
+        path: { type: string, description: "SFTP: folder on the server. folder: absolute path in the container" }
+
+    BackupDestinationInput:
+      allOf:
+        - $ref: "#/components/schemas/BackupDestinationFields"
+        - type: object
+          properties:
+            secret: { type: string, description: "S3 secret key, password or private key; empty = keep the saved one" }
+
+    BackupDestination:
+      allOf:
+        - $ref: "#/components/schemas/BackupDestinationFields"
+        - type: object
+          required: [id, secretSet, fingerprint, state, sending]
+          properties:
+            id: { type: string }
+            secretSet: { type: boolean }
+            fingerprint: { type: string, description: "SFTP: fingerprint of hostKey" }
+            sending: { type: boolean, description: "A send or a test is running" }
+            state:
+              type: object
+              description: Last result on this node (only the primary sends)
+              properties:
+                triedAt: { type: string, format: date-time }
+                sentAt: { type: string, format: date-time, description: "Last success" }
+                name: { type: string, description: "File of the last success" }
+                size: { type: integer }
+                error: { type: string, description: "Of the last try" }
+                warning: { type: string, description: "Sent, but old copies could not be deleted" }
+                fails: { type: integer, description: "Failures in a row; tried again after 15 minutes, then up to 2 hours" }
+
+    BackupCopy:
+      type: object
+      required: [name, size, node, date, mine]
+      properties:
+        name: { type: string }
+        size: { type: integer }
+        node: { type: string, description: "Name of the node, from the file name" }
+        date: { type: string, format: date }
+        mine: { type: boolean, description: "Sent by this node" }
 
     RestoreResult:
       type: object
