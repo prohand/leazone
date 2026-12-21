@@ -71,6 +71,10 @@ type state struct {
 	fwd       *forwarders
 	recursion []netip.Prefix
 	recursive bool // resolve from the root servers instead of the global forwarders
+
+	transfers   map[string]transferRule // who may copy a zone, by zone name
+	published   []PublishedZone
+	secondaries map[string]*Secondary // by zone name
 }
 
 // upstreamFor reports whether a name not in the local zones can be resolved:
@@ -105,6 +109,13 @@ type Engine struct {
 	observer  func(*QueryInfo)
 	dnssecCfg atomic.Pointer[DNSSECConfig]
 	viewsCfg  atomic.Pointer[[]*dnsconf.View]
+	// Secondary zones, what a NOTIFY for one of them calls, and the limits
+	// of the outgoing transfers.
+	secondaryCfg atomic.Pointer[[]*Secondary]
+	onNotify     func(zoneID string)
+	xfrRate      *ratelimit.Limiter[netip.Addr]
+	xfrSlots     transferSlots
+
 	sigs      *sigCache
 	anchors   []*dns.DS
 	validator atomic.Pointer[validator]
@@ -189,7 +200,7 @@ func (e *Engine) acquireRecursion(client netip.Addr) (release func(), ok bool) {
 // New creates an engine listening on the given port (53 in production).
 func New(log *slog.Logger, port int) *Engine {
 	e := &Engine{log: log, port: port, cache: newCache(), iter: newIterator(), listeners: map[string]*listener{}, sigs: newSigCache(),
-		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), inflight: make(chan struct{}, maxInflight),
+		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), xfrRate: ratelimit.New[netip.Addr](transferRate, transferBurst, 4096), inflight: make(chan struct{}, maxInflight),
 		upstream: make(chan struct{}, maxInflight),
 		perCli:   map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
 	e.anchors, _ = ParseAnchors(RootAnchors)
@@ -248,12 +259,17 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 		e.signedWin.Store(0)
 	}
 	zs := buildZones(zones, defaultRecords(recs), sg)
+	var secondaries map[string]*Secondary
+	if l := e.secondaryCfg.Load(); l != nil {
+		secondaries = addSecondaries(zs, *l)
+	}
 	var views []*dnsconf.View
 	if v := e.viewsCfg.Load(); v != nil {
 		views = *v
 	}
 	e.st.Store(&state{zones: zs, views: buildViews(views, zones, recs, zs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets,
-		recursive: st.Recursive})
+		recursive: st.Recursive, secondaries: secondaries, transfers: transferRules(zones),
+		published: publish(zones, zs, e.tsigKeys(), e.signedWin.Load())})
 	if old.recursive && !st.Recursive {
 		e.iter.flush()
 	}
@@ -294,6 +310,20 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		e.serveUpdate(w, r, client)
 		return
 	}
+	if r.Opcode == dns.OpcodeNotify {
+		e.serveNotify(w, r, client)
+		return
+	}
+	if len(r.Question) == 1 && (r.Question[0].Qtype == dns.TypeAXFR || r.Question[0].Qtype == dns.TypeIXFR) && r.Opcode == dns.OpcodeQuery {
+		e.serveTransfer(w, r, client, udp)
+		return
+	}
+	// A signed query gets a signed answer: a secondary server signs its SOA
+	// queries too.
+	key, sign, ok := e.checkTSIG(w, r, new(dns.Msg).SetReply(r), client, false)
+	if !ok {
+		return
+	}
 	start := time.Now()
 	resp, src := e.handleFrom(context.Background(), r, client, addrOf(w.LocalAddr()))
 	if resp == nil {
@@ -322,8 +352,12 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		if o := r.IsEdns0(); o != nil {
 			size = min(int(max(o.UDPSize(), dns.MinMsgSize)), maxUDPSize)
 		}
+		if key != nil {
+			size -= tsigSize(key)
+		}
 		resp.Truncate(size)
 	}
+	sign(resp)
 	_ = w.WriteMsg(resp)
 }
 
@@ -391,6 +425,12 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	// serves it): the others get it resolved like any recursive query.
 	res := zones.answer(q.Name, q.Qtype, !e.mayRecurse(st, client))
 	if res.authorized && !(res.referral && e.mayRecurse(st, client) && st.upstreamFor(q.Name, true)) {
+		if res.expired {
+			e.failed.Add(1)
+			m.Rcode = dns.RcodeServerFailure
+			ede = &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNotReady, ExtraText: "zone secondaire sans copie à jour"}
+			return finish(SourceError)
+		}
 		e.local.Add(1)
 		m.Authoritative = res.msg.Authoritative
 		m.Rcode = res.msg.Rcode

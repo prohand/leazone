@@ -187,10 +187,15 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	dm := dnsmgr.New(dnsconf.New(n.db), engine, watcher, log)
 	dm.DB, dm.DNSSEC = n.db, dnssec.NewStore(n.db, n.box)
 	dm.BeginWrite = func() (func(), error) {
-		if node == nil {
-			return func() {}, nil
+		if cn := clusterNode.Load(); cn != nil {
+			return cn.BeginWrite()
 		}
-		return node.BeginWrite()
+		if cfg.Clustered() {
+			// The DNS server starts before the cluster node: it is not
+			// known yet whether this node may write.
+			return nil, errors.New("cluster en cours de démarrage")
+		}
+		return func() {}, nil
 	}
 	// Dynamic updates (RFC 2136) signed with a TSIG key: applied on the
 	// primary only, like an API write.

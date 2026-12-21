@@ -35,7 +35,6 @@ export const settings: Record<string, string> = {
   "Réseaux autorisés à résoudre les noms externes": "Networks allowed to resolve external names",
   "Adresses d'écoute en plus": "Extra listening addresses",
   "Vider le cache DNS": "Flush the DNS cache",
-  "Clés TSIG (mises à jour dynamiques)": "TSIG keys (dynamic updates)",
   "Activer le blocage ou DNSSEC": "Turn blocking or DNSSEC on",
   "Canaux d'alerte (e-mail, webhook…)": "Alert channels (e-mail, webhook…)",
   "Délai entre deux alertes": "Delay between two alerts",

@@ -5,6 +5,7 @@ package dnssrv
 
 import (
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -20,6 +21,9 @@ type zoneData struct {
 	rrs   map[string]map[uint16][]dns.RR // owner FQDN -> type -> records
 	names map[string]bool                // existing names, including empty non-terminals
 	sec   *signedZone                    // nil = not signed
+	// expires is set for a secondary zone only: when it stops answering
+	// (unix seconds).
+	expires *atomic.Int64
 }
 
 // zoneSet is an immutable snapshot of all local zones.
@@ -138,6 +142,7 @@ type authResult struct {
 	cnameOut   string // CNAME target outside local zones that still needs resolving
 	authorized bool
 	referral   bool // msg is a referral to a delegated sub-zone
+	expired    bool // the name is in a secondary zone without usable content
 }
 
 // answer resolves qname/qtype inside the local zones. It follows CNAMEs
@@ -160,6 +165,9 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 			}
 			return authResult{msg: m, cnameOut: name, authorized: true}
 		}
+		if z.expired() {
+			return authResult{msg: new(dns.Msg), authorized: true, expired: true}
+		}
 		// Delegation below the apex: referral, not authoritative.
 		if ref := z.referral(name, qtype); ref != nil {
 			if hop == 0 {
@@ -167,6 +175,22 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 				return authResult{msg: ref, authorized: true, referral: true}
 			}
 			return authResult{msg: m, cnameOut: name, authorized: true}
+		}
+		// A DNAME above the name (only in secondary zones) redirects it.
+		if d := z.dname(name); d != nil {
+			target, ok := renamed(name, d)
+			m.Answer = append(m.Answer, copyRRs([]dns.RR{d}, "")...)
+			if !ok {
+				m.Rcode = dns.RcodeYXDomain
+				return authResult{msg: m, authorized: true}
+			}
+			m.Answer = append(m.Answer, &dns.CNAME{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: d.Hdr.Ttl}, Target: target})
+			if seen[target] || qtype == dns.TypeCNAME || qtype == dns.TypeANY {
+				return authResult{msg: m, authorized: true}
+			}
+			seen[target] = true
+			name = target
+			continue
 		}
 		owner := name
 		sets, ok := z.rrs[name]
@@ -269,4 +293,28 @@ func (z *zoneData) referral(name string, qtype uint16) *dns.Msg {
 		n = n[i+1:]
 	}
 	return nil
+}
+
+// dname returns the DNAME record of the closest ancestor of name, nil if none.
+func (z *zoneData) dname(name string) *dns.DNAME {
+	for n := name; n != z.name; {
+		i := strings.IndexByte(n, '.')
+		if i < 0 || i == len(n)-1 {
+			return nil
+		}
+		n = n[i+1:]
+		if l := z.rrs[n][dns.TypeDNAME]; len(l) > 0 {
+			d, _ := l[0].(*dns.DNAME)
+			return d
+		}
+	}
+	return nil
+}
+
+// renamed applies a DNAME to a name below its owner (RFC 6672). It fails
+// when the result is too long.
+func renamed(name string, d *dns.DNAME) (string, bool) {
+	out := strings.TrimSuffix(name, d.Hdr.Name) + strings.TrimPrefix(strings.ToLower(d.Target), ".")
+	_, ok := dns.IsDomainName(out)
+	return out, ok
 }

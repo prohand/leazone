@@ -13,17 +13,22 @@ Mise à jour sans réglage à changer. En HA, mettez à jour les deux nœuds et 
   éléments ont changé depuis, Leazone refuse et dit lesquels.
 - **Revenir à un état précédent** : annule d'un coup tout ce qui a été fait depuis, tout ou rien.
 - **Bouton *Annuler*** dans le message affiché après une suppression.
-- Comptes, passkeys, jetons, clés, certificats et règles de sécurité n'y sont jamais : une annulation ne redonne pas un
-  accès retiré.
+- Comptes, passkeys, jetons, clés, certificats, droits de copie des zones et règles de sécurité n'y sont jamais : une
+  annulation ne redonne pas un accès retiré.
 
 ### Nouveau : DNS
 
 - **Cache de secours** : si les redirecteurs ne répondent plus, Leazone donne la dernière réponse connue (RFC 8767),
   jusqu'à 1 jour après sa fin de vie. Réglable dans *Paramètres > DNS*.
+- **Zones secondaires** : Leazone copie la zone d'un autre serveur DNS (AXFR, NOTIFY, TSIG) et répond à sa place, même
+  après un redémarrage.
+- **Transferts** : d'autres serveurs DNS peuvent copier une zone de Leazone, par adresse et/ou clé TSIG. Personne n'y est
+  autorisé par défaut. Les clés TSIG ont un usage : mises à jour dynamiques ou transferts, jamais les deux.
 - **Vues** : une réponse différente selon le réseau du client (ex. : VPN), pour les enregistrements A, AAAA et CNAME.
 - **Blocage par service** : YouTube, TikTok, Discord, Roblox, ChatGPT et une trentaine d'autres en un clic, pour tout
   le réseau ou une partie, avec des horaires.
 - **Recherche sécurisée** imposée pour Google, Bing, DuckDuckGo et YouTube.
+- Une requête signée avec une clé TSIG invalide reçoit maintenant NOTAUTH.
 - *Tester un domaine* dit quelle règle bloque ou redirige un nom.
 
 ### Nouveau : DHCP et appareils

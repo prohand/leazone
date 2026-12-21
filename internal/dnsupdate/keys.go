@@ -1,6 +1,7 @@
 // Package dnsupdate manages the TSIG keys of the dynamic DNS updates
-// (RFC 2136, for cert-manager, external-dns, acme.sh…) and applies the
-// updates the DNS server receives signed with one of them.
+// (RFC 2136, for cert-manager, external-dns, acme.sh…) and of the zone
+// transfers, and applies the updates the DNS server receives signed with one
+// of them.
 package dnsupdate
 
 import (
@@ -30,24 +31,35 @@ const (
 	AlgSHA512 = "hmac-sha512"
 )
 
+// Usages of the keys. A key has one usage for life: a key given to a tool
+// for updates never copies a zone, a key given to a secondary server never
+// changes a record.
+const (
+	UsageUpdate   = "update"
+	UsageTransfer = dnsconf.KeyUsageTransfer
+)
+
 // Key is a TSIG key. The secret is never part of it: it is shown once,
 // at creation.
 type Key struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Algorithm string    `json:"algorithm"`
-	Zones     []string  `json:"zones"` // zone ids
+	Usage     string    `json:"usage"`
+	Zones     []string  `json:"zones"` // zone ids (updates only)
 	Names     []string  `json:"names"` // name patterns, empty = every name
 	Types     []string  `json:"types"` // record types, empty = every type
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// KeyInput is what an administrator provides. Name and algorithm are only
-// read at creation.
+// KeyInput is what an administrator provides. Name, algorithm, usage and
+// secret are only read at creation.
 type KeyInput struct {
 	Name      string   `json:"name"`
 	Algorithm string   `json:"algorithm"`
+	Usage     string   `json:"usage"`  // "" = update
+	Secret    string   `json:"secret"` // base64, for a transfer key made on the other server ("" = new)
 	Zones     []string `json:"zones"`
 	Names     []string `json:"names"`
 	Types     []string `json:"types"`
@@ -68,13 +80,13 @@ func NewStore(db *store.DB, box *secrets.Box, zones *dnsconf.Store) *Store {
 
 func aad(id string) string { return "tsig:" + id }
 
-const cols = `id, name, algorithm, zones, names, types, created_at, updated_at`
+const cols = `id, name, algorithm, usage, zones, names, types, created_at, updated_at`
 
 func scanKey(row interface{ Scan(...any) error }, enc *string) (*Key, error) {
 	var k Key
 	var zones, names, types string
 	var c, u int64
-	dest := []any{&k.ID, &k.Name, &k.Algorithm, &zones, &names, &types, &c, &u}
+	dest := []any{&k.ID, &k.Name, &k.Algorithm, &k.Usage, &zones, &names, &types, &c, &u}
 	if enc != nil {
 		dest = append(dest, enc)
 	}
@@ -254,7 +266,8 @@ func newSecret(alg string) []byte {
 	return b
 }
 
-// Create adds a key and returns it with its secret (base64), shown once.
+// Create adds a key and returns it with its new secret (base64), shown once.
+// The secret is "" when the caller gave it.
 func (s *Store) Create(ctx context.Context, in KeyInput) (*Key, string, error) {
 	errs := dnsconf.Validation{}
 	name := normName(in.Name)
@@ -270,20 +283,43 @@ func (s *Store) Create(ctx context.Context, in KeyInput) (*Key, string, error) {
 	if in.Algorithm != AlgSHA256 && in.Algorithm != AlgSHA512 {
 		errs["algorithm"] = "algorithme attendu : hmac-sha256 ou hmac-sha512"
 	}
-	if err := s.check(ctx, &in, errs); err != nil {
-		return nil, "", err
+	var secret []byte
+	switch in.Usage {
+	case "", UsageUpdate:
+		in.Usage = UsageUpdate
+		if in.Secret != "" {
+			errs["secret"] = "le secret d'une clé de mise à jour est créé par le serveur"
+		}
+		if err := s.check(ctx, &in, errs); err != nil {
+			return nil, "", err
+		}
+	case UsageTransfer:
+		// Which zones it may copy is chosen on each zone.
+		in.Zones, in.Names, in.Types = []string{}, []string{}, []string{}
+		if in.Secret != "" {
+			var err error
+			// 128 bits at least (RFC 8945 asks for the length of the hash,
+			// some servers make shorter keys).
+			if secret, err = base64.StdEncoding.DecodeString(strings.TrimSpace(in.Secret)); err != nil || len(secret) < 16 || len(secret) > 256 {
+				errs["secret"] = "secret en base64 attendu, d'au moins 16 octets"
+			}
+		}
+	default:
+		errs["usage"] = "usage attendu : update ou transfer"
 	}
 	if len(errs) > 0 {
 		return nil, "", errs
 	}
 	id := ids.New()
-	secret := newSecret(in.Algorithm)
+	if secret == nil {
+		secret = newSecret(in.Algorithm)
+	}
 	now := s.Now().UnixMilli()
 	z, _ := json.Marshal(in.Zones)
 	n, _ := json.Marshal(in.Names)
 	t, _ := json.Marshal(in.Types)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO tsig_keys(id, name, algorithm, secret_enc, zones, names, types, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, name, in.Algorithm, s.box.Seal(secret, aad(id)), string(z), string(n), string(t), now, now)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO tsig_keys(id, name, algorithm, usage, secret_enc, zones, names, types, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, name, in.Algorithm, in.Usage, s.box.Seal(secret, aad(id)), string(z), string(n), string(t), now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, "", dnsconf.ErrConflict{Msg: fmt.Sprintf("la clé %s existe déjà", name)}
@@ -294,14 +330,21 @@ func (s *Store) Create(ctx context.Context, in KeyInput) (*Key, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	if in.Secret != "" {
+		return k, "", nil // given by the caller: nothing to show
+	}
 	return k, base64.StdEncoding.EncodeToString(secret), nil
 }
 
 // Update changes the zones, names and types of a key (not its name nor
 // its secret: a new key is made for that).
 func (s *Store) Update(ctx context.Context, id string, in KeyInput) (*Key, error) {
-	if _, err := s.Get(ctx, id); err != nil {
+	k, err := s.Get(ctx, id)
+	if err != nil {
 		return nil, err
+	}
+	if k.Usage != UsageUpdate {
+		return nil, dnsconf.ErrConflict{Msg: "une clé de transfert n'a pas de réglage : choisissez-la dans les zones à copier"}
 	}
 	errs := dnsconf.Validation{}
 	if err := s.check(ctx, &in, errs); err != nil {
@@ -320,16 +363,28 @@ func (s *Store) Update(ctx context.Context, id string, in KeyInput) (*Key, error
 	return s.Get(ctx, id)
 }
 
-// Delete removes a key.
+// Delete removes a key. A key that signs transfers is kept while a zone uses
+// it: the zone would no longer be protected, or no longer be copied.
 func (s *Store) Delete(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM tsig_keys WHERE id = ?`, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return store.ErrNotFound
-	}
-	return nil
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		var zone string
+		err := tx.QueryRowContext(ctx, `SELECT name FROM secondary_zones WHERE tsig_key_id = ?1
+			UNION ALL SELECT z.name FROM zones z, json_each(CASE z.transfer WHEN '' THEN '{}' ELSE z.transfer END, '$.keys') k WHERE k.value = ?1 LIMIT 1`, id).Scan(&zone)
+		if err == nil {
+			return dnsconf.ErrConflict{Msg: "cette clé sert aux transferts de la zone " + zone + " : retirez-la de la zone d'abord"}
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM tsig_keys WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return store.ErrNotFound
+		}
+		return nil
+	})
 }
 
 // ServerKeys returns every key with its secret, for the DNS server. A key
@@ -355,7 +410,7 @@ func (s *Store) ServerKeys(ctx context.Context) ([]dnssrv.TSIGKey, error) {
 		if k.Algorithm == AlgSHA512 {
 			alg = dns.HmacSHA512
 		}
-		out = append(out, dnssrv.TSIGKey{Name: dns.Fqdn(k.Name), Algorithm: alg, Secret: secret})
+		out = append(out, dnssrv.TSIGKey{ID: k.ID, Transfer: k.Usage == UsageTransfer, Name: dns.Fqdn(k.Name), Algorithm: alg, Secret: secret})
 	}
 	return out, rows.Err()
 }

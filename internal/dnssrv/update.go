@@ -20,8 +20,11 @@ import (
 // (RFC 8945): the time window, the replay of a signature, the key. What a
 // key may change is decided by the Updater, which applies the change.
 
-// TSIGKey is a key accepted for dynamic updates.
+// TSIGKey is a key accepted for dynamic updates or, with Transfer, for zone
+// transfers.
 type TSIGKey struct {
+	ID        string
+	Transfer  bool
 	Name      string // FQDN, lowercase
 	Algorithm string // dns.HmacSHA256 or dns.HmacSHA512
 	Secret    []byte
@@ -49,7 +52,7 @@ type tsigState struct {
 	seen map[string]map[string]int64 // key name -> MAC -> unix time it can be forgotten
 }
 
-// SetTSIGKeys replaces the keys accepted for dynamic updates.
+// SetTSIGKeys replaces the accepted keys. Load applies them to the transfers.
 func (e *Engine) SetTSIGKeys(keys []TSIGKey) {
 	m := make(map[string]TSIGKey, len(keys))
 	for _, k := range keys {
@@ -65,6 +68,12 @@ func (e *Engine) SetTSIGKeys(keys []TSIGKey) {
 		}
 	}
 	e.tsig.mu.Unlock()
+}
+
+func (e *Engine) tsigKeys() map[string]TSIGKey {
+	e.tsig.mu.Lock()
+	defer e.tsig.mu.Unlock()
+	return e.tsig.keys // replaced as a whole, never changed
 }
 
 // SetUpdater installs what applies the dynamic updates (before serving).
@@ -93,11 +102,33 @@ func (e *Engine) TsigProvider() dns.TsigProvider { return tsigProvider{e} }
 
 type tsigProvider struct{ e *Engine }
 
-func (p tsigProvider) mac(msg []byte, t *dns.TSIG) ([]byte, error) {
-	p.e.tsig.mu.Lock()
-	k, ok := p.e.tsig.keys[strings.ToLower(t.Hdr.Name)]
-	p.e.tsig.mu.Unlock()
+func (p tsigProvider) key(t *dns.TSIG) (TSIGKey, error) {
+	k, ok := p.e.tsigKeys()[strings.ToLower(t.Hdr.Name)]
 	if !ok {
+		return k, dns.ErrSecret
+	}
+	return k, nil
+}
+
+func (p tsigProvider) Generate(msg []byte, t *dns.TSIG) ([]byte, error) {
+	k, err := p.key(t)
+	if err != nil {
+		return nil, err
+	}
+	return k.Generate(msg, t)
+}
+
+func (p tsigProvider) Verify(msg []byte, t *dns.TSIG) error {
+	k, err := p.key(t)
+	if err != nil {
+		return err
+	}
+	return k.Verify(msg, t)
+}
+
+// Generate implements dns.TsigProvider for this key alone.
+func (k TSIGKey) Generate(msg []byte, t *dns.TSIG) ([]byte, error) {
+	if !strings.EqualFold(t.Hdr.Name, k.Name) {
 		return nil, dns.ErrSecret
 	}
 	// The algorithm is the key's: a client cannot pick a weaker one.
@@ -117,10 +148,9 @@ func (p tsigProvider) mac(msg []byte, t *dns.TSIG) ([]byte, error) {
 	return h.Sum(nil), nil
 }
 
-func (p tsigProvider) Generate(msg []byte, t *dns.TSIG) ([]byte, error) { return p.mac(msg, t) }
-
-func (p tsigProvider) Verify(msg []byte, t *dns.TSIG) error {
-	want, err := p.mac(msg, t)
+// Verify implements dns.TsigProvider for this key alone.
+func (k TSIGKey) Verify(msg []byte, t *dns.TSIG) error {
+	want, err := k.Generate(msg, t)
 	if err != nil {
 		return err
 	}
@@ -130,6 +160,9 @@ func (p tsigProvider) Verify(msg []byte, t *dns.TSIG) error {
 	}
 	return nil
 }
+
+// tsigSize is about the size of a signature made with k.
+func tsigSize(k *TSIGKey) int { return len(k.Name) + len(k.Algorithm) + 64 + 32 }
 
 // replayed records a signature and reports whether it was already used.
 func (e *Engine) replayed(key, mac string, now int64) (seen, full bool) {
@@ -164,12 +197,14 @@ func (e *Engine) replayed(key, mac string, now int64) (seen, full bool) {
 	return false, false
 }
 
-// serveUpdate answers a dynamic update. The listener has already checked
-// the TSIG signature (w.TsigStatus).
-func (e *Engine) serveUpdate(w dns.ResponseWriter, r *dns.Msg, client netip.Addr) {
-	e.updates.Add(1)
-	m := new(dns.Msg)
-	m.SetReply(r)
+// checkTSIG checks the signature of a message; the listener has already
+// computed it (w.TsigStatus). It returns the key, nil for an unsigned
+// message, and what signs the answers. When the signature is refused, it
+// answers with m itself and returns ok = false. With once, a signature
+// already used is refused too.
+func (e *Engine) checkTSIG(w dns.ResponseWriter, r, m *dns.Msg, client netip.Addr, once bool) (k *TSIGKey, sign func(*dns.Msg), ok bool) {
+	what := dns.OpcodeToString[r.Opcode]
+	sign = func(*dns.Msg) {}
 	// Exactly one TSIG, last of the additional section (RFC 8945 §5.1).
 	// miekg/dns verifies the FIRST TSIG record while IsTsig returns the
 	// LAST one: with two, a client signing with its own narrow key could
@@ -180,22 +215,18 @@ func (e *Engine) serveUpdate(w dns.ResponseWriter, r *dns.Msg, client netip.Addr
 			tsigs++
 		}
 	}
-	if tsigs > 1 || (tsigs == 1 && r.Extra[len(r.Extra)-1].Header().Rrtype != dns.TypeTSIG) {
-		e.log.Info("DNS update refused: malformed TSIG section", "client", client, "tsig_records", tsigs)
+	if tsigs == 0 {
+		return nil, sign, true
+	}
+	if tsigs > 1 || r.Extra[len(r.Extra)-1].Header().Rrtype != dns.TypeTSIG {
+		e.log.Info("DNS message refused: malformed TSIG section", "opcode", what, "client", client, "tsig_records", tsigs)
 		m.Rcode = dns.RcodeFormatError
 		_ = w.WriteMsg(m)
-		return
+		return nil, nil, false
 	}
 	t := r.IsTsig()
-	if t == nil {
-		// Unsigned: never accepted.
-		e.log.Debug("DNS update refused: not signed", "client", client)
-		m.Rcode = dns.RcodeRefused
-		_ = w.WriteMsg(m)
-		return
-	}
 	now := time.Now().Unix()
-	reply := func(rcode int, tsigErr uint16) {
+	refuse := func(rcode int, tsigErr uint16) {
 		m.Rcode = rcode
 		m.SetTsig(t.Hdr.Name, t.Algorithm, tsigWindow, now)
 		rt := m.IsTsig()
@@ -206,39 +237,64 @@ func (e *Engine) serveUpdate(w dns.ResponseWriter, r *dns.Msg, client netip.Addr
 		}
 		_ = w.WriteMsg(m)
 	}
-	key := strings.ToLower(t.Hdr.Name)
+	name := strings.ToLower(t.Hdr.Name)
 	switch err := w.TsigStatus(); err {
 	case nil:
 	case dns.ErrSecret, dns.ErrKeyAlg:
-		e.log.Info("DNS update refused: unknown TSIG key", "client", client, "key", key)
-		reply(dns.RcodeNotAuth, dns.RcodeBadKey)
-		return
+		e.log.Info("DNS message refused: unknown TSIG key", "opcode", what, "client", client, "key", name)
+		refuse(dns.RcodeNotAuth, dns.RcodeBadKey)
+		return nil, nil, false
 	case dns.ErrTime:
-		e.log.Info("DNS update refused: TSIG time out of window", "client", client, "key", key)
-		reply(dns.RcodeNotAuth, dns.RcodeBadTime)
-		return
+		e.log.Info("DNS message refused: TSIG time out of window", "opcode", what, "client", client, "key", name)
+		refuse(dns.RcodeNotAuth, dns.RcodeBadTime)
+		return nil, nil, false
 	default:
-		e.log.Info("DNS update refused: bad TSIG signature", "client", client, "key", key, "err", err)
-		reply(dns.RcodeNotAuth, dns.RcodeBadSig)
-		return
+		e.log.Info("DNS message refused: bad TSIG signature", "opcode", what, "client", client, "key", name, "err", err)
+		refuse(dns.RcodeNotAuth, dns.RcodeBadSig)
+		return nil, nil, false
 	}
 	diff := now - int64(t.TimeSigned)
 	if diff < -tsigWindow || diff > tsigWindow {
-		e.log.Info("DNS update refused: TSIG time out of window", "client", client, "key", key)
-		reply(dns.RcodeNotAuth, dns.RcodeBadTime)
+		e.log.Info("DNS message refused: TSIG time out of window", "opcode", what, "client", client, "key", name)
+		refuse(dns.RcodeNotAuth, dns.RcodeBadTime)
+		return nil, nil, false
+	}
+	key, found := e.tsigKeys()[name]
+	if !found { // removed a moment ago
+		refuse(dns.RcodeNotAuth, dns.RcodeBadKey)
+		return nil, nil, false
+	}
+	if once {
+		if seen, full := e.replayed(name, t.MAC, now); seen || full {
+			e.log.Warn("DNS message refused: signature already used", "opcode", what, "client", client, "key", name, "cache_full", full)
+			refuse(dns.RcodeRefused, 0)
+			return nil, nil, false
+		}
+	}
+	return &key, func(m *dns.Msg) { m.SetTsig(t.Hdr.Name, t.Algorithm, tsigWindow, time.Now().Unix()) }, true
+}
+
+// serveUpdate answers a dynamic update.
+func (e *Engine) serveUpdate(w dns.ResponseWriter, r *dns.Msg, client netip.Addr) {
+	e.updates.Add(1)
+	m := new(dns.Msg)
+	m.SetReply(r)
+	key, sign, ok := e.checkTSIG(w, r, m, client, true)
+	if !ok {
 		return
 	}
-	seen, full := e.replayed(key, t.MAC, now)
-	if seen || full {
-		e.log.Warn("DNS update refused: signature already used", "client", client, "key", key, "cache_full", full)
-		reply(dns.RcodeRefused, 0)
-		return
+	switch {
+	case key == nil:
+		// Unsigned: never accepted.
+		e.log.Debug("DNS update refused: not signed", "client", client)
+		m.Rcode = dns.RcodeRefused
+	case e.updater == nil:
+		m.Rcode = dns.RcodeRefused
+	default:
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		m.Rcode = e.updater.Update(ctx, key.Name, r, client)
 	}
-	if e.updater == nil {
-		reply(dns.RcodeRefused, 0)
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	reply(e.updater.Update(ctx, key, r, client), 0)
+	sign(m)
+	_ = w.WriteMsg(m)
 }

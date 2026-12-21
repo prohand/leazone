@@ -36,6 +36,9 @@ export const qk = {
   records: (id: string) => ["dns", "zones", id, "records"] as const,
   forwarders: ["dns", "forwarders"] as const,
   dnsViews: ["dns", "views"] as const,
+  secondaryZones: ["dns", "secondary-zones"] as const,
+  secondaryZone: (id: string) => ["dns", "secondary-zones", id] as const,
+  secondaryRecords: (id: string, search: string) => ["dns", "secondary-zones", id, "records", search] as const,
   tsigKeys: ["dns", "tsig-keys"] as const,
   vlans: ["vlans"] as const,
   dhcp: ["dhcp"] as const,
@@ -197,6 +200,33 @@ export const dnsViewsQuery = queryOptions({
 export const zonesQuery = queryOptions({
   queryKey: qk.zones,
   queryFn: () => api.get("/dns/zones"),
+})
+
+// The copies change on their own (another server decides): refreshed regularly.
+export const secondaryZonesQuery = queryOptions({
+  queryKey: qk.secondaryZones,
+  queryFn: () => api.get("/dns/secondary-zones"),
+  refetchInterval: 15_000,
+})
+
+export const secondaryZoneQuery = (id: string) =>
+  queryOptions({
+    queryKey: qk.secondaryZone(id),
+    queryFn: () => api.get("/dns/secondary-zones/{id}", { params: { id } }),
+    refetchInterval: (q) => (q.state.data?.status?.refreshing || q.state.data?.status?.state === "empty" ? 2_000 : 15_000),
+  })
+
+/** Copied records matching `search`, 1000 at most (`total` counts them all). */
+export const secondaryRecordsQuery = (id: string, search: string) =>
+  queryOptions({
+    queryKey: qk.secondaryRecords(id, search),
+    queryFn: () => api.get("/dns/secondary-zones/{id}/records", { params: { id }, query: { search, limit: 1000 } }),
+    placeholderData: (prev) => prev,
+  })
+
+export const tsigKeysQuery = queryOptions({
+  queryKey: qk.tsigKeys,
+  queryFn: () => api.get("/dns/tsig-keys"),
 })
 
 export const zoneQuery = (id: string) =>

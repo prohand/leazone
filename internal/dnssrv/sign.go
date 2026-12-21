@@ -35,6 +35,8 @@ type signedZone struct {
 	n3hashes []string
 	n3       map[string]*dns.NSEC3
 	negTTL   uint32
+	iter     uint16 // of the NSEC3 hashes (0 in the zones signed here)
+	salt     string
 }
 
 // sigCache keeps signatures across reloads (key: signer, window, RRset).
@@ -310,7 +312,7 @@ func (sz *signedZone) nsecFor(name string) (*dns.NSEC, bool) {
 }
 
 func (sz *signedZone) nsec3For(name string) (*dns.NSEC3, bool) {
-	h := dns.HashName(name, dns.SHA1, nsec3Iter, "")
+	h := dns.HashName(name, dns.SHA1, sz.iter, sz.salt)
 	if n, ok := sz.n3[h]; ok {
 		return n, true
 	}
@@ -389,11 +391,38 @@ func (p *proof) add(rr dns.RR) {
 	p.ns = append(p.ns, copyRRs(p.z.sec.sigs[rr.Header().Name][rr.Header().Rrtype], "")...)
 }
 
+// encloser adds the NSEC3 records proving that name does not exist: the one
+// of its closest encloser, returned, and the one covering the next closer
+// name. It starts from the names with an NSEC3: in a zone signed elsewhere
+// with opt-out, an unsigned delegation has none.
+func (p *proof) encloser(name string) string {
+	next := name
+	for n := parentName(name); ; n = parentName(n) {
+		if rr, ok := p.z.sec.nsec3For(n); ok || n == p.z.name || n == "." {
+			p.add(rr)
+			rr, _ = p.z.sec.nsec3For(next)
+			p.add(rr)
+			return n
+		}
+		next = n
+	}
+}
+
+// nodata adds the NSEC3 record of an existing name, or the proof that it is
+// an unsigned delegation of an opt-out zone.
+func (p *proof) nodata(name string) {
+	if rr, ok := p.z.sec.nsec3For(name); ok {
+		p.add(rr)
+		return
+	}
+	p.encloser(name)
+}
+
 // denial adds the records proving that name (or a wildcard for it) does not
 // exist, or that name has no record of the asked type.
 func (p *proof) denial(name string, nxdomain bool) {
 	z, sz := p.z, p.z.sec
-	ce, next := z.closestEncloser(name)
+	ce, _ := z.closestEncloser(name)
 	exists := z.names[name]
 	w := ""
 	if !exists && !nxdomain {
@@ -419,21 +448,13 @@ func (p *proof) denial(name string, nxdomain bool) {
 	}
 	switch {
 	case exists:
-		n, _ := sz.nsec3For(name)
-		p.add(n)
+		p.nodata(name)
 	case nxdomain:
-		n, _ := sz.nsec3For(ce)
-		p.add(n)
-		n, _ = sz.nsec3For(next)
-		p.add(n)
-		n, _ = sz.nsec3For("*." + ce)
+		n, _ := sz.nsec3For("*." + p.encloser(name))
 		p.add(n)
 	default:
-		n, _ := sz.nsec3For(ce)
-		p.add(n)
-		n, _ = sz.nsec3For(next)
-		p.add(n)
-		n, _ = sz.nsec3For(w)
+		p.encloser(name)
+		n, _ := sz.nsec3For(w)
 		p.add(n)
 	}
 }
@@ -512,8 +533,7 @@ func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 				p.ns = append(p.ns, copyRRs(ds, "")...)
 				p.ns = append(p.ns, copyRRs(p.z.sec.sigs[d][dns.TypeDS], "")...)
 			} else if p.z.sec.nsec3 {
-				n, _ := p.z.sec.nsec3For(d)
-				p.add(n)
+				p.nodata(d)
 			} else {
 				n, _ := p.z.sec.nsecFor(d)
 				p.add(n)

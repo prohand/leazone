@@ -107,6 +107,7 @@ func localRoute(method, path string) bool {
 	case strings.HasPrefix(path, "/auth/"):
 		return true
 	case path == "/dns/lookup", path == "/dns/forwarders/test", path == "/dns/forwarders/{id}/test", path == "/dns/cache/flush",
+		path == "/dns/secondary-zones/{id}/refresh",
 		path == "/blocking/refresh", path == "/blocking/check", path == "/logs/purge", path == "/backup",
 		path == "/settings/notifications/test", path == "/settings/sso/test", path == "/backup/destinations/test",
 		path == "/dhcp/wake", path == "/system/update/check":

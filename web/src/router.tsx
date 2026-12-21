@@ -34,6 +34,7 @@ const ClientPage = React.lazy(() => import("@/pages/clients"))
 const ClusterPage = React.lazy(() => import("@/pages/cluster"))
 const BlockingPage = React.lazy(() => import("@/pages/blocking"))
 const DnssecPage = React.lazy(() => import("@/pages/dnssec"))
+const SecondaryZonePage = React.lazy(() => import("@/pages/dns/secondary-detail"))
 const DnssecZonePage = React.lazy(() => import("@/pages/dnssec/zone"))
 const NotFoundPage = React.lazy(() => import("@/pages/not-found"))
 
@@ -70,6 +71,7 @@ export const router = createBrowserRouter([
           { path: "/vlans", element: <VlansPage /> },
           { path: "/dns/zones", element: <ZonesPage /> },
           { path: "/dns/zones/:id", element: <ZoneDetailPage /> },
+          { path: "/dns/zones/secondary/:id", element: <SecondaryZonePage /> },
           { path: "/dns/forwarders", element: <ForwardersPage /> },
           { path: "/blocking", element: <RequireModule module="blocking"><BlockingPage /></RequireModule> },
           { path: "/dnssec", element: <RequireModule module="dnssec"><DnssecPage /></RequireModule> },

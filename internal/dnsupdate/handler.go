@@ -67,7 +67,7 @@ func (h *Handler) Update(ctx context.Context, keyName string, r *dns.Msg, client
 		h.Log.Error("DNS update", "err", err)
 		return dns.RcodeServerFailure
 	}
-	if !slices.Contains(key.Zones, z.ID) {
+	if key.Usage != UsageUpdate || !slices.Contains(key.Zones, z.ID) {
 		return refuse(dns.RcodeRefused, "clé non autorisée pour cette zone")
 	}
 	// Only the primary of a cluster changes the configuration.

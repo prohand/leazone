@@ -24,8 +24,10 @@ func (s *Store) EnsureZone(ctx context.Context, name string) (*Zone, error) {
 	}
 	z, err := s.CreateZone(ctx, ZoneInput{Name: n, Auto: true})
 	if err != nil {
-		if _, ok := err.(ErrConflict); ok { // created concurrently
-			return s.ZoneByName(ctx, n)
+		if _, ok := err.(ErrConflict); ok { // created concurrently, or a secondary zone
+			if z, zerr := s.ZoneByName(ctx, n); zerr == nil {
+				return z, nil
+			}
 		}
 		return nil, err
 	}
@@ -108,6 +110,13 @@ func (s *Store) EnsureReverseZones(ctx context.Context, network netip.Prefix) ([
 			return nil, err
 		}
 		if _, err := s.ZoneByName(ctx, name); err != nil {
+			// Same for a zone copied from another server, which cannot get
+			// the records of the leases.
+			if copied, err := s.secondaryFor(ctx, name); err != nil {
+				return nil, err
+			} else if copied != "" {
+				continue
+			}
 			wider, err := s.widerReverseZone(ctx, name)
 			if err != nil {
 				return nil, err

@@ -922,3 +922,63 @@ func TestUndoDHCP6(t *testing.T) {
 		t.Errorf("reservations %+v %v", list, err)
 	}
 }
+
+// A secondary zone comes back only with its key and a free name. Who may copy
+// a zone is an access rule: an undo never gives it back.
+func TestUndoTransfers(t *testing.T) {
+	e := newEnv(t, "n1")
+	ctx := context.Background()
+	addKey := func() {
+		if _, err := e.db.ExecContext(ctx, `INSERT INTO tsig_keys(id, name, algorithm, secret_enc, zones, names, types, usage, created_at, updated_at)
+			VALUES ('k1', 'copie.', 'hmac-sha256', 'x', '[]', '[]', '[]', 'transfer', 1, 1)`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addKey()
+	var sz *dnsconf.SecondaryZone
+	cid := e.act("dns.secondary.create", func(ctx context.Context) (err error) {
+		sz, err = e.dns.CreateSecondaryZone(ctx, dnsconf.SecondaryInput{Name: "copie.test", Primaries: []string{"192.0.2.1"}, TSIGKeyID: "k1"})
+		return err
+	})
+	_, list, err := e.h.Get(ctx, cid)
+	if err != nil || len(list) != 1 || list[0].Label != "copie.test" {
+		t.Fatalf("entry %+v %v", list, err)
+	}
+	for _, f := range list[0].Fields {
+		if f.Name == "tsig_key_id" && f.After != "copie." {
+			t.Errorf("key shown as %v", f.After)
+		}
+	}
+	if _, err := e.undo(Request{ID: cid}); !errors.Is(err, ErrStepUp) {
+		t.Errorf("removing a secondary zone without step-up: %v", err)
+	}
+	del := e.act("dns.secondary.delete", func(ctx context.Context) error { return e.dns.DeleteSecondaryZone(ctx, sz.ID) })
+	if _, err := e.db.ExecContext(ctx, `DELETE FROM tsig_keys`); err != nil {
+		t.Fatal(err)
+	}
+	e.refused(Request{ID: del}, "copie.test", "clé TSIG")
+	addKey()
+	z, zid := e.addZone("copie.test")
+	e.refused(Request{ID: del}, "existe déjà")
+	e.mustUndo(Request{ID: zid})
+	e.mustUndo(Request{ID: del})
+	if got, err := e.dns.SecondaryZone(ctx, sz.ID); err != nil || got.TSIGKeyID != "k1" {
+		t.Errorf("secondary %+v %v", got, err)
+	}
+
+	// The transfer rule alone makes no entry, and does not come back.
+	z, _ = e.addZone("lan.test")
+	if id := e.act("dns.zone.transfer", func(ctx context.Context) error {
+		_, err := e.dns.SetZoneTransfer(ctx, z.ID, dnsconf.Transfer{Networks: []string{"192.0.2.0/24"}})
+		return err
+	}); id != "" {
+		t.Errorf("entry %q for a transfer rule", id)
+	}
+	gone := e.act("dns.zone.delete", func(ctx context.Context) error { return e.dns.DeleteZone(ctx, z.ID) })
+	if res := e.mustUndo(Request{ID: gone}); len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "copier la zone") {
+		t.Errorf("warnings %v", res.Warnings)
+	}
+	if got, err := e.dns.Zone(ctx, z.ID); err != nil || got.Transfer.Enabled() {
+		t.Errorf("zone %+v %v", got, err)
+	}
+}

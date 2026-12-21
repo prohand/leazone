@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"time"
 )
 
 // TCP connection limits (all listeners together, and per client address):
@@ -87,6 +88,15 @@ type limitConn struct {
 	c    *connLimits
 	ip   netip.Addr
 	once sync.Once
+}
+
+// writeTimeout ends a connection whose client stops reading (zone transfer,
+// large answers): miekg/dns sets no limit.
+const writeTimeout = 20 * time.Second
+
+func (c *limitConn) Write(b []byte) (int, error) {
+	_ = c.Conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+	return c.Conn.Write(b)
 }
 
 func (c *limitConn) Close() error {

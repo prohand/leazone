@@ -84,7 +84,7 @@ const maxShown = 200
 
 // Kinds groups the tables for the filter of the list.
 var Kinds = map[string][]string{
-	"dns":        {"zones", "dns_views", "records", "forwarders"},
+	"dns":        {"zones", "secondary_zones", "dns_views", "records", "forwarders"},
 	"dhcp":       {"dhcp_scopes", "dhcp_reservations", "dhcp6_scopes", "dhcp6_reservations", "devices", "vlans"},
 	"blocking":   {"block_lists", "block_rules", "block_policies"},
 	"interfaces": {"interface_settings"},
@@ -369,7 +369,7 @@ func empty(v any) bool {
 
 // hidden columns say nothing to a reader (serial: always moves forward).
 var hidden = []string{"id", "key", "created_at", "updated_at", "serial", "auto", "source", "dhcp_owner", "zone_id",
-	"dnssec_algorithm", "nsec_mode"}
+	"dnssec_algorithm", "nsec_mode", "transfer"}
 
 // openedColumns hold a JSON object shown field by field.
 var openedColumns = map[string]string{"records": "data", "settings": "value"}
@@ -388,6 +388,13 @@ func (n *namer) fields(tbl string, row repl.Row) map[string]any {
 		if c == "view_id" {
 			if s != "" {
 				s = cmp.Or(n.view(s), s)
+			}
+			out[c] = s
+			continue
+		}
+		if c == "tsig_key_id" {
+			if s != "" {
+				s = cmp.Or(n.tsigKey(s), s)
 			}
 			out[c] = s
 			continue
@@ -422,6 +429,7 @@ type namer struct {
 	scopes  map[string]string
 	scopes6 map[string]string
 	views   map[string]string
+	keys    map[string]string
 }
 
 func (n *namer) learn(list []*change) {
@@ -459,7 +467,8 @@ func (n *namer) scope(id string) string { return n.lookup(&n.scopes, "dhcp_scope
 func (n *namer) scope6(id string) string {
 	return n.lookup(&n.scopes6, "dhcp6_scopes", id)
 }
-func (n *namer) view(id string) string { return n.lookup(&n.views, "dns_views", id) }
+func (n *namer) view(id string) string    { return n.lookup(&n.views, "dns_views", id) }
+func (n *namer) tsigKey(id string) string { return n.lookup(&n.keys, "tsig_keys", id) }
 
 func str(v any) string {
 	if v == nil {
@@ -504,7 +513,7 @@ func (n *namer) label(c *change) (string, error) {
 		return get("domain"), nil
 	case "block_policies":
 		return get("target_kind") + ":" + get("target"), nil
-	case "zones", "dns_views", "dhcp_scopes", "dhcp6_scopes", "block_lists":
+	case "zones", "secondary_zones", "dns_views", "dhcp_scopes", "dhcp6_scopes", "block_lists":
 		return get("name"), nil
 	}
 	return c.Key, nil // interface name, settings key

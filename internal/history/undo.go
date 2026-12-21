@@ -307,12 +307,16 @@ func serialOf(zone repl.Row) uint32 {
 // newZone prepares a zone created again: its serial goes on from the last
 // one, and it is not signed when its keys are gone.
 func (w *undoing) newZone(c *change, extra repl.Row) error {
+	extra["transfer"] = ""
 	extra["serial"] = int64(w.s.DNS.NextSerial(max(serialOf(c.old), w.serials[str(c.old["name"])])))
 	if z := w.gone[c.Key]; z != nil { // deleted a moment ago: its keys are still there
-		for _, k := range []string{"dnssec_enabled", "dnssec_algorithm", "nsec_mode"} {
+		for _, k := range []string{"dnssec_enabled", "dnssec_algorithm", "nsec_mode", "transfer"} {
 			extra[k] = z[k]
 		}
 		return nil
+	}
+	if str(c.old["transfer"]) != "" {
+		w.warnings = append(w.warnings, fmt.Sprintf("Les serveurs autorisés à copier la zone %s ne reviennent pas avec elle : refaites ce réglage dans la zone.", c.Label))
 	}
 	if str(c.old["dnssec_enabled"]) == "1" {
 		extra["dnssec_enabled"] = int64(0)
@@ -390,6 +394,13 @@ func (w *undoing) finish() error {
 		switch {
 		case c.Table == "zones" && c.old == nil && !gone:
 			delete(w.zones, key) // created again: its serial is already new
+			if err := dnsconf.CheckZoneName(ctx, tx.Tx, str(c.new["name"])); err != nil {
+				return named(c, err)
+			}
+		case c.Table == "secondary_zones" && !gone:
+			if err := dnsconf.CheckSecondaryZone(ctx, tx.Tx, str(c.new["name"]), str(c.new["tsig_key_id"])); err != nil {
+				return named(c, err)
+			}
 		case c.Table == "zones" && gone:
 			delete(w.zones, key)
 			n, err := count(`SELECT COUNT(*) FROM records WHERE zone_id = ? AND source = 'manual'`, key)
@@ -511,7 +522,7 @@ func (w *undoing) result() (*Result, error) {
 		}
 		res.Tables[c.Table][c.Key] = c.new != nil
 		switch {
-		case c.new == nil && (c.Table == "zones" || c.Table == "dhcp_scopes" || c.Table == "dhcp6_scopes"),
+		case c.new == nil && (c.Table == "zones" || c.Table == "secondary_zones" || c.Table == "dhcp_scopes" || c.Table == "dhcp6_scopes"),
 			c.Table == "settings" && (c.Key == "modules" || c.Key == "logs"):
 			res.StepUp = true // as by hand
 		}

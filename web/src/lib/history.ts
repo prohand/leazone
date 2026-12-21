@@ -53,6 +53,7 @@ export const reasonHelp: Record<NonNullable<HistoryEntry["reason"]>, string> = {
 
 const tableLabel: Record<string, string> = {
   zones: t("Zone"),
+  secondary_zones: t("Zone secondaire"),
   dns_views: t("Vue DNS"),
   records: t("Enregistrement"),
   forwarders: t("Redirecteur"),
@@ -117,6 +118,9 @@ const fieldLabel: Record<string, string> = {
   value: t("Valeur"),
   params: t("Paramètres (SvcParams)"),
   view_id: t("Vue"),
+  // secondary zones
+  primaries: t("Serveurs primaires"),
+  tsig_key_id: t("Clé TSIG"),
   // views
   networks: t("Réseaux"),
   // forwarders

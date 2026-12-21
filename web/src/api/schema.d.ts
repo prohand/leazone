@@ -3494,6 +3494,295 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dns/zones/{id}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose who may copy a zone (AXFR) and who is told of its changes (config.write, step-up required)
+         * @description By default nobody may copy a zone. A request must come from one of `networks` and be
+         *     signed with one of `keys` when both are given. The copy holds what a client without
+         *     view gets, DHCP records included; a signed zone goes out signed. TCP only, an IXFR
+         *     gets the whole zone. NOTIFY is sent by the primary node of a cluster.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ZoneTransfer"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Zone"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/secondary-zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Secondary zones (copied from other DNS servers), with the state of the copy on this node */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["SecondaryZone"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a secondary zone (config.write). It is copied at once, in the background. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SecondaryZoneInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecondaryZone"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/secondary-zones/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One secondary zone */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecondaryZone"];
+                    };
+                };
+            };
+        };
+        /** Change the primaries and the TSIG key of a secondary zone (config.write). Its name does not change. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SecondaryZoneInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecondaryZone"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Delete a secondary zone and its copy (config.write, step-up required) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/secondary-zones/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy a secondary zone again on this node, whatever its serial (records.write)
+         * @description Waits 20 seconds at most; a longer copy goes on (`status.refreshing`). A failed copy is reported in `status.error`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecondaryZone"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/secondary-zones/{id}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Records of the copy held by this node (read-only), without the signatures and the NSEC chain */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Text in the name, the type or the value */
+                    search?: string;
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["SecondaryRecord"][];
+                            /** @description Records matching the search, listed or not */
+                            total?: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dns/tsig-keys": {
         parameters: {
             query?: never;
@@ -3501,7 +3790,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** TSIG keys of the dynamic updates (admin). Secrets are never returned. */
+        /** TSIG keys of the dynamic updates and of the zone transfers (admin). Secrets are never returned. */
         get: {
             parameters: {
                 query?: never;
@@ -3526,11 +3815,12 @@ export interface paths {
         };
         put?: never;
         /**
-         * Create a TSIG key (admin, step-up required). The secret is generated and returned once.
+         * Create a TSIG key (admin, step-up required). The secret is generated and returned once, unless given (transfer key).
          * @description A signed dynamic update (RFC 2136, e.g. nsupdate, cert-manager rfc2136, external-dns,
          *     acme.sh dns_nsupdate) may then change the manual records of the key's zones, limited
          *     to `names` and `types` when given. Unsigned updates are always refused; on a cluster
-         *     only the primary accepts them.
+         *     only the primary accepts them. A key of usage `transfer` changes nothing: it signs the
+         *     copies of the zones it is chosen for, and has no zones, names nor types here.
          */
         post: {
             parameters: {
@@ -3553,7 +3843,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             item?: components["schemas"]["TsigKey"];
-                            /** @description Base64 secret, shown once */
+                            /** @description Base64 secret, shown once; empty when it was given */
                             secret?: string;
                         };
                     };
@@ -8476,11 +8766,82 @@ export interface components {
             ttl?: number;
             soa?: components["schemas"]["Soa"];
             serial?: number;
+            transfer?: components["schemas"]["ZoneTransfer"];
             recordCount?: number;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        ZoneTransfer: {
+            /** @description Addresses or networks (CIDR) that may copy the zone */
+            networks?: string[];
+            /** @description Ids of TSIG keys of usage transfer */
+            keys?: string[];
+            /** @description IP or IP:port of the servers told of each change (NOTIFY) */
+            notify?: string[];
+        };
+        SecondaryZone: {
+            id?: string;
+            /** @example example.org */
+            name?: string;
+            /**
+             * @description Kind of the name: domain or reverse zone
+             * @enum {string}
+             */
+            kind?: "primary" | "reverse";
+            /** @description IP:port, in the order tried */
+            primaries?: string[];
+            /** @description Key that signs the transfers, empty = none */
+            tsigKeyId?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            status?: components["schemas"]["SecondaryZoneStatus"];
+        };
+        /** @description Copy held by this node (each node of a cluster has its own) */
+        SecondaryZoneStatus: {
+            /**
+             * @description late: served, but the last check failed. empty: never copied. expired: not confirmed for longer than the SOA allows. The last two answer SERVFAIL.
+             * @enum {string}
+             */
+            state?: "ok" | "late" | "empty" | "expired";
+            refreshing?: boolean;
+            serial?: number;
+            records?: number;
+            /** @description DNSSEC signatures copied with the zone */
+            signed?: boolean;
+            /** @description Server of the last copy */
+            primary?: string;
+            /** Format: date-time */
+            transferredAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Last time a primary confirmed the copy
+             */
+            checkedAt?: string | null;
+            /** Format: date-time */
+            nextCheckAt?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
+            /** @description Error of the last check, empty = none */
+            error?: string;
+        };
+        SecondaryZoneInput: {
+            /** @description Read at creation only. For a reverse zone, may be a network like 192.168.1.0/24 */
+            name?: string;
+            /** @description IP or IP:port, 5 at most */
+            primaries: string[];
+            tsigKeyId?: string;
+        };
+        SecondaryRecord: {
+            /** @description Relative to the zone, @ for the apex */
+            name?: string;
+            fqdn?: string;
+            type?: string;
+            ttl?: number;
+            value?: string;
         };
         ZoneInput: {
             /** @description maison.lan, 20.168.192.in-addr.arpa or 192.168.20.0/24 */
@@ -8581,6 +8942,11 @@ export interface components {
         };
         /** @enum {string} */
         TsigAlgorithm: "hmac-sha256" | "hmac-sha512";
+        /**
+         * @description update: changes records (dynamic updates). transfer: signs the copies of zones. A key never does both.
+         * @enum {string}
+         */
+        TsigUsage: "update" | "transfer";
         TsigKey: {
             id?: string;
             /**
@@ -8589,7 +8955,8 @@ export interface components {
              */
             name?: string;
             algorithm?: components["schemas"]["TsigAlgorithm"];
-            /** @description Zone ids the key may change */
+            usage?: components["schemas"]["TsigUsage"];
+            /** @description Zone ids the key may change (usage update) */
             zones?: string[];
             /** @description Name patterns relative to the zone (* = any characters); empty = every name */
             names?: string[];
@@ -8607,7 +8974,12 @@ export interface components {
              */
             name?: string;
             algorithm?: components["schemas"]["TsigAlgorithm"];
-            zones: string[];
+            /** @description Read at creation only, update by default */
+            usage?: components["schemas"]["TsigUsage"];
+            /** @description Base64 secret of a key made on another server (usage transfer, creation only); empty = a new one */
+            secret?: string;
+            /** @description At least one for the usage update, ignored for transfer */
+            zones?: string[];
             /**
              * @example [
              *       "_acme-challenge",

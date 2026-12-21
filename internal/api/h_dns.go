@@ -40,12 +40,22 @@ func (s *Server) registerDNSRoutes() {
 	s.handle("GET /dns/zones/{id}", need(auth.PermRead).inZone(zoneParam), s.getZone)
 	s.handle("PATCH /dns/zones/{id}", need(cfg), s.patchZone)
 	s.handle("DELETE /dns/zones/{id}", needStepUp(cfg), s.deleteZone)
+	// Gives the whole content of a zone to other machines.
+	s.handle("PUT /dns/zones/{id}/transfer", needStepUp(cfg), s.putZoneTransfer)
 	s.handle("GET /dns/zones/{id}/export", need(auth.PermRead).inZone(zoneParam), s.exportZone)
 	s.handle("POST /dns/zones/{id}/import", need(rec).inZone(zoneParam), s.importZone)
 	s.handle("GET /dns/zones/{id}/records", need(auth.PermRead).inZone(zoneParam), s.listRecords)
 	s.handle("POST /dns/zones/{id}/records", need(rec).inZone(zoneParam), s.createRecord)
 	s.handle("PUT /dns/zones/{id}/records/{rid}", need(rec).inZone(zoneParam), s.updateRecord)
 	s.handle("DELETE /dns/zones/{id}/records/{rid}", need(rec).inZone(zoneParam), s.deleteRecord)
+
+	s.handle("GET /dns/secondary-zones", need(auth.PermRead), s.listSecondaryZones)
+	s.handle("POST /dns/secondary-zones", need(cfg), s.createSecondaryZone)
+	s.handle("GET /dns/secondary-zones/{id}", need(auth.PermRead), s.getSecondaryZone)
+	s.handle("PUT /dns/secondary-zones/{id}", need(cfg), s.updateSecondaryZone)
+	s.handle("DELETE /dns/secondary-zones/{id}", needStepUp(cfg), s.deleteSecondaryZone)
+	s.handle("POST /dns/secondary-zones/{id}/refresh", need(auth.PermRecordsWrite), s.refreshSecondaryZone)
+	s.handle("GET /dns/secondary-zones/{id}/records", need(auth.PermRead), s.listSecondaryRecords)
 
 	adm := auth.PermAdmin
 	s.handle("GET /dns/tsig-keys", need(adm), s.listTSIGKeys)

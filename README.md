@@ -276,6 +276,35 @@ Un même nom peut répondre `192.168.1.10` au LAN et `10.8.0.10` au VPN :
   Leazone si la vue existe. *Remplacer* garde les enregistrements des vues si le fichier n'en contient pas.
 - Test DNS : champ **Vu depuis l'IP** pour voir la réponse d'un client donné.
 
+### Zones secondaires et transferts de zone (AXFR)
+
+**Copier la zone d'un autre serveur DNS** : *DNS > Zones > Zone secondaire*, avec le nom de la zone et l'adresse du serveur
+primaire (5 au plus, essayés dans l'ordre). Leazone répond alors pour cette zone, en lecture seule.
+
+- La copie est refaite selon le SOA du primaire (refresh, retry), dès qu'il envoie un NOTIFY, ou avec le bouton **Rafraîchir**.
+  Un NOTIFY n'est écouté que s'il vient de l'adresse d'un des primaires.
+- La zone est toujours copiée en entier (AXFR, en TCP) : pas de copie des seules différences (IXFR). Limites : 32 Mio,
+  100 000 enregistrements, 2 minutes. La nouvelle copie remplace l'ancienne d'un coup, ou pas du tout.
+- Elle est gardée au redémarrage. Si aucun primaire ne répond, elle reste servie jusqu'à l'expiration du SOA ; ensuite les noms
+  de la zone répondent SERVFAIL.
+- Zone signée (DNSSEC) : elle est servie avec les signatures du primaire.
+- En HA, chaque nœud fait sa propre copie : le primaire doit autoriser **les deux adresses** et prévenir les deux nœuds.
+
+**Laisser un autre serveur copier une zone de Leazone** : dans la zone, bouton **Transferts**. Par défaut, personne ne peut
+le faire (REFUSED).
+
+- On autorise des adresses ou réseaux, des clés TSIG, ou les deux ; dans ce dernier cas, les deux sont exigés.
+- *Serveurs à prévenir* : ils reçoivent un NOTIFY quand la zone change. En HA, seul le nœud primaire l'envoie.
+- Ce qui est copié : les enregistrements normaux, **y compris ceux du DHCP**. Ceux réservés à une vue ne le sont jamais.
+  Une zone signée est copiée avec ses signatures (DNSSEC en ligne, clés publiques comprises, jamais les clés privées).
+- Une demande IXFR reçoit la zone entière. Une zone secondaire ne peut pas être recopiée à partir de Leazone.
+- Le numéro de série change au plus une fois par minute pour les changements du DHCP.
+- 8 copies en même temps au plus, 2 par client.
+
+**Clés TSIG** : dans *Paramètres > DNS > Clés TSIG*, choisir l'usage **Transferts de zone**. Une telle clé ne peut rien modifier,
+et une clé de mises à jour dynamiques ne permet jamais de copier une zone. Si la clé existe déjà sur l'autre serveur, collez
+son secret.
+
 ### Mises à jour dynamiques (RFC 2136)
 
 Pour qu'un outil gère lui-même des enregistrements (cert-manager ou acme.sh pour le défi DNS-01, external-dns) :
@@ -784,12 +813,13 @@ quand, et chaque valeur **avant et après**.
 - Une annulation est elle aussi dans l'historique : annulez-la pour la refaire. Après une suppression (zone,
   enregistrement, étendue, réservation), le message propose aussi un bouton *Annuler*.
 
-Dans l'historique : zones et enregistrements manuels, redirecteurs, interfaces, VLAN, étendues, réservations, blocage, et
+Dans l'historique : zones, zones secondaires et enregistrements manuels, redirecteurs, interfaces, VLAN, étendues, réservations, blocage, et
 les réglages DNS, DHCPv6, blocage, modules et journaux. **Jamais** : les comptes, passkeys, jetons d'API, clés (DNSSEC,
-TSIG), certificats, règles de sécurité et mots de passe. Une annulation ne redonne donc jamais un accès retiré.
+TSIG), certificats, droits de copie des zones, règles de sécurité et mots de passe. Une annulation ne redonne donc jamais un accès retiré.
 
 Bon à savoir :
 
+- Une zone supprimée revient sans ses droits de copie (bouton *Transferts*).
 - Une zone signée puis supprimée revient **sans signature** (ses clés ont été détruites) : retirez l'enregistrement DS du
   domaine parent ou réactivez DNSSEC. Les baux d'une étendue supprimée ne reviennent pas non plus.
 - L'historique est gardé 90 jours (*Paramètres > Sauvegarde*), 5 000 modifications au plus. Une action de plus de

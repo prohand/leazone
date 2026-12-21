@@ -49,6 +49,11 @@ export type DnsView = S["DnsView"]
 export type TsigKey = S["TsigKey"]
 export type TsigKeyInput = S["TsigKeyInput"]
 export type TsigAlgorithm = S["TsigAlgorithm"]
+export type TsigUsage = S["TsigUsage"]
+export type ZoneTransfer = S["ZoneTransfer"]
+export type SecondaryZone = S["SecondaryZone"]
+export type SecondaryState = NonNullable<S["SecondaryZoneStatus"]["state"]>
+export type SecondaryRecord = S["SecondaryRecord"]
 
 // ---- Phase 3: DHCP, VLANs, import ----
 export type Vlan = S["Vlan"]

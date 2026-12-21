@@ -7,7 +7,7 @@ import (
 	"github.com/prohand/leazone/internal/dnsupdate"
 )
 
-// ---- TSIG keys of the dynamic updates (RFC 2136) ----
+// ---- TSIG keys of the dynamic updates (RFC 2136) and zone transfers ----
 
 var errNoTSIG = clientError{http.StatusNotFound, TNotFound, "mises à jour dynamiques non disponibles"}
 
@@ -49,7 +49,7 @@ func (s *Server) createTSIGKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reloadDNS(r)
-	s.record(r, "dns.tsig.create", k.Name, audit.Success, map[string]any{"algorithm": k.Algorithm, "zones": k.Zones,
+	s.record(r, "dns.tsig.create", k.Name, audit.Success, map[string]any{"algorithm": k.Algorithm, "usage": k.Usage, "zones": k.Zones,
 		"names": k.Names, "types": k.Types})
 	// The secret is returned this once only: it is stored encrypted and
 	// never read back by the API.

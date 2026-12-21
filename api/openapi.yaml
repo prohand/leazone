@@ -1383,9 +1383,115 @@ paths:
       responses:
         "204": { description: Deleted }
 
+  /dns/zones/{id}/transfer:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Choose who may copy a zone (AXFR) and who is told of its changes (config.write, step-up required)
+      description: |
+        By default nobody may copy a zone. A request must come from one of `networks` and be
+        signed with one of `keys` when both are given. The copy holds what a client without
+        view gets, DHCP records included; a signed zone goes out signed. TCP only, an IXFR
+        gets the whole zone. NOTIFY is sent by the primary node of a cluster.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ZoneTransfer" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Zone" }
+
+  /dns/secondary-zones:
+    get:
+      summary: Secondary zones (copied from other DNS servers), with the state of the copy on this node
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/SecondaryZone" } }
+    post:
+      summary: Create a secondary zone (config.write). It is copied at once, in the background.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecondaryZoneInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecondaryZone" }
+  /dns/secondary-zones/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: One secondary zone
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecondaryZone" }
+    put:
+      summary: Change the primaries and the TSIG key of a secondary zone (config.write). Its name does not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecondaryZoneInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecondaryZone" }
+    delete:
+      summary: Delete a secondary zone and its copy (config.write, step-up required)
+      responses:
+        "204": { description: Deleted }
+  /dns/secondary-zones/{id}/refresh:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Copy a secondary zone again on this node, whatever its serial (records.write)
+      description: Waits 20 seconds at most; a longer copy goes on (`status.refreshing`). A failed copy is reported in `status.error`.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecondaryZone" }
+  /dns/secondary-zones/{id}/records:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Records of the copy held by this node (read-only), without the signatures and the NSEC chain
+      parameters:
+        - { name: search, in: query, schema: { type: string }, description: "Text in the name, the type or the value" }
+        - { name: limit, in: query, schema: { type: integer, default: 5000, maximum: 5000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/SecondaryRecord" } }
+                  total: { type: integer, description: "Records matching the search, listed or not" }
+
   /dns/tsig-keys:
     get:
-      summary: TSIG keys of the dynamic updates (admin). Secrets are never returned.
+      summary: TSIG keys of the dynamic updates and of the zone transfers (admin). Secrets are never returned.
       responses:
         "200":
           description: OK
@@ -1396,12 +1502,13 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/TsigKey" } }
     post:
-      summary: Create a TSIG key (admin, step-up required). The secret is generated and returned once.
+      summary: Create a TSIG key (admin, step-up required). The secret is generated and returned once, unless given (transfer key).
       description: |
         A signed dynamic update (RFC 2136, e.g. nsupdate, cert-manager rfc2136, external-dns,
         acme.sh dns_nsupdate) may then change the manual records of the key's zones, limited
         to `names` and `types` when given. Unsigned updates are always refused; on a cluster
-        only the primary accepts them.
+        only the primary accepts them. A key of usage `transfer` changes nothing: it signs the
+        copies of the zones it is chosen for, and has no zones, names nor types here.
       requestBody:
         required: true
         content:
@@ -1416,7 +1523,7 @@ paths:
                 type: object
                 properties:
                   item: { $ref: "#/components/schemas/TsigKey" }
-                  secret: { type: string, description: "Base64 secret, shown once" }
+                  secret: { type: string, description: "Base64 secret, shown once; empty when it was given" }
         "403": { $ref: "#/components/responses/Problem" }
   /dns/tsig-keys/{id}:
     parameters:
@@ -3596,9 +3703,65 @@ components:
         ttl: { type: integer, description: "Default TTL of records" }
         soa: { $ref: "#/components/schemas/Soa" }
         serial: { type: integer }
+        transfer: { $ref: "#/components/schemas/ZoneTransfer" }
         recordCount: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+
+    ZoneTransfer:
+      type: object
+      properties:
+        networks: { type: array, items: { type: string }, description: "Addresses or networks (CIDR) that may copy the zone" }
+        keys: { type: array, items: { type: string }, description: "Ids of TSIG keys of usage transfer" }
+        notify: { type: array, items: { type: string }, description: "IP or IP:port of the servers told of each change (NOTIFY)" }
+
+    SecondaryZone:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string, example: example.org }
+        kind: { type: string, enum: [primary, reverse], description: "Kind of the name: domain or reverse zone" }
+        primaries: { type: array, items: { type: string }, description: "IP:port, in the order tried" }
+        tsigKeyId: { type: string, description: "Key that signs the transfers, empty = none" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        status: { $ref: "#/components/schemas/SecondaryZoneStatus" }
+
+    SecondaryZoneStatus:
+      type: object
+      description: Copy held by this node (each node of a cluster has its own)
+      properties:
+        state:
+          type: string
+          enum: [ok, late, empty, expired]
+          description: "late: served, but the last check failed. empty: never copied. expired: not confirmed for longer than the SOA allows. The last two answer SERVFAIL."
+        refreshing: { type: boolean }
+        serial: { type: integer }
+        records: { type: integer }
+        signed: { type: boolean, description: "DNSSEC signatures copied with the zone" }
+        primary: { type: string, description: "Server of the last copy" }
+        transferredAt: { type: [string, "null"], format: date-time }
+        checkedAt: { type: [string, "null"], format: date-time, description: "Last time a primary confirmed the copy" }
+        nextCheckAt: { type: [string, "null"], format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+        error: { type: string, description: "Error of the last check, empty = none" }
+
+    SecondaryZoneInput:
+      type: object
+      required: [primaries]
+      properties:
+        name: { type: string, description: "Read at creation only. For a reverse zone, may be a network like 192.168.1.0/24" }
+        primaries: { type: array, items: { type: string }, description: "IP or IP:port, 5 at most" }
+        tsigKeyId: { type: string }
+
+    SecondaryRecord:
+      type: object
+      properties:
+        name: { type: string, description: "Relative to the zone, @ for the apex" }
+        fqdn: { type: string }
+        type: { type: string }
+        ttl: { type: integer }
+        value: { type: string }
 
     ZoneInput:
       type: object
@@ -3698,13 +3861,19 @@ components:
       type: string
       enum: [hmac-sha256, hmac-sha512]
 
+    TsigUsage:
+      type: string
+      enum: [update, transfer]
+      description: "update: changes records (dynamic updates). transfer: signs the copies of zones. A key never does both."
+
     TsigKey:
       type: object
       properties:
         id: { type: string }
         name: { type: string, example: cert-manager, description: "Key name (without the final dot)" }
         algorithm: { $ref: "#/components/schemas/TsigAlgorithm" }
-        zones: { type: array, items: { type: string }, description: "Zone ids the key may change" }
+        usage: { $ref: "#/components/schemas/TsigUsage" }
+        zones: { type: array, items: { type: string }, description: "Zone ids the key may change (usage update)" }
         names: { type: array, items: { type: string }, description: "Name patterns relative to the zone (* = any characters); empty = every name" }
         types: { type: array, items: { $ref: "#/components/schemas/RecordType" }, description: "Record types; empty = every type" }
         createdAt: { type: string, format: date-time }
@@ -3712,11 +3881,12 @@ components:
 
     TsigKeyInput:
       type: object
-      required: [zones]
       properties:
         name: { type: string, description: "Read at creation only", example: cert-manager }
         algorithm: { $ref: "#/components/schemas/TsigAlgorithm" }
-        zones: { type: array, items: { type: string }, minItems: 1 }
+        usage: { $ref: "#/components/schemas/TsigUsage", description: "Read at creation only, update by default" }
+        secret: { type: string, description: "Base64 secret of a key made on another server (usage transfer, creation only); empty = a new one" }
+        zones: { type: array, items: { type: string }, description: "At least one for the usage update, ignored for transfer" }
         names: { type: array, items: { type: string }, example: ["_acme-challenge", "_acme-challenge.*"] }
         types: { type: array, items: { $ref: "#/components/schemas/RecordType" }, example: [TXT] }
 
