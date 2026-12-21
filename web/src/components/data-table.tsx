@@ -40,6 +40,8 @@ import { t } from "@/lib/i18n"
 
 /** Extra settings of a column. */
 type ColumnMetaInfo = {
+  /** Name shown in front of the value in a stacked row (see `stacked`). */
+  label?: string
   /** Classes added to the column's header and cells, e.g. "hidden sm:table-cell" to hide it on small screens. */
   className?: string
 }
@@ -176,6 +178,7 @@ export function DataTable<T extends object>({
   paginate = true,
   selectable,
   bulkActions,
+  stacked,
 }: {
   columns: ColumnDef<T>[]
   data: T[] | undefined
@@ -206,6 +209,8 @@ export function DataTable<T extends object>({
   paginate?: boolean
   /** Adds a checkbox column; a function tells which rows can be selected. Needs a stable `getRowId`. */
   selectable?: boolean | ((row: T) => boolean)
+  /** On a phone, each row is a card (for tables too wide to hide columns). */
+  stacked?: boolean
   /** Buttons shown while rows are selected (e.g. "Supprimer"); `clear` empties the selection. */
   bulkActions?: (selected: T[], clear: () => void) => React.ReactNode
 }) {
@@ -344,7 +349,7 @@ export function DataTable<T extends object>({
         </div>
       )}
       <div className="rounded-lg border" data-density={density}>
-        <Table>
+        <Table stacked={stacked}>
           <TableHeader>
             {table.getHeaderGroups().map((hg) => (
               <TableRow key={hg.id} className="hover:bg-transparent">
@@ -401,7 +406,7 @@ export function DataTable<T extends object>({
                   }
                 >
                   {row.getAllCells().map((cell) => (
-                    <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}>
+                    <TableCell key={cell.id} label={cell.column.columnDef.meta?.label} className={cell.column.columnDef.meta?.className}>
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </TableCell>
                   ))}

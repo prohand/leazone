@@ -2,14 +2,54 @@
 
 ## 1.7.0
 
+Mise à jour sans réglage à changer. En HA, mettez à jour les deux nœuds et le témoin avant d'utiliser les nouveautés
+(vues DNS, étendues IPv6…).
+
+### Nouveau : historique et annulation
+
+- **Page *Historique*** (menu Système, administrateurs) : chaque modification de la configuration, avec son auteur, sa
+  date et les valeurs avant et après. Gardée 90 jours par défaut, copiée sur les deux nœuds.
+- **Annuler une modification**, après un aperçu. Une zone supprimée revient avec ses enregistrements. Si les mêmes
+  éléments ont changé depuis, Leazone refuse et dit lesquels.
+- **Revenir à un état précédent** : annule d'un coup tout ce qui a été fait depuis, tout ou rien.
+- **Bouton *Annuler*** dans le message affiché après une suppression.
+- Comptes, passkeys, jetons, clés, certificats et règles de sécurité n'y sont jamais : une annulation ne redonne pas un
+  accès retiré.
+
+### Nouveau : DNS
+
+- **Cache de secours** : si les redirecteurs ne répondent plus, Leazone donne la dernière réponse connue (RFC 8767),
+  jusqu'à 1 jour après sa fin de vie. Réglable dans *Paramètres > DNS*.
+- **Vues** : une réponse différente selon le réseau du client (ex. : VPN), pour les enregistrements A, AAAA et CNAME.
+- **Blocage par service** : YouTube, TikTok, Discord, Roblox, ChatGPT et une trentaine d'autres en un clic, pour tout
+  le réseau ou une partie, avec des horaires.
+- **Recherche sécurisée** imposée pour Google, Bing, DuckDuckGo et YouTube.
+- *Tester un domaine* dit quelle règle bloque ou redirige un nom.
+
+### Nouveau : DHCP et appareils
+
+- **Page *Appareils*** : tout ce que Leazone a vu (baux, réservations, DNS), avec fabricant, nom, note et étiquettes.
+- **DHCPv6 avec attribution d'adresses** (facultatif) : étendues IPv6, exclusions, réservations par DUID ou MAC, relais,
+  noms AAAA et PTR automatiques, baux partagés en HA. Sans étendue IPv6, rien ne change.
+  Limites : pas de délégation de préfixe ni d'adresses temporaires ; Android n'utilise pas le DHCPv6, gardez le SLAAC.
+
+### Nouveau : accès et sauvegardes
+
+- **Connexion unique (SSO)** avec un fournisseur OpenID Connect (Authentik, Keycloak, Entra ID, Google Workspace…).
+  Chacun lie son compte dans *Mon compte* ; un compte existant n'est jamais relié par son nom ou son e-mail. En option :
+  création des comptes et rôles selon les groupes. Il reste toujours un administrateur avec un mot de passe.
+- **Copies des sauvegardes hors du serveur** : stockage S3, serveur SFTP ou partage réseau monté, avec test, nombre de
+  copies gardées et alerte en cas d'échec. Restauration directe depuis une copie distante.
+
 ### Interface
 
 - **Paramètres : menu à gauche et recherche.** Les 8 onglets deviennent des rubriques. La recherche trouve un réglage
   par son nom ou un mot proche et l'affiche. Les anciens liens (`?tab=`) marchent toujours.
 - **Certificat auto-signé : bandeau discret**, que l'on peut replier en un bouton de la barre du haut.
 - **« Bien démarrer » en haut du tableau de bord** tant qu'il reste une étape, et il peut être masqué.
-- **Mobile** : chiffres clés sur deux colonnes ; journaux, redirecteurs et sauvegardes affichés en fiches au lieu de
-  tableaux coupés.
+- **Mobile** : chiffres clés sur deux colonnes ; plus de tableaux coupés (journaux, interfaces, baux, réservations,
+  DNSSEC, règles de blocage, redirecteurs, sauvegardes).
+- **Anglais** : toute l'interface est traduite. Les messages envoyés par le serveur restent en français.
 
 ## 1.6.2
 

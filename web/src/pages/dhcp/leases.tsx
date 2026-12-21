@@ -242,7 +242,10 @@ function Leases4Page() {
                 </Badge>
               )}
             </div>
-            {/* Narrow screens: the MAC column is hidden, the MAC goes here. */}
+            {/* Narrow screens: the name and MAC columns are hidden, they go here. */}
+            {(row.original.deviceName || row.original.hostname) && (
+              <span className="block max-w-44 truncate text-sm @md:hidden">{row.original.deviceName || row.original.hostname}</span>
+            )}
             {row.original.mac && <span className="block font-mono text-xs text-muted-foreground @lg:hidden">{row.original.mac}</span>}
           </div>
         ),
@@ -269,6 +272,7 @@ function Leases4Page() {
         // The DNS name is shown (and searched) under the host name: one column less.
         accessorFn: leaseSearch.hostname,
         header: ({ column }) => <SortHeader column={column} title={t("Nom d'hôte")} />,
+        meta: { className: "hidden @md:table-cell" },
         cell: ({ row }) => {
           // The name given by a user wins over the one sent by the device.
           const { hostname, dnsName, deviceName } = row.original

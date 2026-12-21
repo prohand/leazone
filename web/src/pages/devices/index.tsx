@@ -66,6 +66,25 @@ function exportDevices(items: Device[]) {
   )
 }
 
+/** Addresses of a device, three at most. */
+function Addresses({ device: { ips, active } }: { device: Device }) {
+  return (
+    <div className="font-mono text-sm" title={ips.length > 0 && !active ? t("Dernière adresse connue") : undefined}>
+      {ips.slice(0, 3).map((ip) => (
+        <span key={ip} className={ip.includes(":") ? "block text-xs break-all text-muted-foreground" : active ? "block" : "block text-muted-foreground"}>
+          {ip}
+        </span>
+      ))}
+      {ips.length > 3 && (
+        <span className="block text-xs text-muted-foreground" title={ips.slice(3).join("\n")}>
+          +{ips.length - 3}
+        </span>
+      )}
+      {ips.length === 0 && <span className="text-muted-foreground">—</span>}
+    </div>
+  )
+}
+
 function StateBadge({ active }: { active: boolean }) {
   return active ? (
     <Badge variant="outline" className="border-success/40 text-success">
@@ -162,7 +181,10 @@ export default function DevicesPage() {
                   {d.hostname}
                 </span>
               )}
-              {/* Narrow screens: the MAC column is hidden, the MAC goes here. */}
+              {/* Narrow screens: the IP and MAC columns are hidden, they go here. */}
+              <div className="@md:hidden">
+                <Addresses device={d} />
+              </div>
               {d.mac && <span className="block font-mono text-xs text-muted-foreground @lg:hidden">{d.mac}</span>}
               {d.tags.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1">
@@ -178,24 +200,8 @@ export default function DevicesPage() {
         accessorFn: searchOf.ip,
         header: ({ column }) => <SortHeader column={column} title="IP" />,
         sortFn: (a, b) => (ipToInt(a.original.ips[0] ?? "") ?? Infinity) - (ipToInt(b.original.ips[0] ?? "") ?? Infinity) || a.id.localeCompare(b.id),
-        cell: ({ row }) => {
-          const { ips, active } = row.original
-          return (
-            <div className="font-mono text-sm" title={ips.length > 0 && !active ? t("Dernière adresse connue") : undefined}>
-              {ips.slice(0, 3).map((ip) => (
-                <span key={ip} className={ip.includes(":") ? "block text-xs break-all text-muted-foreground" : active ? "block" : "block text-muted-foreground"}>
-                  {ip}
-                </span>
-              ))}
-              {ips.length > 3 && (
-                <span className="block text-xs text-muted-foreground" title={ips.slice(3).join("\n")}>
-                  +{ips.length - 3}
-                </span>
-              )}
-              {ips.length === 0 && <span className="text-muted-foreground">—</span>}
-            </div>
-          )
-        },
+        meta: { className: "hidden @md:table-cell" },
+        cell: ({ row }) => <Addresses device={row.original} />,
       },
       {
         id: "mac",

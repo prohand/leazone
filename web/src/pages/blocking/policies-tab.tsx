@@ -98,7 +98,7 @@ export function PoliciesTab() {
         <LoadError error={policies.error} onRetry={() => void policies.refetch()} retrying={policies.isFetching} />
       ) : (
         <div className="rounded-lg border">
-          <Table>
+          <Table stacked>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="text-xs text-muted-foreground">{t("Cible")}</TableHead>
@@ -117,10 +117,10 @@ export function PoliciesTab() {
                       <span className="font-mono text-sm">{label(p)}</span>
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell label={t("Blocage")}>
                     <EffectBadge enabled={p.enabled} />
                   </TableCell>
-                  <TableCell className="text-sm">
+                  <TableCell label={t("Horaires")} className="text-sm">
                     {p.schedule ? (
                       <span className="inline-flex items-center gap-1.5" data-testid="policy-schedule">
                         <Clock className="size-3.5 text-muted-foreground" />
@@ -130,7 +130,7 @@ export function PoliciesTab() {
                       <span className="text-muted-foreground">{t("Toujours")}</span>
                     )}
                   </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">{p.comment || "—"}</TableCell>
+                  <TableCell label={t("Commentaire")} data-empty={p.comment ? undefined : ""} className="text-sm text-muted-foreground">{p.comment || "—"}</TableCell>
                   <TableCell>
                     {canEdit && (
                       <div className="flex justify-end gap-1">
@@ -155,10 +155,10 @@ export function PoliciesTab() {
                 <TableCell>
                   <span className="text-sm font-medium">{t("Partout ailleurs")}</span>
                 </TableCell>
-                <TableCell>{settings.data ? <EffectBadge enabled={settings.data.defaultEnabled !== false} /> : "—"}</TableCell>
-                <TableCell />
-                <TableCell className="text-sm text-muted-foreground">{t("Réglage par défaut (onglet Réglages)")}</TableCell>
-                <TableCell />
+                <TableCell label={t("Blocage")}>{settings.data ? <EffectBadge enabled={settings.data.defaultEnabled !== false} /> : "—"}</TableCell>
+                <TableCell data-empty="" />
+                <TableCell label={t("Commentaire")} className="text-sm text-muted-foreground">{t("Réglage par défaut (onglet Réglages)")}</TableCell>
+                <TableCell data-empty="" />
               </TableRow>
             </TableBody>
           </Table>

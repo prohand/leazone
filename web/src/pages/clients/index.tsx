@@ -479,7 +479,7 @@ function DhcpMini({ items, loading }: { items: DhcpLogEntry[]; loading: boolean 
                 )}
               </TableCell>
               <TableCell className="font-mono text-xs">{e.ip}</TableCell>
-              <TableCell className="max-w-40 truncate text-xs text-muted-foreground" title={e.detail || e.scopeName}>
+              <TableCell className="hidden max-w-40 truncate text-xs text-muted-foreground sm:table-cell" title={e.detail || e.scopeName}>
                 {e.detail || e.scopeName}
               </TableCell>
             </TableRow>

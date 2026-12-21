@@ -84,11 +84,18 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
       {
         accessorKey: "domain",
         header: ({ column }) => <SortHeader column={column} title={t("Domaine")} />,
-        cell: ({ row }) => <span className="font-mono text-sm">{row.original.domain}</span>,
+        cell: ({ row }) => (
+          <div className="whitespace-normal">
+            <span className="font-mono text-sm break-all">{row.original.domain}</span>
+            {/* Phones: the comment column is hidden, the comment goes here. */}
+            {row.original.comment && <span className="block text-xs text-muted-foreground sm:hidden">{row.original.comment}</span>}
+          </div>
+        ),
       },
       {
         accessorKey: "comment",
         header: ({ column }) => <SortHeader column={column} title={t("Commentaire")} />,
+        meta: { className: "hidden sm:table-cell" },
         cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.comment || "—"}</span>,
       },
       {
@@ -96,6 +103,7 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
         accessorFn: (r) => r.createdAt ?? "",
         enableGlobalFilter: false,
         header: ({ column }) => <SortHeader column={column} title={t("Ajouté")} />,
+        meta: { className: "hidden sm:table-cell" },
         cell: ({ row }) => (
           <span className="text-sm whitespace-nowrap" title={formatDateTime(row.original.createdAt)}>
             {formatRelative(row.original.createdAt)}

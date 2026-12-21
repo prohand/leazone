@@ -148,16 +148,16 @@ function ScopeTable({
   bucket: number
 }) {
   return (
-    <div className="-mx-2 overflow-x-auto">
-      <table className="w-full min-w-[640px] text-sm">
+    <div className="@container -mx-2 overflow-x-auto">
+      <table className="w-full text-sm">
         <thead className="text-xs text-muted-foreground">
           <tr className="border-b">
             <th className="px-2 py-2 text-left font-medium">{t("Étendue")}</th>
-            <th className="px-2 py-2 text-left font-medium">VLAN</th>
+            <th className="hidden px-2 py-2 text-left font-medium @xl:table-cell">VLAN</th>
             <th className="px-2 py-2 text-right font-medium">{t("Utilisées")}</th>
-            <th className="w-[22%] px-2 py-2 text-left font-medium">{t("Maintenant")}</th>
-            <th className="px-2 py-2 text-right font-medium">{t("Maximum")}</th>
-            <th className="w-[18%] px-2 py-2 text-left font-medium">{t("Tendance")}</th>
+            <th className="w-[26%] px-2 py-2 text-left font-medium">{t("Maintenant")}</th>
+            <th className="hidden px-2 py-2 text-right font-medium @lg:table-cell">{t("Maximum")}</th>
+            <th className="hidden w-[18%] px-2 py-2 text-left font-medium @xl:table-cell">{t("Tendance")}</th>
           </tr>
         </thead>
         <tbody>
@@ -181,18 +181,18 @@ function ScopeTable({
                   </div>
                   <div className="pl-4.5 font-mono text-xs text-muted-foreground">{sc.network}</div>
                 </td>
-                <td className="px-2 py-2">{sc.vlanId ? <Badge variant="outline">VLAN {sc.vlanId}</Badge> : <span className="text-muted-foreground">—</span>}</td>
-                <td className="px-2 py-2 text-right tabular-nums">
+                <td className="hidden px-2 py-2 @xl:table-cell">{sc.vlanId ? <Badge variant="outline">VLAN {sc.vlanId}</Badge> : <span className="text-muted-foreground">—</span>}</td>
+                <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
                   {fmtInt.format(sc.used ?? 0)} / {fmtInt.format(sc.size ?? 0)}
                 </td>
                 <td className="px-2 py-2">
                   <div className="flex items-center gap-2">
                     <UsageBar percent={sc.percent} alert={sc.alert} threshold={sc.alertThreshold} label={t("Remplissage de {n}", { n: sc.name ?? "" })} />
-                    <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", usageToneClass[tone].text)}>{fmtPct(sc.percent ?? 0)}</span>
+                    <span className={cn("w-10 shrink-0 text-right text-xs tabular-nums", usageToneClass[tone].text)}>{fmtPct(sc.percent ?? 0)}</span>
                   </div>
                 </td>
-                <td className="px-2 py-2 text-right text-xs tabular-nums">{peak >= 0 ? fmtPct(peak) : "—"}</td>
-                <td className="px-2 py-2" title={bucket >= 86400 ? t("Une valeur par jour") : t("Une valeur par heure")}>
+                <td className="hidden px-2 py-2 text-right text-xs tabular-nums @lg:table-cell">{peak >= 0 ? fmtPct(peak) : "—"}</td>
+                <td className="hidden px-2 py-2 @xl:table-cell" title={bucket >= 86400 ? t("Une valeur par jour") : t("Une valeur par heure")}>
                   <Sparkline values={values} color={toneColor} />
                 </td>
               </tr>

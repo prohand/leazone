@@ -28,7 +28,7 @@ export default function DnssecPage() {
       {
         accessorKey: "name",
         header: ({ column }) => <SortHeader column={column} title={t("Zone")} />,
-        cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
+        cell: ({ row }) => <span className="font-medium break-all whitespace-normal">{row.original.name}</span>,
       },
       {
         id: "state",
@@ -45,12 +45,14 @@ export default function DnssecPage() {
         id: "algorithm",
         accessorFn: (z) => (z.enabled ? algorithmLabel(z.algorithm) : ""),
         header: ({ column }) => <SortHeader column={column} title={t("Algorithme")} />,
+        meta: { className: "hidden sm:table-cell" },
         cell: ({ row }) => (row.original.enabled ? algorithmLabel(row.original.algorithm) : <span className="text-muted-foreground">—</span>),
       },
       {
         id: "nsec",
         accessorFn: (z) => (z.enabled && z.nsecMode ? nsecLabel[z.nsecMode] : ""),
         header: ({ column }) => <SortHeader column={column} title={t("Preuve d'absence")} />,
+        meta: { className: "hidden sm:table-cell" },
         cell: ({ getValue }) => (getValue() ? <Badge variant="outline">{String(getValue())}</Badge> : <span className="text-muted-foreground">—</span>),
       },
       {
@@ -58,6 +60,7 @@ export default function DnssecPage() {
         accessorFn: (z) => (z.enabled ? (z.nextZskRollover ?? "") : ""),
         enableGlobalFilter: false,
         header: ({ column }) => <SortHeader column={column} title={t("Prochain changement de ZSK")} />,
+        meta: { className: "hidden sm:table-cell" },
         cell: ({ row }) =>
           row.original.enabled && row.original.nextZskRollover ? (
             <span title={formatDateTime(row.original.nextZskRollover)}>{formatRelativeShort(row.original.nextZskRollover)}</span>

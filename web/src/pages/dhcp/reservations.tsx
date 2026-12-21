@@ -76,8 +76,24 @@ export default function ReservationsPage() {
     },
   })
 
-  const columns = React.useMemo<ColumnDef<Reservation>[]>(
-    () => [
+  const columns = React.useMemo<ColumnDef<Reservation>[]>(() => {
+    /** Host name and badges of a reservation. */
+    const host = (r: Reservation) => (
+      <div className="flex flex-wrap items-center gap-1.5">
+        {r.hostname || <span className="text-muted-foreground">—</span>}
+        {hasBoot(r) && (
+          <Badge variant="outline" title={t("Démarrage réseau ou options propres à cet appareil")}>
+            options
+          </Badge>
+        )}
+        {disabledScopes.has(r.scopeId) && (
+          <Badge variant="outline" className="border-warning/50 text-warning @2xl:hidden">
+            {t("étendue désactivée")}
+          </Badge>
+        )}
+      </div>
+    )
+    return [
       {
         accessorKey: "ip",
         header: ({ column }) => <SortHeader column={column} title="IP" />,
@@ -85,7 +101,8 @@ export default function ReservationsPage() {
         cell: ({ row }) => (
           <div>
             <span className="font-mono text-sm">{row.original.ip}</span>
-            {/* Narrow screens: the MAC column is hidden, the MAC goes here. */}
+            {/* Narrow screens: the name and MAC columns are hidden, they go here. */}
+            <div className="text-sm @md:hidden">{host(row.original)}</div>
             <span className="block font-mono text-xs text-muted-foreground @lg:hidden">
               {row.original.mac || (row.original.clientId && `id ${row.original.clientId}`)}
             </span>
@@ -113,21 +130,8 @@ export default function ReservationsPage() {
         id: "hostname",
         accessorFn: (r) => r.hostname ?? "",
         header: ({ column }) => <SortHeader column={column} title={t("Nom d'hôte")} />,
-        cell: ({ row }) => (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {row.original.hostname || <span className="text-muted-foreground">—</span>}
-            {hasBoot(row.original) && (
-              <Badge variant="outline" title={t("Démarrage réseau ou options propres à cet appareil")}>
-                options
-              </Badge>
-            )}
-            {disabledScopes.has(row.original.scopeId) && (
-              <Badge variant="outline" className="border-warning/50 text-warning @2xl:hidden">
-                {t("étendue désactivée")}
-              </Badge>
-            )}
-          </div>
-        ),
+        meta: { className: "hidden @md:table-cell" },
+        cell: ({ row }) => host(row.original),
       },
       {
         id: "scope",
@@ -193,9 +197,8 @@ export default function ReservationsPage() {
             } satisfies ColumnDef<Reservation>,
           ]
         : []),
-    ],
-    [canWrite, disabledScopes],
-  )
+    ]
+  }, [canWrite, disabledScopes])
 
   const scopeItems = scopes.data?.items ?? []
   const empty = !list.isPending && !list.isError && !scope && (list.data?.items ?? []).length === 0

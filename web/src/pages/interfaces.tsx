@@ -26,11 +26,11 @@ function Listener({ l }: { l: DnsListener }) {
   const ok = l.state === "listening"
   return (
     <div className="text-xs">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2">
         <StatusDot tone={ok ? "ok" : "error"} />
         <span className="font-mono">{l.address}</span>
-        <span className="text-muted-foreground uppercase">{l.protocol}</span>
-        {ok && <span className="text-success">{t("écoute")}</span>}
+        <span className="whitespace-nowrap text-muted-foreground uppercase">{l.protocol}</span>
+        {ok && <span className="whitespace-nowrap text-success">{t("écoute")}</span>}
       </div>
       {!ok && <p className="max-w-64 pl-4 whitespace-normal text-destructive">{l.error || t("erreur")}</p>}
     </div>
@@ -155,12 +155,14 @@ export default function InterfacesPage() {
         id: "type",
         accessorFn: (i) => interfaceTypeLabel[i.type ?? "other"],
         header: ({ column }) => <SortHeader column={column} title={t("Type")} />,
+        meta: { label: t("Type") },
         cell: ({ getValue }) => <Badge variant="outline">{getValue() as string}</Badge>,
       },
       {
         id: "up",
         accessorFn: (i) => (i.up ? t("active") : t("inactive")),
         header: ({ column }) => <SortHeader column={column} title={t("État")} />,
+        meta: { label: t("État") },
         enableGlobalFilter: false,
         cell: ({ row }) => (
           <StatusDot
@@ -172,12 +174,14 @@ export default function InterfacesPage() {
       {
         accessorKey: "mac",
         header: "MAC",
+        meta: { label: "MAC" },
         cell: ({ row }) => <span className="font-mono text-xs text-muted-foreground">{row.original.mac || "—"}</span>,
       },
       {
         id: "addresses",
         accessorFn: (i) => sortedAddresses(i).map((a) => `${a.address} ${a.network}`).join(" "),
         header: t("Adresses"),
+        meta: { label: t("Adresses") },
         enableSorting: false,
         cell: ({ row }) => {
           const addrs = sortedAddresses(row.original)
@@ -198,6 +202,7 @@ export default function InterfacesPage() {
         id: "dns",
         accessorFn: (i) => (i.dnsEnabled ? 1 : 0),
         header: ({ column }) => <SortHeader column={column} title="DNS" />,
+        meta: { label: "DNS" },
         enableGlobalFilter: false,
         cell: ({ row }) => {
           const i = row.original
@@ -217,6 +222,7 @@ export default function InterfacesPage() {
         id: "dhcp",
         accessorFn: (i) => (i.dhcpEnabled ? 1 : 0),
         header: ({ column }) => <SortHeader column={column} title="DHCP" />,
+        meta: { label: "DHCP" },
         enableGlobalFilter: false,
         cell: ({ row }) => {
           const i = row.original
@@ -235,6 +241,7 @@ export default function InterfacesPage() {
       {
         id: "listeners",
         header: t("Écoute DNS"),
+        meta: { label: t("Écoute DNS") },
         enableSorting: false,
         enableGlobalFilter: false,
         cell: ({ row }) => {
@@ -285,6 +292,7 @@ export default function InterfacesPage() {
         retrying={list.isFetching}
         getRowId={(i) => i.name ?? String(i.index)}
         searchPlaceholder={t("Rechercher une interface, une IP…")}
+        stacked
         initialSorting={[{ id: "name", desc: false }]}
         empty={t("Aucune interface détectée.")}
         toolbar={

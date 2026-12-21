@@ -303,7 +303,7 @@ function KeysTable({ keys }: { keys: DnssecKey[] }) {
   if (keys.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucune clé.")}</p>
   return (
     <div className="rounded-lg border">
-      <Table>
+      <Table stacked>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead className="text-xs text-muted-foreground">{t("Rôle")}</TableHead>
@@ -323,25 +323,25 @@ function KeysTable({ keys }: { keys: DnssecKey[] }) {
             return (
               <React.Fragment key={id}>
                 <TableRow className={cn(k.state === "retired" && "text-muted-foreground")} data-testid={`key-${k.keyTag}`}>
-                  <TableCell>
+                  <TableCell label={t("Rôle")}>
                     <Badge variant={k.role === "ksk" ? "default" : "secondary"}>{k.role === "ksk" ? "KSK" : "ZSK"}</Badge>
                   </TableCell>
-                  <TableCell className="font-mono tabular-nums">{k.keyTag ?? "—"}</TableCell>
-                  <TableCell className="whitespace-nowrap">{algorithmLabel(k.algorithm)}</TableCell>
-                  <TableCell>
+                  <TableCell label="Tag" className="font-mono tabular-nums">{k.keyTag ?? "—"}</TableCell>
+                  <TableCell label={t("Algorithme")} className="whitespace-nowrap">{algorithmLabel(k.algorithm)}</TableCell>
+                  <TableCell label={t("État")}>
                     {k.state && (
                       <Badge variant="outline" className={keyStateClass[k.state]}>
                         {keyStateLabel[k.state]}
                       </Badge>
                     )}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap" title={formatDateTime(k.createdAt)}>
+                  <TableCell label={t("Créée")} className="whitespace-nowrap" title={formatDateTime(k.createdAt)}>
                     {formatDate(k.createdAt)}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap" title={k.activeAt ? formatDateTime(k.activeAt) : undefined}>
+                  <TableCell label={t("Active depuis")} data-empty={k.activeAt ? undefined : ""} className="whitespace-nowrap" title={k.activeAt ? formatDateTime(k.activeAt) : undefined}>
                     {k.activeAt ? formatDate(k.activeAt) : "—"}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap" title={k.retireAt ? formatDateTime(k.retireAt) : undefined}>
+                  <TableCell label={t("Retrait")} data-empty={k.retireAt ? undefined : ""} className="whitespace-nowrap" title={k.retireAt ? formatDateTime(k.retireAt) : undefined}>
                     {k.retireAt ? formatRelativeShort(k.retireAt) : "—"}
                   </TableCell>
                   <TableCell className="text-right">
