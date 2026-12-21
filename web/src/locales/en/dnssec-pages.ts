@@ -61,7 +61,7 @@ export const dnssecPages: Record<string, string> = {
     "A new signing key is published, then takes over. Nothing to do at the registrar. This change is also made automatically.",
   "Changer la KSK ?": "Change the KSK?",
   "Une nouvelle KSK est créée, avec un nouveau DS. Vous devrez donner ce nouveau DS à votre registrar, puis cliquer sur « J'ai publié le DS ». L'ancienne clé reste active jusque-là.":
-    "A new KSK is created, with a new DS. You will have to give this new DS to your registrar, then click “I published the DS”. The old key stays active until then.",
+    "A new KSK is created, with a new DS. You will have to give this new DS to your registrar, then click \"I published the DS\". The old key stays active until then.",
   "Arrêter la signature de {name} ?": "Stop signing {name}?",
   "Retirez d'abord le DS chez le registrar, sinon la zone devient injoignable pour les résolveurs qui valident.":
     "First remove the DS at the registrar, otherwise the zone becomes unreachable for resolvers that validate.",

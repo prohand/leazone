@@ -58,9 +58,9 @@ export const blockingPages: Record<string, string> = {
   "domaines": "domains",
   "HaGeZi Light (domaines)": "HaGeZi Light (domains)",
   "Leazone reconnaît le format tout seul.": "Leazone recognises the format by itself.",
-  "Lignes « 0.0.0.0 domaine ».": "Lines like “0.0.0.0 domain”.",
+  "Lignes « 0.0.0.0 domaine ».": "Lines like \"0.0.0.0 domain\".",
   "Un domaine par ligne.": "One domain per line.",
-  "Lignes « ||domaine^ ».": "Lines like “||domain^”.",
+  "Lignes « ||domaine^ ».": "Lines like \"||domain^\".",
   "Liste modifiée.": "List changed.",
   "Liste ajoutée. Téléchargement en cours…": "List added. Downloading…",
   "Obligatoire.": "Required.",
@@ -90,7 +90,7 @@ export const blockingPages: Record<string, string> = {
     "Subscribe to a public list (StevenBlack, OISD, HaGeZi…) to start blocking.",
   "Rechercher une liste…": "Search for a list…",
   "Mettre à jour maintenant": "Update now",
-  "Supprimer la liste « {name} » ?": "Delete the list “{name}”?",
+  "Supprimer la liste « {name} » ?": "Delete the list \"{name}\"?",
   "Ses domaines ne seront plus bloqués. Vous pourrez la rajouter plus tard.": "Its domains will no longer be blocked. You can add it again later.",
 
   // allow list and deny list
@@ -139,5 +139,5 @@ export const blockingPages: Record<string, string> = {
   "Pour les appareils qui réessayent sans fin après un NXDOMAIN.": "For devices that keep retrying after an NXDOMAIN.",
   "Mise à jour des listes (heures)": "List update interval (hours)",
   "Entre 1 et 168 (7 jours). Défaut : 24.": "Between 1 and 168 (7 days). Default: 24.",
-  "S'applique là où aucune règle de l'onglet « Où bloquer » ne correspond.": "Applies where no rule of the “Where to block” tab matches.",
+  "S'applique là où aucune règle de l'onglet « Où bloquer » ne correspond.": "Applies where no rule of the \"Where to block\" tab matches.",
 }

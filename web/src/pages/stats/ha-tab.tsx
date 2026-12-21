@@ -90,7 +90,7 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
             <CardDescription>
               {bucket >= 86400
                 ? t("Baux actifs donnés ou renouvelés en dernier par le nœud, en fin de journée. En partage 50/50, les courbes restent proches.")
-                : t("Baux actifs donnés ou renouvelés en dernier par le nœud, en fin de d'heure. En partage 50/50, les courbes restent proches.")}
+                : t("Baux actifs donnés ou renouvelés en dernier par le nœud, en fin d'heure. En partage 50/50, les courbes restent proches.")}
             </CardDescription>
           </CardHeader>
           <CardContent>

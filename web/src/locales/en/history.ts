@@ -49,9 +49,9 @@ export const history: Record<string, string> = {
   "Revenir à cet état ?": "Go back to this state?",
   "Annuler cette modification ?": "Undo this change?",
   "La configuration revient comme juste après « {a} » ({d}). Tout ce qui a été fait depuis est annulé.":
-    "The configuration goes back to how it was right after “{a}” ({d}). Everything done since is undone.",
+    "The configuration goes back to how it was right after \"{a}\" ({d}). Everything done since is undone.",
   "Les valeurs d'avant « {a} » sont remises. Cette annulation sera elle aussi dans l'historique.":
-    "The values from before “{a}” are put back. This undo will be in the history too.",
+    "The values from before \"{a}\" are put back. This undo will be in the history too.",
   "Aperçu": "Preview",
   "{n} modifications seront annulées.": "{n} changes will be undone.",
   "1 modification sera annulée.": "1 change will be undone.",
@@ -116,9 +116,9 @@ export const history: Record<string, string> = {
   "Liste de blocage supprimée": "Blocklist deleted",
   "Domaine ajouté (liste noire/blanche)": "Domain added (deny/allow list)",
   "Domaine retiré (liste noire/blanche)": "Domain removed (deny/allow list)",
-  "Règle « où bloquer » ajoutée": "“Where to block” rule added",
-  "Règle « où bloquer » modifiée": "“Where to block” rule changed",
-  "Règle « où bloquer » supprimée": "“Where to block” rule deleted",
+  "Règle « où bloquer » ajoutée": "\"Where to block\" rule added",
+  "Règle « où bloquer » modifiée": "\"Where to block\" rule changed",
+  "Règle « où bloquer » supprimée": "\"Where to block\" rule deleted",
   "Conservation des journaux modifiée": "Log retention changed",
   "Sauvegarde restaurée": "Backup restored",
   "Modification annulée": "Change undone",
@@ -135,7 +135,7 @@ export const history: Record<string, string> = {
   "Réservation": "Reservation",
   "Liste de blocage": "Blocklist",
   "Domaine (blocage)": "Domain (blocking)",
-  "Règle « où bloquer »": "“Where to block” rule",
+  "Règle « où bloquer »": "\"Where to block\" rule",
   "Réglages": "Settings",
 
   // fields

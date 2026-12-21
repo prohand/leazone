@@ -60,7 +60,7 @@ export const networkPages: Record<string, string> = {
   "Créer une étendue": "Create a scope",
   "Baux de {name}": "Leases of {name}",
   "Au-dessus de {n} % : pensez à agrandir la plage.": "Above {n}%: consider making the range larger.",
-  "VLAN {n} nommé « {name} ».": "VLAN {n} named “{name}”.",
+  "VLAN {n} nommé « {name} ».": "VLAN {n} named \"{name}\".",
   "Numéro entre 1 et 4094.": "Number between 1 and 4094.",
   "Obligatoire.": "Required.",
   "64 caractères au plus.": "At most 64 characters.",

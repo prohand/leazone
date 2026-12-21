@@ -60,7 +60,7 @@ export const statsTabs: Record<string, string> = {
   "Baux servis par chaque nœud": "Leases served by each node",
   "Baux actifs donnés ou renouvelés en dernier par le nœud, en fin de journée. En partage 50/50, les courbes restent proches.":
     "Active leases last given or renewed by the node, at the end of each day. With 50/50 sharing, the lines stay close.",
-  "Baux actifs donnés ou renouvelés en dernier par le nœud, en fin de d'heure. En partage 50/50, les courbes restent proches.":
+  "Baux actifs donnés ou renouvelés en dernier par le nœud, en fin d'heure. En partage 50/50, les courbes restent proches.":
     "Active leases last given or renewed by the node, at the end of each hour. With 50/50 sharing, the lines stay close.",
   "Temps passé primaire": "Time spent as primary",
   "Part de chaque journée où le nœud était primaire.": "Share of each day when the node was primary.",

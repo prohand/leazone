@@ -28,7 +28,7 @@ export const logsPages: Record<string, string> = {
   "Aide : filtre Alias (CNAME)": "Help: Alias (CNAME) filter",
   "Suivre en direct": "Follow live",
   "Le journal des requêtes DNS est désactivé : rien de nouveau n'est enregistré (voir « Conservation »).":
-    "The DNS query log is disabled: nothing new is recorded (see “Retention”).",
+    "The DNS query log is disabled: nothing new is recorded (see \"Retention\").",
   "Aide : type demandé": "Help: requested type",
   "Latence": "Latency",
   "Première réponse": "First answer",
@@ -40,9 +40,9 @@ export const logsPages: Record<string, string> = {
   "Le type que le client a demandé (A, AAAA, HTTPS…), pas celui de la réponse. Un navigateur demande souvent A, AAAA et HTTPS pour chaque site.":
     "The type the client asked for (A, AAAA, HTTPS…), not the type of the answer. A browser often asks for A, AAAA and HTTPS for each site.",
   "Le premier enregistrement renvoyé. Son type est écrit devant quand il diffère du type demandé : « CNAME … » veut dire que le nom est un alias vers un autre nom.":
-    "The first record returned. Its type is written in front when it differs from the requested type: “CNAME …” means that the name is an alias for another name.",
+    "The first record returned. Its type is written in front when it differs from the requested type: \"CNAME …\" means that the name is an alias for another name.",
   "Montre les requêtes dont la réponse commence par un alias (CNAME), quel que soit le type demandé. Les clients demandent rarement un CNAME eux-mêmes : le filtre « Type demandé » sur CNAME est donc presque toujours vide.":
-    "Shows the queries whose answer starts with an alias (CNAME), whatever the requested type. Clients rarely ask for a CNAME themselves, so the “Requested type” filter set to CNAME is almost always empty.",
+    "Shows the queries whose answer starts with an alias (CNAME), whatever the requested type. Clients rarely ask for a CNAME themselves, so the \"Requested type\" filter set to CNAME is almost always empty.",
   "Adresse IP ou réseau non valide (ex. : 192.168.1.10 ou 192.168.1.0/24).": "Invalid IP address or network (e.g. 192.168.1.10 or 192.168.1.0/24).",
   "Filtrer sur ce client": "Filter on this client",
   "Filtrer sur ce nom": "Filter on this name",
@@ -59,7 +59,7 @@ export const logsPages: Record<string, string> = {
   "Événement": "Event",
   "Tous les événements": "All events",
   "Le journal DHCP est désactivé : rien de nouveau n'est enregistré (voir « Conservation »).":
-    "The DHCP log is disabled: nothing new is recorded (see “Retention”).",
+    "The DHCP log is disabled: nothing new is recorded (see \"Retention\").",
   "Interface / relais": "Interface / relay",
   "Aucun événement pour ces filtres.": "No event for these filters.",
   "Aucun événement DHCP pour l'instant.": "No DHCP event yet.",

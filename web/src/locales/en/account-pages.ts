@@ -24,7 +24,7 @@ export const accountPages: Record<string, string> = {
   "Créée le {d} · Dernière utilisation : {r}": "Created on {d} · Last used: {r}",
   "Renommer": "Rename",
   "Supprimer cette passkey ?": "Delete this passkey?",
-  "« {name} » ne pourra plus servir à vous connecter.": "You will no longer be able to sign in with “{name}”.",
+  "« {name} » ne pourra plus servir à vous connecter.": "You will no longer be able to sign in with \"{name}\".",
   "Passkey renommée.": "Passkey renamed.",
   "Renommer la passkey": "Rename the passkey",
 
@@ -63,7 +63,7 @@ export const accountPages: Record<string, string> = {
   "Cette session": "This session",
   "Fermer": "Close",
   "Fermer cette session ?": "Close this session?",
-  "L'appareil « {name} » ({ip}) sera déconnecté.": "The device “{name}” ({ip}) will be signed out.",
+  "L'appareil « {name} » ({ip}) sera déconnecté.": "The device \"{name}\" ({ip}) will be signed out.",
   "Fermer la session": "Close the session",
 
   // API tokens
@@ -84,7 +84,7 @@ export const accountPages: Record<string, string> = {
   "Jeton créé": "Token created",
   "Utilisez-le dans l'en-tête Authorization: Bearer de vos scripts.": "Use it in the Authorization: Bearer header of your scripts.",
   "Révoquer ce jeton ?": "Revoke this token?",
-  "Les scripts qui utilisent « {name} » ne pourront plus accéder à l'API.": "Scripts that use “{name}” will no longer have access to the API.",
+  "Les scripts qui utilisent « {name} » ne pourront plus accéder à l'API.": "Scripts that use \"{name}\" will no longer have access to the API.",
   "Créer un jeton d'API": "Create an API token",
   "Le jeton ne sera affiché qu'une seule fois.": "The token will be shown only once.",
   "Ex. : sauvegarde nocturne": "E.g. nightly backup",

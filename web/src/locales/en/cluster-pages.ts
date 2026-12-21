@@ -37,16 +37,16 @@ export const clusterPages: Record<string, string> = {
     "will be applied on the primary and copied to all nodes. It may replace a more recent change: check its content first.",
   "Ignorer ce conflit ?": "Dismiss this conflict?",
   "La modification perdue ne sera pas appliquée. Elle reste visible dans la liste comme « ignorée ».":
-    "The lost change will not be applied. It stays in the list as “dismissed”.",
+    "The lost change will not be applied. It stays in the list as \"dismissed\".",
   "Réappliquer les {n} modifications en attente ?": "Apply all pending changes again ({n})?",
   "Elles seront appliquées sur le primaire dans l'ordre où elles ont été faites, puis copiées sur tous les nœuds. Elles":
     "They will be applied on the primary in the order they were made, then copied to all nodes. They",
   "remplacent": "replace",
   "les modifications plus récentes des mêmes éléments, et une suppression perdue supprime l'élément. Tout ou rien : si une seule échoue, aucune n'est appliquée. Après une restauration de sauvegarde, préférez « Tout ignorer ».":
-    "more recent changes to the same items, and a lost deletion deletes the item. All or nothing: if one fails, none is applied. After restoring a backup, prefer “Dismiss all”.",
+    "more recent changes to the same items, and a lost deletion deletes the item. All or nothing: if one fails, none is applied. After restoring a backup, prefer \"Dismiss all\".",
   "Ignorer les {n} conflits en attente ?": "Dismiss all pending conflicts ({n})?",
   "Aucune de ces modifications perdues ne sera appliquée. Elles restent visibles dans la liste comme « ignorées ».":
-    "None of these lost changes will be applied. They stay in the list as “dismissed”.",
+    "None of these lost changes will be applied. They stay in the list as \"dismissed\".",
 
   // page and actions
   "Resynchro demandée aux nœuds secondaires.": "Resync requested from the secondary nodes.",
@@ -113,7 +113,7 @@ export const clusterPages: Record<string, string> = {
   "Protection partielle : si seul le lien entre les deux nœuds est coupé, les deux peuvent devenir primaires. Préférez le conteneur témoin.":
     "Partial protection: if only the link between the two nodes is down, both may become primary. Prefer the witness container.",
   "Pas de bascule automatique : utilisez « Promouvoir ce nœud » si le primaire est perdu.":
-    "No automatic failover: use “Promote this node” if the primary is lost.",
+    "No automatic failover: use \"Promote this node\" if the primary is lost.",
   "IP virtuelle": "Virtual IP",
   "Adresse unique qui suit le nœud primaire.": "Single address that follows the primary node.",
   "Portée par ce nœud": "Held by this node",
@@ -169,7 +169,7 @@ export const clusterPages: Record<string, string> = {
   "Retour du primaire d'origine": "Return of the original primary",
   "Il reprend la main après le délai, une fois sa synchro vérifiée.": "It takes over again after the delay, once its sync is checked.",
   "Manuel": "Manual",
-  "Avec le bouton « Rebasculer ».": "With the “Fail back” button.",
+  "Avec le bouton « Rebasculer ».": "With the \"Fail back\" button.",
   "Délai avant le retour (s)": "Delay before the return (s)",
   "= {d} de synchro sans erreur. Défaut : 300 (5 min).": "= {d} of sync without errors. Default: 300 (5 min).",
   "Défaut : 300 (5 min).": "Default: 300 (5 min).",
@@ -230,7 +230,7 @@ export const clusterPages: Record<string, string> = {
   "Une adresse libre portée par le serveur primaire : les clients gardent la même IP de DNS après une bascule.":
     "A free address held by the primary server: clients keep the same DNS IP after a failover.",
   "Demande la capability NET_ADMIN : ajoutez « - NET_ADMIN » sous cap_add dans le compose des deux serveurs.":
-    "Needs the NET_ADMIN capability: add “- NET_ADMIN” under cap_add in the compose file of both servers.",
+    "Needs the NET_ADMIN capability: add \"- NET_ADMIN\" under cap_add in the compose file of both servers.",
   "Conteneur témoin sur une 3e machine (conseillé)": "Witness container on a 3rd machine (recommended)",
   "Petite VM, NAS, Raspberry Pi. Évite d'avoir deux primaires en même temps.": "Small VM, NAS, Raspberry Pi. Avoids having two primaries at the same time.",
   "Sans 3e machine : lien entre les deux serveurs + ping d'adresses toujours présentes":
