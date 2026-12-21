@@ -15,6 +15,7 @@ export const qk = {
   tokens: ["me", "tokens"] as const,
   users: ["users"] as const,
   securitySettings: ["settings", "security"] as const,
+  ssoSettings: ["settings", "sso"] as const,
   generalSettings: ["settings", "general"] as const,
   update: ["system", "update"] as const,
   clusterSetup: ["cluster", "setup"] as const,
@@ -22,6 +23,10 @@ export const qk = {
   acme: ["settings", "tls", "acme"] as const,
   notifications: ["settings", "notifications"] as const,
   audit: (q: string, action: string) => ["audit", q, action] as const,
+  history: ["history"] as const,
+  historyList: (q: string, kind: string) => ["history", "list", q, kind] as const,
+  historyEntry: (id: string) => ["history", "entry", id] as const,
+  historyPreview: (id: string, action: string) => ["history", "preview", id, action] as const,
   interfaces: ["interfaces"] as const,
   dns: ["dns"] as const,
   dnsSettings: ["dns", "settings"] as const,
@@ -30,11 +35,18 @@ export const qk = {
   zone: (id: string) => ["dns", "zones", id] as const,
   records: (id: string) => ["dns", "zones", id, "records"] as const,
   forwarders: ["dns", "forwarders"] as const,
+  dnsViews: ["dns", "views"] as const,
+  secondaryZones: ["dns", "secondary-zones"] as const,
+  secondaryZone: (id: string) => ["dns", "secondary-zones", id] as const,
+  secondaryRecords: (id: string, search: string) => ["dns", "secondary-zones", id, "records", search] as const,
   tsigKeys: ["dns", "tsig-keys"] as const,
   vlans: ["vlans"] as const,
   dhcp: ["dhcp"] as const,
   dhcpStatus: ["dhcp", "status"] as const,
-  dhcp6: ["dhcp", "v6"] as const,
+  dhcp6: ["dhcp", "v6", "service"] as const,
+  scopes6: ["dhcp", "v6", "scopes"] as const,
+  reservations6: ["dhcp", "v6", "reservations"] as const,
+  leases6: (f: LeaseFilters) => ["dhcp", "v6", "leases", f] as const,
   scopes: ["dhcp", "scopes"] as const,
   reservations: (scope?: string) => ["dhcp", "reservations", scope ?? ""] as const,
   leasesAll: ["dhcp", "leases"] as const,
@@ -49,6 +61,7 @@ export const qk = {
   blockLists: ["blocking", "lists"] as const,
   blockRules: ["blocking", "rules"] as const,
   blockPolicies: ["blocking", "policies"] as const,
+  blockServices: ["blocking", "services"] as const,
   dnssec: ["dnssec"] as const,
   dnssecZones: ["dnssec", "zones"] as const,
   dnssecZone: (id: string) => ["dnssec", "zones", id] as const,
@@ -60,6 +73,7 @@ export const qk = {
   logSettings: ["logs", "settings"] as const,
   logStatus: ["logs", "status"] as const,
   backups: ["backups"] as const,
+  backupDestinations: ["backup-destinations"] as const,
 }
 
 export type LeaseFilters = {
@@ -97,6 +111,22 @@ export const newDevicesQuery = (days = 1) =>
     staleTime: 60_000,
   })
 
+/** Every device known, active or not. */
+export const inventoryQuery = queryOptions({
+  queryKey: ["dhcp", "inventory"] as const,
+  queryFn: () => api.get("/devices"),
+  refetchInterval: 30_000,
+})
+
+/** One device, by MAC or IP address (404: unknown). */
+export const inventoryDeviceQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["dhcp", "inventory", id] as const,
+    queryFn: () => api.get("/devices/{id}", { params: { id } }),
+    retry: false,
+    staleTime: 30_000,
+  })
+
 /** Last check for a new release (admins only). */
 export const updateQuery = queryOptions({
   queryKey: qk.update,
@@ -109,6 +139,27 @@ export const dhcp6Query = queryOptions({
   queryFn: () => api.get("/dhcp/v6"),
   refetchInterval: 30_000,
 })
+
+export const scopes6Query = queryOptions({
+  queryKey: qk.scopes6,
+  queryFn: () => api.get("/dhcp/v6/scopes"),
+  refetchInterval: 10_000,
+})
+
+export const reservations6Query = queryOptions({
+  queryKey: qk.reservations6,
+  queryFn: () => api.get("/dhcp/v6/reservations"),
+})
+
+export const leases6Query = (f: Omit<LeaseFilters, "vlan">) =>
+  queryOptions({
+    queryKey: qk.leases6(f),
+    queryFn: () =>
+      api.get("/dhcp/v6/leases", {
+        query: { scope: f.scope, state: f.state === "offered" ? undefined : f.state, all: f.all ? true : undefined },
+      }),
+    refetchInterval: 5000,
+  })
 
 export const clusterSetupQuery = queryOptions({
   queryKey: qk.clusterSetup,
@@ -141,9 +192,41 @@ export const dnsSettingsQuery = queryOptions({
   queryFn: () => api.get("/dns/settings"),
 })
 
+export const dnsViewsQuery = queryOptions({
+  queryKey: qk.dnsViews,
+  queryFn: () => api.get("/dns/views"),
+})
+
 export const zonesQuery = queryOptions({
   queryKey: qk.zones,
   queryFn: () => api.get("/dns/zones"),
+})
+
+// The copies change on their own (another server decides): refreshed regularly.
+export const secondaryZonesQuery = queryOptions({
+  queryKey: qk.secondaryZones,
+  queryFn: () => api.get("/dns/secondary-zones"),
+  refetchInterval: 15_000,
+})
+
+export const secondaryZoneQuery = (id: string) =>
+  queryOptions({
+    queryKey: qk.secondaryZone(id),
+    queryFn: () => api.get("/dns/secondary-zones/{id}", { params: { id } }),
+    refetchInterval: (q) => (q.state.data?.status?.refreshing || q.state.data?.status?.state === "empty" ? 2_000 : 15_000),
+  })
+
+/** Copied records matching `search`, 1000 at most (`total` counts them all). */
+export const secondaryRecordsQuery = (id: string, search: string) =>
+  queryOptions({
+    queryKey: qk.secondaryRecords(id, search),
+    queryFn: () => api.get("/dns/secondary-zones/{id}/records", { params: { id }, query: { search, limit: 1000 } }),
+    placeholderData: (prev) => prev,
+  })
+
+export const tsigKeysQuery = queryOptions({
+  queryKey: qk.tsigKeys,
+  queryFn: () => api.get("/dns/tsig-keys"),
 })
 
 export const zoneQuery = (id: string) =>
@@ -275,6 +358,11 @@ export const blockPoliciesQuery = queryOptions({
   queryFn: () => api.get("/blocking/policies"),
 })
 
+export const blockServicesQuery = queryOptions({
+  queryKey: qk.blockServices,
+  queryFn: () => api.get("/blocking/services"),
+})
+
 export const dnssecZonesQuery = queryOptions({
   queryKey: qk.dnssecZones,
   queryFn: () => api.get("/dnssec/zones"),
@@ -311,6 +399,13 @@ export const logStatusQuery = queryOptions({
 export const logSettingsQuery = queryOptions({
   queryKey: qk.logSettings,
   queryFn: () => api.get("/logs/settings"),
+})
+
+export const backupDestinationsQuery = queryOptions({
+  queryKey: qk.backupDestinations,
+  queryFn: () => api.get("/backup/destinations"),
+  // A send runs in the background: follow it closely.
+  refetchInterval: (q) => (q.state.data?.items.some((d) => d.sending) ? 2_000 : 30_000),
 })
 
 export const backupsQuery = queryOptions({

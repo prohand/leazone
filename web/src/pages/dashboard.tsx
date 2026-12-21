@@ -14,6 +14,7 @@ import {
   Timer,
   TriangleAlert,
   Activity,
+  X,
   type LucideIcon,
 } from "lucide-react"
 import { meQuery } from "@/api/queries"
@@ -26,12 +27,14 @@ import { QueryChart } from "@/components/query-chart"
 import { StatusDot } from "@/components/status-dot"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useDismissed } from "@/hooks/use-dismissed"
 import { useDashboard } from "@/hooks/use-dashboard"
 import { useCurrentUser } from "@/hooks/use-session"
 import { humanDuration } from "@/lib/dns"
-import { fmtInt, fmtOneDecimal, formatPct, hhmm } from "@/lib/logs"
+import { fmtInt, formatRate, formatPct, hhmm } from "@/lib/logs"
 import { can } from "@/lib/permissions"
 import { clientPath } from "@/lib/clients"
 import { useDashboardLayout, type BlockId } from "@/lib/dashboard-layout"
@@ -40,7 +43,6 @@ import { cn } from "@/lib/utils"
 import type { ClusterRole } from "@/api/types"
 import { LOCALE } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { t as translate } from "@/lib/i18n"
 
 /* Dashboard of this node: live figures from the /events stream (polling as a fallback). */
 
@@ -56,8 +58,8 @@ export default function DashboardPage() {
   const blocks: Record<BlockId, React.ReactNode> = {
     kpis: (
       <>
-        <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
-          <Kpi title={t("Requêtes/s")} icon={Gauge} value={d ? fmtOneDecimal.format(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} />
+        <div className={cn("grid grid-cols-2 gap-3 sm:gap-4", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
+          <Kpi title={t("Requêtes/s")} icon={Gauge} value={d ? formatRate(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} />
           <Kpi
             title={t("Requêtes 24 h")}
             icon={Activity}
@@ -203,6 +205,7 @@ export default function DashboardPage() {
         </Alert>
       )}
       <ListenerAlert listeners={d?.setup?.dnsListeners} />
+      <GettingStarted dashboard={d} />
       <div className="space-y-6">
         {layout.order
           .filter((id) => !layout.hidden.includes(id))
@@ -215,8 +218,6 @@ export default function DashboardPage() {
       {layout.hidden.length === layout.order.length && (
         <p className="text-sm text-muted-foreground">{t("Tous les blocs sont cachés : utilisez « Personnaliser » pour en afficher.")}</p>
       )}
-
-      <GettingStarted dashboard={d} />
     </>
   )
 }
@@ -282,16 +283,16 @@ function Kpi({
   tone?: "warning"
 }) {
   const card = (
-    <Card className={cn("h-full gap-2 py-5", to && "transition-colors hover:bg-muted/40")}>
-      <CardHeader className="flex flex-row items-center justify-between px-5">
+    <Card className={cn("h-full gap-2 py-4 sm:py-5", to && "transition-colors hover:bg-muted/40")}>
+      <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 sm:px-5">
         <CardDescription className="text-sm font-medium">{title}</CardDescription>
         <Icon className="size-4 text-muted-foreground" />
       </CardHeader>
-      <CardContent className="px-5">
+      <CardContent className="px-4 sm:px-5">
         {value === undefined ? (
           <Skeleton className="h-9 w-20" />
         ) : (
-          <div className="text-3xl font-semibold tracking-tight" data-testid={`kpi-${title}`}>
+          <div className="text-2xl font-semibold tracking-tight sm:text-3xl" data-testid={`kpi-${title}`}>
             {value}
           </div>
         )}
@@ -349,26 +350,30 @@ function TopCard({
           <p className="text-sm text-muted-foreground">{t("Rien pour l'instant.")}</p>
         ) : (
           <ol className="-mx-2 space-y-0.5">
-            {list.map((t, i) => (
-              <li key={t.name ?? i}>
+            {list.map((x, i) => (
+              <li key={x.name ?? i}>
                 <Link
-                  to={linkOf(t)}
-                  aria-label={translate((t.count ?? 0) > 1 ? "{l} ({n} requêtes)" : "{l} ({n} requête)", { l: linkLabel(t), n: fmtInt.format(t.count ?? 0) })}
+                  to={linkOf(x)}
+                  aria-label={
+                    (x.count ?? 0) > 1
+                      ? t("{l} ({n} requêtes)", { l: linkLabel(x), n: fmtInt.format(x.count ?? 0) })
+                      : t("{l} ({n} requête)", { l: linkLabel(x), n: fmtInt.format(x.count ?? 0) })
+                  }
                   className="group flex items-center gap-2 rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
                   <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-baseline gap-2">
-                      <span className={cn(sub?.(t) ? "shrink-0" : "truncate", mono && "font-mono text-xs")} title={t.name}>
-                        {t.name}
+                      <span className={cn("truncate", sub?.(x) && "max-w-[70%] shrink-0", mono && "font-mono text-xs")} title={x.name}>
+                        {x.name}
                       </span>
-                      {sub?.(t) && <span className="truncate text-xs text-muted-foreground">{sub(t)}</span>}
+                      {sub?.(x) && <span className="truncate text-xs text-muted-foreground">{sub(x)}</span>}
                     </span>
                     <span className="mt-0.5 block h-1 w-full rounded-full bg-muted" aria-hidden>
-                      <span className={cn("block h-1 rounded-full", barClass)} style={{ width: `${((t.count ?? 0) / max) * 100}%` }} />
+                      <span className={cn("block h-1 rounded-full", barClass)} style={{ width: `${((x.count ?? 0) / max) * 100}%` }} />
                     </span>
                   </span>
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmtInt.format(t.count ?? 0)}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmtInt.format(x.count ?? 0)}</span>
                 </Link>
               </li>
             ))}
@@ -530,19 +535,19 @@ function TypesCard({ items, total, loading }: { items?: TopCount[]; total: numbe
           <p className="text-sm text-muted-foreground">{t("Rien pour l'instant.")}</p>
         ) : (
           <ul className="-mx-2 space-y-0.5">
-            {list.map((t) => (
-              <li key={t.name}>
+            {list.map((x) => (
+              <li key={x.name}>
                 <Link
-                  to={`/logs?tab=dns&period=24h&type=${encodeURIComponent(t.name ?? "")}`}
-                  aria-label={translate("Voir les requêtes {n} ({c})", { n: t.name ?? "", c: fmtInt.format(t.count ?? 0) })}
+                  to={`/logs?tab=dns&period=24h&type=${encodeURIComponent(x.name ?? "")}`}
+                  aria-label={t("Voir les requêtes {n} ({c})", { n: x.name ?? "", c: fmtInt.format(x.count ?? 0) })}
                   className="flex items-center gap-3 rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
-                  <span className="w-14 shrink-0 font-mono text-xs">{t.name}</span>
+                  <span className="w-14 shrink-0 font-mono text-xs">{x.name}</span>
                   <span className="h-1.5 flex-1 rounded-full bg-muted" aria-hidden>
-                    <span className="block h-1.5 rounded-full bg-series-1" style={{ width: `${((t.count ?? 0) / max) * 100}%` }} />
+                    <span className="block h-1.5 rounded-full bg-series-1" style={{ width: `${((x.count ?? 0) / max) * 100}%` }} />
                   </span>
-                  <span className="w-14 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmtInt.format(t.count ?? 0)}</span>
-                  <span className="w-12 shrink-0 text-right text-xs tabular-nums">{total ? formatPct(((t.count ?? 0) / total) * 100) : "—"}</span>
+                  <span className="w-14 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmtInt.format(x.count ?? 0)}</span>
+                  <span className="w-12 shrink-0 text-right text-xs tabular-nums">{total ? formatPct(((x.count ?? 0) / total) * 100) : "—"}</span>
                 </Link>
               </li>
             ))}
@@ -597,7 +602,7 @@ function BlockingCard({ b }: { b: DashboardBlocking }) {
         <CardContent>
           <div className="text-3xl font-semibold tracking-tight">{formatPct(b.percent)}</div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {t("{b} bloquées sur {q} requêtes", { b: fmtInt.format(b.blocked ?? 0), q: fmtInt.format(b.queries ?? 0) })}
+            {t("Requêtes bloquées : {b} sur {q}", { b: fmtInt.format(b.blocked ?? 0), q: fmtInt.format(b.queries ?? 0) })}
           </p>
         </CardContent>
       </Card>
@@ -634,12 +639,13 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
   const user = useCurrentUser()
   const me = useQuery(meQuery)
   const isAdmin = can(user?.role, "admin")
+  const [closed, close] = useDismissed("leazone.gettingStarted")
   if (!me.data || !dashboard) return null
 
   // Certificate, listeners and forwarders come with the live dashboard: a step done elsewhere is ticked at once.
   const setup = dashboard.setup
   const listening = (setup?.dnsListeners ?? []).some((l) => l.state === "listening")
-  const forwarders = (dashboard.forwarders?.length ?? 0) > 0
+  const forwarders = !!setup?.recursive || (dashboard.forwarders?.length ?? 0) > 0
   const scopes = (dashboard.dhcp?.scopes?.length ?? 0) > 0
   const adminStep = (label: string, done: boolean, to: string): Step => ({
     label,
@@ -654,16 +660,24 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
     adminStep(t("Ajouter un redirecteur (ex. : Quad9)"), forwarders, "/dns/forwarders?new=1"),
     adminStep(t("Créer une étendue DHCP"), scopes, "/dhcp/scopes?new=1"),
   ]
-  if (steps.every((s) => s.done)) return null
+  if (closed || steps.every((s) => s.done)) return null
+  const left = steps.filter((s) => !s.done).length
 
   return (
-    <Card className="mt-6">
+    <Card className="mb-6 gap-4" data-testid="getting-started">
       <CardHeader>
         <CardTitle>{user?.username ? t("Bien démarrer, {u}", { u: user.username }) : t("Bien démarrer")}</CardTitle>
-        <CardDescription>{t("Quelques étapes pour finir l'installation de Leazone.")}</CardDescription>
+        <CardDescription>
+          {t("Quelques étapes pour finir l'installation de Leazone.")} {t(left > 1 ? "{n} étapes restantes." : "{n} étape restante.", { n: left })}
+        </CardDescription>
+        <CardAction>
+          <Button variant="ghost" size="icon-sm" aria-label={t("Masquer « Bien démarrer »")} title={t("Masquer « Bien démarrer »")} onClick={close}>
+            <X />
+          </Button>
+        </CardAction>
       </CardHeader>
       <CardContent>
-        <ul className="divide-y rounded-lg border">
+        <ul className="grid gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
           {steps.map((s) => {
             const Icon = s.done ? CircleCheck : Circle
             const body = (
@@ -677,11 +691,11 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
             return (
               <li key={s.label}>
                 {s.to && !s.done ? (
-                  <Link to={s.to} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50">
+                  <Link to={s.to} className="-mx-2 flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-muted/50">
                     {body}
                   </Link>
                 ) : (
-                  <div className="flex items-center gap-3 px-4 py-3">{body}</div>
+                  <div className="flex items-center gap-3 py-2">{body}</div>
                 )}
               </li>
             )

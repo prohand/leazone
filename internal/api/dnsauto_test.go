@@ -89,7 +89,8 @@ func TestZoneScopedToken(t *testing.T) {
 	}
 	checked := 0
 	for _, r := range h.srv.Routes() {
-		if allowed[r.Method+" "+r.Path] || r.Path == "/events" {
+		// The callback of the SSO always redirects to a page (sso_test.go).
+		if allowed[r.Method+" "+r.Path] || r.Path == "/events" || r.Path == ssoCallbackPath {
 			continue
 		}
 		path := r.Path

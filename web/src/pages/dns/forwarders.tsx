@@ -19,9 +19,11 @@ import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { WriteGuard } from "@/components/read-only"
 import { LoadError } from "@/components/form-field"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { formatLatency, forwarderTarget, protocolLabel } from "@/lib/dns"
 import { formatDateTime } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { ForwarderDialog } from "./forwarder-dialog"
 
 /** Full input of a saved forwarder, used for PUT (enable switch, reorder). */
@@ -32,13 +34,13 @@ function inputOf(f: Forwarder, patch: Partial<ForwarderInput> = {}): ForwarderIn
 
 function Health({ f }: { f: Forwarder }) {
   const h = f.health
-  if (f.enabled === false) return <Badge variant="outline">désactivé</Badge>
+  if (f.enabled === false) return <Badge variant="outline">{t("désactivé")}</Badge>
   if (!h || !h.lastCheckAt)
-    return <StatusDot tone="off" label={<span className="text-xs text-muted-foreground">pas encore testé</span>} />
+    return <StatusDot tone="off" label={<span className="text-xs text-muted-foreground">{t("pas encore testé")}</span>} />
   const latency = formatLatency(h.lastLatencyMs)
   if (h.healthy)
     return (
-      <span title={h.lastCheckAt ? `Vérifié le ${formatDateTime(h.lastCheckAt)}` : undefined}>
+      <span title={h.lastCheckAt ? t("Vérifié le {d}", { d: formatDateTime(h.lastCheckAt) }) : undefined}>
         <StatusDot tone="ok" label={<span className="text-xs text-muted-foreground tabular-nums">{latency || "OK"}</span>} />
       </span>
     )
@@ -46,10 +48,10 @@ function Health({ f }: { f: Forwarder }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <span tabIndex={0} className="cursor-help">
-          <StatusDot tone="error" label={<span className="text-xs text-destructive">en panne</span>} />
+          <StatusDot tone="error" label={<span className="text-xs text-destructive">{t("en panne")}</span>} />
         </span>
       </TooltipTrigger>
-      <TooltipContent className="max-w-xs">{h.lastError || "Ne répond pas."}</TooltipContent>
+      <TooltipContent className="max-w-xs">{h.lastError || t("Ne répond pas.")}</TooltipContent>
     </Tooltip>
   )
 }
@@ -106,19 +108,19 @@ function ForwarderRow({
             {tls &&
               (f.tlsVerify === false ? (
                 <Badge variant="outline" className="border-warning/50 text-warning">
-                  <TriangleAlert /> certificat non vérifié
+                  <TriangleAlert /> {t("certificat non vérifié")}
                 </Badge>
               ) : (
                 <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                  <ShieldCheck className="size-3.5" /> vérification TLS
+                  <ShieldCheck className="size-3.5" /> {t("vérification TLS")}
                 </span>
               ))}
           </div>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap">
-        <Button variant="outline" size="sm" onClick={onTest} disabled={testing} aria-label={`Tester ${forwarderTarget(f)}`}>
-          {testing ? <Loader2 className="animate-spin" /> : <FlaskConical />} Tester
+        <Button variant="outline" size="sm" onClick={onTest} disabled={testing} aria-label={t("Tester {name}", { name: forwarderTarget(f) })}>
+          {testing ? <Loader2 className="animate-spin" /> : <FlaskConical />} {t("Tester")}
         </Button>
         {canEdit && (
           <>
@@ -127,27 +129,27 @@ function ForwarderRow({
               checked={f.enabled !== false}
               disabled={busy}
               onCheckedChange={onToggle}
-              aria-label={f.enabled === false ? `Activer ${forwarderTarget(f)}` : `Désactiver ${forwarderTarget(f)}`}
+              aria-label={f.enabled === false ? t("Activer {name}", { name: forwarderTarget(f) }) : t("Désactiver {name}", { name: forwarderTarget(f) })}
             />
-            <Button variant="ghost" size="icon-sm" aria-label={`Monter ${forwarderTarget(f)}`} disabled={busy || index === 0} onClick={() => onMove(-1)}>
+            <Button variant="ghost" size="icon-sm" aria-label={t("Monter {name}", { name: forwarderTarget(f) })} disabled={busy || index === 0} onClick={() => onMove(-1)}>
               <ArrowUp />
             </Button>
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={`Descendre ${forwarderTarget(f)}`}
+              aria-label={t("Descendre {name}", { name: forwarderTarget(f) })}
               disabled={busy || index === count - 1}
               onClick={() => onMove(1)}
             >
               <ArrowDown />
             </Button>
-            <Button variant="ghost" size="icon-sm" aria-label={`Modifier ${forwarderTarget(f)}`} onClick={onEdit}>
+            <Button variant="ghost" size="icon-sm" aria-label={t("Modifier {name}", { name: forwarderTarget(f) })} onClick={onEdit}>
               <Pencil />
             </Button>
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={`Supprimer ${forwarderTarget(f)}`}
+              aria-label={t("Supprimer {name}", { name: forwarderTarget(f) })}
               className="text-muted-foreground hover:text-destructive"
               onClick={onDelete}
             >
@@ -188,10 +190,11 @@ export default function ForwardersPage() {
       api.put("/dns/forwarders/{id}", { params: { id: v.f.id ?? "" }, body: inputOf(v.f, v.patch) }),
     onSettled: refresh,
   })
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/dns/forwarders/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success("Redirecteur supprimé.")
+    mutationFn: (id: string) => api.deleteTracked("/dns/forwarders/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Redirecteur supprimé."), entry)
       refresh()
     },
   })
@@ -200,10 +203,10 @@ export default function ForwardersPage() {
     onSuccess: (r, f) => {
       const answers = (r.answers ?? []).slice(0, 3).join("\n")
       if (r.ok)
-        toast.success(`${forwarderTarget(f)} répond en ${formatLatency(r.latencyMs)}`, {
+        toast.success(t("{name} répond en {ms}", { name: forwarderTarget(f), ms: formatLatency(r.latencyMs) }), {
           description: answers || r.rcode,
         })
-      else toast.error(`${forwarderTarget(f)} ne répond pas`, { description: r.error || r.rcode })
+      else toast.error(t("{name} ne répond pas", { name: forwarderTarget(f) }), { description: r.error || r.rcode })
       void qc.invalidateQueries({ queryKey: qk.forwarders })
     },
   })
@@ -239,7 +242,7 @@ export default function ForwardersPage() {
           onToggle={(v) =>
             update.mutate(
               { f, patch: { enabled: v } },
-              { onSuccess: () => toast.success(v ? "Redirecteur activé." : "Redirecteur désactivé.") },
+              { onSuccess: () => toast.success(v ? t("Redirecteur activé.") : t("Redirecteur désactivé.")) },
             )
           }
           onMove={(dir) => update.mutate({ f, patch: { position: i + dir } })}
@@ -253,13 +256,13 @@ export default function ForwardersPage() {
   return (
     <>
       <PageHeader
-        title="Redirecteurs"
-        description="Serveurs DNS qui résolvent les noms externes, dans l'ordre : si un redirecteur ne répond pas, Leazone passe au suivant."
+        title={t("Redirecteurs")}
+        description={t("Serveurs DNS qui résolvent les noms externes, dans l'ordre : si un redirecteur ne répond pas, Leazone passe au suivant.")}
         actions={
           perms.allowed("config.write") && (
             <WriteGuard>
               <Button onClick={() => setEditing({ forwarder: null })} data-shortcut="new" aria-keyshortcuts="n">
-                <Plus /> Ajouter un redirecteur
+                <Plus /> {t("Ajouter un redirecteur")}
               </Button>
             </WriteGuard>
           )
@@ -273,17 +276,19 @@ export default function ForwardersPage() {
         <div className="space-y-8">
           <section className="space-y-3">
             <div>
-              <h2 className="text-lg font-semibold">Redirecteurs globaux</h2>
-              <p className="text-sm text-muted-foreground">Utilisés pour tous les noms qui ne sont pas dans une zone locale.</p>
+              <h2 className="text-lg font-semibold">{t("Redirecteurs globaux")}</h2>
+              <p className="text-sm text-muted-foreground">{t("Utilisés pour tous les noms qui ne sont pas dans une zone locale.")}</p>
             </div>
             {recursive && (
               <div className="flex items-start gap-3 rounded-md border border-brand/30 bg-brand/5 p-3 text-sm" data-testid="recursive-note">
                 <Globe className="mt-0.5 size-4 shrink-0 text-brand" />
                 <p>
-                  <span className="font-medium">Résolution récursive active :</span> Leazone interroge lui-même les serveurs racine, les
-                  redirecteurs globaux ne sont pas utilisés. Les redirecteurs conditionnels restent utilisés.{" "}
+                  <span className="font-medium">{t("Résolution récursive active :")}</span>{" "}
+                  {t(
+                    "Leazone interroge lui-même les serveurs racine, les redirecteurs globaux ne sont pas utilisés. Les redirecteurs conditionnels restent utilisés.",
+                  )}{" "}
                   <Link to="/settings?tab=dns" className="text-brand hover:underline">
-                    Paramètres DNS
+                    {t("Paramètres DNS")}
                   </Link>
                 </p>
               </div>
@@ -291,12 +296,12 @@ export default function ForwardersPage() {
             {groups.global.length === 0 && recursive ? null : groups.global.length === 0 ? (
               <EmptyState
                 icon={Forward}
-                title="Aucun redirecteur global"
-                description="Sans redirecteur, Leazone ne répond qu'aux noms de ses zones locales."
+                title={t("Aucun redirecteur global")}
+                description={t("Sans redirecteur, Leazone ne répond qu'aux noms de ses zones locales.")}
                 action={
                   canEdit && (
                     <Button onClick={() => setEditing({ forwarder: null })}>
-                      <Plus /> Ajouter un redirecteur
+                      <Plus /> {t("Ajouter un redirecteur")}
                     </Button>
                   )
                 }
@@ -309,14 +314,14 @@ export default function ForwardersPage() {
 
           <section className="space-y-3">
             <div>
-              <h2 className="text-lg font-semibold">Redirecteurs conditionnels</h2>
+              <h2 className="text-lg font-semibold">{t("Redirecteurs conditionnels")}</h2>
               <p className="text-sm text-muted-foreground">
-                Envoient un domaine précis (et ses sous-domaines) à un autre serveur, par exemple le DNS de l'entreprise.
+                {t("Envoient un domaine précis (et ses sous-domaines) à un autre serveur, par exemple le DNS de l'entreprise.")}
               </p>
             </div>
             {groups.conditional.length === 0 ? (
               <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-                Aucun redirecteur conditionnel.
+                {t("Aucun redirecteur conditionnel.")}
               </p>
             ) : (
               groups.conditional.map(([domain, items]) => (
@@ -324,11 +329,11 @@ export default function ForwardersPage() {
                   <CardHeader className="flex flex-row items-center justify-between gap-2 px-4">
                     <div>
                       <CardTitle className="font-mono text-base">{domain}</CardTitle>
-                      <CardDescription>et ses sous-domaines</CardDescription>
+                      <CardDescription>{t("et ses sous-domaines")}</CardDescription>
                     </div>
                     {canEdit && (
                       <Button variant="outline" size="sm" onClick={() => setEditing({ forwarder: null, domain })}>
-                        <Plus /> Ajouter
+                        <Plus /> {t("Ajouter")}
                       </Button>
                     )}
                   </CardHeader>
@@ -350,14 +355,14 @@ export default function ForwardersPage() {
         <ConfirmDialog
           open={!!deleting}
           onOpenChange={(o) => !o && setDeleting(null)}
-          title="Supprimer ce redirecteur ?"
+          title={t("Supprimer ce redirecteur ?")}
           description={
             <>
               <span className="font-mono">{forwarderTarget(deleting)}</span>
-              {deleting.domain ? ` pour ${deleting.domain}` : ""} ne sera plus utilisé.
+              {deleting.domain ? t(" pour {d}", { d: deleting.domain }) : ""} {t("ne sera plus utilisé.")}
             </>
           }
-          confirmLabel="Supprimer"
+          confirmLabel={t("Supprimer")}
           destructive
           onConfirm={() => remove.mutateAsync(deleting.id ?? "")}
         />

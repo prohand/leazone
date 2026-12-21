@@ -1,0 +1,218 @@
+package offsite
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
+)
+
+// sshServer is an SFTP server on a local port.
+type sshServer struct {
+	addr  *net.TCPAddr
+	key   atomic.Pointer[ssh.Signer]
+	user  ssh.PublicKey // accepted besides the password
+	tries atomic.Int32  // authentications asked
+}
+
+func newSigner(t *testing.T) (ssh.Signer, string) {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k, string(pem.EncodeToMemory(b))
+}
+
+func newSSHServer(t *testing.T) *sshServer {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	s := &sshServer{addr: ln.Addr().(*net.TCPAddr)}
+	k, _ := newSigner(t)
+	s.key.Store(&k)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go s.serve(c)
+		}
+	}()
+	return s
+}
+
+func (s *sshServer) serve(c net.Conn) {
+	defer c.Close()
+	conf := &ssh.ServerConfig{
+		PasswordCallback: func(m ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
+			s.tries.Add(1)
+			if m.User() == "leazone" && string(pw) == "motdepasse" {
+				return nil, nil
+			}
+			return nil, errors.New("no")
+		},
+		PublicKeyCallback: func(_ ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
+			s.tries.Add(1)
+			if s.user != nil && bytes.Equal(k.Marshal(), s.user.Marshal()) {
+				return nil, nil
+			}
+			return nil, errors.New("no")
+		},
+	}
+	conf.AddHostKey(*s.key.Load())
+	_, chans, reqs, err := ssh.NewServerConn(c, conf)
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	for nc := range chans {
+		ch, in, err := nc.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			for r := range in {
+				_ = r.Reply(r.Type == "subsystem", nil)
+			}
+		}()
+		srv, _ := sftp.NewServer(ch)
+		_ = srv.Serve()
+		ch.Close()
+	}
+}
+
+func (s *sshServer) fields(dir string) Fields {
+	return Fields{Type: TypeSFTP, Enabled: true, Keep: 3, Host: "127.0.0.1", Port: s.addr.Port, User: "leazone", Auth: "password", Path: dir}
+}
+
+func TestSFTPHostKey(t *testing.T) {
+	s, _ := newTest(t)
+	srv := newSSHServer(t)
+	dir := t.TempDir()
+	in := Input{Fields: srv.fields(dir), Secret: "motdepasse"}
+
+	// Never accepted silently: not saved without a confirmed key, and the
+	// first test shows the key without sending the password.
+	if _, err := s.Save(t.Context(), "", in); fieldOf(err, "hostKey") == "" {
+		t.Fatalf("saved without host key: %v", err)
+	}
+	r, _, err := s.Test(t.Context(), "", in)
+	if err != nil || r.OK || r.HostKey == "" || r.Changed || !strings.HasPrefix(r.Fingerprint, "SHA256:") {
+		t.Fatalf("first test: %+v %v", r, err)
+	}
+	if n := srv.tries.Load(); n != 0 {
+		t.Fatalf("%d authentications before the key was confirmed", n)
+	}
+
+	in.HostKey = r.HostKey
+	if r, _, err = s.Test(t.Context(), "", in); err != nil || !r.OK {
+		t.Fatalf("confirmed: %+v %v", r, err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("test file left: %v", left)
+	}
+	v, err := s.Save(t.Context(), "", in)
+	if err != nil || v.Fingerprint != r.Fingerprint && v.Fingerprint == "" {
+		t.Fatalf("save: %+v %v", v, err)
+	}
+
+	// Another key on the same address: nothing is sent.
+	other, _ := newSigner(t)
+	srv.key.Store(&other)
+	before := srv.tries.Load()
+	if _, err := s.Files(t.Context(), v.ID); err == nil || !strings.Contains(err.Error(), "a changé") {
+		t.Errorf("changed key: %v", err)
+	}
+	in.Secret = ""
+	if r, _, err = s.Test(t.Context(), v.ID, in); err != nil || r.OK || !r.Changed || r.HostKey == in.HostKey {
+		t.Errorf("test after a change: %+v %v", r, err)
+	}
+	if srv.tries.Load() != before {
+		t.Error("password sent to a server with another key")
+	}
+	// The new key needs the password again.
+	in.HostKey = r.HostKey
+	if _, err := s.Save(t.Context(), v.ID, in); fieldOf(err, "secret") == "" {
+		t.Errorf("saved password kept for another key: %v", err)
+	}
+}
+
+func TestSFTPFiles(t *testing.T) {
+	s, _ := newTest(t)
+	srv := newSSHServer(t)
+	user, private := newSigner(t)
+	srv.user = user.PublicKey()
+	dir := t.TempDir()
+	f := srv.fields(dir)
+	f.HostKey, f.Auth = marshalHostKey((*srv.key.Load()).PublicKey()), "key"
+	open := func(f Fields, secret string) (target, error) { return s.open(t.Context(), f, secret) }
+
+	c, err := open(f, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	for _, body := range []string{"one", "two"} { // the second replaces the first
+		if err := c.put(t.Context(), "leazone-a.yaml", []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, err := c.get(t.Context(), "leazone-a.yaml"); err != nil || string(b) != "two" {
+		t.Errorf("read: %q %v", b, err)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "leazone-a.yaml")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode: %v %v", fi, err)
+	}
+	if list, err := c.list(t.Context()); err != nil || len(list) != 1 {
+		t.Errorf("list: %v %v", list, err)
+	}
+	if _, err := c.get(t.Context(), "leazone-b.yaml"); err != ErrMissing {
+		t.Errorf("missing: %v", err)
+	}
+
+	f.Path = filepath.Join(dir, "none")
+	c2, err := open(f, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.close()
+	if err := c2.put(t.Context(), "leazone-a.yaml", nil); err == nil || !strings.Contains(err.Error(), "introuvable") {
+		t.Errorf("missing folder: %v", err)
+	}
+	f.Auth = "password"
+	if _, err := open(f, "wrong"); err == nil || !strings.Contains(err.Error(), "refusé") {
+		t.Errorf("wrong password: %v", err)
+	}
+	// A key with a passphrase is refused with a clear text.
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	b, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("pass"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseKey(string(pem.EncodeToMemory(b))); err == nil || !strings.Contains(err.Error(), "phrase secrète") {
+		t.Errorf("passphrase: %v", err)
+	}
+}

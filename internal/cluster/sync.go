@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -63,13 +64,21 @@ func (n *Node) doWith(ctx context.Context, c *http.Client, method, url string, i
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s : HTTP %d %s", url, resp.StatusCode, bytes.TrimSpace(raw))
+		return &statusError{code: resp.StatusCode, msg: fmt.Sprintf("%s : HTTP %d %s", url, resp.StatusCode, bytes.TrimSpace(raw))}
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)
 	}
 	return nil
 }
+
+// statusError is an answer other than 200.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
 
 func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseRequest) (proto.LeaseResponse, error) {
 	var resp proto.LeaseResponse
@@ -106,6 +115,8 @@ func (n *Node) serve(ctx context.Context) error {
 	j("GET /cluster/v1/state", n.hFullState)
 	j("POST /cluster/v1/leases", n.hLeases)
 	j("GET /cluster/v1/leases", n.hAllLeases)
+	j("POST /cluster/v1/leases6", n.hLeases6)
+	j("GET /cluster/v1/leases6", n.hAllLeases6)
 	j("POST /cluster/v1/handoff", n.hHandoff)
 	j("POST /cluster/v1/reapply", n.hReapply)
 	j("POST /cluster/v1/reapply-batch", n.hReapplyBatch)
@@ -306,7 +317,9 @@ func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
 		if !n.stillFollowing(p.addr) {
 			return nil
 		}
-		return n.snapshotLocked(ctx, p, false, "resynchronisation demandée")
+		// Maybe a former primary: its lost changes are kept as conflicts
+		// (none are found when the history is the primary's).
+		return n.snapshotLocked(ctx, p, true, "resynchronisation demandée")
 	}
 	var resp proto.ChangesResponse
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -403,11 +416,6 @@ func (n *Node) snapshotLocked(ctx context.Context, p pullTarget, diverged bool, 
 	if err != nil {
 		return fmt.Errorf("clé de données du cluster illisible (clé de cluster différente ?) : %w", err)
 	}
-	if !bytes.Equal(dek, n.d.Box.Key()) {
-		if err := n.d.SetDEK(ctx, dek); err != nil {
-			return err
-		}
-	}
 	if diverged {
 		// After the download (a failed one is retried) and before the
 		// journal is replaced; SaveConflicts is idempotent.
@@ -422,17 +430,46 @@ func (n *Node) snapshotLocked(ctx context.Context, p pullTarget, diverged bool, 
 			}
 		}
 	}
-	if err := n.d.Repl.ApplySnapshot(ctx, &snap); err != nil {
+	if err := n.applySnapshot(ctx, &snap, dek); err != nil {
 		return err
 	}
 	n.mu.Lock()
 	n.forceResync = false
-	n.epoch = max(n.epoch, snap.Epoch)
+	n.epoch = snap.Epoch // our own history, maybe with a newer epoch, is gone
 	n.lastApplied = time.Now()
 	n.mu.Unlock()
 	n.log().Info("configuration synchronized from the primary (snapshot)", "reason", reason, "epoch", snap.Epoch, "seq", snap.Seq)
 	n.d.ConfigApplied(ctx)
 	return nil
+}
+
+// applySnapshot stores the snapshot and, when it changed, the data key its
+// rows are encrypted with, in one transaction: a failure (or a crash) must not
+// leave the old rows with the new key. Same scheme as backup.Restore.
+func (n *Node) applySnapshot(ctx context.Context, snap *proto.Snapshot, dek []byte) error {
+	if bytes.Equal(dek, n.d.Box.Key()) {
+		return n.d.Repl.ApplySnapshot(ctx, snap)
+	}
+	if _, err := secrets.NewBox(dek); err != nil {
+		return err
+	}
+	var swap func(key []byte) error
+	err := n.d.Repl.ApplySnapshot(ctx, snap, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('dek', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			n.d.WrapDEK(dek)); err != nil {
+			return err
+		}
+		swap = n.d.Box.BeginReplace()
+		return nil
+	})
+	if swap != nil {
+		if err != nil {
+			_ = swap(nil) // rolled back: keep the current key
+		} else if err = swap(dek); err == nil {
+			n.log().Info("data encryption key adopted from the cluster primary")
+		}
+	}
+	return err
 }
 
 // ---- state and leases ----
@@ -608,6 +645,7 @@ func (n *Node) shipLoop(ctx context.Context) {
 		case <-t.C:
 			sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			n.shipLeases(sctx)
+			n.shipLeases6(sctx)
 			n.shipState(sctx)
 			cancel()
 		}
@@ -631,6 +669,11 @@ func (n *Node) fullExchange(ctx context.Context, p *peer) error {
 	}
 	list, unknown := n.knownScopes(list)
 	n.d.DHCP.ApplyRemote(cctx, list)
+	unknown6, err := n.pullLeases6(cctx, p)
+	if err != nil {
+		return fmt.Errorf("baux IPv6 : %w", err)
+	}
+	unknown = append(unknown, unknown6...)
 	var rows []proto.StateRow
 	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/state", nil, &rows); err != nil {
 		return fmt.Errorf("état : %w", err)

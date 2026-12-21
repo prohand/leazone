@@ -125,7 +125,13 @@ func (s *Service) AuthenticateToken(ctx context.Context, plain string) (*User, *
 			return nil, nil, err
 		}
 		if !sec.FactorUsable(m) {
-			return nil, nil, ErrBadToken
+			trusted, err := s.ssoTrusted(ctx, u.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !trusted {
+				return nil, nil, ErrBadToken
+			}
 		}
 	}
 	if !used.Valid || now.Sub(time.UnixMilli(used.Int64)) > time.Minute {
@@ -174,13 +180,6 @@ func (s *Service) RevokeToken(ctx context.Context, userID, id string) error {
 		return store.ErrNotFound
 	}
 	return nil
-}
-
-// RevokeUserTokens revokes all the tokens of a user (new password, MFA reset).
-func (s *Service) RevokeUserTokens(ctx context.Context, userID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
-		s.Now().UnixMilli(), userID)
-	return err
 }
 
 func optTime(v sql.NullInt64) *time.Time {

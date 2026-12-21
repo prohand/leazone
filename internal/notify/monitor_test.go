@@ -181,4 +181,32 @@ func TestMonitorNewDevices(t *testing.T) {
 	if got := events(h); len(got) != 2 || got[1] != "dhcp.device:many" {
 		t.Fatalf("many: %v", got)
 	}
+	// Others right after: reported too, the cooldown does not apply.
+	for i := range fresh {
+		fresh[i].MAC = fmt.Sprintf("aa:bb:cc:00:02:%02x", i)
+	}
+	m.Check(ctx)
+	s.Wait()
+	if got := events(h); len(got) != 3 || got[2] != "dhcp.device:many" {
+		t.Fatalf("second batch: %v", got)
+	}
+}
+
+// A short-lived certificate has its own warning delay.
+func TestMonitorShortLivedCertificate(t *testing.T) {
+	s, h, now, m := monitored(t)
+	ctx := context.Background()
+	cert := CertState{NotAfter: now.Add(6 * 24 * time.Hour), WarnBefore: 24 * time.Hour}
+	m.Src = Sources{TLS: func() CertState { return cert }}
+	m.Check(ctx)
+	s.Wait()
+	if got := events(h); len(got) != 0 {
+		t.Fatalf("too early: %v", got)
+	}
+	*now = now.Add(5*24*time.Hour + time.Hour)
+	m.Check(ctx)
+	s.Wait()
+	if got := events(h); !same(got, []string{"tls.expiry:https"}) {
+		t.Fatalf("not reported: %v", got)
+	}
 }

@@ -1,5 +1,131 @@
 # Changements
 
+## 1.7.0
+
+Mise à jour sans réglage à changer. En HA, mettez à jour les deux nœuds et le témoin avant d'utiliser les nouveautés
+(vues DNS, étendues IPv6…).
+
+Contient aussi les corrections de la 1.6.2, jamais publiée seule, **dont des correctifs de sécurité** (détail dans
+`CHANGELOG.md`). Refaites une sauvegarde après la mise à jour : les anciennes contiennent des codes de secours déjà utilisés.
+
+### Nouveau : historique et annulation
+
+- **Page *Historique*** (menu Système, administrateurs) : chaque modification de la configuration, avec son auteur, sa
+  date et les valeurs avant et après. Gardée 90 jours par défaut, copiée sur les deux nœuds.
+- **Annuler une modification**, après un aperçu. Une zone supprimée revient avec ses enregistrements. Si les mêmes
+  éléments ont changé depuis, Leazone refuse et dit lesquels.
+- **Revenir à un état précédent** : annule d'un coup tout ce qui a été fait depuis, tout ou rien.
+- **Bouton *Annuler*** dans le message affiché après une suppression.
+- Comptes, passkeys, jetons, clés, certificats, droits de copie des zones et règles de sécurité n'y sont jamais : une
+  annulation ne redonne pas un accès retiré.
+
+### Nouveau : DNS
+
+- **Cache de secours** : si les redirecteurs ne répondent plus, Leazone donne la dernière réponse connue (RFC 8767),
+  jusqu'à 1 jour après sa fin de vie. Réglable dans *Paramètres > DNS*.
+- **Zones secondaires** : Leazone copie la zone d'un autre serveur DNS (AXFR, NOTIFY, TSIG) et répond à sa place, même
+  après un redémarrage.
+- **Transferts** : d'autres serveurs DNS peuvent copier une zone de Leazone, par adresse et/ou clé TSIG. Personne n'y est
+  autorisé par défaut. Les clés TSIG ont un usage : mises à jour dynamiques ou transferts, jamais les deux.
+- **Vues** : une réponse différente selon le réseau du client (ex. : VPN), pour les enregistrements A, AAAA et CNAME.
+- **Blocage par service** : YouTube, TikTok, Discord, Roblox, ChatGPT et une trentaine d'autres en un clic, pour tout
+  le réseau ou une partie, avec des horaires.
+- **Recherche sécurisée** imposée pour Google, Bing, DuckDuckGo et YouTube.
+- Une requête signée avec une clé TSIG invalide reçoit maintenant NOTAUTH.
+- *Tester un domaine* dit quelle règle bloque ou redirige un nom.
+
+### Nouveau : DHCP et appareils
+
+- **Page *Appareils*** : tout ce que Leazone a vu (baux, réservations, DNS), avec fabricant, nom, note et étiquettes.
+- **DHCPv6 avec attribution d'adresses** (facultatif) : étendues IPv6, exclusions, réservations par DUID ou MAC, relais,
+  noms AAAA et PTR automatiques, baux partagés en HA. Sans étendue IPv6, rien ne change.
+  Limites : pas de délégation de préfixe ni d'adresses temporaires ; Android n'utilise pas le DHCPv6, gardez le SLAAC.
+
+### Nouveau : accès et sauvegardes
+
+- **Connexion unique (SSO)** avec un fournisseur OpenID Connect (Authentik, Keycloak, Entra ID, Google Workspace…).
+  Chacun lie son compte dans *Mon compte* ; un compte existant n'est jamais relié par son nom ou son e-mail. En option :
+  création des comptes et rôles selon les groupes. Il reste toujours un administrateur avec un mot de passe.
+- **Copies des sauvegardes hors du serveur** : stockage S3, serveur SFTP ou partage réseau monté, avec test, nombre de
+  copies gardées et alerte en cas d'échec. Restauration directe depuis une copie distante.
+
+### Interface
+
+- **Paramètres : menu à gauche et recherche.** Les 8 onglets deviennent des rubriques. La recherche trouve un réglage
+  par son nom ou un mot proche et l'affiche. Les anciens liens (`?tab=`) marchent toujours.
+- **Certificat auto-signé : bandeau discret**, que l'on peut replier en un bouton de la barre du haut.
+- **« Bien démarrer » en haut du tableau de bord** tant qu'il reste une étape, et il peut être masqué.
+- **Mobile** : chiffres clés sur deux colonnes ; plus de tableaux coupés (journaux, interfaces, baux, réservations,
+  DNSSEC, règles de blocage, redirecteurs, sauvegardes).
+- **Anglais** : toute l'interface est traduite. Les messages envoyés par le serveur restent en français.
+
+## 1.6.2
+
+Version de corrections : aucun réglage à changer. En HA, mettez à jour le témoin aussi.
+
+### Sécurité
+
+- **Mot de passe changé = accès coupés à coup sûr.** Le nouveau mot de passe et la fermeture des sessions et jetons
+  d'API se font en une seule fois (avant : une panne entre les deux laissait d'anciens accès ouverts).
+- **Sauvegardes : les codes de secours déjà utilisés n'y sont plus** (avant : une restauration sur une installation
+  neuve les rendait valables à nouveau). Refaites une sauvegarde après la mise à jour.
+- **Restauration : une clé TSIG supprimée depuis la sauvegarde ne revient plus.** La vérification du fichier liste
+  maintenant les comptes et les clés concernés.
+- **Listes de blocage** : une adresse avec identifiants (`https://nom:motdepasse@…`) est refusée, car tous les comptes
+  peuvent la lire. Une page web servie à la place d'une liste n'ajoute plus de faux domaines.
+- **Journal d'audit** : les adresses d'import n'y montrent plus d'identifiants, et des essais de mot de passe en
+  boucle ne le remplissent plus.
+- **DNS : mémoire du cache limitée** aussi en taille (avant : seulement en nombre d'entrées).
+- **Interface** : retour après connexion limité aux pages de Leazone, même avec une adresse piégée.
+
+### Corrections : DNS
+
+- Redirecteur conditionnel vers un domaine interne (`corp.local`) avec DNSSEC activé : plus d'erreur SERVFAIL.
+- DNSSEC : les CNAME génériques (`*`) et les CNAME vers un domaine non signé sont bien validés.
+- Récursion : un serveur mal configuré est sauté, le suivant est essayé.
+- DoT : plus d'échec après une coupure de connexion.
+- Cache vidé pour les domaines concernés quand un redirecteur change ; durée correcte des réponses vides après un CNAME.
+- Un nom en liste blanche répond même si son CNAME mène à un domaine bloqué.
+- Liste de blocage dont l'adresse change : téléchargée tout de suite, sur les deux nœuds.
+- Import de zone avec remplacement : tout ou rien. Un mauvais fichier ne vide plus la zone.
+- Import de zone : `$TTL 1h`, `$ORIGIN` relatif et enregistrements sur plusieurs lignes sont compris.
+- Une étendue DHCP n'ajoute plus de zone inverse vide quand une zone plus large existe (elle cachait ses PTR).
+- E-mail du SOA vérifié ; une valeur invalide déjà enregistrée ne bloque plus les réponses.
+
+### Corrections : DHCP, réseau et certificats
+
+- Réservation d'un appareil qui change d'identifiant client, libération d'un bail à travers un relais et fin de bail
+  en HA : corrigées.
+- L'IP virtuelle est remise si elle disparaît de la carte réseau du primaire.
+- Certificats de courte durée renouvelés à temps ; l'alerte d'expiration suit leur durée.
+- Notifications : alertes de nouveaux appareils corrigées.
+
+### Corrections : haute disponibilité
+
+- La synchronisation complète n'échoue plus quand un nom ou une IP a changé de fiche, et une panne au milieu ne perd
+  plus la clé de chiffrement.
+- Resynchronisation forcée : les changements non copiés sont gardés comme conflits.
+- Les réglages du cluster sont de nouveau modifiables sur le nœud qui tient l'IP virtuelle.
+- Un nœud sorti du cluster puis remis : ses changements deviennent des conflits au lieu de se mélanger.
+- Témoin redémarré : il attend la fin réelle du dernier mandat avant d'en donner un autre. Au premier redémarrage
+  après la mise à jour, une bascule peut prendre jusqu'à 60 s de plus.
+- `reset-mfa`, `reset-password` et `reset-ui-allowlist` : refusées sur le secondaire, avec le nom du primaire.
+
+### Corrections : interface
+
+- Une saisie en cours n'est plus effacée quand une autre carte ou un autre admin enregistre ; alerte avant de quitter
+  les pages Notifications et Let's Encrypt avec des changements non enregistrés.
+- Mobile : import CSV, carte des adresses, personnalisation du tableau de bord et pieds de page ne débordent plus.
+- Une erreur de chargement s'affiche comme telle (carte des adresses, statistiques, zones), pas comme des zéros.
+- Serveur arrêté pendant l'ouverture d'une page : Leazone l'indique et reprend seul (avant : page d'erreur du navigateur).
+- Statistiques : la dernière minute est enregistrée à l'arrêt.
+- Champs masqués qui bloquaient l'enregistrement (cluster, sauvegardes), champs du SOA impossibles à vider : corrigés.
+- Export CSV des baux : mêmes lignes que la recherche affichée.
+- Schéma du cluster : lien du deuxième nœud vers le témoin, adresses longues.
+- Journal d'audit : libellés manquants ajoutés. Textes anglais, pluriels et dates locales corrigés.
+- Un mot de passe réinitialisé par un admin débloque aussi le compte.
+- L'interface accepte l'accès par son adresse directe quand une adresse publique est réglée.
+
 ## 1.6.1
 
 ### Corrections

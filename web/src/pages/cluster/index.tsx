@@ -29,7 +29,9 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { LoadError } from "@/components/form-field"
 import { usePermissions } from "@/hooks/use-cluster"
+import { formatLatency } from "@/lib/dns"
 import { formatAgo, formatDateTime } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { ConflictsCard } from "./conflicts-card"
 import { SettingsCard } from "./settings-card"
@@ -73,21 +75,21 @@ export default function ClusterPage() {
     mutationFn: () => api.post("/cluster/resync"),
     onSuccess: (v) => {
       onView(v)
-      toast.success(isPrimary ? "Resynchro demandée aux nœuds secondaires." : "Resynchro lancée : ce nœud recopie la configuration du primaire.")
+      toast.success(isPrimary ? t("Resynchro demandée aux nœuds secondaires.") : t("Resynchro lancée : ce nœud recopie la configuration du primaire."))
     },
   })
   const failback = useMutation({
     mutationFn: () => api.post("/cluster/failback"),
     onSuccess: (v) => {
       onView(v)
-      toast.success("Rebascule effectuée : l'autre nœud est maintenant primaire.")
+      toast.success(t("Rebascule effectuée : l'autre nœud est maintenant primaire."))
     },
   })
   const promote = useMutation({
     mutationFn: () => api.post("/cluster/promote"),
     onSuccess: (v) => {
       onView(v)
-      toast.success("Ce nœud est maintenant primaire.")
+      toast.success(t("Ce nœud est maintenant primaire."))
     },
   })
 
@@ -95,7 +97,7 @@ export default function ClusterPage() {
   if (query.isError || !view) {
     return (
       <>
-        <PageHeader title="Cluster" />
+        <PageHeader title={t("Cluster")} />
         <LoadError error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
       </>
     )
@@ -104,7 +106,7 @@ export default function ClusterPage() {
   if (!view.enabled) {
     return (
       <>
-        <PageHeader title="Cluster" description="Haute disponibilité : deux nœuds Leazone et un témoin." />
+        <PageHeader title={t("Cluster")} description={t("Haute disponibilité : deux nœuds Leazone et un témoin.")} />
         {isAdmin ? <CreateClusterCard /> : <StandaloneCard />}
       </>
     )
@@ -119,21 +121,21 @@ export default function ClusterPage() {
   return (
     <>
       <PageHeader
-        title="Cluster"
-        description="Haute disponibilité : état des nœuds, du témoin et de la synchro. Mise à jour toutes les 2 s."
+        title={t("Cluster")}
+        description={t("Haute disponibilité : état des nœuds, du témoin et de la synchro. Mise à jour toutes les 2 s.")}
         actions={
           isAdmin && (
             <>
               <Button variant="outline" onClick={() => setConfirm("resync")}>
-                <RefreshCw /> Forcer la resynchro
+                <RefreshCw /> {t("Forcer la resynchro")}
               </Button>
               {isPrimary ? (
                 <Button variant="outline" onClick={() => setConfirm("failback")}>
-                  <ArrowLeftRight /> Rebasculer
+                  <ArrowLeftRight /> {t("Rebasculer")}
                 </Button>
               ) : (
                 <Button variant="destructive" onClick={() => setConfirm("promote")}>
-                  <Crown /> Promouvoir ce nœud
+                  <Crown /> {t("Promouvoir ce nœud")}
                 </Button>
               )}
             </>
@@ -144,14 +146,14 @@ export default function ClusterPage() {
       <SummaryCard view={view} />
       <TopologyCard view={view} />
 
-      <h2 className="mt-8 mb-3 text-sm font-medium text-muted-foreground">Nœuds</h2>
+      <h2 className="mt-8 mb-3 text-sm font-medium text-muted-foreground">{t("Nœuds")}</h2>
       <div className="grid gap-4 md:grid-cols-2">
         {nodes.map((n) => (
           <NodeCard key={n.id || n.name} node={n} selfSeq={self?.seq} />
         ))}
         {nodes.length < 2 && (
           <Card className="justify-center border-dashed py-10 text-center text-sm text-muted-foreground">
-            <CardContent>L'autre nœud n'a pas encore été vu.</CardContent>
+            <CardContent>{t("L'autre nœud n'a pas encore été vu.")}</CardContent>
           </Card>
         )}
       </div>
@@ -173,9 +175,9 @@ export default function ClusterPage() {
       )}
       {pending === 0 && !showConflicts && isAdmin && (
         <p className="mt-3 text-xs text-muted-foreground">
-          Aucun conflit en attente.{" "}
+          {t("Aucun conflit en attente.")}{" "}
           <button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={() => setShowConflicts(true)}>
-            Voir les conflits déjà traités
+            {t("Voir les conflits déjà traités")}
           </button>
         </p>
       )}
@@ -193,46 +195,44 @@ export default function ClusterPage() {
       <ConfirmDialog
         open={confirm === "resync"}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title="Forcer la resynchro ?"
+        title={t("Forcer la resynchro ?")}
         description={
           isPrimary
-            ? "Les nœuds secondaires vont recopier toute la configuration depuis ce nœud. DNS et DHCP continuent de fonctionner pendant la copie."
-            : "Ce nœud va recopier toute la configuration depuis le primaire. DNS et DHCP continuent de fonctionner pendant la copie."
+            ? t("Les nœuds secondaires vont recopier toute la configuration depuis ce nœud. DNS et DHCP continuent de fonctionner pendant la copie.")
+            : t("Ce nœud va recopier toute la configuration depuis le primaire. DNS et DHCP continuent de fonctionner pendant la copie.")
         }
-        confirmLabel="Forcer la resynchro"
+        confirmLabel={t("Forcer la resynchro")}
         onConfirm={() => resync.mutateAsync()}
       />
       <ConfirmDialog
         open={confirm === "failback"}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title="Rebasculer vers l'autre nœud ?"
+        title={t("Rebasculer vers l'autre nœud ?")}
         description={
           <>
-            Le rôle primaire passe à {other?.name ? <strong>{other.name}</strong> : "l'autre nœud"}. Les modifications sont
-            gelées quelques secondes, le temps de tout copier. Ensuite, la configuration se modifie sur l'autre nœud.
+            {t("Le rôle primaire passe à")} {other?.name ? <strong>{other.name}</strong> : t("l'autre nœud")}.{" "}
+            {t("Les modifications sont gelées quelques secondes, le temps de tout copier. Ensuite, la configuration se modifie sur l'autre nœud.")}
           </>
         }
-        confirmLabel="Rebasculer"
+        confirmLabel={t("Rebasculer")}
         onConfirm={() => failback.mutateAsync()}
       />
       <ConfirmDialog
         open={confirm === "promote"}
         onOpenChange={(o) => !o && setConfirm(null)}
         destructive
-        title="Promouvoir ce nœud en primaire ?"
+        title={t("Promouvoir ce nœud en primaire ?")}
         description={
           <span className="block space-y-2">
             <span className="block">
-              À faire seulement si le primaire est vraiment arrêté (panne, machine éteinte), quand le cluster ne peut pas
-              basculer seul (pas de témoin, ou témoin injoignable).
+              {t("À faire seulement si le primaire est vraiment arrêté (panne, machine éteinte), quand le cluster ne peut pas basculer seul (pas de témoin, ou témoin injoignable).")}
             </span>
             <span className="block font-medium text-destructive">
-              Si l'autre nœud tourne encore (par exemple si seul le lien entre les deux est coupé), vous aurez deux primaires :
-              les modifications faites des deux côtés entreront en conflit et le DHCP pourra donner la même adresse deux fois.
+              {t("Si l'autre nœud tourne encore (par exemple si seul le lien entre les deux est coupé), vous aurez deux primaires : les modifications faites des deux côtés entreront en conflit et le DHCP pourra donner la même adresse deux fois.")}
             </span>
           </span>
         }
-        confirmLabel="Promouvoir ce nœud"
+        confirmLabel={t("Promouvoir ce nœud")}
         onConfirm={() => promote.mutateAsync()}
       />
     </>
@@ -249,10 +249,9 @@ function StandaloneCard() {
           <Server className="size-5 text-muted-foreground" />
         </div>
         <div className="space-y-1.5">
-          <CardTitle>Nœud seul (haute disponibilité non configurée)</CardTitle>
+          <CardTitle>{t("Nœud seul (haute disponibilité non configurée)")}</CardTitle>
           <CardDescription>
-            Avec deux nœuds et un témoin, le DNS et le DHCP continuent de fonctionner si un serveur tombe. Un
-            administrateur peut créer le cluster depuis cette page.
+            {t("Avec deux nœuds et un témoin, le DNS et le DHCP continuent de fonctionner si un serveur tombe. Un administrateur peut créer le cluster depuis cette page.")}
           </CardDescription>
         </div>
       </CardHeader>
@@ -277,23 +276,23 @@ function SummaryCard({ view }: { view: ClusterView }) {
   return (
     <Card className="py-5">
       <CardContent className="grid grid-cols-2 gap-x-6 gap-y-5 px-5 lg:grid-cols-4">
-        <Tile label="Rôle de ce nœud">
+        <Tile label={t("Rôle de ce nœud")}>
           <ClusterRoleBadge role={view.role} className="px-2.5 py-1 text-sm" />
         </Tile>
-        <Tile label="Mandat" hint="Augmente à chaque bascule.">
-          <span className="tabular-nums">mandat {view.epoch ?? 0}</span>
+        <Tile label={t("Mandat")} hint={t("Augmente à chaque bascule.")}>
+          <span className="tabular-nums">{t("mandat {n}", { n: view.epoch ?? 0 })}</span>
         </Tile>
-        <Tile label="Version de config" hint="Position dans le journal des modifications.">
+        <Tile label={t("Version de config")} hint={t("Position dans le journal des modifications.")}>
           <span className="tabular-nums">{view.seq ?? 0}</span>
         </Tile>
-        <Tile label="Modifications de configuration">
+        <Tile label={t("Modifications de configuration")}>
           {writable ? (
             <span className="flex items-center gap-1.5 text-success">
-              <CircleCheck className="size-4" /> autorisées
+              <CircleCheck className="size-4" /> {t("autorisées")}
             </span>
           ) : (
             <span className="block text-sm font-medium text-warning">
-              lecture seule
+              {t("lecture seule")}
               {view.readOnlyReason && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{view.readOnlyReason}</span>}
             </span>
           )}
@@ -322,39 +321,39 @@ function NodeCard({ node: n, selfSeq }: { node: ClusterNode; selfSeq?: number })
         <div className="min-w-0 space-y-1">
           <CardTitle className="flex flex-wrap items-center gap-2">
             <Server className="size-4 text-muted-foreground" />
-            <span className="truncate">{n.name || n.addr || "nœud"}</span>
-            {n.self && <Badge variant="secondary">ce nœud</Badge>}
+            <span className="truncate">{n.name || n.addr || t("nœud")}</span>
+            {n.self && <Badge variant="secondary">{t("ce nœud")}</Badge>}
           </CardTitle>
           <CardDescription className="space-x-2">
             {n.addr && <span className="font-mono text-xs">{n.addr}</span>}
-            {n.preferredRole && <span className="text-xs">rôle d'origine : {n.preferredRole === "primary" ? "primaire" : "secondaire"}</span>}
+            {n.preferredRole && <span className="text-xs">{t("rôle d'origine : {r}", { r: n.preferredRole === "primary" ? t("primaire") : t("secondaire") })}</span>}
           </CardDescription>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1.5">
           <ClusterRoleBadge role={n.role} />
           {n.partnerDown && (
             <Badge variant="outline" className="border-warning/50 text-warning">
-              sert tous les clients DHCP
+              {t("sert tous les clients DHCP")}
             </Badge>
           )}
         </div>
       </CardHeader>
       <CardContent>
         <dl className="divide-y">
-          <Row label="État">
-            <StatusDot tone={n.online ? "ok" : "off"} label={n.online ? "en ligne" : "hors ligne"} className="justify-end" />
+          <Row label={t("État")}>
+            <StatusDot tone={n.online ? "ok" : "off"} label={n.online ? t("en ligne") : t("hors ligne")} className="justify-end" />
           </Row>
-          {!n.self && <Row label="Latence">{n.online && n.latencyMs !== undefined ? `${n.latencyMs.toFixed(1)} ms` : "—"}</Row>}
-          {!n.self && <Row label="Dernier contact">{formatAgo(n.lastSeen)}</Row>}
-          <Row label="Dernière synchro">{formatAgo(n.lastSync)}</Row>
-          <Row label="Mandat">{n.epoch ?? 0}</Row>
-          <Row label="Version de config">
+          {!n.self && <Row label={t("Latence")}>{n.online && n.latencyMs !== undefined ? formatLatency(n.latencyMs) : "—"}</Row>}
+          {!n.self && <Row label={t("Dernier contact")}>{formatAgo(n.lastSeen)}</Row>}
+          <Row label={t("Dernière synchro")}>{formatAgo(n.lastSync)}</Row>
+          <Row label={t("Mandat")}>{n.epoch ?? 0}</Row>
+          <Row label={t("Version de config")}>
             <span className={cn(behind && "font-medium text-warning")}>
               {n.seq ?? 0}
-              {behind && selfSeq !== undefined && ` (ici : ${selfSeq})`}
+              {behind && selfSeq !== undefined && t(" (ici : {n})", { n: selfSeq })}
             </span>
           </Row>
-          <Row label="Version Leazone">{n.version ? <span className="font-mono text-xs">{n.version}</span> : "—"}</Row>
+          <Row label={t("Version Leazone")}>{n.version ? <span className="font-mono text-xs">{n.version}</span> : "—"}</Row>
         </dl>
         {n.error && (
           <p className="mt-3 flex items-start gap-1.5 text-sm text-destructive">
@@ -370,9 +369,9 @@ function NodeCard({ node: n, selfSeq }: { node: ClusterNode; selfSeq?: number })
 /* ------------------------------------------------------------------ */
 
 const witnessMode: Record<string, string> = {
-  container: "conteneur témoin",
-  ping: "IP à pinguer",
-  none: "aucun",
+  container: t("conteneur témoin"),
+  ping: t("IP à pinguer"),
+  none: t("aucun"),
 }
 
 function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
@@ -382,9 +381,9 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <div className="space-y-1">
           <CardTitle className="flex items-center gap-2">
-            <Radar className="size-4 text-muted-foreground" /> Témoin
+            <Radar className="size-4 text-muted-foreground" /> {t("Témoin")}
           </CardTitle>
-          <CardDescription>Arbitre qui décide quel nœud est primaire.</CardDescription>
+          <CardDescription>{t("Arbitre qui décide quel nœud est primaire.")}</CardDescription>
         </div>
         <Badge variant="outline" className={cn(mode === "ping" && "border-warning/50 text-warning", mode === "none" && "text-muted-foreground")}>
           {witnessMode[mode] ?? mode}
@@ -393,15 +392,15 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
       <CardContent className="space-y-3">
         {mode !== "none" && (
           <dl className="divide-y">
-            <Row label="Adresse">{w?.address ? <span className="font-mono text-xs">{w.address}</span> : "—"}</Row>
-            <Row label="Joignable">
-              <StatusDot tone={w?.reachable ? "ok" : "error"} label={w?.reachable ? "oui" : "non"} className="justify-end" />
+            <Row label={t("Adresse")}>{w?.address ? <span className="font-mono text-xs">{w.address}</span> : "—"}</Row>
+            <Row label={t("Joignable")}>
+              <StatusDot tone={w?.reachable ? "ok" : "error"} label={w?.reachable ? t("oui") : t("non")} className="justify-end" />
             </Row>
-            <Row label="Dernière réponse">{formatAgo(w?.lastOk)}</Row>
+            <Row label={t("Dernière réponse")}>{formatAgo(w?.lastOk)}</Row>
             {mode === "container" && (w?.epoch ?? 0) > 0 && (
-              <Row label="Connaît">
-                mandat {w?.epoch}
-                {w?.primary && ` · primaire ${w.primary}`}
+              <Row label={t("Connaît")}>
+                {t("mandat {n}", { n: w?.epoch ?? "" })}
+                {w?.primary && t(" · primaire {name}", { name: w.primary })}
               </Row>
             )}
           </dl>
@@ -414,13 +413,12 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
         )}
         {mode === "ping" && (
           <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-            Protection partielle : si seul le lien entre les deux nœuds est coupé, les deux peuvent devenir primaires. Préférez le
-            conteneur témoin.
+            {t("Protection partielle : si seul le lien entre les deux nœuds est coupé, les deux peuvent devenir primaires. Préférez le conteneur témoin.")}
           </p>
         )}
         {mode === "none" && (
           <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-            Pas de bascule automatique : utilisez « Promouvoir ce nœud » si le primaire est perdu.
+            {t("Pas de bascule automatique : utilisez « Promouvoir ce nœud » si le primaire est perdu.")}
           </p>
         )}
       </CardContent>
@@ -433,20 +431,20 @@ function VipCard({ vip }: { vip: NonNullable<ClusterView["vip"]> }) {
     <Card className="gap-3" data-testid="vip-card">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Network className="size-4 text-muted-foreground" /> IP virtuelle
+          <Network className="size-4 text-muted-foreground" /> {t("IP virtuelle")}
         </CardTitle>
-        <CardDescription>Adresse unique qui suit le nœud primaire.</CardDescription>
+        <CardDescription>{t("Adresse unique qui suit le nœud primaire.")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <dl className="divide-y">
-          <Row label="Adresse">
+          <Row label={t("Adresse")}>
             <span className="font-mono text-xs">{vip.address || "—"}</span>
           </Row>
-          <Row label="Interface">
+          <Row label={t("Interface")}>
             <span className="font-mono text-xs">{vip.interface || "—"}</span>
           </Row>
-          <Row label="Portée par ce nœud">
-            <StatusDot tone={vip.heldHere ? "ok" : "off"} label={vip.heldHere ? "oui" : "non"} className="justify-end" />
+          <Row label={t("Portée par ce nœud")}>
+            <StatusDot tone={vip.heldHere ? "ok" : "off"} label={vip.heldHere ? t("oui") : t("non")} className="justify-end" />
           </Row>
         </dl>
         {vip.error && (
@@ -463,23 +461,23 @@ function VipCard({ vip }: { vip: NonNullable<ClusterView["vip"]> }) {
 /* ------------------------------------------------------------------ */
 
 const gapKinds: Record<string, { icon: LucideIcon; label: string }> = {
-  config: { icon: FileDiff, label: "Configuration" },
+  config: { icon: FileDiff, label: t("Configuration") },
   vlan: { icon: Layers, label: "VLAN" },
-  version: { icon: Tag, label: "Versions" },
-  sync: { icon: RefreshCw, label: "Synchro" },
+  version: { icon: Tag, label: t("Versions") },
+  sync: { icon: RefreshCw, label: t("Synchro") },
 }
 
 function GapsCard({ gaps }: { gaps: ClusterGap[] }) {
   return (
     <Card className="gap-3" data-testid="gaps-card">
       <CardHeader>
-        <CardTitle>Écarts détectés</CardTitle>
-        <CardDescription>Différences entre les nœuds (configuration, VLAN, versions).</CardDescription>
+        <CardTitle>{t("Écarts détectés")}</CardTitle>
+        <CardDescription>{t("Différences entre les nœuds (configuration, VLAN, versions).")}</CardDescription>
       </CardHeader>
       <CardContent>
         {gaps.length === 0 ? (
           <p className="flex items-center gap-2 text-sm text-success">
-            <CircleCheck className="size-4" /> Aucun écart
+            <CircleCheck className="size-4" /> {t("Aucun écart")}
           </p>
         ) : (
           <ul className="space-y-2.5">
@@ -489,7 +487,7 @@ function GapsCard({ gaps }: { gaps: ClusterGap[] }) {
                 <li key={i} className="flex items-start gap-2.5 text-sm">
                   <k.icon className={cn("mt-0.5 size-4 shrink-0", g.kind === "version" ? "text-destructive" : "text-warning")} aria-label={k.label} />
                   <span className="min-w-0">
-                    <span className="font-medium">{k.label} : </span>
+                    <span className="font-medium">{t("{l} : ", { l: k.label })}</span>
                     <span className="break-words">{g.detail}</span>
                   </span>
                 </li>
@@ -510,12 +508,12 @@ function HistoryCard({ history, epoch }: { history: ClusterTerm[]; epoch?: numbe
   return (
     <Card className="gap-3" data-testid="history-card">
       <CardHeader>
-        <CardTitle>Historique des bascules</CardTitle>
-        <CardDescription>Chaque mandat commence quand un nœud devient primaire. Le plus récent en haut.</CardDescription>
+        <CardTitle>{t("Historique des bascules")}</CardTitle>
+        <CardDescription>{t("Chaque mandat commence quand un nœud devient primaire. Le plus récent en haut.")}</CardDescription>
       </CardHeader>
       <CardContent>
         {history.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucune bascule pour l'instant.</p>
+          <p className="text-sm text-muted-foreground">{t("Aucune bascule pour l'instant.")}</p>
         ) : (
           <ol className="relative space-y-5 border-l pl-5">
             {shown.map((h) => {
@@ -530,18 +528,18 @@ function HistoryCard({ history, epoch }: { history: ClusterTerm[]; epoch?: numbe
                     aria-hidden
                   />
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-                    <span className="font-medium tabular-nums">Mandat {h.epoch}</span>
+                    <span className="font-medium tabular-nums">{t("Mandat {n}", { n: h.epoch ?? "" })}</span>
                     <span className="text-muted-foreground">·</span>
                     <span className="font-medium">{h.name || h.nodeId}</span>
                     {current && (
                       <Badge variant="outline" className="border-success/40 text-success">
-                        en cours
+                        {t("en cours")}
                       </Badge>
                     )}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {formatDateTime(h.at)}
-                    {h.startSeq !== undefined && ` · à partir de la version ${h.startSeq}`}
+                    {h.startSeq !== undefined && t(" · à partir de la version {n}", { n: h.startSeq })}
                   </div>
                   {h.reason && <p className="mt-0.5 text-sm break-words">{h.reason}</p>}
                 </li>
@@ -551,7 +549,7 @@ function HistoryCard({ history, epoch }: { history: ClusterTerm[]; epoch?: numbe
         )}
         {history.length > shown.length && (
           <Button variant="link" size="sm" className="mt-2 px-0" onClick={() => setAll(true)}>
-            Voir les {history.length} mandats
+            {t("Voir les {n} mandats", { n: history.length })}
           </Button>
         )}
       </CardContent>

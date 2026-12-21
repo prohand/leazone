@@ -9,10 +9,30 @@ import { t } from "@/lib/i18n"
 
 type ControlProps = { "aria-describedby"?: string; "aria-invalid"?: React.AriaAttributes["aria-invalid"] }
 
+/** Gives `attrs` to the element whose id is `id`, at any depth; `found` tells whether there is one. */
+function tagControl(node: React.ReactNode, id: string, attrs: (p: ControlProps) => ControlProps): { node: React.ReactNode; found: boolean } {
+  let found = false
+  const walk = (n: React.ReactNode): React.ReactNode => {
+    if (!React.isValidElement<ControlProps & { id?: string; children?: React.ReactNode }>(n)) return n
+    if (n.props.id === id) {
+      found = true
+      return React.cloneElement(n, attrs(n.props))
+    }
+    const kids = n.props.children
+    if (!kids || typeof kids === "function") return n
+    const sub = tagControl(kids, id, attrs)
+    if (!sub.found) return n
+    found = true
+    return React.cloneElement(n, undefined, sub.node)
+  }
+  // A lone child stays alone (asChild components accept only one).
+  return { node: Array.isArray(node) ? React.Children.map(node, walk) : walk(node), found }
+}
+
 /**
- * Label + control + help text + error message. When `children` is a single
- * element (the control), it gets aria-describedby (help and error) and
- * aria-invalid while there is an error.
+ * Label + control + help text + error message. The control (the element with
+ * the id `htmlFor`, else `children` when it is a single element) gets
+ * aria-describedby (help and error) and aria-invalid while there is an error.
  */
 export function Field({
   label,
@@ -39,17 +59,16 @@ export function Field({
     React.isValidElement(children) &&
     typeof children.type === "string" &&
     !["input", "textarea", "select", "button"].includes(children.type)
-  if (React.isValidElement<ControlProps>(children) && !wrapper) {
-    const own = children.props["aria-describedby"]
-    const describedBy = [own, help ? helpId : "", error ? errorId : ""].filter(Boolean).join(" ")
-    control = React.cloneElement(children, {
-      "aria-describedby": describedBy || undefined,
-      "aria-invalid": error ? true : children.props["aria-invalid"],
-    })
-  }
+  const attrs = (p: ControlProps): ControlProps => ({
+    "aria-describedby": [p["aria-describedby"], help ? helpId : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined,
+    "aria-invalid": error ? true : p["aria-invalid"],
+  })
+  const tagged = htmlFor ? tagControl(children, htmlFor, attrs) : undefined
+  if (tagged?.found) control = tagged.node
+  else if (React.isValidElement<ControlProps>(children) && !wrapper) control = React.cloneElement(children, attrs(children.props))
   // max-w-3xl: on a wide screen, a field does not stretch over the whole page (hard to read).
   return (
-    <div className={cn("max-w-3xl space-y-2", className)}>
+    <div data-field="" className={cn("max-w-3xl space-y-2", className)}>
       <Label htmlFor={htmlFor}>{label}</Label>
       {control}
       {help && (

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -77,6 +78,9 @@ type Service struct {
 	Node string
 	// WrapDEK seals the data key for storage in meta (local master key).
 	WrapDEK func(dek []byte) string
+	// OnRestore, when set, runs in the transaction of a restore (the
+	// configuration history notes it).
+	OnRestore func(ctx context.Context, tx *sql.Tx) error
 	// Argon2 cost (tests lower it).
 	Time      uint32
 	MemoryKiB uint32
@@ -163,6 +167,9 @@ func (s *Service) Create(ctx context.Context, password string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.dropUsedCodes(ctx, tables); err != nil {
+		return nil, err
+	}
 	for n, rows := range tables {
 		tables[n] = normalizeRows(rows)
 	}
@@ -214,6 +221,20 @@ func (s *Service) Create(ctx context.Context, password string) ([]byte, error) {
 		"# Les secrets sont chiffrés ; sans le mot de passe ce fichier ne peut pas être restauré.\n",
 		f.CreatedAt.Format("2006-01-02 15:04 UTC"), s.Node)
 	return append([]byte(head), body...), nil
+}
+
+// dropUsedCodes removes the recovery codes already used from an export: their
+// usage is state, not in the backup, and a restore on a new install would make
+// them valid again.
+func (s *Service) dropUsedCodes(ctx context.Context, tables map[string][]map[string]any) error {
+	used, err := idSet(ctx, s.DB, `SELECT code_id FROM recovery_usage`)
+	if err != nil {
+		return err
+	}
+	tables["recovery_codes"] = slices.DeleteFunc(tables["recovery_codes"], func(r map[string]any) bool {
+		return used[fmt.Sprint(r["id"])]
+	})
+	return nil
 }
 
 // encodeFile writes f as YAML. Strings with a line break, a tab or leading
@@ -319,6 +340,9 @@ type Result struct {
 	// Users lists the accounts not restored as they are in the backup, so
 	// that no access removed since the backup comes back.
 	Users []UserChange `json:"users"`
+	// TSIGKeys names the TSIG keys of the backup not restored: deleted here
+	// since.
+	TSIGKeys []string `json:"tsigKeys"`
 	// KeyChanged: the data key of the backup replaced the current one.
 	KeyChanged bool `json:"-"`
 }
@@ -335,7 +359,7 @@ type UserChange struct {
 	Kept []string `json:"kept"`
 }
 
-// Summary describes the account changes in one sentence (empty: none).
+// Summary describes the account and key changes in one sentence (empty: none).
 func (r *Result) Summary() string {
 	var gone, kept []string
 	for _, u := range r.Users {
@@ -351,6 +375,9 @@ func (r *Result) Summary() string {
 	}
 	if len(kept) > 0 {
 		out = append(out, "valeurs locales gardées (plus récentes ou plus restrictives) : "+strings.Join(kept, ", "))
+	}
+	if len(r.TSIGKeys) > 0 {
+		out = append(out, "clés TSIG supprimées depuis la sauvegarde, non restaurées : "+strings.Join(r.TSIGKeys, ", "))
 	}
 	return strings.Join(out, " ; ")
 }
@@ -405,12 +432,15 @@ func (s *Service) Open(ctx context.Context, data []byte, password string) (*File
 //     the local password is kept when it was changed after the backup, and
 //     the local disabled flag and role when they are more restrictive (see
 //     mergeUsers). Result.Users lists these accounts;
+//   - in the same case, a TSIG key deleted here since the backup is not
+//     restored (Result.TSIGKeys);
 //   - for users that exist on this node, API tokens that are not active here
 //     (revoked or deleted since the backup) stay revoked; tokens of users that
 //     only exist in the backup (restore on a new install) keep working;
 //   - for users that exist on this node, second factors that this node no
 //     longer has (deleted passkey, disabled or replaced TOTP, recovery codes
-//     regenerated or reset, whose usage records are gone) are dropped. Users
+//     regenerated or reset, whose usage records are gone) and SSO links that
+//     were removed here are dropped. Users
 //     that only exist in the backup (restore on a new install) keep theirs.
 func (s *Service) Restore(ctx context.Context, data []byte, password string, dryRun bool) (*Result, error) {
 	f, dek, err := s.Open(ctx, data, password)
@@ -434,7 +464,20 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 	}
 	// Same data key: a backup of this installation, even when every
 	// account was deleted and recreated since (it must not bring them back).
-	res.Users = mergeUsers(f.Tables, local.accounts, s.now(), hmac.Equal(dek, s.Box.Key()))
+	same := sameInstall(f.Tables["users"], local.accounts, hmac.Equal(dek, s.Box.Key()))
+	res.Users = mergeUsers(f.Tables, local.accounts, s.now(), same)
+	res.Tables["sso_links"] = len(f.Tables["sso_links"])
+	res.TSIGKeys = []string{}
+	if same {
+		f.Tables["tsig_keys"] = slices.DeleteFunc(f.Tables["tsig_keys"], func(r map[string]any) bool {
+			if local.tsig[fmt.Sprint(r["id"])] {
+				return false
+			}
+			res.TSIGKeys = append(res.TSIGKeys, fmt.Sprint(r["name"]))
+			return true
+		})
+		res.Tables["tsig_keys"] = len(f.Tables["tsig_keys"])
+	}
 	// Nobody could administer the restored configuration.
 	if !hasActiveAdmin(f.Tables["users"]) {
 		return nil, ErrNoAdmin
@@ -456,6 +499,11 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 	err = s.Repl.Restore(ctx, f.Tables, func(tx *sql.Tx) error {
 		if err := dropRevokedAccess(ctx, tx, local, s.now()); err != nil {
 			return err
+		}
+		if s.OnRestore != nil {
+			if err := s.OnRestore(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if !res.KeyChanged {
 			return nil
@@ -482,10 +530,11 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 	return res, nil
 }
 
-// hasActiveAdmin reports whether the backup has an enabled admin account.
+// hasActiveAdmin reports whether the backup has an enabled admin account that
+// can log in without the SSO provider.
 func hasActiveAdmin(users []map[string]any) bool {
 	for _, u := range users {
-		if fmt.Sprint(u["role"]) == "admin" && fmt.Sprint(u["disabled"]) == "0" {
+		if fmt.Sprint(u["role"]) == "admin" && fmt.Sprint(u["disabled"]) == "0" && fmt.Sprint(u["password_hash"]) != "" {
 			return true
 		}
 	}
@@ -527,27 +576,29 @@ func asInt(v any) int64 {
 	return 0
 }
 
+// sameInstall reports whether the backup comes from this installation: same
+// data key, or a shared account.
+func sameInstall(users []map[string]any, local map[string]account, sameKey bool) bool {
+	return sameKey || slices.ContainsFunc(users, func(u map[string]any) bool {
+		_, ok := local[fmt.Sprint(u["id"])]
+		return ok
+	})
+}
+
 // mergeUsers adjusts the users and API tokens of the backup (tables, in
 // place) so that the restore gives back no access removed since the backup,
 // and returns the accounts it changed.
 //
-// A backup that shares no account and not the data key with this node comes
-// from another installation (or this one is new): it is restored as is.
+// A backup from another installation (same false, see sameInstall; or this one
+// is new) is restored as is.
 // Otherwise:
 //   - an account of the backup unknown here was deleted since: restored
-//     disabled, its API tokens revoked;
+//     disabled, its API tokens revoked, its SSO link removed;
 //   - for an account known here, the local password (hash and date) is kept
 //     when it is more recent, the local disabled flag when it is set, and
 //     the local role when it is lower.
-func mergeUsers(tables map[string][]map[string]any, local map[string]account, now time.Time, sameKey bool) []UserChange {
+func mergeUsers(tables map[string][]map[string]any, local map[string]account, now time.Time, same bool) []UserChange {
 	users := tables["users"]
-	same := sameKey
-	for _, u := range users {
-		if _, ok := local[fmt.Sprint(u["id"])]; ok {
-			same = true
-			break
-		}
-	}
 	changes := []UserChange{}
 	if !same {
 		return changes
@@ -581,6 +632,10 @@ func mergeUsers(tables map[string][]map[string]any, local map[string]account, no
 		}
 	}
 	ms := now.UnixMilli()
+	// The identity of a deleted account does not come back with it.
+	if len(deleted) > 0 {
+		tables["sso_links"] = slices.DeleteFunc(tables["sso_links"], func(l map[string]any) bool { return deleted[fmt.Sprint(l["user_id"])] })
+	}
 	for _, t := range tables["api_tokens"] {
 		if deleted[fmt.Sprint(t["user_id"])] && t["revoked_at"] == nil {
 			t["revoked_at"] = ms
@@ -598,11 +653,30 @@ type factors struct {
 	passkeys map[string]bool // webauthn_credentials.id
 	totp     map[string]bool // user_id + secret
 	recovery map[string]bool // recovery_codes.id, unused only
+	sso      map[string]bool // sso_links.id (a new link gets a new id)
+	tsig     map[string]bool // tsig_keys.id
+}
+
+// idSet returns the values of a one-column query.
+func idSet(ctx context.Context, db *store.DB, query string) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	set := map[string]bool{}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		set[k] = true
+	}
+	return set, rows.Err()
 }
 
 func localFactors(ctx context.Context, db *store.DB) (*factors, error) {
-	f := &factors{accounts: map[string]account{}, users: map[string]bool{}, tokens: map[string]bool{}, passkeys: map[string]bool{},
-		totp: map[string]bool{}, recovery: map[string]bool{}}
+	f := &factors{accounts: map[string]account{}}
 	rows, err := db.QueryContext(ctx, `SELECT id, role, password_hash, password_changed_at, disabled FROM users`)
 	if err != nil {
 		return nil, err
@@ -622,28 +696,17 @@ func localFactors(ctx context.Context, db *store.DB) (*factors, error) {
 	}
 	for _, q := range []struct {
 		sql string
-		set map[string]bool
+		set *map[string]bool
 	}{
-		{`SELECT id FROM users`, f.users},
-		{`SELECT id FROM api_tokens WHERE revoked_at IS NULL`, f.tokens},
-		{`SELECT id FROM webauthn_credentials`, f.passkeys},
-		{`SELECT user_id || ' ' || secret_enc FROM totp`, f.totp},
-		{`SELECT id FROM recovery_codes c WHERE NOT EXISTS (SELECT 1 FROM recovery_usage u WHERE u.code_id = c.id)`, f.recovery},
+		{`SELECT id FROM users`, &f.users},
+		{`SELECT id FROM api_tokens WHERE revoked_at IS NULL`, &f.tokens},
+		{`SELECT id FROM webauthn_credentials`, &f.passkeys},
+		{`SELECT user_id || ' ' || secret_enc FROM totp`, &f.totp},
+		{`SELECT id FROM recovery_codes c WHERE NOT EXISTS (SELECT 1 FROM recovery_usage u WHERE u.code_id = c.id)`, &f.recovery},
+		{`SELECT id FROM sso_links`, &f.sso},
+		{`SELECT id FROM tsig_keys`, &f.tsig},
 	} {
-		rows, err := db.QueryContext(ctx, q.sql)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var k string
-			if err := rows.Scan(&k); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			q.set[k] = true
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		if *q.set, err = idSet(ctx, db, q.sql); err != nil {
 			return nil, err
 		}
 	}
@@ -687,6 +750,7 @@ func dropRevokedAccess(ctx context.Context, tx *sql.Tx, local *factors, now time
 		{"webauthn_credentials", "id", local.passkeys},
 		{"totp", "user_id || ' ' || secret_enc", local.totp},
 		{"recovery_codes", "id", local.recovery},
+		{"sso_links", "id", local.sso},
 	} {
 		rows, err := tx.QueryContext(ctx, `SELECT user_id, `+t.key+` FROM `+t.table)
 		if err != nil {

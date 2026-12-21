@@ -3,6 +3,7 @@ package witness
 import (
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -162,5 +163,47 @@ func TestLostStateEpochAboveNode(t *testing.T) {
 	// A transfer also moves above the epochs seen.
 	if r := w.Transfer(proto.LeaseRequest{NodeID: "b", Name: "node2", Epoch: 9, LastEpoch: u64(8), Seq: 101, To: "a", ToName: "node1", ToSeq: 101, LeaseMs: 6000}); !r.Granted || r.Epoch != 10 {
 		t.Fatalf("transfer: %+v", r)
+	}
+}
+
+// After a restart the witness holds the role for the whole duration of the
+// last lease granted, or the longest one when it is not known.
+func TestRestartKeepsWholeLease(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, tc := range []struct {
+		leaseMs int64
+		state   string // state file replaced before the restart
+		want    time.Duration
+	}{
+		{leaseMs: maxLease.Milliseconds(), want: maxLease},
+		{leaseMs: 6000, want: 6 * time.Second},
+		{leaseMs: 6000, state: `{"epoch":1,"primaryId":"a","committed":1}`, want: maxLease},
+	} {
+		dir := t.TempDir()
+		w, err := New(dir, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := w.Acquire(proto.LeaseRequest{NodeID: "a", Name: "node1", Seq: 1, LeaseMs: tc.leaseMs}); !r.Granted {
+			t.Fatalf("acquire: %+v", r)
+		}
+		if tc.state != "" {
+			if err := os.WriteFile(filepath.Join(dir, "witness.json"), []byte(tc.state), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if w, err = New(dir, log); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		b := proto.LeaseRequest{NodeID: "b", Name: "node2", Seq: 1, LeaseMs: 6000}
+		w.now = func() time.Time { return start.Add(tc.want - time.Second) }
+		if r := w.Acquire(b); r.Granted {
+			t.Fatalf("%+v: granted while the lease may still run", tc)
+		}
+		w.now = func() time.Time { return start.Add(tc.want + time.Second) }
+		if r := w.Acquire(b); !r.Granted {
+			t.Fatalf("%+v: refused after the lease: %+v", tc, r)
+		}
 	}
 }

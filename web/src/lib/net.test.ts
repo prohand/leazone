@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isCidr, isIP, isIPOrCidr, isIPv4, isIPv6, reverseName, urlHost } from "./net"
+import { isCidr, isIP, isIPOrCidr, isIPv4, isIPv6, parsePort, reverseName, urlHost } from "./net"
 
 describe("adresses", () => {
   it("IPv4", () => {
@@ -31,5 +31,14 @@ describe("adresses", () => {
   it("hôte d'une URL", () => {
     expect(urlHost("https://[fd00::1]:8443/x")).toBe("fd00::1")
     expect(urlHost("pas une url")).toBeNull()
+  })
+})
+
+describe("port", () => {
+  it("vide : port habituel ; sinon 1 à 65535", () => {
+    expect(parsePort(" ")).toBe(0)
+    expect(parsePort("587")).toBe(587)
+    expect(parsePort("65535")).toBe(65535)
+    for (const v of ["5870x", "0", "65536", "1.5", "-1", "1e3"]) expect(parsePort(v), v).toBeNull()
   })
 })

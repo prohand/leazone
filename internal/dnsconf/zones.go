@@ -63,6 +63,7 @@ type Zone struct {
 	TTL         uint32    `json:"ttl"`
 	SOA         SOA       `json:"soa"`
 	Serial      uint32    `json:"serial"`
+	Transfer    Transfer  `json:"transfer"` // who may copy the zone
 	RecordCount int       `json:"recordCount"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
@@ -93,7 +94,7 @@ func (s *Store) checkSOA(soa *SOA, zone string, errs Validation) {
 	if soa.AdminEmail == "" {
 		soa.AdminEmail = "hostmaster@" + zone
 	}
-	if at := strings.Index(soa.AdminEmail, "@"); at <= 0 || at == len(soa.AdminEmail)-1 {
+	if _, ok := rname(soa.AdminEmail); !ok {
 		errs["soa.adminEmail"] = "adresse e-mail invalide"
 	}
 	if soa.Refresh == 0 {
@@ -123,20 +124,24 @@ func (s *Store) nextSerial(old uint32) uint32 {
 }
 
 const zoneCols = `z.id, z.name, z.kind, z.auto, z.ttl, z.soa_primary_ns, z.soa_admin_email, z.soa_refresh, z.soa_retry,
-	z.soa_expire, z.soa_minimum, z.serial, z.created_at, z.updated_at,
+	z.soa_expire, z.soa_minimum, z.serial, z.transfer, z.created_at, z.updated_at,
 	(SELECT COUNT(*) FROM records r WHERE r.zone_id = z.id)`
 
 func scanZone(row interface{ Scan(...any) error }) (*Zone, error) {
 	var z Zone
 	var auto int
 	var c, u int64
+	var transfer string
 	err := row.Scan(&z.ID, &z.Name, &z.Kind, &auto, &z.TTL, &z.SOA.PrimaryNS, &z.SOA.AdminEmail, &z.SOA.Refresh,
-		&z.SOA.Retry, &z.SOA.Expire, &z.SOA.Minimum, &z.Serial, &c, &u, &z.RecordCount)
+		&z.SOA.Retry, &z.SOA.Expire, &z.SOA.Minimum, &z.Serial, &transfer, &c, &u, &z.RecordCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	if z.Transfer, err = parseTransfer(transfer); err != nil {
+		return nil, fmt.Errorf("zone %s: %w", z.ID, err)
 	}
 	z.Auto = auto != 0
 	z.CreatedAt, z.UpdatedAt = time.UnixMilli(c), time.UnixMilli(u)
@@ -200,14 +205,24 @@ func (s *Store) CreateZone(ctx context.Context, in ZoneInput) (*Zone, error) {
 	if in.Auto {
 		auto = 1
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO zones(id, name, kind, auto, ttl, soa_primary_ns, soa_admin_email, soa_refresh,
-		soa_retry, soa_expire, soa_minimum, serial, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, name, kind, auto, in.TTL, soa.PrimaryNS, soa.AdminEmail, soa.Refresh, soa.Retry, soa.Expire, soa.Minimum,
-		s.nextSerial(0), now.UnixMilli(), now.UnixMilli())
-	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			return nil, ErrConflict{fmt.Sprintf("la zone %s existe déjà", name)}
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		var copied int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM secondary_zones WHERE name = ?`, name).Scan(&copied); err != nil {
+			return err
 		}
+		if copied > 0 {
+			return ErrConflict{fmt.Sprintf("%s est une zone secondaire, copiée d'un autre serveur", name)}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO zones(id, name, kind, auto, ttl, soa_primary_ns, soa_admin_email, soa_refresh,
+			soa_retry, soa_expire, soa_minimum, serial, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, name, kind, auto, in.TTL, soa.PrimaryNS, soa.AdminEmail, soa.Refresh, soa.Retry, soa.Expire, soa.Minimum,
+			s.nextSerial(0), now.UnixMilli(), now.UnixMilli())
+		if err != nil && strings.Contains(err.Error(), "UNIQUE") {
+			return ErrConflict{fmt.Sprintf("la zone %s existe déjà", name)}
+		}
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s.Zone(ctx, id)

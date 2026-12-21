@@ -8,21 +8,22 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { defaultPasskeyName, register, webauthnSupported } from "@/lib/webauthn"
 
 /** Explains why passkeys cannot be used here, or returns null when they can. */
 export function usePasskeyBlocker(): string | null {
   const { data } = useQuery(systemInfoQuery)
-  if (!webauthnSupported()) return "Ce navigateur ne gère pas les passkeys."
+  if (!webauthnSupported()) return t("Ce navigateur ne gère pas les passkeys.")
   if (data && !data.passkeysAvailable)
-    return data.passkeysUnavailableReason || "Les passkeys ne sont pas disponibles avec cette adresse."
+    return data.passkeysUnavailableReason || t("Les passkeys ne sont pas disponibles avec cette adresse.")
   return null
 }
 
 /** Name field + button to register a new passkey (POST /me/passkeys/begin + finish). */
 export function PasskeyRegister({
   onEnrolled,
-  submitLabel = "Créer la passkey",
+  submitLabel = t("Créer la passkey"),
 }: {
   onEnrolled: (r: MfaEnrollResult) => void
   submitLabel?: string
@@ -51,14 +52,14 @@ export function PasskeyRegister({
 
   return (
     <form onSubmit={submit} className="max-w-3xl space-y-2">
-      <Label htmlFor="passkey-name">Nom de la passkey</Label>
+      <Label htmlFor="passkey-name">{t("Nom de la passkey")}</Label>
       <div className="flex flex-col gap-2 sm:flex-row">
         <Input
           id="passkey-name"
           value={name}
           maxLength={64}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Ex. : MacBook pro, YubiKey…"
+          placeholder={t("Ex. : MacBook pro, YubiKey…")}
           disabled={!!blocker || busy}
         />
         <Button type="submit" disabled={!!blocker || busy || !name.trim()}>

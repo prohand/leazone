@@ -25,6 +25,7 @@ import { useDiscardGuard } from "@/components/unsaved-changes"
 import { usePermissions } from "@/hooks/use-cluster"
 import { ipToInt, net4String, netHostContains, normalizeMac, parseNet4 } from "@/lib/dhcp"
 import { errorMessage, fieldError, formError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { isIPv4 } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import {
@@ -108,7 +109,7 @@ export function ReservationDialog({
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: qk.dhcp })
       void qc.invalidateQueries({ queryKey: qk.vlans })
-      toast.success(reservation ? "Réservation modifiée." : `${r.ip} réservée.`)
+      toast.success(reservation ? t("Réservation modifiée.") : t("{ip} réservée.", { ip: r.ip ?? "" }))
       onOpenChange(false)
     },
   })
@@ -166,24 +167,24 @@ export function ReservationDialog({
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const errors: Record<string, string> = {}
-    if (!form.scopeId) errors.scopeId = "Choisissez une étendue."
+    if (!form.scopeId) errors.scopeId = t("Choisissez une étendue.")
     const useMac = form.by !== "clientId"
     const useClientId = form.by !== "mac"
     let mac = ""
     if (useMac) {
       const m = normalizeMac(form.mac)
-      if (!m) errors.mac = "Adresse MAC non valide (ex. : aa:bb:cc:dd:ee:ff)."
+      if (!m) errors.mac = t("Adresse MAC non valide (ex. : aa:bb:cc:dd:ee:ff).")
       else mac = m
     }
     if (useClientId && !/^[0-9a-fA-F]{2}(:?[0-9a-fA-F]{2})+$/.test(form.clientId.trim())) {
-      errors.clientId = "Identifiant en hexadécimal (ex. : 01:aa:bb:cc:dd:ee:ff)."
+      errors.clientId = t("Identifiant en hexadécimal (ex. : 01:aa:bb:cc:dd:ee:ff).")
     }
     const ip = form.ip.trim()
-    if (!isIPv4(ip)) errors.ip = "Adresse IPv4 non valide."
-    else if (net && !netHostContains(net, ip)) errors.ip = `L'adresse doit être dans ${net4String(net)} (ni l'adresse du réseau, ni le broadcast).`
-    else if (scope?.gateway && ip === scope.gateway) errors.ip = "C'est l'adresse de la passerelle."
+    if (!isIPv4(ip)) errors.ip = t("Adresse IPv4 non valide.")
+    else if (net && !netHostContains(net, ip)) errors.ip = t("L'adresse doit être dans {n} (ni l'adresse du réseau, ni le broadcast).", { n: net4String(net) })
+    else if (scope?.gateway && ip === scope.gateway) errors.ip = t("C'est l'adresse de la passerelle.")
     if (form.hostname.trim() && !/^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(form.hostname.trim()))
-      errors.hostname = "Lettres, chiffres et tirets seulement (ex. : imprimante-rdc)."
+      errors.hostname = t("Lettres, chiffres et tirets seulement (ex. : imprimante-rdc).")
     const options = cleanOptionRows(form.options)
     checkBoot("", form.nextServer, form.bootFile, errors)
     checkOptionRows("options", options, errors)
@@ -211,7 +212,7 @@ export function ReservationDialog({
   const conflict = React.useMemo(() => {
     if (!isIPv4(typedIp)) return undefined
     const other = (siblings.data?.items ?? []).find((x) => x.ip === typedIp && x.id !== reservation?.id)
-    if (other) return `Déjà réservée pour ${other.hostname || other.mac || other.clientId}.`
+    if (other) return t("Déjà réservée pour {n}.", { n: other.hostname || other.mac || other.clientId || "" })
     const l = (leases.data?.items ?? []).find(
       (x) =>
         x.ip === typedIp &&
@@ -220,27 +221,33 @@ export function ReservationDialog({
         !(form.by !== "mac" && form.clientId.trim() && x.clientId === form.clientId.trim().toLowerCase()),
     )
     if (!l) return undefined
-    if (l.state === "declined") return "Cette adresse est en conflit sur le réseau (un appareil l'utilise sans bail)."
-    return `Utilisée en ce moment par ${l.hostname ? `${l.hostname} (${l.mac})` : l.mac}. Cet appareil la perdra à son prochain renouvellement.`
+    if (l.state === "declined") return t("Cette adresse est en conflit sur le réseau (un appareil l'utilise sans bail).")
+    return t("Utilisée en ce moment par {n}. Cet appareil la perdra à son prochain renouvellement.", {
+      n: l.hostname ? `${l.hostname} (${l.mac})` : (l.mac ?? ""),
+    })
   }, [typedIp, siblings.data, leases.data, reservation?.id, myMac, form.by, form.clientId])
 
   const ipHint = scope
-    ? `Dans ${scope.network}. Plage dynamique : ${scope.rangeStart} – ${scope.rangeEnd}. Une adresse hors de la plage évite toute confusion.`
-    : "Choisissez d'abord l'étendue."
+    ? t("Dans {net}. Plage dynamique : {a} – {b}. Une adresse hors de la plage évite toute confusion.", {
+        net: scope.network ?? "",
+        a: scope.rangeStart ?? "",
+        b: scope.rangeEnd ?? "",
+      })
+    : t("Choisissez d'abord l'étendue.")
 
   return (
     <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4" noValidate>
           <DialogHeader>
-            <DialogTitle>{reservation ? "Modifier la réservation" : "Nouvelle réservation"}</DialogTitle>
-            <DialogDescription>Un appareil reçoit toujours la même adresse IP.</DialogDescription>
+            <DialogTitle>{reservation ? t("Modifier la réservation") : t("Nouvelle réservation")}</DialogTitle>
+            <DialogDescription>{t("Un appareil reçoit toujours la même adresse IP.")}</DialogDescription>
           </DialogHeader>
 
-          <Field label="Étendue" htmlFor="rs-scope" error={err("scopeId")}>
+          <Field label={t("Étendue")} htmlFor="rs-scope" error={err("scopeId")}>
             <Select value={form.scopeId} onValueChange={(v) => set({ scopeId: v })}>
               <SelectTrigger id="rs-scope" className="w-full">
-                <SelectValue placeholder={scopes.isPending ? "Chargement…" : "Choisir une étendue"} />
+                <SelectValue placeholder={scopes.isPending ? "Chargement…" : t("Choisir une étendue")} />
               </SelectTrigger>
               <SelectContent>
                 {items.map((s) => (
@@ -253,7 +260,7 @@ export function ReservationDialog({
           </Field>
 
           <div className="space-y-2">
-            <Label id="rs-by-label">Identifier l'appareil par</Label>
+            <Label id="rs-by-label">{t("Identifier l'appareil par")}</Label>
             <RadioGroup
               aria-labelledby="rs-by-label"
               value={form.by}
@@ -261,24 +268,24 @@ export function ReservationDialog({
               className="flex flex-wrap gap-4"
             >
               <label className="flex items-center gap-2 text-sm">
-                <RadioGroupItem value="mac" /> Adresse MAC
+                <RadioGroupItem value="mac" /> {t("Adresse MAC")}
               </label>
               <label className="flex items-center gap-2 text-sm">
-                <RadioGroupItem value="clientId" /> Identifiant client (option 61)
+                <RadioGroupItem value="clientId" /> {t("Identifiant client (option 61)")}
               </label>
               {hadBoth && (
                 <label className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem value="both" /> Les deux
+                  <RadioGroupItem value="both" /> {t("Les deux")}
                 </label>
               )}
             </RadioGroup>
             {form.by === "both" && (
-              <p className="text-xs text-muted-foreground">L'appareil est reconnu par son adresse MAC ou par son identifiant client.</p>
+              <p className="text-xs text-muted-foreground">{t("L'appareil est reconnu par son adresse MAC ou par son identifiant client.")}</p>
             )}
           </div>
 
           {form.by !== "clientId" && (
-            <Field label="Adresse MAC" htmlFor="rs-mac" error={err("mac")} help="Tous les formats sont acceptés : aa-bb-cc…, AABBCC…">
+            <Field label={t("Adresse MAC")} htmlFor="rs-mac" error={err("mac")} help={t("Tous les formats sont acceptés : aa-bb-cc…, AABBCC…")}>
               <Input
                 id="rs-mac"
                 className="font-mono"
@@ -295,7 +302,7 @@ export function ReservationDialog({
             </Field>
           )}
           {form.by !== "mac" && (
-            <Field label="Identifiant client" htmlFor="rs-cid" error={err("clientId")} help="En hexadécimal, tel qu'envoyé par l'appareil.">
+            <Field label={t("Identifiant client")} htmlFor="rs-cid" error={err("clientId")} help={t("En hexadécimal, tel qu'envoyé par l'appareil.")}>
               <Input
                 id="rs-cid"
                 className="font-mono"
@@ -308,7 +315,7 @@ export function ReservationDialog({
             </Field>
           )}
 
-          <Field label="Adresse IP" htmlFor="rs-ip" error={err("ip")} help={ipHint}>
+          <Field label={t("Adresse IP")} htmlFor="rs-ip" error={err("ip")} help={ipHint}>
             <Input
               id="rs-ip"
               className="font-mono"
@@ -317,7 +324,7 @@ export function ReservationDialog({
               placeholder={net ? `${scope?.network?.split(".").slice(0, 3).join(".")}.20` : "192.168.20.20"}
             />
             {scope && isIPv4(form.ip.trim()) && inRange(form.ip.trim()) && !err("ip") && (
-              <p className="text-xs text-warning">Cette adresse est dans la plage dynamique : elle ne sera plus donnée à d'autres.</p>
+              <p className="text-xs text-warning">{t("Cette adresse est dans la plage dynamique : elle ne sera plus donnée à d'autres.")}</p>
             )}
             {conflict && !err("ip") && (
               <p className="flex items-start gap-1.5 text-xs text-warning">
@@ -335,35 +342,35 @@ export function ReservationDialog({
                   disabled={nextFree.isPending}
                   onClick={() => nextFree.mutate(form.scopeId)}
                 >
-                  {nextFree.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />} Prochaine IP libre
+                  {nextFree.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />} {t("Prochaine IP libre")}
                 </Button>
-                {nextFree.data && !nextFree.data.ip && <span className="text-xs text-warning">Plus aucune adresse libre dans ce réseau.</span>}
+                {nextFree.data && !nextFree.data.ip && <span className="text-xs text-warning">{t("Plus aucune adresse libre dans ce réseau.")}</span>}
                 {nextFree.data?.ip && nextFree.data.inRange && form.ip.trim() === nextFree.data.ip && (
-                  <span className="text-xs text-muted-foreground">Aucune adresse libre hors de la plage dynamique.</span>
+                  <span className="text-xs text-muted-foreground">{t("Aucune adresse libre hors de la plage dynamique.")}</span>
                 )}
                 {nextFree.isError && <span className="text-xs text-destructive">{errorMessage(nextFree.error)}</span>}
               </div>
             )}
           </Field>
 
-          <Field label="Nom d'hôte (facultatif)" htmlFor="rs-host" error={err("hostname")} help="Utilisé pour le nom DNS automatique.">
+          <Field label={t("Nom d'hôte (facultatif)")} htmlFor="rs-host" error={err("hostname")} help={t("Utilisé pour le nom DNS automatique.")}>
             <Input
               id="rs-host"
               autoCapitalize="none"
               spellCheck={false}
               value={form.hostname}
               onChange={(e) => set({ hostname: e.target.value })}
-              placeholder="imprimante-rdc"
+              placeholder={t("imprimante-rdc")}
             />
           </Field>
 
-          <Field label="Description (facultatif)" htmlFor="rs-desc" error={err("description")}>
+          <Field label={t("Description (facultatif)")} htmlFor="rs-desc" error={err("description")}>
             <Textarea
               id="rs-desc"
               rows={2}
               value={form.description}
               onChange={(e) => set({ description: e.target.value })}
-              placeholder="Imprimante du rez-de-chaussée"
+              placeholder={t("Imprimante du rez-de-chaussée")}
             />
           </Field>
 
@@ -372,12 +379,14 @@ export function ReservationDialog({
               <CollapsibleTrigger asChild>
                 <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium">
                   <ChevronRight className={cn("size-4 transition-transform", bootOpen && "rotate-90")} />
-                  Démarrage réseau et options (facultatif)
+                  {t("Démarrage réseau et options (facultatif)")}
                 </button>
               </CollapsibleTrigger>
               <CollapsibleContent className="space-y-4 px-3 pb-3">
                 <p className="text-xs text-muted-foreground">
-                  Pour cet appareil seulement : remplace les réglages de l'étendue et de sa classe (ex. : un autre fichier de démarrage).
+                  {t(
+                    "Pour cet appareil seulement : remplace les réglages de l'étendue et de sa classe (ex. : un autre fichier de démarrage).",
+                  )}
                 </p>
                 <BootFields
                   idPrefix="rs-boot"
@@ -385,7 +394,7 @@ export function ReservationDialog({
                   bootFile={form.bootFile}
                   onChange={(patch) => set(patch)}
                   err={err}
-                  serverHelp="Vide : celui de l'étendue ou de la classe."
+                  serverHelp={t("Vide : celui de l'étendue ou de la classe.")}
                 />
                 <OptionRowsEditor rows={form.options} onChange={(options) => set({ options })} err={err} prefix="options" />
               </CollapsibleContent>
@@ -395,11 +404,11 @@ export function ReservationDialog({
           <FormError message={formError(save.error, known)} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}
-              {reservation ? "Enregistrer" : "Réserver"}
+              {reservation ? t("Enregistrer") : t("Réserver")}
             </Button>
           </DialogFooter>
         </form>

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/prohand/leazone/internal/auth"
+	"github.com/prohand/leazone/internal/store"
 )
 
 // SessionCookie is the session cookie name. The __Host- prefix forces
@@ -106,10 +107,13 @@ func localRoute(method, path string) bool {
 	case strings.HasPrefix(path, "/auth/"):
 		return true
 	case path == "/dns/lookup", path == "/dns/forwarders/test", path == "/dns/forwarders/{id}/test", path == "/dns/cache/flush",
+		path == "/dns/secondary-zones/{id}/refresh",
 		path == "/blocking/refresh", path == "/blocking/check", path == "/logs/purge", path == "/backup",
-		path == "/settings/notifications/test", path == "/dhcp/wake", path == "/system/update/check":
+		path == "/settings/notifications/test", path == "/settings/sso/test", path == "/backup/destinations/test",
+		path == "/dhcp/wake", path == "/system/update/check":
 		return true
-	case method == http.MethodDelete && (path == "/me/sessions/{id}" || path == "/dhcp/leases/{scope}/{ip}"):
+	case method == http.MethodDelete && (path == "/me/sessions/{id}" || path == "/dhcp/leases/{scope}/{ip}" ||
+		path == "/dhcp/v6/leases/{scope}/{ip}"):
 		return true
 	case strings.HasPrefix(path, "/cluster/") && path != "/cluster/settings":
 		return true
@@ -183,11 +187,15 @@ func (s *Server) guard(a access, h http.HandlerFunc) http.Handler {
 				return
 			}
 		}
+		run := h
+		if unsafe {
+			run = s.tracked(h)
+		}
 		if unsafe && !a.local && s.cluster != nil {
-			s.clusterWrite(w, r, h)
+			s.clusterWrite(w, r, run)
 			return
 		}
-		h(w, r)
+		run(w, r)
 	})
 }
 
@@ -198,7 +206,8 @@ func (s *Server) guard(a access, h http.HandlerFunc) http.Handler {
 //   - full session, user whose only factor is a TOTP that the policy no
 //     longer accepts: a TOTP code (proof of the factor, not the password);
 //   - full session, user without any factor: the password (the session is
-//     no longer fresh: a login elevates it for StepUpWindow);
+//     no longer fresh: a login elevates it for StepUpWindow), or a new
+//     login at the SSO provider (see auth.StepUpMethods);
 //   - forced setup (a password typed less than 10 minutes ago): nothing,
 //     unless the user has a TOTP that the policy no longer accepts. The
 //     password alone must not replace it by a passkey: a TOTP code first.
@@ -217,9 +226,11 @@ func (s *Server) enrollStepUp(r *http.Request, p *principal) (string, error) {
 		return "Confirmez votre identité avec une passkey ou un code TOTP.", nil
 	case m.TOTPEnabled:
 		return "Confirmez votre identité avec un code de votre application TOTP.", nil
-	default:
-		return "Confirmez votre identité avec votre mot de passe.", nil
 	}
+	if password, _, err := s.auth.StepUpMethods(r.Context(), p.User, m); err != nil || password {
+		return "Confirmez votre identité avec votre mot de passe.", err
+	}
+	return "Confirmez votre identité en vous reconnectant chez votre fournisseur d'identité.", nil
 }
 
 // zoneAllowed enforces the zone limit of an API token: only the routes
@@ -285,6 +296,9 @@ func (s *Server) authenticate(r *http.Request) (*principal, error) {
 		return nil, err
 	}
 	u, err := s.auth.GetUser(r.Context(), se.UserID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err // database error: the session is still valid
+	}
 	if err != nil || u.Disabled {
 		_ = s.auth.RevokeSession(r.Context(), se)
 		return nil, auth.ErrNoSession
@@ -327,7 +341,12 @@ func (s *Server) originOK(r *http.Request) bool {
 		sfs := r.Header.Get("Sec-Fetch-Site")
 		return sfs == "" || sfs == "same-origin" || sfs == "none"
 	}
-	return strings.EqualFold(o, client(r).Origin)
+	// The address of the request itself is accepted next to the public URL:
+	// the interface may also be open on another port of the same name (e.g.
+	// :8443 directly, before or beside nginx). A cross-site page cannot
+	// choose the Host its request is sent to.
+	c := client(r)
+	return strings.EqualFold(o, c.Origin) || strings.EqualFold(o, strings.TrimSuffix(c.Direct, ":443"))
 }
 
 func setSessionCookie(w http.ResponseWriter, token string) {
@@ -349,7 +368,7 @@ func (s *Server) elevated(w http.ResponseWriter, p *principal) bool {
 		return false
 	}
 	if !s.auth.Elevated(p.Session) {
-		problem(w, http.StatusForbidden, TStepUp, "Confirmez votre identité avec une passkey ou un code TOTP.")
+		problem(w, http.StatusForbidden, TStepUp, "Confirmez votre identité (passkey, code TOTP, mot de passe ou fournisseur d'identité).")
 		return false
 	}
 	return true

@@ -89,7 +89,7 @@ func SourcesOf(w Watched) Sources {
 		src.TLS = func() CertState {
 			i := w.TLS.Info()
 			return CertState{Subject: i.Subject, NotAfter: i.NotAfter, Renewed: i.Source == tlsmgr.SourceSelfSigned,
-				File: i.Source == tlsmgr.SourceFile}
+				File: i.Source == tlsmgr.SourceFile, WarnBefore: i.WarnBefore()}
 		}
 	}
 	if w.Blocking != nil && w.DB != nil {
@@ -138,7 +138,7 @@ func SourcesOf(w Watched) Sources {
 					continue
 				}
 				seen = append(seen, devices.Seen{MAC: l.MAC, IP: l.IP.String(), Hostname: l.Hostname, ScopeID: l.ScopeID,
-					Reserved: reserved[strings.ToLower(l.MAC)]})
+					Reserved: reserved[strings.ToLower(l.MAC)], At: l.Starts})
 			}
 			fresh, err := w.Devices.Learn(ctx, seen)
 			if err != nil {

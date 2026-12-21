@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { dhcpEventClass, dhcpEventLabel, dhcpEventShort, dhcpEvents, periodRange } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import { t, tr } from "@/lib/i18n"
 import { LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
 
 const COLS = 8
@@ -55,13 +56,13 @@ export function DhcpTab() {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder="MAC, IP ou nom" label="Filtrer par MAC, IP ou nom" className="col-span-2 sm:w-60" />
+        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("MAC, IP ou nom")} label={t("Filtrer par MAC, IP ou nom")} className="col-span-2 sm:w-60" />
         <UrlSelect
           name="event"
           params={params}
           setParam={setParam}
-          label="Événement"
-          allLabel="Tous les événements"
+          label={t("Événement")}
+          allLabel={t("Tous les événements")}
           className="col-span-2"
           options={dhcpEvents.map((e) => ({ value: e, label: dhcpEventLabel[e] }))}
         />
@@ -69,8 +70,8 @@ export function DhcpTab() {
           name="scope"
           params={params}
           setParam={setParam}
-          label="Étendue"
-          allLabel="Toutes les étendues"
+          label={t("Étendue")}
+          allLabel={t("Toutes les étendues")}
           className="col-span-2"
           options={(scopes.data?.items ?? []).map((s) => ({ value: s.id ?? "", label: s.name ?? s.id ?? "" }))}
         />
@@ -79,22 +80,22 @@ export function DhcpTab() {
 
       {settings.data && settings.data.dhcpEvents === false && (
         <p className="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-sm" data-testid="dhcp-log-off">
-          Le journal DHCP est désactivé : rien de nouveau n'est enregistré (voir « Conservation »).
+          {t("Le journal DHCP est désactivé : rien de nouveau n'est enregistré (voir « Conservation »).")}
         </p>
       )}
 
       <div className={cn("rounded-lg border transition-opacity", logs.isPlaceholderData && "opacity-60")} data-testid="dhcp-log">
-        <Table>
+        <Table stacked>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead>Heure</TableHead>
-              <TableHead>Événement</TableHead>
+              <TableHead>{tr("Heure", "Time")}</TableHead>
+              <TableHead>{t("Événement")}</TableHead>
               <TableHead>MAC</TableHead>
               <TableHead>IP</TableHead>
-              <TableHead>Nom</TableHead>
-              <TableHead>Étendue</TableHead>
-              <TableHead>Interface / relais</TableHead>
-              <TableHead>Détail</TableHead>
+              <TableHead>{t("Nom")}</TableHead>
+              <TableHead>{t("Étendue")}</TableHead>
+              <TableHead>{t("Interface / relais")}</TableHead>
+              <TableHead>{t("Détail")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -117,7 +118,7 @@ export function DhcpTab() {
             ) : rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={COLS} className="h-24 text-center text-muted-foreground">
-                  {filtered ? "Aucun événement pour ces filtres." : "Aucun événement DHCP pour l'instant."}
+                  {filtered ? t("Aucun événement pour ces filtres.") : t("Aucun événement DHCP pour l'instant.")}
                 </TableCell>
               </TableRow>
             ) : (
@@ -135,22 +136,22 @@ export function DhcpTab() {
 function DhcpRow({ e }: { e: DhcpLogEntry }) {
   return (
     <TableRow data-testid="dhcp-row">
-      <TableCell className="text-xs">
+      <TableCell label={tr("Heure", "Time")} className="text-xs">
         <TimeCell value={e.time} />
       </TableCell>
-      <TableCell>
+      <TableCell label={t("Événement")}>
         {e.event && (
           <Badge variant="outline" className={dhcpEventClass[e.event]} title={dhcpEventLabel[e.event]}>
             {dhcpEventShort[e.event] ?? e.event}
           </Badge>
         )}
       </TableCell>
-      <TableCell className="font-mono text-xs whitespace-nowrap">{e.mac || "—"}</TableCell>
-      <TableCell className="font-mono text-xs whitespace-nowrap">{e.ip || "—"}</TableCell>
-      <TableCell className="max-w-40 truncate" title={e.hostname}>
+      <TableCell label="MAC" className="font-mono text-xs whitespace-nowrap">{e.mac || "—"}</TableCell>
+      <TableCell label="IP" data-empty={e.ip ? undefined : ""} className="font-mono text-xs whitespace-nowrap">{e.ip || "—"}</TableCell>
+      <TableCell label={t("Nom")} data-empty={e.hostname ? undefined : ""} className="max-w-40 truncate" title={e.hostname}>
         {e.hostname || <span className="text-muted-foreground">—</span>}
       </TableCell>
-      <TableCell className="whitespace-nowrap">
+      <TableCell label={t("Étendue")} data-empty={e.scopeId ? undefined : ""} className="whitespace-nowrap">
         {e.scopeId ? (
           <Link to={`/dhcp/leases?scope=${encodeURIComponent(e.scopeId)}`} className="hover:underline">
             {e.scopeName || e.scopeId}
@@ -159,11 +160,11 @@ function DhcpRow({ e }: { e: DhcpLogEntry }) {
           <span className="text-muted-foreground">—</span>
         )}
       </TableCell>
-      <TableCell className="text-xs whitespace-nowrap">
+      <TableCell label={t("Interface")} className="text-xs whitespace-nowrap">
         {e.interface || "—"}
         {e.relay && <span className="ml-1 font-mono text-muted-foreground">via {e.relay}</span>}
       </TableCell>
-      <TableCell className="max-w-64 truncate text-xs text-muted-foreground" title={e.detail}>
+      <TableCell label={t("Détail")} data-empty={e.detail ? undefined : ""} className="max-w-64 truncate text-xs text-muted-foreground" title={e.detail}>
         {e.detail || "—"}
       </TableCell>
     </TableRow>

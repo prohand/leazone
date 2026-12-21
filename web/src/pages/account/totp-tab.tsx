@@ -13,6 +13,7 @@ import { TotpSetup } from "@/components/totp-setup"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { t } from "@/lib/i18n"
 
 export function TotpTab() {
   const qc = useQueryClient()
@@ -29,13 +30,13 @@ export function TotpTab() {
   const disable = useMutation({
     mutationFn: () => api.delete("/me/totp"),
     onSuccess: () => {
-      toast.success("TOTP désactivé.")
+      toast.success(t("TOTP désactivé."))
       refresh()
     },
   })
 
   const onEnrolled = (r: MfaEnrollResult) => {
-    toast.success("TOTP activé.")
+    toast.success(t("TOTP activé."))
     setSetup(false)
     refresh()
     if (r.recoveryCodes?.length) setCodes(r.recoveryCodes)
@@ -47,18 +48,18 @@ export function TotpTab() {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          Application TOTP
+          {t("Application TOTP")}
           {status.isSuccess &&
             (enabled ? (
               <Badge variant="outline" className="border-success/40 text-success">
-                Activé
+                {t("Activé")}
               </Badge>
             ) : (
-              <Badge variant="outline">Désactivé</Badge>
+              <Badge variant="outline">{t("Désactivé")}</Badge>
             ))}
         </CardTitle>
         <CardDescription>
-          Un code à 6 chiffres donné par une application (Aegis, Google Authenticator, 1Password…).
+          {t("Un code à 6 chiffres donné par une application (Aegis, Google Authenticator, 1Password…).")}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -68,22 +69,22 @@ export function TotpTab() {
           <LoadError error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
         ) : enabled ? (
           <Button variant="outline" onClick={() => setConfirmOff(true)}>
-            Désactiver le TOTP
+            {t("Désactiver le TOTP")}
           </Button>
         ) : setup ? (
           <TotpSetup onEnrolled={onEnrolled} onCancel={() => setSetup(false)} />
         ) : (
           <Button onClick={() => setSetup(true)}>
-            <Smartphone /> Configurer
+            <Smartphone /> {t("Configurer")}
           </Button>
         )}
       </CardContent>
       <ConfirmDialog
         open={confirmOff}
         onOpenChange={setConfirmOff}
-        title="Désactiver le TOTP ?"
-        description="Vous ne pourrez plus utiliser l'application pour vous connecter. Gardez au moins une autre méthode (passkey)."
-        confirmLabel="Désactiver"
+        title={t("Désactiver le TOTP ?")}
+        description={t("Vous ne pourrez plus utiliser l'application pour vous connecter. Gardez au moins une autre méthode (passkey).")}
+        confirmLabel={t("Désactiver")}
         destructive
         onConfirm={() => disable.mutateAsync()}
       />

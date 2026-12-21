@@ -663,7 +663,7 @@ export interface paths {
         put?: never;
         /**
          * Password step-up, only for accounts without a usable passkey or TOTP
-         * @description Before adding a first factor or an API token from a session older than 5 minutes. Accounts that have a factor accepted by the policy get 403 and must use it. A wrong password answers 422 (errors.password), not 401: the session stays valid.
+         * @description Before adding a first factor or an API token from a session older than 5 minutes. Accounts that have a factor accepted by the policy get 403 and must use it, like accounts whose required second factor is checked by the identity provider (POST /auth/step-up/sso). A wrong password answers 422 (errors.password), not 401: the session stays valid.
          */
         post: {
             parameters: {
@@ -689,6 +689,144 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a login at the identity provider (OpenID Connect)
+         * @description Answers the address to open and sets a short-lived cookie that binds the login to this browser (10 minutes, one use). `next` is the internal page to open afterwards. 409 when single sign-on is off or when the interface is not open at its public address, 502 when the provider does not answer.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        next?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoBegin"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+                502: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Answer of the identity provider (opened by the browser, not by API clients)
+         * @description Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`, `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason of the refusal.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    state?: string;
+                    code?: string;
+                    iss?: string;
+                    error?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Redirect to the interface */
+                303: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: components["responses"]["Problem"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step-up by a new login at the identity provider
+         * @description Only for accounts linked to the provider without a usable passkey or TOTP (`ssoStepUp` of GET /me). The provider must prove that the login is new (`auth_time`) and, when the policy requires MFA, that it checked a second factor. `next` is the page to open afterwards ("" = opened in its own window).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        next?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoBegin"];
+                    };
+                };
+                403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                502: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -769,6 +907,66 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link the own account to an account of the identity provider (step-up required)
+         * @description Answers the address to open. An identity is linked to one account, by issuer and subject.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoBegin"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+                502: components["responses"]["Problem"];
+            };
+        };
+        /** Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Unlinked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -1539,6 +1737,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users/{id}/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Unlinked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/{id}/reset-password": {
         parameters: {
             query?: never;
@@ -1842,6 +2079,121 @@ export interface paths {
             };
         };
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Single sign-on settings (admin). The client secret is never returned. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoSettings"];
+                    };
+                };
+            };
+        };
+        /**
+         * Save the single sign-on settings (admin, step-up required)
+         * @description An empty clientSecret keeps the saved one, except when the issuer changes: it must be typed again. Turning single sign-on on needs a public https:// address. Turning it off or changing the issuer ends the sessions opened by the provider.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SsoInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoSettings"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/sso/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the discovery document and the signing keys of a provider (admin, step-up required)
+         * @description Works on every node of a cluster. No secret is sent, only a real login verifies it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        issuer: string;
+                        caPem?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result of the check */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            error?: string;
+                            warnings: string[];
+                        };
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -2176,6 +2528,192 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History of the configuration (admin), newest first
+         * @description One entry per user action that changed the configuration (zones, manual records, forwarders, interfaces, VLANs, scopes, reservations, blocking and some settings), kept `historyDays` days (log settings). Accounts, access, keys, certificates and secrets are never in it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    /** @description nextCursor of the previous page (422 when malformed) */
+                    cursor?: string;
+                    /** @description Search in actor, action, target, IP and values */
+                    q?: string;
+                    kind?: "dns" | "dhcp" | "blocking" | "interfaces" | "settings";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["HistoryEntry"][];
+                            nextCursor: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One entry of the history with its values before and after (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryEntry"] & {
+                            /** @description The first 200 */
+                            changes: components["schemas"]["HistoryChange"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put back the values before one entry (config.write, primary only)
+         * @description All or nothing. 409 when something changed since (the message says what) or when the entry cannot be undone. Asks for a step-up when the undo deletes a zone or a scope, or changes the modules or the log settings. The undo is an entry too: undo it to redo.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HistoryUndoRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryUndoResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/{id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go back to the configuration right after one entry (config.write, primary only)
+         * @description Undoes every later entry, newest first, as one change. Same rules as undo.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HistoryUndoRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryUndoResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/interfaces": {
         parameters: {
             query?: never;
@@ -2426,6 +2964,8 @@ export interface paths {
                         name: string;
                         /** @example A */
                         type: string;
+                        /** @description Answer as this client address would get it (view, recursion rights, blocking). Default: the server itself. */
+                        client?: string;
                     };
                 };
             };
@@ -2442,6 +2982,132 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Views of the DNS (split-horizon), networks whose clients get their own records */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["DnsView"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a view (config.write) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DnsViewInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnsView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/views/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the name and networks of a view (config.write) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DnsViewInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnsView"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Delete a view (config.write). Refused (409) while records are limited to it. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -2828,6 +3494,295 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dns/zones/{id}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose who may copy a zone (AXFR) and who is told of its changes (config.write, step-up required)
+         * @description By default nobody may copy a zone. A request must come from one of `networks` and be
+         *     signed with one of `keys` when both are given. The copy holds what a client without
+         *     view gets, DHCP records included; a signed zone goes out signed. TCP only, an IXFR
+         *     gets the whole zone. NOTIFY is sent by the primary node of a cluster.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ZoneTransfer"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Zone"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/secondary-zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Secondary zones (copied from other DNS servers), with the state of the copy on this node */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["SecondaryZone"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a secondary zone (config.write). It is copied at once, in the background. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SecondaryZoneInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecondaryZone"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/secondary-zones/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One secondary zone */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecondaryZone"];
+                    };
+                };
+            };
+        };
+        /** Change the primaries and the TSIG key of a secondary zone (config.write). Its name does not change. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SecondaryZoneInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecondaryZone"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Delete a secondary zone and its copy (config.write, step-up required) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/secondary-zones/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy a secondary zone again on this node, whatever its serial (records.write)
+         * @description Waits 20 seconds at most; a longer copy goes on (`status.refreshing`). A failed copy is reported in `status.error`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SecondaryZone"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/secondary-zones/{id}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Records of the copy held by this node (read-only), without the signatures and the NSEC chain */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Text in the name, the type or the value */
+                    search?: string;
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["SecondaryRecord"][];
+                            /** @description Records matching the search, listed or not */
+                            total?: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dns/tsig-keys": {
         parameters: {
             query?: never;
@@ -2835,7 +3790,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** TSIG keys of the dynamic updates (admin). Secrets are never returned. */
+        /** TSIG keys of the dynamic updates and of the zone transfers (admin). Secrets are never returned. */
         get: {
             parameters: {
                 query?: never;
@@ -2860,11 +3815,12 @@ export interface paths {
         };
         put?: never;
         /**
-         * Create a TSIG key (admin, step-up required). The secret is generated and returned once.
+         * Create a TSIG key (admin, step-up required). The secret is generated and returned once, unless given (transfer key).
          * @description A signed dynamic update (RFC 2136, e.g. nsupdate, cert-manager rfc2136, external-dns,
          *     acme.sh dns_nsupdate) may then change the manual records of the key's zones, limited
          *     to `names` and `types` when given. Unsigned updates are always refused; on a cluster
-         *     only the primary accepts them.
+         *     only the primary accepts them. A key of usage `transfer` changes nothing: it signs the
+         *     copies of the zones it is chosen for, and has no zones, names nor types here.
          */
         post: {
             parameters: {
@@ -2887,7 +3843,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             item?: components["schemas"]["TsigKey"];
-                            /** @description Base64 secret, shown once */
+                            /** @description Base64 secret, shown once; empty when it was given */
                             secret?: string;
                         };
                     };
@@ -3837,7 +4793,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Stateless DHCPv6 (RFC 3736) settings, shared by the nodes, and state of the server on this node */
+        /** DHCPv6 service (interfaces, DNS servers and search list), shared by the nodes, and state of the server on this node */
         get: {
             parameters: {
                 query?: never;
@@ -3885,6 +4841,426 @@ export interface paths {
             };
         };
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/scopes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** IPv6 scopes (DHCPv6 address assignment, IA_NA only) with their usage */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Scope6"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create an IPv6 scope (config.write). Its ip6.arpa zone is created automatically. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Scope6Input"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Scope6"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/scopes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One IPv6 scope */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Scope6"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        /** Replace an IPv6 scope (config.write) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Scope6Input"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Scope6"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        /** Delete an IPv6 scope, its reservations and leases (config.write, step-up required) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/reservations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** IPv6 reservations */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Scope ID */
+                    scope?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Reservation6"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Reserve an IPv6 address for a device, by DUID, by MAC address, or both (leases.write) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Reservation6Input"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Reservation6"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/reservations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace an IPv6 reservation (leases.write) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Reservation6Input"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Reservation6"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        /** Delete an IPv6 reservation (leases.write) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/leases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DHCPv6 leases (bound and declined; ended ones of the last 30 days with all=true) */
+        get: {
+            parameters: {
+                query?: {
+                    scope?: string;
+                    /** @description MAC address of the device, when known */
+                    mac?: string;
+                    state?: "bound" | "released" | "expired" | "declined";
+                    /** @description Search address, DUID, MAC, host name */
+                    q?: string;
+                    /** @description Include released/expired */
+                    all?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Lease6"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/leases/{scope}/{ip}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+                ip: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Release a DHCPv6 lease now (leases.write). The client learns it at its next renewal. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    scope: string;
+                    ip: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Released */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/leases/{scope}/{ip}/reserve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+                ip: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn a DHCPv6 lease into a reservation (leases.write) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    scope: string;
+                    ip: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Reservation6"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -3966,6 +5342,145 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every device known (leases, reservations, DNS questions, names given by the users), the most recently active first
+         * @description Built from what this node knows, without scanning the network. A device with a fixed address appears by its IP address when it has asked this node a DNS question within the last 24 hours (memory of this node), or once it has a name.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK (10000 devices at most, `total` counts them all) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["InventoryDevice"][];
+                            total: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description MAC address, or IP address of a device without a known MAC */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One device */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description MAC address, or IP address of a device without a known MAC */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InventoryDevice"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        /** Set the name, note and tags of a device (leases.write). All empty removes them. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description MAC address, or IP address of a device without a known MAC */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DeviceLabel"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceLabel"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        /**
+         * Forget a device (leases.write)
+         * @description Removes its name, note and tags, and hides it until it is active again (it then counts as a new device). Refused (409) for an active device and for one with a reservation.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description MAC address, or IP address of a device without a known MAC */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Forgotten */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -4863,6 +6378,10 @@ export interface paths {
                             matched?: string;
                             /** @description Blocking applies to this client */
                             policyActive?: boolean;
+                            /** @description Not blocked, but answered as an alias of this host (safe search) */
+                            rewrite?: string;
+                            /** @description Service and safe search rules about this name that do not apply to this client now */
+                            other?: string[];
                         };
                     };
                 };
@@ -5165,6 +6684,196 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocking/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Catalogue of the services that can be blocked, what is blocked everywhere, and the rules by target and hour */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            catalog: components["schemas"]["BlockService"][];
+                            global: components["schemas"]["ServiceSet"];
+                            rules: components["schemas"]["ServiceRule"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocking/services/global": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Services blocked and safe search forced for every client, always (config.write)
+         * @description A blocking policy that turns blocking off for a target (interface, VLAN, network) also leaves it out of this.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ServiceSet"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServiceSet"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocking/services/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Block services or force safe search for a target, at some hours or always (config.write)
+         * @description Rules add up. A policy that turns blocking off for a more precise target wins over the rule.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ServiceRuleInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServiceRule"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocking/services/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a service rule (config.write) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ServiceRuleInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServiceRule"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Remove a service rule (config.write) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -5672,7 +7381,7 @@ export interface paths {
                     type?: string;
                     /** @description NOERROR, NXDOMAIN, SERVFAIL, REFUSED */
                     rcode?: string;
-                    source?: "local" | "cache" | "forwarder" | "blocked" | "refused" | "error";
+                    source?: "local" | "cache" | "stale" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
                     /** @description Only queries whose first answer is an alias (CNAME) */
                     cname?: boolean;
                     from?: string;
@@ -5786,7 +7495,7 @@ export interface paths {
                 };
             };
         };
-        /** Update log settings (config.write) */
+        /** Update log settings (config.write; step-up required to disable a log or keep it for less time) */
         put: {
             parameters: {
                 query?: never;
@@ -5981,6 +7690,319 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backup/destinations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places outside the server where the daily encrypted backup is copied, with the last result on this node (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["BackupDestination"][];
+                            /** @description This node sends (single node or primary) */
+                            sends: boolean;
+                            /** @description Daily backups are on: without them nothing is sent */
+                            autoBackup: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Add a destination (admin, step-up) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupDestinationInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BackupDestination"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update a destination (admin, step-up)
+         * @description An empty secret keeps the saved one, only for the same server and account (type, endpoint, region, bucket, access key, host, port, user, host key): otherwise it must be typed again.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupDestinationInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BackupDestination"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Remove a destination (admin, step-up); the files already sent stay there */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a destination, saved or not (admin, step-up, any node)
+         * @description Writes a small file, lists it, reads it and deletes it. SFTP: while the key of the server is not the one in hostKey, nothing is sent and the answer carries the key and its fingerprint, to be confirmed.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupDestinationInput"] & {
+                        /** @description Saved destination whose secret is used when secret is empty */
+                        id?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            error: string;
+                            /** @description SFTP: key to confirm, empty otherwise */
+                            hostKey: string;
+                            /** @example SHA256:… */
+                            fingerprint: string;
+                            /** @description Another key had been confirmed for this server */
+                            changed: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/{id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a backup and send it now (admin, step-up, primary only)
+         * @description Replaces the copy of the day. Runs in the background, see sending and state of the destination.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Started */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Leazone backups found on a destination, newest first (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["BackupCopy"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup/destinations/{id}/files/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Read a backup from a destination, to restore it (admin, step-up, 32 MB max) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/yaml": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backups": {
         parameters: {
             query?: never;
@@ -6092,6 +8114,13 @@ export interface components {
             passkeysUnavailableReason?: string;
             /** @description Show the warning banner */
             selfSignedCertificate?: boolean;
+            /** @description Login at an identity provider; absent when it is off */
+            sso?: {
+                name: string;
+                /** @description false when the interface is not open at its public address */
+                available: boolean;
+                unavailableReason?: string;
+            };
         };
         GeneralSettings: {
             publicUrl: string;
@@ -6224,6 +8253,18 @@ export interface components {
             recoveryCodesRemaining?: number;
             /** @description The security policy accepts TOTP as a second factor (step-up, enrollment). */
             totpAllowed?: boolean;
+            /** @description false for an account created by single sign-on */
+            hasPassword?: boolean;
+            /** @description Step-up with the password (no usable passkey or TOTP) */
+            passwordStepUp?: boolean;
+            /** @description Step-up by a new login at the identity provider */
+            ssoStepUp?: boolean;
+            /** @description Linked account of the identity provider (null when none) */
+            sso?: {
+                label: string;
+                /** Format: date-time */
+                linkedAt: string;
+            } | null;
         };
         Passkey: {
             id?: string;
@@ -6274,6 +8315,58 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             lastLoginAt?: string | null;
+            /** @description false for an account created by single sign-on */
+            hasPassword?: boolean;
+            /** @description Linked account of the identity provider */
+            ssoLabel?: string | null;
+        };
+        SsoBegin: {
+            /** @description Address of the identity provider to open */
+            url: string;
+        };
+        SsoGroupRole: {
+            group: string;
+            role: components["schemas"]["Role"];
+        };
+        SsoCommon: {
+            enabled: boolean;
+            /** @description Shown on the login button */
+            name: string;
+            /** @description https:// address, exactly as announced by the provider */
+            issuer: string;
+            clientId: string;
+            /** @description No client secret */
+            publicClient: boolean;
+            /** @description openid is always asked */
+            scopes: string[];
+            /** @description Certificates of an internal authority (PEM) */
+            caPem: string;
+            /** @description Create an account at the first login of an unknown identity */
+            autoCreate: boolean;
+            /** @description Claim of the ID token with the groups; a.b reads b inside a */
+            groupsClaim: string;
+            groups: components["schemas"]["SsoGroupRole"][];
+            /**
+             * @description Without a matching group; empty = no access
+             * @enum {string}
+             */
+            defaultRole: "" | "readonly";
+            /** @description Apply the groups at each login. The last admin with a password keeps the role. */
+            syncRole: boolean;
+            /** @description The provider checks the second factor: the local one is not asked */
+            trustMfa: boolean;
+            /** @description With trustMfa, accepted acr values */
+            acrValues: string[];
+        };
+        SsoInput: components["schemas"]["SsoCommon"] & {
+            /** @description Write-only; empty keeps the saved one */
+            clientSecret?: string;
+        };
+        SsoSettings: components["schemas"]["SsoCommon"] & {
+            secretSaved: boolean;
+            /** @description To register at the provider; empty without a public https:// address */
+            redirectUri: string;
+            linkedUsers: number;
         };
         SecuritySettings: {
             /** @enum {string} */
@@ -6471,6 +8564,91 @@ export interface components {
             result?: "success" | "failure";
             details?: Record<string, never>;
         };
+        HistoryEntry: {
+            id: string;
+            /** Format: date-time */
+            ts: string;
+            /** @description Node where the change was made (cluster) */
+            nodeId: string;
+            actor: string;
+            ip: string;
+            /**
+             * @description Same names as the audit log
+             * @example dns.record.update
+             */
+            action: string;
+            target: string;
+            /**
+             * @example [
+             *       "records"
+             *     ]
+             */
+            tables: string[];
+            /** @description Rows changed */
+            rows: number;
+            /** @description Nothing rules the undo out beforehand; a later change of the same rows still can */
+            undoable: boolean;
+            /**
+             * @description Why it cannot be undone: already undone, a restore of a backup, made before one, too large to be kept, lost in a change of primary, nothing left to undo
+             * @enum {string}
+             */
+            reason?: "undone" | "restore" | "before-restore" | "size" | "lost" | "empty";
+            undoneBy?: {
+                id: string;
+                /** Format: date-time */
+                ts: string;
+                actor: string;
+            };
+            /** @description What this undo undid */
+            undid?: {
+                action: string;
+                target: string;
+                count: number;
+                revert: boolean;
+            };
+        };
+        /** @description One row, with the fields that differ */
+        HistoryChange: {
+            /** @example records */
+            table: string;
+            /** @example www.maison.lan A */
+            label: string;
+            /** @enum {string} */
+            op: "create" | "update" | "delete";
+            fields: {
+                name: string;
+                /** @description Any JSON value; null when absent */
+                before?: unknown;
+                /** @description Any JSON value; null when absent */
+                after?: unknown;
+            }[];
+        };
+        HistoryUndoRequest: {
+            /**
+             * @description Check everything, change nothing
+             * @default false
+             */
+            dryRun?: boolean;
+            /** @description `last` of the preview: 409 when a change was made since (revert) */
+            last?: string;
+        };
+        HistoryUndoResult: {
+            /** @description Entry of the undo (absent for a dry run) */
+            id?: string;
+            /** @description Entries undone */
+            count: number;
+            /** @description Rows changed */
+            rows: number;
+            /** @description The first 200 */
+            changes: components["schemas"]["HistoryChange"][];
+            warnings: string[];
+            /** @description A confirmation of identity is needed */
+            stepUp: boolean;
+            /** @description Newest entry of the history */
+            last: string;
+            action: string;
+            target: string;
+        };
         NetAddress: {
             /** @example 192.168.20.1 */
             address?: string;
@@ -6524,6 +8702,10 @@ export interface components {
             extraListenAddresses?: string[];
             /** @description Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false. */
             recursive?: boolean;
+            /** @description Answer from an expired cache entry (TTL 30 s, RFC 8767) when the upstreams do not answer. Default true. Omitted: unchanged. */
+            serveStale?: boolean;
+            /** @description Longest time (seconds) after its expiry that an entry may be served. Default 86400. Omitted: unchanged. */
+            staleMaxAge?: number;
         };
         DnsStatus: {
             port?: number;
@@ -6532,6 +8714,8 @@ export interface components {
                 entries?: number;
                 hits?: number;
                 misses?: number;
+                /** @description Answers given from an expired entry */
+                stale?: number;
             };
             forwarders?: {
                 id?: string;
@@ -6544,8 +8728,10 @@ export interface components {
             /** @example NOERROR */
             rcode?: string;
             /** @enum {string} */
-            source?: "local" | "cache" | "forwarder" | "blocked" | "refused" | "error";
+            source?: "local" | "cache" | "stale" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
             forwarder?: string;
+            /** @description Name of the view of the client, absent when it is in none */
+            view?: string;
             latencyMs?: number;
             /** @description Records in presentation format */
             answers?: string[];
@@ -6580,11 +8766,82 @@ export interface components {
             ttl?: number;
             soa?: components["schemas"]["Soa"];
             serial?: number;
+            transfer?: components["schemas"]["ZoneTransfer"];
             recordCount?: number;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        ZoneTransfer: {
+            /** @description Addresses or networks (CIDR) that may copy the zone */
+            networks?: string[];
+            /** @description Ids of TSIG keys of usage transfer */
+            keys?: string[];
+            /** @description IP or IP:port of the servers told of each change (NOTIFY) */
+            notify?: string[];
+        };
+        SecondaryZone: {
+            id?: string;
+            /** @example example.org */
+            name?: string;
+            /**
+             * @description Kind of the name: domain or reverse zone
+             * @enum {string}
+             */
+            kind?: "primary" | "reverse";
+            /** @description IP:port, in the order tried */
+            primaries?: string[];
+            /** @description Key that signs the transfers, empty = none */
+            tsigKeyId?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            status?: components["schemas"]["SecondaryZoneStatus"];
+        };
+        /** @description Copy held by this node (each node of a cluster has its own) */
+        SecondaryZoneStatus: {
+            /**
+             * @description late: served, but the last check failed. empty: never copied. expired: not confirmed for longer than the SOA allows. The last two answer SERVFAIL.
+             * @enum {string}
+             */
+            state?: "ok" | "late" | "empty" | "expired";
+            refreshing?: boolean;
+            serial?: number;
+            records?: number;
+            /** @description DNSSEC signatures copied with the zone */
+            signed?: boolean;
+            /** @description Server of the last copy */
+            primary?: string;
+            /** Format: date-time */
+            transferredAt?: string | null;
+            /**
+             * Format: date-time
+             * @description Last time a primary confirmed the copy
+             */
+            checkedAt?: string | null;
+            /** Format: date-time */
+            nextCheckAt?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
+            /** @description Error of the last check, empty = none */
+            error?: string;
+        };
+        SecondaryZoneInput: {
+            /** @description Read at creation only. For a reverse zone, may be a network like 192.168.1.0/24 */
+            name?: string;
+            /** @description IP or IP:port, 5 at most */
+            primaries: string[];
+            tsigKeyId?: string;
+        };
+        SecondaryRecord: {
+            /** @description Relative to the zone, @ for the apex */
+            name?: string;
+            fqdn?: string;
+            type?: string;
+            ttl?: number;
+            value?: string;
         };
         ZoneInput: {
             /** @description maison.lan, 20.168.192.in-addr.arpa or 192.168.20.0/24 */
@@ -6612,6 +8869,8 @@ export interface components {
             value?: string;
             /** @enum {string} */
             source?: "manual" | "dhcp";
+            /** @description View the record is limited to, empty = every client */
+            viewId?: string;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -6623,6 +8882,30 @@ export interface components {
             type: components["schemas"]["RecordType"];
             ttl?: number | null;
             data: components["schemas"]["RecordData"];
+            /** @description Limits an A, AAAA or CNAME record to the clients of a view (empty = every client; absent on an update: unchanged). For a name with records of its view, a client gets none of the default A, AAAA and CNAME records of that name. */
+            viewId?: string | null;
+        };
+        DnsView: {
+            id?: string;
+            /** @example VPN */
+            name?: string;
+            /**
+             * @example [
+             *       "10.8.0.0/24"
+             *     ]
+             */
+            networks?: string[];
+            /** @description Records limited to this view */
+            records?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        DnsViewInput: {
+            name: string;
+            /** @description CIDRs. A network can only be in one view; the most specific one that contains a client gives its view. */
+            networks: string[];
         };
         /**
          * @description Fields depend on the type:
@@ -6659,6 +8942,11 @@ export interface components {
         };
         /** @enum {string} */
         TsigAlgorithm: "hmac-sha256" | "hmac-sha512";
+        /**
+         * @description update: changes records (dynamic updates). transfer: signs the copies of zones. A key never does both.
+         * @enum {string}
+         */
+        TsigUsage: "update" | "transfer";
         TsigKey: {
             id?: string;
             /**
@@ -6667,7 +8955,8 @@ export interface components {
              */
             name?: string;
             algorithm?: components["schemas"]["TsigAlgorithm"];
-            /** @description Zone ids the key may change */
+            usage?: components["schemas"]["TsigUsage"];
+            /** @description Zone ids the key may change (usage update) */
             zones?: string[];
             /** @description Name patterns relative to the zone (* = any characters); empty = every name */
             names?: string[];
@@ -6685,7 +8974,12 @@ export interface components {
              */
             name?: string;
             algorithm?: components["schemas"]["TsigAlgorithm"];
-            zones: string[];
+            /** @description Read at creation only, update by default */
+            usage?: components["schemas"]["TsigUsage"];
+            /** @description Base64 secret of a key made on another server (usage transfer, creation only); empty = a new one */
+            secret?: string;
+            /** @description At least one for the usage update, ignored for transfer */
+            zones?: string[];
             /**
              * @example [
              *       "_acme-challenge",
@@ -6967,8 +9261,10 @@ export interface components {
                 error?: string;
             }[];
             answered: number;
-            /** @description Address requests received (Solicit, Request...): not served, stateless only */
+            /** @description Address requests left unanswered (Solicit, Request...): no IPv6 scope for the network, or client of the other node */
             stateful: number;
+            /** @description Answers to the clients asking for an address */
+            assigned: number;
             ignored: number;
             /** Format: date-time */
             lastRequest: string | null;
@@ -6976,6 +9272,93 @@ export interface components {
         DHCP6View: {
             settings: components["schemas"]["DHCP6Settings"];
             status: components["schemas"]["DHCP6Status"];
+        };
+        Scope6Input: {
+            name: string;
+            /** @default true */
+            enabled?: boolean;
+            /** @description IPv6 prefix, /64 to /120, global or ULA */
+            network: string;
+            rangeStart: string;
+            /** @description 65536 addresses at most */
+            rangeEnd: string;
+            exclusions?: components["schemas"]["IpRange"][];
+            /** @description Seconds (default 43200) */
+            preferredLifetime?: number;
+            /** @description Seconds (default 86400) */
+            validLifetime?: number;
+            /** @description Empty: those of the DHCPv6 service */
+            dnsServers?: string[];
+            /** @description Search domain; empty: those of the DHCPv6 service */
+            domain?: string;
+            /** @description Accept the two-message exchange (RFC 8415, Rapid Commit) */
+            rapidCommit?: boolean;
+            /**
+             * @description Register AAAA and PTR records of the leases
+             * @default true
+             */
+            ddnsEnabled?: boolean;
+            ddnsDomain?: string;
+        };
+        Scope6: components["schemas"]["Scope6Input"] & {
+            id: string;
+            /** @description Addresses in the range minus exclusions */
+            size: number;
+            /** @description Leased, declined or reserved addresses of the range */
+            used: number;
+            activeLeases: number;
+            reverseZones: string[];
+            /** @description Interface of this node on the network, empty when none */
+            interface: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        Reservation6Input: {
+            scopeId: string;
+            ip: string;
+            /** @description Hexadecimal DUID (separators accepted) */
+            duid?: string;
+            /** @description Used when the MAC address of the client is known (DUID-LL/LLT, relay option 79, neighbor table) */
+            mac?: string;
+            hostname?: string;
+            description?: string;
+        };
+        Reservation6: components["schemas"]["Reservation6Input"] & {
+            id: string;
+            scopeName: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        Lease6: {
+            scopeId: string;
+            scopeName: string;
+            ip: string;
+            duid: string;
+            /** @description Interface of the device that asked (hexadecimal) */
+            iaid: string;
+            /** @description Empty when not known */
+            mac: string;
+            hostname: string;
+            /** @description Name given to the device by a user (page Appareils) */
+            deviceName: string;
+            /** @enum {string} */
+            state: "bound" | "released" | "expired" | "declined";
+            /** Format: date-time */
+            starts: string;
+            /**
+             * Format: date-time
+             * @description End of the valid lifetime
+             */
+            ends: string;
+            /** @description Relay address, empty when none */
+            relay: string;
+            reserved: boolean;
+            /** @description FQDN registered in DNS */
+            dnsName: string | null;
+            /** @description Cluster only: name of the node that last gave or renewed the lease */
+            servedBy?: string;
         };
         Device: {
             mac: string;
@@ -6994,6 +9377,8 @@ export interface components {
             mac?: string;
             clientId?: string;
             hostname?: string;
+            /** @description Name given to the device by a user (page Appareils) */
+            deviceName?: string;
             /** @enum {string} */
             state?: "offered" | "bound" | "released" | "expired" | "declined";
             /** Format: date-time */
@@ -7011,6 +9396,43 @@ export interface components {
             dnsName?: string | null;
             /** @description Cluster only: name of the node that last gave or renewed the lease */
             servedBy?: string;
+        };
+        DeviceLabel: {
+            name: string;
+            note: string;
+            tags: string[];
+        };
+        InventoryDevice: {
+            /** @description MAC address, or IP address when the MAC is not known */
+            id: string;
+            mac: string;
+            /** @description Given by a user */
+            name: string;
+            /** @description Sent by the device (DHCP) or set in its reservation */
+            hostname: string;
+            note: string;
+            tags: string[];
+            /** @description Addresses held now, else the last one known */
+            ips: string[];
+            /** @description From the IEEE listing embedded in Leazone; empty when unknown or for a random MAC */
+            manufacturer: string;
+            /** @description Locally administered MAC address (random, private address) */
+            randomMac: boolean;
+            scopeId: string;
+            scopeName: string;
+            vlanId: number | null;
+            /** Format: date-time */
+            firstSeen: string | null;
+            /**
+             * Format: date-time
+             * @description Last lease given or renewed, or last DNS question to this node
+             */
+            lastSeen: string | null;
+            /** @description Holds a lease now, or asked this node a DNS question within the last hour */
+            active: boolean;
+            reserved: boolean;
+            /** @enum {string} */
+            source: "dhcp" | "reservation" | "dns" | "label";
         };
         TechnitiumImportInput: {
             /** @example http://10.0.0.5:5380 */
@@ -7195,6 +9617,8 @@ export interface components {
             queries?: number;
             blocked?: number;
             percent?: number;
+            /** @description Answers forced to a safe search */
+            rewritten?: number;
             top?: {
                 domain?: string;
                 count?: number;
@@ -7236,18 +9660,59 @@ export interface components {
             /** @description true: blocking on for this target, false: off */
             enabled: boolean;
             comment?: string;
-            /** @description Hours when the policy applies, in the server time zone (null = always). Outside them, the next policy that matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days name the day the window starts). */
-            schedule?: {
-                /** @description 1 = Monday … 7 = Sunday */
-                days: number[];
-                /** @example 21:00 */
-                from: string;
-                /** @example 07:00 */
-                to: string;
-            } | null;
+            schedule?: components["schemas"]["BlockSchedule"] | null;
+        };
+        /** @description Hours when the policy or the rule applies, in the server time zone (null = always). Outside them, the next policy that matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days name the day the window starts). */
+        BlockSchedule: {
+            /** @description 1 = Monday … 7 = Sunday */
+            days: number[];
+            /** @example 21:00 */
+            from: string;
+            /** @example 07:00 */
+            to: string;
         };
         BlockPolicy: components["schemas"]["BlockPolicyInput"] & {
             id?: string;
+        };
+        BlockService: {
+            /** @example tiktok */
+            id: string;
+            /** @example TikTok */
+            name: string;
+            /** @enum {string} */
+            category: "social" | "messaging" | "video" | "games" | "ai";
+            /** @description Blocked with their sub-domains */
+            domains: string[];
+            /** @description What else is affected, or what still works (French); empty: nothing to know */
+            note: string;
+        };
+        SafeSearch: {
+            google: boolean;
+            bing: boolean;
+            duckduckgo: boolean;
+            /**
+             * @description Restricted mode; empty: off
+             * @enum {string}
+             */
+            youtube: "" | "moderate" | "strict";
+        };
+        ServiceSet: {
+            /** @description Ids of the catalogue */
+            services: string[];
+            safeSearch: components["schemas"]["SafeSearch"];
+        };
+        ServiceRuleInput: components["schemas"]["ServiceSet"] & {
+            /** @enum {string} */
+            targetKind: "all" | "interface" | "vlan" | "network";
+            /** @description Interface name, VLAN number or CIDR; empty for all */
+            target?: string;
+            /** @default true */
+            enabled?: boolean;
+            comment?: string;
+            schedule?: components["schemas"]["BlockSchedule"] | null;
+        };
+        ServiceRule: components["schemas"]["ServiceRuleInput"] & {
+            id: string;
         };
         DnssecKey: {
             id?: string;
@@ -7289,7 +9754,7 @@ export interface components {
             generatedAt?: string;
             node?: string;
             uptimeSeconds?: number;
-            /** @description Top client address -> host name of its active DHCP lease */
+            /** @description Top client address -> name given to the device, else host name of its active DHCP lease */
             clientNames?: {
                 [key: string]: string;
             };
@@ -7381,6 +9846,8 @@ export interface components {
                 /** @description The browser sees the self-signed certificate (false behind a trusted proxy) */
                 selfSignedCertificate?: boolean;
                 dnsListeners?: components["schemas"]["DnsListener"][];
+                /** @description Recursive resolution is on: no global forwarder needed */
+                recursive?: boolean;
             };
             /** @description null when the module is off */
             blocking?: {
@@ -7408,16 +9875,20 @@ export interface components {
             retentionDays?: number;
             /** @description false: the DNS query log is off, top lists only cover the last 24 h */
             names?: boolean;
-            /** @description Top client address -> host name of its active DHCP lease */
+            /** @description Top client address -> name given to the device, else host name of its active DHCP lease */
             clientNames?: {
                 [key: string]: string;
             };
             dns?: {
                 queries?: number;
                 cached?: number;
+                /** @description Answers from expired cache entries (the upstreams did not answer) */
+                stale?: number;
                 local?: number;
                 forwarded?: number;
                 blocked?: number;
+                /** @description Search engines answered with their filtered version */
+                safeSearch?: number;
                 refused?: number;
                 /** @description SERVFAIL or error */
                 failed?: number;
@@ -7434,9 +9905,11 @@ export interface components {
                     t?: string;
                     queries?: number;
                     cached?: number;
+                    stale?: number;
                     local?: number;
                     forwarded?: number;
                     blocked?: number;
+                    safeSearch?: number;
                     /** @description Refused and errors */
                     other?: number;
                     nxdomain?: number;
@@ -7585,14 +10058,14 @@ export interface components {
             /** Format: date-time */
             time?: string;
             client?: string;
-            /** @description Host name of the client's active DHCP lease (now, not at the time of the query). Absent when the client has no active lease with a host name. */
+            /** @description Name given to the device, else host name of the client's active DHCP lease (now, not at the time of the query). Absent when there is neither. */
             clientName?: string;
             name?: string;
             /** @description Type asked by the client (QTYPE) */
             type?: string;
             rcode?: string;
             /** @enum {string} */
-            source?: "local" | "cache" | "forwarder" | "blocked" | "refused" | "error";
+            source?: "local" | "cache" | "stale" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
             latencyMs?: number;
             /** @description First answer (short), if any */
             answer?: string;
@@ -7623,6 +10096,11 @@ export interface components {
             retentionDays?: number;
             /** @default 500 */
             maxSizeMb?: number;
+            /**
+             * @description Days kept in the configuration history
+             * @default 90
+             */
+            historyDays?: number;
         };
         LogStatus: {
             dnsEntries?: number;
@@ -7632,6 +10110,82 @@ export interface components {
             oldest?: string | null;
             /** @description Entries not written (too many at once) since start */
             dropped?: number;
+        };
+        /** @description Only the fields of the type are used and kept. */
+        BackupDestinationFields: {
+            /** @enum {string} */
+            type: "s3" | "sftp" | "folder";
+            name: string;
+            enabled: boolean;
+            /** @description Copies of this node kept there, one a day */
+            keep: number;
+            /**
+             * @description S3: https://server[:port]; empty = Amazon S3
+             * @example https://minio.lan:9000
+             */
+            endpoint?: string;
+            /** @example eu-west-3 */
+            region?: string;
+            bucket?: string;
+            /** @example leazone */
+            prefix?: string;
+            accessKey?: string;
+            /** @description https://server/bucket instead of https://bucket.server */
+            pathStyle?: boolean;
+            /** @description S3: PEM certificate of a private authority */
+            ca?: string;
+            /** @description SFTP */
+            host?: string;
+            /** @description SFTP, 22 by default */
+            port?: number;
+            user?: string;
+            /** @enum {string} */
+            auth?: "" | "password" | "key";
+            /** @description SFTP: confirmed key of the server (ssh-ed25519 AAAA…) */
+            hostKey?: string;
+            /** @description SFTP: folder on the server. folder: absolute path in the container */
+            path?: string;
+        };
+        BackupDestinationInput: components["schemas"]["BackupDestinationFields"] & {
+            /** @description S3 secret key, password or private key; empty = keep the saved one */
+            secret?: string;
+        };
+        BackupDestination: components["schemas"]["BackupDestinationFields"] & {
+            id: string;
+            secretSet: boolean;
+            /** @description SFTP: fingerprint of hostKey */
+            fingerprint: string;
+            /** @description A send or a test is running */
+            sending: boolean;
+            /** @description Last result on this node (only the primary sends) */
+            state: {
+                /** Format: date-time */
+                triedAt?: string;
+                /**
+                 * Format: date-time
+                 * @description Last success
+                 */
+                sentAt?: string;
+                /** @description File of the last success */
+                name?: string;
+                size?: number;
+                /** @description Of the last try */
+                error?: string;
+                /** @description Sent, but old copies could not be deleted */
+                warning?: string;
+                /** @description Failures in a row; tried again after 15 minutes, then up to 2 hours */
+                fails?: number;
+            };
+        };
+        BackupCopy: {
+            name: string;
+            size: number;
+            /** @description Name of the node, from the file name */
+            node: string;
+            /** Format: date */
+            date: string;
+            /** @description Sent by this node */
+            mine: boolean;
         };
         RestoreResult: {
             dryRun?: boolean;
@@ -7655,6 +10209,8 @@ export interface components {
                 disabled?: boolean;
                 kept?: ("password" | "disabled" | "role")[];
             }[];
+            /** @description Names of the TSIG keys of the backup not restored (backup of this installation only), deleted here since. */
+            tsigKeys?: string[];
         };
     };
     responses: {

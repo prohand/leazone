@@ -20,6 +20,20 @@ func (s *Server) registerBackupRoutes() {
 	s.handle("POST /restore", needStepUp(auth.PermAdmin), s.restoreBackup)
 	s.handle("GET /backups", need(auth.PermAdmin), s.listBackups)
 	s.handle("GET /backups/{name}", needStepUp(auth.PermAdmin), s.getBackup)
+
+	// Copies outside the server. Step-up: they send the backups and use
+	// saved secrets.
+	adm, sensitive := need(auth.PermAdmin), needStepUp(auth.PermAdmin)
+	s.handle("GET /backup/destinations", adm, s.withOffsite(s.listDestinations))
+	s.handle("POST /backup/destinations", sensitive, s.withOffsite(s.saveDestination))
+	s.handle("PUT /backup/destinations/{id}", sensitive, s.withOffsite(s.saveDestination))
+	s.handle("DELETE /backup/destinations/{id}", sensitive, s.withOffsite(s.deleteDestination))
+	// Local route: a secondary node must be able to check its own access
+	// (network, mounted folder) before it has to take over.
+	s.handle("POST /backup/destinations/test", sensitive, s.withOffsite(s.testDestination))
+	s.handle("POST /backup/destinations/{id}/send", sensitive, s.withOffsite(s.sendDestination))
+	s.handle("GET /backup/destinations/{id}/files", adm, s.withOffsite(s.listDestinationFiles))
+	s.handle("GET /backup/destinations/{id}/files/{name}", sensitive, s.withOffsite(s.getDestinationFile))
 }
 
 // backupErr maps backup errors to problems.
@@ -85,7 +99,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 			s.afterRestore(ctx)
 		}
 		s.record(r, "backup.restore", res.Node, audit.Success, map[string]any{"createdAt": res.CreatedAt,
-			"version": res.Version, "tables": res.Tables, "users": res.Users})
+			"version": res.Version, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys})
 	}
 	writeJSON(w, http.StatusOK, res)
 }

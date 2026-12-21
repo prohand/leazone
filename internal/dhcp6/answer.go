@@ -16,7 +16,7 @@ type Info struct {
 
 // Reasons a packet gets no answer (counted in the status).
 const (
-	IgnoredStateful = "stateful" // Solicit, Request...: address assignment is not done
+	IgnoredStateful = "stateful" // Solicit, Request...: see Engine
 	IgnoredOther    = "other"    // for another server, with IA options, unknown type
 	IgnoredBad      = "invalid"  // unreadable packet
 )
@@ -29,6 +29,10 @@ func Answer(data []byte, serverID dhcpv6.DUID, info Info) (dhcpv6.DHCPv6, string
 	if err != nil {
 		return nil, IgnoredBad
 	}
+	return answerInfo(pkt, serverID, info)
+}
+
+func answerInfo(pkt dhcpv6.DHCPv6, serverID dhcpv6.DUID, info Info) (dhcpv6.DHCPv6, string) {
 	msg, err := pkt.GetInnerMessage()
 	if err != nil {
 		return nil, IgnoredBad
@@ -66,6 +70,11 @@ func Answer(data []byte, serverID dhcpv6.DUID, info Info) (dhcpv6.DHCPv6, string
 	if info.Refresh > 0 {
 		dhcpv6.WithInformationRefreshTime(info.Refresh)(rep)
 	}
+	return wrap(pkt, rep)
+}
+
+// wrap sends a reply back through the relays the request came by.
+func wrap(pkt dhcpv6.DHCPv6, rep *dhcpv6.Message) (dhcpv6.DHCPv6, string) {
 	if relay, ok := pkt.(*dhcpv6.RelayMessage); ok {
 		out, err := dhcpv6.NewRelayReplFromRelayForw(relay, rep)
 		if err != nil {

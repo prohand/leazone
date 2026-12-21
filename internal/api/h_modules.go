@@ -42,6 +42,12 @@ func (s *Server) registerModuleRoutes() {
 	s.handle("PUT /blocking/policies/{id}", need(cfg), s.updateBlockPolicy)
 	s.handle("DELETE /blocking/policies/{id}", need(cfg), s.deleteBlockPolicy)
 
+	s.handle("GET /blocking/services", need(auth.PermRead), s.getBlockServices)
+	s.handle("PUT /blocking/services/global", need(cfg), s.putGlobalServices)
+	s.handle("POST /blocking/services/rules", need(cfg), s.createServiceRule)
+	s.handle("PUT /blocking/services/rules/{id}", need(cfg), s.updateServiceRule)
+	s.handle("DELETE /blocking/services/rules/{id}", need(cfg), s.deleteServiceRule)
+
 	s.handle("GET /dnssec/zones", need(auth.PermRead), s.listDNSSECZones)
 	s.handle("GET /dnssec/zones/{id}", need(auth.PermRead), s.getDNSSECZone)
 	s.handle("POST /dnssec/zones/{id}/enable", need(cfg), s.enableDNSSEC)
@@ -196,7 +202,8 @@ func (s *Server) checkBlocking(w http.ResponseWriter, r *http.Request) {
 		client = ip.Unmap()
 	}
 	d, policy := s.blocking.Engine.Explain(name, client)
-	writeJSON(w, http.StatusOK, map[string]any{"blocked": d.Blocked, "reason": d.Reason, "matched": d.Matched, "policyActive": policy})
+	writeJSON(w, http.StatusOK, map[string]any{"blocked": d.Blocked, "reason": d.Reason, "matched": d.Matched, "policyActive": policy,
+		"rewrite": d.Rewrite, "other": d.Other})
 }
 
 func (s *Server) listBlockLists(w http.ResponseWriter, r *http.Request) {
@@ -365,6 +372,81 @@ func (s *Server) deleteBlockPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.reloadBlocking(r)
 	s.record(r, "blocking.policy.delete", id, audit.Success, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- services and safe search ----
+
+func (s *Server) getBlockServices(w http.ResponseWriter, r *http.Request) {
+	c, err := s.blocking.Store.Services(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"catalog": blocking.Services, "global": c.Global, "rules": c.Rules})
+}
+
+func (s *Server) putGlobalServices(w http.ResponseWriter, r *http.Request) {
+	var in blocking.ServiceSet
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out, err := s.blocking.Store.SetGlobalServices(r.Context(), in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.reloadBlocking(r)
+	s.record(r, "blocking.services.update", "blocking", audit.Success, map[string]any{"services": out.Services, "safeSearch": out.SafeSearch})
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) saveServiceRule(w http.ResponseWriter, r *http.Request, id string) {
+	var in struct {
+		TargetKind string `json:"targetKind"`
+		Target     string `json:"target"`
+		Enabled    *bool  `json:"enabled"`
+		blocking.ServiceSet
+		Schedule *blocking.Schedule `json:"schedule"`
+		Comment  string             `json:"comment"`
+	}
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	rule, err := s.blocking.Store.SaveServiceRule(r.Context(), id, blocking.ServiceRule{TargetKind: in.TargetKind, Target: in.Target,
+		Enabled: in.Enabled == nil || *in.Enabled, ServiceSet: in.ServiceSet, Schedule: in.Schedule, Comment: in.Comment})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.reloadBlocking(r)
+	status, action := http.StatusOK, "blocking.service_rule.update"
+	if id == "" {
+		status, action = http.StatusCreated, "blocking.service_rule.create"
+	}
+	s.record(r, action, strings.TrimSuffix(rule.TargetKind+":"+rule.Target, ":"), audit.Success, map[string]any{"enabled": rule.Enabled,
+		"services": rule.Services, "safeSearch": rule.SafeSearch, "schedule": rule.Schedule.String()})
+	writeJSON(w, status, rule)
+}
+
+func (s *Server) createServiceRule(w http.ResponseWriter, r *http.Request) {
+	s.saveServiceRule(w, r, "")
+}
+
+func (s *Server) updateServiceRule(w http.ResponseWriter, r *http.Request) {
+	s.saveServiceRule(w, r, r.PathValue("id"))
+}
+
+func (s *Server) deleteServiceRule(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.blocking.Store.DeleteServiceRule(r.Context(), id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.reloadBlocking(r)
+	s.record(r, "blocking.service_rule.delete", id, audit.Success, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

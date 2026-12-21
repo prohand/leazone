@@ -37,10 +37,10 @@ export function getConnectivity(): State {
   return state
 }
 
-/** Asks /health (no session needed). True when the server answers. */
-export async function probe(signal?: AbortSignal): Promise<boolean> {
+/** Asks /health (no session needed). True when the server answers within 10 s. */
+export async function probe(): Promise<boolean> {
   try {
-    const res = await fetch("/health", { cache: "no-store", credentials: "same-origin", signal })
+    const res = await fetch("/health", { cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(10_000) })
     if (isGatewayDown(res.status)) return false
     reportReachable()
     return true

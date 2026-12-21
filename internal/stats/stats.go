@@ -29,7 +29,7 @@ type Query struct {
 	Time    time.Time
 	Client  string
 	Name    string
-	Source  string // local, cache, forwarder, blocked, refused, error
+	Source  string // local, cache, forwarder, blocked, safesearch, refused, error
 	Failed  bool   // SERVFAIL or error
 	Type    string // A, AAAA... (empty: not counted)
 	Rcode   string // NOERROR, NXDOMAIN... (empty: not counted)

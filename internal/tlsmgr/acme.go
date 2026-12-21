@@ -25,7 +25,8 @@ import (
 // method as mirador-stack): Leazone adds the "_acme-challenge" TXT record
 // at the DNS provider of the public zone through its API, so the server
 // does not need to be reachable from the Internet. The certificate is
-// renewed automatically 30 days before it expires.
+// renewed automatically 30 days before it expires (a third of its lifetime for
+// a short-lived one).
 
 // ACME directories.
 const (
@@ -43,6 +44,9 @@ const (
 	// acmeTimeout bounds a whole request (slow providers wait up to 30 min).
 	acmeTimeout  = 45 * time.Minute
 	maxACMENames = 10
+	// acmeCleanupTimeout bounds the removal of a challenge record (CSC takes
+	// up to 15 min): without it a stuck provider would block every request.
+	acmeCleanupTimeout = 20 * time.Minute
 )
 
 // ACME steps, in order.
@@ -547,14 +551,17 @@ func (m *Manager) authorize(ctx context.Context, cl *acme.Client, dns dnsProvide
 		return err
 	}
 	m.progress(StepDNS, name, time.Time{})
-	if err := dns.Present(ctx, sub, value); err != nil {
-		return err
-	}
+	// Before Present: it can fail after the record was added.
 	defer func() {
-		if err := dns.CleanUp(context.WithoutCancel(ctx), sub, value); err != nil {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acmeCleanupTimeout)
+		defer cancel()
+		if err := dns.CleanUp(cctx, sub, value); err != nil {
 			m.log.Warn("Let's Encrypt: challenge record not removed", "name", sub, "err", err)
 		}
 	}()
+	if err := dns.Present(ctx, sub, value); err != nil {
+		return err
+	}
 	maxWait, fixed := waits(c.MaxWait, dns)
 	check, step := m.acmeDNSCheck, m.acmeCheckStep
 	if m.acmeFixedWait > 0 {
@@ -582,16 +589,16 @@ func (m *Manager) authorize(ctx context.Context, cl *acme.Client, dns dnsProvide
 }
 
 // acmeRenewIfNeeded starts a renewal of a Let's Encrypt certificate that
-// expires in less than 30 days (not more than once every 6 hours after a
-// failure).
+// expires soon, see acmeRenewBefore (not more than once every 6 hours after
+// a failure, more often for a short-lived one).
 func (m *Manager) acmeRenewIfNeeded(ctx context.Context) {
 	info := m.Info()
-	if info.Source != SourceACME || time.Until(info.NotAfter) >= renewBefore {
+	if info.Source != SourceACME || time.Until(info.NotAfter) >= info.acmeRenewBefore() {
 		return
 	}
 	var st ACMEStatus
 	_, _ = m.db.GetSetting(ctx, acmeStatusKey, &st)
-	if st.LastError != "" && st.LastAttempt != nil && time.Since(*st.LastAttempt) < acmeRetryAfter {
+	if st.LastError != "" && st.LastAttempt != nil && time.Since(*st.LastAttempt) < min(acmeRetryAfter, info.acmeRenewBefore()/4) {
 		return
 	}
 	m.log.Info("renewing the Let's Encrypt certificate", "notAfter", info.NotAfter.Format(time.DateOnly))

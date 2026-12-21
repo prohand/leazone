@@ -27,6 +27,9 @@ type userResp struct {
 	TOTPEnabled  bool       `json:"totpEnabled"`
 	CreatedAt    time.Time  `json:"createdAt"`
 	LastLoginAt  *time.Time `json:"lastLoginAt"`
+	HasPassword  bool       `json:"hasPassword"`
+	// SSOLabel is the linked account of the SSO provider (nil: none).
+	SSOLabel *string `json:"ssoLabel"`
 }
 
 func (s *Server) userResp(r *http.Request, u *auth.User) (userResp, error) {
@@ -34,7 +37,16 @@ func (s *Server) userResp(r *http.Request, u *auth.User) (userResp, error) {
 	if err != nil {
 		return userResp{}, err
 	}
-	return userResp{u.ID, u.Username, u.Role, u.Disabled, m.Enabled(), m.PasskeyCount, m.TOTPEnabled, u.CreatedAt, u.LastLoginAt}, nil
+	l, err := s.auth.SSOLink(r.Context(), u.ID)
+	if err != nil {
+		return userResp{}, err
+	}
+	var label *string
+	if l != nil {
+		label = &l.Label
+	}
+	return userResp{u.ID, u.Username, u.Role, u.Disabled, m.Enabled(), m.PasskeyCount, m.TOTPEnabled, u.CreatedAt, u.LastLoginAt,
+		u.HasPassword(), label}, nil
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +176,8 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// The new password must work at once, even on a locked account.
+	_ = s.auth.UnlockUser(r.Context(), u.Username)
 	s.record(r, "user.password_reset", u.Username, audit.Success, nil)
 	writeJSON(w, http.StatusOK, map[string]string{"temporaryPassword": pw})
 }

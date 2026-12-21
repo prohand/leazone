@@ -323,7 +323,7 @@ func TestEngineRecursive(t *testing.T) {
 	if r.Rcode != dns.RcodeSuccess || answers(r) != "www.example.com. A 198.51.100.1" || !r.RecursionAvailable {
 		t.Fatalf("recursive: %v", r)
 	}
-	if res := e.Lookup(context.Background(), "alias.example.com", dns.TypeA); !strings.Contains(res.Forwarder, "récursive") {
+	if res := e.Lookup(context.Background(), "alias.example.com", dns.TypeA, netip.Addr{}); !strings.Contains(res.Forwarder, "récursive") {
 		t.Fatalf("lookup source: %+v", res)
 	}
 	// Off: back to the forwarders (none global here).

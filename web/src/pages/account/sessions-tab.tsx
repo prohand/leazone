@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { describeUserAgent, formatDateTime, formatRelative } from "@/lib/format"
+import { t } from "@/lib/i18n"
 
 export function SessionsTab() {
   const qc = useQueryClient()
@@ -22,7 +23,7 @@ export function SessionsTab() {
   const revoke = useMutation({
     mutationFn: (id: string) => api.delete("/me/sessions/{id}", { params: { id } }),
     onSuccess: () => {
-      toast.success("Session fermée.")
+      toast.success(t("Session fermée."))
       void qc.invalidateQueries({ queryKey: qk.sessions })
     },
   })
@@ -32,8 +33,8 @@ export function SessionsTab() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Sessions ouvertes</CardTitle>
-        <CardDescription>Fermez les sessions que vous ne reconnaissez pas.</CardDescription>
+        <CardTitle>{t("Sessions ouvertes")}</CardTitle>
+        <CardDescription>{t("Fermez les sessions que vous ne reconnaissez pas.")}</CardDescription>
       </CardHeader>
       <CardContent>
         {list.isPending ? (
@@ -45,13 +46,13 @@ export function SessionsTab() {
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead>Appareil</TableHead>
-                  <TableHead className="hidden sm:table-cell">Adresse IP</TableHead>
-                  <TableHead className="hidden lg:table-cell">Ouverte le</TableHead>
-                  <TableHead className="hidden md:table-cell">Dernière activité</TableHead>
-                  <TableHead className="hidden lg:table-cell">Expire le</TableHead>
+                  <TableHead>{t("Appareil")}</TableHead>
+                  <TableHead className="hidden sm:table-cell">{t("Adresse IP")}</TableHead>
+                  <TableHead className="hidden lg:table-cell">{t("Ouverte le")}</TableHead>
+                  <TableHead className="hidden md:table-cell">{t("Dernière activité")}</TableHead>
+                  <TableHead className="hidden lg:table-cell">{t("Expire le")}</TableHead>
                   <TableHead>
-                    <span className="sr-only">Actions</span>
+                    <span className="sr-only">{t("Actions")}</span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -62,7 +63,7 @@ export function SessionsTab() {
                       <div className="flex items-center gap-2">
                         <MonitorSmartphone className="size-4 text-muted-foreground" />
                         <span title={s.userAgent}>{describeUserAgent(s.userAgent)}</span>
-                        {s.current && <Badge variant="secondary">Cette session</Badge>}
+                        {s.current && <Badge variant="secondary">{t("Cette session")}</Badge>}
                       </div>
                       {/* Small screens: the hidden columns that matter, under the device. */}
                       <div className="mt-1 pl-6 text-xs text-muted-foreground md:hidden">
@@ -77,7 +78,7 @@ export function SessionsTab() {
                     <TableCell className="text-right">
                       {!s.current && (
                         <Button variant="outline" size="sm" onClick={() => setRevoking(s)}>
-                          Fermer
+                          {t("Fermer")}
                         </Button>
                       )}
                     </TableCell>
@@ -91,9 +92,9 @@ export function SessionsTab() {
       <ConfirmDialog
         open={!!revoking}
         onOpenChange={(o) => !o && setRevoking(null)}
-        title="Fermer cette session ?"
-        description={`L'appareil « ${describeUserAgent(revoking?.userAgent)} » (${revoking?.ip ?? ""}) sera déconnecté.`}
-        confirmLabel="Fermer la session"
+        title={t("Fermer cette session ?")}
+        description={t("L'appareil « {name} » ({ip}) sera déconnecté.", { name: describeUserAgent(revoking?.userAgent), ip: revoking?.ip ?? "" })}
+        confirmLabel={t("Fermer la session")}
         destructive
         onConfirm={() => revoking?.id && revoke.mutateAsync(revoking.id)}
       />

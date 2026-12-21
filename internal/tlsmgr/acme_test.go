@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,6 +22,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/acme"
 
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
@@ -371,7 +374,7 @@ func TestACMEIssueAndRenew(t *testing.T) {
 	}
 	// Due: renewed with the same account.
 	m.mu.Lock()
-	m.info.NotAfter = time.Now().Add(10 * 24 * time.Hour)
+	m.info.NotBefore, m.info.NotAfter = time.Now().Add(-80*24*time.Hour), time.Now().Add(10*24*time.Hour)
 	m.mu.Unlock()
 	m.acmeRenewIfNeeded(ctx)
 	m.WaitACME()
@@ -444,5 +447,65 @@ func TestWaitPublication(t *testing.T) {
 	}
 	if time.Since(start) < 20*time.Millisecond {
 		t.Fatal("fixed delay not waited")
+	}
+}
+
+// partialDNS adds the record, then fails (OVH: record added, refresh refused).
+type partialDNS struct {
+	records map[string]bool
+	bounded bool // CleanUp has a deadline
+}
+
+func (p *partialDNS) Present(_ context.Context, _, value string) error {
+	p.records[value] = true
+	return errors.New("refresh refused")
+}
+
+func (p *partialDNS) CleanUp(ctx context.Context, _, value string) error {
+	_, p.bounded = ctx.Deadline()
+	delete(p.records, value)
+	return nil
+}
+
+// The challenge record is removed even when adding it failed half-way, and
+// its removal cannot last forever.
+func TestACMECleanUpAfterPartialPresent(t *testing.T) {
+	ctx := context.Background()
+	m := newTestManager(t)
+	ca := newFakeACME(t, func(string) bool { return false })
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	cl := &acme.Client{Key: key, DirectoryURL: ca.url("/dir"), HTTPClient: ca.srv.Client()}
+	if _, err := cl.Register(ctx, &acme.Account{}, acme.AcceptTOS); err != nil {
+		t.Fatal(err)
+	}
+	order, err := cl.AuthorizeOrder(ctx, acme.DomainIDs("dhcp.example.org"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns := &partialDNS{records: map[string]bool{}}
+	if err := m.authorize(ctx, cl, dns, acmeConfig{Zone: "example.org"}, order.AuthzURLs[0]); err == nil {
+		t.Fatal("no error")
+	}
+	if len(dns.records) != 0 || !dns.bounded {
+		t.Fatalf("records left: %v, bounded: %v", dns.records, dns.bounded)
+	}
+}
+
+// Renewal and warning delays follow the lifetime of the certificate.
+func TestACMERenewalDelays(t *testing.T) {
+	const day = 24 * time.Hour
+	now := time.Now()
+	for _, c := range []struct{ life, renew, warn time.Duration }{
+		{90 * day, 30 * day, 14 * day},
+		{45 * day, 15 * day, 180 * time.Hour},
+		{day, 8 * time.Hour, 4 * time.Hour},
+	} {
+		i := Info{Source: SourceACME, NotBefore: now, NotAfter: now.Add(c.life)}
+		if r, w := i.acmeRenewBefore(), i.WarnBefore(); r != c.renew || w != c.warn {
+			t.Errorf("%s: renewed %s before, warned %s before", c.life, r, w)
+		}
+	}
+	if w := (Info{Source: SourceImport, NotBefore: now, NotAfter: now.Add(30 * day)}).WarnBefore(); w != 14*day {
+		t.Errorf("imported: %s", w)
 	}
 }

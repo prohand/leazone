@@ -38,15 +38,19 @@ export function OfflineBanner() {
   const online = useBrowserOnline()
   const [next, setNext] = React.useState(0) // seconds before the next check
   const [checking, setChecking] = React.useState(false)
-  const attempt = React.useRef(0)
+  const [attempt, setAttempt] = React.useState(0) // failed checks so far
+  const running = React.useRef(false)
   const wasOffline = React.useRef(false)
 
+  // One check at a time (timer, button, network back).
   const check = React.useCallback(async () => {
+    if (running.current) return
+    running.current = true
     setChecking(true)
     const ok = await probe()
+    running.current = false
     setChecking(false)
-    if (!ok) attempt.current++
-    return ok
+    if (!ok) setAttempt((n) => n + 1)
   }, [])
 
   // Back online: reload what the page shows.
@@ -54,27 +58,24 @@ export function OfflineBanner() {
     if (offline) wasOffline.current = true
     else if (wasOffline.current) {
       wasOffline.current = false
-      attempt.current = 0
+      setAttempt(0)
       void qc.invalidateQueries()
     }
   }, [offline, qc])
 
-  // Countdown to the next automatic check.
+  // Countdown to the next automatic check, started again after each check.
   React.useEffect(() => {
-    if (!offline) return
-    let left = RETRY[Math.min(attempt.current, RETRY.length - 1)]
+    if (!offline || checking) return
+    let left = RETRY[Math.min(attempt, RETRY.length - 1)]
     setNext(left)
     const t = window.setInterval(() => {
       left--
       if (left > 0) return setNext(left)
-      void check().then((ok) => {
-        if (ok) return
-        left = RETRY[Math.min(attempt.current, RETRY.length - 1)]
-        setNext(left)
-      })
+      window.clearInterval(t)
+      void check()
     }, 1000)
     return () => window.clearInterval(t)
-  }, [offline, check])
+  }, [offline, checking, attempt, check])
 
   // The browser got its network back: check at once.
   React.useEffect(() => {
@@ -87,7 +88,7 @@ export function OfflineBanner() {
     <div
       role="alert"
       data-testid="offline-banner"
-      className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-destructive px-4 py-2 text-center text-sm font-medium text-white"
+      className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-destructive px-4 py-2 text-center text-sm font-medium text-white dark:bg-red-700"
     >
       <span className="inline-flex items-center gap-2">
         <WifiOff className="size-4 shrink-0" />

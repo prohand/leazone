@@ -94,7 +94,7 @@ func TestCacheSeparatesCD(t *testing.T) {
 func TestCacheKeyUnknownTypes(t *testing.T) {
 	// Types without a mnemonic must not share a cache entry.
 	c := newCache()
-	c.configure(10, 0, 3600, 900)
+	c.configure(10, 0, 3600, 900, 0)
 	q1 := dns.Question{Name: "x.example.", Qtype: 65280, Qclass: dns.ClassINET}
 	q2 := dns.Question{Name: "x.example.", Qtype: 65281, Qclass: dns.ClassINET}
 	m := new(dns.Msg)
@@ -282,6 +282,10 @@ type nameBlocker string
 func (b nameBlocker) Filter(name string, _, _ netip.Addr, _ bool) (bool, bool) {
 	return dns.Fqdn(name) == string(b), false
 }
+
+func (nameBlocker) Allowed(string) bool { return false }
+
+func (nameBlocker) Rewrite(string, netip.Addr, netip.Addr) (string, bool) { return "", false }
 
 func TestLocalCNAMETargetBlocked(t *testing.T) {
 	z, recs := testZones() // ext.maison.lan CNAME target.example.

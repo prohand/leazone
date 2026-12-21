@@ -4,7 +4,7 @@ import type { Forwarder, ForwarderConfig } from "@/api/types"
 import { Sparkline } from "@/components/time-chart"
 import { forwarderTarget, protocolLabel } from "@/lib/dns"
 import { cn } from "@/lib/utils"
-import { LOCALE } from "@/lib/format"
+import { LOCALE, PCT } from "@/lib/format"
 import { t } from "@/lib/i18n"
 
 /*
@@ -25,7 +25,7 @@ export type ForwarderRow = {
   config?: ForwarderConfig | null
 }
 
-const pct = (v?: number | null) => (v === null || v === undefined ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })} %`)
+const pct = (v?: number | null) => (v === null || v === undefined ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })}${PCT}`)
 const ms = (v?: number | null) =>
   v === null || v === undefined || v <= 0 ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: v < 10 ? 1 : 0 })} ms`
 
@@ -39,7 +39,7 @@ export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRo
   if (list.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucun redirecteur configuré.")}</p>
   return (
     <div className="-mx-2 overflow-x-auto">
-      <table className="w-full min-w-[420px] text-sm">
+      <table data-stacked className="w-full text-sm sm:min-w-[420px]">
         <thead className="text-xs text-muted-foreground">
           <tr className="border-b">
             <th className="px-2 py-2 text-left font-medium">{t("Redirecteur")}</th>
@@ -55,7 +55,7 @@ export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRo
             const down = live ? r.healthy === false : (r.upPct ?? 100) < 50
             return (
               <tr key={r.id} className="border-b last:border-0" data-testid="forwarder-health-row">
-                <td className="px-2 py-2">
+                <td className="px-2 py-2 max-sm:flex-wrap max-sm:!gap-x-2 max-sm:!gap-y-0">
                   <div className="flex items-center gap-2">
                     {live && (
                       <span
@@ -80,15 +80,15 @@ export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRo
                   </div>
                 </td>
                 {live && (
-                  <td className={cn("px-2 py-2 text-right text-xs tabular-nums", !r.healthy && "text-destructive")} title={r.error || undefined}>
+                  <td data-label={t("Maintenant")} className={cn("px-2 py-2 text-right text-xs tabular-nums", !r.healthy && "text-destructive")} title={r.error || undefined}>
                     {r.healthy ? ms(r.latencyMs) : r.error || t("en échec")}
                   </td>
                 )}
-                <td className={cn("px-2 py-2 text-right text-xs tabular-nums", (r.upPct ?? 100) < 99 && "text-warning", down && "text-destructive")}>
+                <td data-label={t("Disponible")} className={cn("px-2 py-2 text-right text-xs tabular-nums", (r.upPct ?? 100) < 99 && "text-warning", down && "text-destructive")}>
                   {pct(r.upPct)}
                 </td>
-                <td className="px-2 py-2 text-right text-xs tabular-nums">{ms(r.avgMs)}</td>
-                <td className="px-2 py-2">
+                <td data-label={t("Moyenne")} className="px-2 py-2 text-right text-xs tabular-nums">{ms(r.avgMs)}</td>
+                <td data-label={periodLabel} className="px-2 py-2">
                   <Sparkline values={(r.series ?? []).map((p) => p.avgMs ?? null)} color={down ? 5 : 1} />
                 </td>
               </tr>

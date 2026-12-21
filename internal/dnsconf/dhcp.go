@@ -4,9 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/netip"
+	"slices"
+	"strings"
 
 	"github.com/prohand/leazone/internal/ids"
+	"github.com/prohand/leazone/internal/store"
 )
 
 // EnsureZone returns the zone named name, creating it (auto) if missing.
@@ -20,8 +24,10 @@ func (s *Store) EnsureZone(ctx context.Context, name string) (*Zone, error) {
 	}
 	z, err := s.CreateZone(ctx, ZoneInput{Name: n, Auto: true})
 	if err != nil {
-		if _, ok := err.(ErrConflict); ok { // created concurrently
-			return s.ZoneByName(ctx, n)
+		if _, ok := err.(ErrConflict); ok { // created concurrently, or a secondary zone
+			if z, zerr := s.ZoneByName(ctx, n); zerr == nil {
+				return z, nil
+			}
 		}
 		return nil, err
 	}
@@ -30,8 +36,13 @@ func (s *Store) EnsureZone(ctx context.Context, name string) (*Zone, error) {
 
 // ReverseZonesFor lists the reverse zones covering an IPv4 network: one per
 // /24 for prefixes /17 to /32, else one per /16 (/9 to /16), else the /8.
+// An IPv6 network has one, cut at a hexadecimal digit (/64 for a /66).
 func ReverseZonesFor(p netip.Prefix) []netip.Prefix {
 	p = p.Masked()
+	if p.Addr().Is6() {
+		q, _ := p.Addr().Prefix(min(p.Bits()/4*4, 124))
+		return []netip.Prefix{q}
+	}
 	step := 24
 	switch {
 	case p.Bits() <= 8:
@@ -54,13 +65,68 @@ func ReverseZonesFor(p netip.Prefix) []netip.Prefix {
 	return out
 }
 
-// EnsureReverseZones creates the reverse zones of a DHCP scope network.
+// widerReverseZone returns the local reverse zone that already holds the
+// names of the reverse zone name (168.192.in-addr.arpa for
+// 20.168.192.in-addr.arpa), "" if none. A zone that delegates name does not
+// hold it.
+func (s *Store) widerReverseZone(ctx context.Context, name string) (string, error) {
+	for i := strings.IndexByte(name, '.'); i >= 0; {
+		rel, parent := name[:i], name[i+1:]
+		if !IsReverseName(parent) {
+			return "", nil
+		}
+		z, err := s.ZoneByName(ctx, parent)
+		if err == nil {
+			var n int
+			if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM records WHERE zone_id = ? AND type = 'NS' AND name != '@'
+				AND (name = ? OR ? LIKE '%.' || name)`, z.ID, rel, rel).Scan(&n); err != nil {
+				return "", err
+			}
+			if n > 0 {
+				return "", nil
+			}
+			return z.Name, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return "", err
+		}
+		j := strings.IndexByte(parent, '.')
+		if j < 0 {
+			return "", nil
+		}
+		i += j + 1
+	}
+	return "", nil
+}
+
+// EnsureReverseZones creates the reverse zones of a DHCP scope network. A
+// wider reverse zone already there is used instead: a new empty zone below
+// it would hide its records.
 func (s *Store) EnsureReverseZones(ctx context.Context, network netip.Prefix) ([]string, error) {
 	var names []string
 	for _, p := range ReverseZonesFor(network) {
 		name, err := ReverseZone(p)
 		if err != nil {
 			return nil, err
+		}
+		if _, err := s.ZoneByName(ctx, name); err != nil {
+			// Same for a zone copied from another server, which cannot get
+			// the records of the leases.
+			if copied, err := s.secondaryFor(ctx, name); err != nil {
+				return nil, err
+			} else if copied != "" {
+				continue
+			}
+			wider, err := s.widerReverseZone(ctx, name)
+			if err != nil {
+				return nil, err
+			}
+			if wider != "" {
+				if !slices.Contains(names, wider) {
+					names = append(names, wider)
+				}
+				continue
+			}
 		}
 		if _, err := s.EnsureZone(ctx, name); err != nil {
 			return nil, err
@@ -76,9 +142,11 @@ type RecordOwner struct {
 	Owner  string
 }
 
-// Owners returns the sources/owners of the records at name in a zone.
+// Owners returns the sources/owners of the records at name in a zone. The
+// records limited to a view do not take the name: a machine may have its DHCP
+// address and another one for a view.
 func (s *Store) Owners(ctx context.Context, zoneID, name string) ([]RecordOwner, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT source, dhcp_owner FROM records WHERE zone_id = ? AND name = ?`, zoneID, name)
+	rows, err := s.db.QueryContext(ctx, `SELECT source, dhcp_owner FROM records WHERE zone_id = ? AND name = ? AND view_id = ''`, zoneID, name)
 	if err != nil {
 		return nil, err
 	}
@@ -113,13 +181,13 @@ func (s *Store) PutDHCPRecord(ctx context.Context, zoneID, name, typ string, ttl
 }
 
 // DeleteDHCPOwnerAt removes the DHCP records of an owner only when they
-// were registered for ip: when the owner's A record points to another address
+// were registered for ip: when the owner's A or AAAA record points to another address
 // (the client moved to a new lease), the records belong to that newer lease
 // and are kept. It returns how many records were removed.
 func (s *Store) DeleteDHCPOwnerAt(ctx context.Context, owner string, ip netip.Addr) (int, error) {
 	var n int64
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT data FROM records WHERE source = 'dhcp' AND dhcp_owner = ? AND type = 'A'`, owner)
+		rows, err := tx.QueryContext(ctx, `SELECT data FROM records WHERE source = 'dhcp' AND dhcp_owner = ? AND type IN ('A', 'AAAA')`, owner)
 		if err != nil {
 			return err
 		}

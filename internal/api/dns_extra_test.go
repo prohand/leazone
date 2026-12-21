@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDHCP6Settings(t *testing.T) {
 	h := newHarness(t, nil)
@@ -37,6 +40,8 @@ func TestDNSRecursiveSetting(t *testing.T) {
 		Recursive         bool
 		RecursionNetworks []string
 		CacheMaxTTL       int `json:"cacheMaxTtl"`
+		ServeStale        bool
+		StaleMaxAge       int
 	}
 	if s := c.do("GET", "/api/v1/dns/settings", nil, &st); s != 200 || st.Recursive {
 		t.Fatalf("default: %d %+v", s, st)
@@ -48,5 +53,47 @@ func TestDNSRecursiveSetting(t *testing.T) {
 	st.Recursive = false
 	if c.do("GET", "/api/v1/dns/settings", nil, &st); !st.Recursive || st.CacheMaxTTL != 3600 {
 		t.Fatalf("saved: %+v", st)
+	}
+	// A client that does not know the stale settings keeps them.
+	if !st.ServeStale || st.StaleMaxAge != 86400 {
+		t.Fatalf("stale settings changed by an older client: %+v", st)
+	}
+	body["serveStale"], body["staleMaxAge"] = false, 59
+	c.expect("PUT", "/api/v1/dns/settings", body, 422, TValidation)
+	body["staleMaxAge"] = 3600
+	if s := c.do("PUT", "/api/v1/dns/settings", body, &st); s != 200 || st.ServeStale || st.StaleMaxAge != 3600 {
+		t.Fatalf("stale settings: %d %+v", s, st)
+	}
+}
+
+func TestDNSViews(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	var z, v, rec struct{ ID, ViewID string }
+	c.do("POST", "/api/v1/dns/zones", map[string]any{"name": "maison.lan"}, &z)
+	c.expect("POST", "/api/v1/dns/views", map[string]any{"name": "VPN", "networks": []string{"x"}}, 422, TValidation)
+	if s := c.do("POST", "/api/v1/dns/views", map[string]any{"name": "VPN", "networks": []string{"10.8.0.0/24"}}, &v); s != 201 {
+		t.Fatalf("create view: %d", s)
+	}
+	recs := "/api/v1/dns/zones/" + z.ID + "/records"
+	c.do("POST", recs, map[string]any{"name": "nas", "type": "A", "data": map[string]string{"ip": "192.168.1.10"}}, nil)
+	if s := c.do("POST", recs, map[string]any{"name": "nas", "type": "A", "data": map[string]string{"ip": "10.8.0.10"}, "viewId": v.ID}, &rec); s != 201 || rec.ViewID != v.ID {
+		t.Fatalf("create record: %d %+v", s, rec)
+	}
+	c.expect("DELETE", "/api/v1/dns/views/"+v.ID, nil, 409, TConflict)
+	for client, want := range map[string]string{"": "192.168.1.10", "192.168.1.5": "192.168.1.10", "10.8.0.5": "10.8.0.10"} {
+		var lr struct {
+			View    string
+			Answers []string
+		}
+		c.do("POST", "/api/v1/dns/lookup", map[string]string{"name": "nas.maison.lan", "type": "A", "client": client}, &lr)
+		if len(lr.Answers) != 1 || !strings.HasSuffix(lr.Answers[0], want) || (lr.View == "VPN") != (client == "10.8.0.5") {
+			t.Errorf("seen from %q: %+v", client, lr)
+		}
+	}
+	c.expect("POST", "/api/v1/dns/lookup", map[string]string{"name": "nas.maison.lan", "type": "A", "client": "nope"}, 422, TValidation)
+	c.do("DELETE", recs+"/"+rec.ID, nil, nil)
+	if s := c.do("DELETE", "/api/v1/dns/views/"+v.ID, nil, nil); s != 204 {
+		t.Fatalf("delete view: %d", s)
 	}
 }

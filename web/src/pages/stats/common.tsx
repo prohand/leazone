@@ -5,7 +5,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton"
 import { fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
-import { LOCALE } from "@/lib/format"
+import { LOCALE, PCT } from "@/lib/format"
+import { t, tr } from "@/lib/i18n"
 
 /* Building blocks shared by the DNS and DHCP tabs of the statistics page. */
 
@@ -17,7 +18,7 @@ const dayFmt = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long" }
 /** a / b as "4,2 %" ("—" when b is 0). */
 export function share(a?: number, b?: number): string {
   if (!b) return "—"
-  return `${fmtPct.format(((a ?? 0) / b) * 100)} %`
+  return `${fmtPct.format(((a ?? 0) / b) * 100)}${PCT}`
 }
 
 export function ratio(a?: number, b?: number): number {
@@ -61,11 +62,11 @@ export function DeltaBadge({ d, period }: { d: Delta; period?: string }) {
   const v = Math.abs(d.value) < 0.05 ? 0 : d.value
   const up = v > 0
   const tone = !v || !d.good ? "text-muted-foreground" : (up ? d.good === "up" : d.good === "down") ? "text-success" : "text-destructive"
-  const text = d.unit === "pct" ? `${fmtDelta.format(v)} %` : `${fmtDelta.format(v)} pt${Math.abs(v) >= 2 ? "s" : ""}`
+  const text = d.unit === "pct" ? `${fmtDelta.format(v)}${PCT}` : `${fmtDelta.format(v)} pt${tr(Math.abs(v) >= 2, Math.round(Math.abs(v) * 10) !== 10) ? "s" : ""}`
   return (
-    <span className={cn("inline-flex items-center gap-0.5 text-xs font-medium tabular-nums", tone)} title={`Par rapport ${period ?? "à la période précédente"}`}>
+    <span className={cn("inline-flex items-center gap-0.5 text-xs font-medium tabular-nums", tone)} title={t("Par rapport {p}", { p: period ?? t("à la période précédente") })}>
       <span aria-hidden>{!v ? "=" : up ? "▲" : "▼"}</span>
-      <span className="sr-only">{!v ? "stable" : up ? "en hausse" : "en baisse"}</span>
+      <span className="sr-only">{!v ? t("stable") : up ? t("en hausse") : t("en baisse")}</span>
       {text}
     </span>
   )
@@ -115,7 +116,7 @@ export function TopList({
   sub,
   linkOf,
   barClass = "bg-series-1",
-  empty = "Rien sur cette période.",
+  empty = t("Rien sur cette période."),
   testId,
 }: {
   title: string
@@ -153,7 +154,7 @@ export function TopList({
                     <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-baseline gap-2">
-                        <span className={cn("font-mono text-xs", s ? "shrink-0" : "truncate")} title={t.name}>
+                        <span className={cn("truncate font-mono text-xs", s && "max-w-[70%] shrink-0")} title={t.name}>
                           {t.name}
                         </span>
                         {s && <span className="truncate text-xs text-muted-foreground">{s}</span>}
@@ -179,28 +180,28 @@ export function TopList({
 export function ShareBars({ items, total, max = 8, linkOf }: { items?: TopCount[]; total: number; max?: number; linkOf?: (t: TopCount) => string }) {
   const list = (items ?? []).slice(0, max)
   const top = Math.max(1, ...list.map((t) => t.count ?? 0))
-  if (list.length === 0) return <p className="text-sm text-muted-foreground">Rien sur cette période.</p>
+  if (list.length === 0) return <p className="text-sm text-muted-foreground">{t("Rien sur cette période.")}</p>
   return (
     <ul className="-mx-2 space-y-0.5">
-      {list.map((t) => {
+      {list.map((x) => {
         const line = (
           <>
-            <span className="w-16 shrink-0 font-mono text-xs">{t.name}</span>
+            <span className="w-16 shrink-0 font-mono text-xs">{x.name}</span>
             <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-              <span className="block h-2 rounded-full bg-series-1" style={{ width: `${((t.count ?? 0) / top) * 100}%` }} />
+              <span className="block h-2 rounded-full bg-series-1" style={{ width: `${((x.count ?? 0) / top) * 100}%` }} />
             </span>
-            <span className="w-16 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmtCompact.format(t.count ?? 0)}</span>
-            <span className="w-12 shrink-0 text-right text-xs tabular-nums">{share(t.count, total)}</span>
+            <span className="w-16 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmtCompact.format(x.count ?? 0)}</span>
+            <span className="w-12 shrink-0 text-right text-xs tabular-nums">{share(x.count, total)}</span>
           </>
         )
         const cls = "flex items-center gap-3 rounded-md px-2 py-1 text-sm"
         return (
-          <li key={t.name}>
+          <li key={x.name}>
             {linkOf ? (
               <Link
-                to={linkOf(t)}
+                to={linkOf(x)}
                 className={cn(cls, "transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none")}
-                aria-label={`Voir les requêtes ${t.name} dans les journaux`}
+                aria-label={t("Voir les requêtes {n} dans les journaux", { n: x.name ?? "" })}
               >
                 {line}
               </Link>

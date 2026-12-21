@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -231,13 +232,20 @@ func (u *upstream) exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 
 func (u *upstream) exchangeDoT(ctx context.Context, q *dns.Msg, addr string) (*dns.Msg, error) {
 	// Try a pooled connection first; a stale one fails fast and we redial.
-	for attempt := 0; attempt < 2; attempt++ {
+	// The others are as old: they are closed, not tried.
+	for attempt := 0; ; attempt++ {
 		var conn *dns.Conn
 		pooled := false
-		select {
-		case conn = <-u.pool:
-			pooled = true
-		default:
+		if attempt == 0 {
+			select {
+			case conn = <-u.pool:
+				pooled = true
+			default:
+			}
+		} else {
+			u.close()
+		}
+		if conn == nil {
 			d := tls.Dialer{NetDialer: &net.Dialer{Timeout: tryTimeout}, Config: u.tlsConf}
 			c, err := d.DialContext(ctx, "tcp", addr)
 			if err != nil {
@@ -273,7 +281,6 @@ func (u *upstream) exchangeDoT(ctx context.Context, q *dns.Msg, addr string) (*d
 		}
 		return r, nil
 	}
-	return nil, errors.New("connexion DoT perdue")
 }
 
 func (u *upstream) exchangeDoH(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
@@ -395,6 +402,29 @@ func buildForwarders(list []*dnsconf.Forwarder, old *forwarders, roots *x509.Cer
 		}
 	}
 	return f
+}
+
+// changedDomains lists the domains whose upstreams differ between two
+// configurations ("" = the global ones).
+func changedDomains(a, b *forwarders) []string {
+	differ := func(x, y []*upstream) bool {
+		return !slices.EqualFunc(x, y, func(p, q *upstream) bool { return sameUpstream(p.cfg, q.cfg) })
+	}
+	var out []string
+	if differ(a.global, b.global) {
+		out = append(out, "")
+	}
+	for d, g := range a.conditional {
+		if differ(g, b.conditional[d]) {
+			out = append(out, d)
+		}
+	}
+	for d := range b.conditional {
+		if len(a.conditional[d]) == 0 {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func sameUpstream(a, b dnsconf.Forwarder) bool {

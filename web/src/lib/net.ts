@@ -38,6 +38,9 @@ function ipv6Groups(v: string): number[] | null {
   return [...head, ...Array<number>(8 - head.length - tail.length).fill(0), ...tail]
 }
 
+/** Text that sorts IPv6 addresses in numerical order ("" when not one). */
+export const ipv6Key = (v: string): string => (ipv6Groups(v) ?? []).map((g) => g.toString(16).padStart(4, "0")).join("")
+
 export const isIPv6 = (v: string): boolean => ipv6Groups(v) !== null
 
 export const isIP = (v: string) => isIPv4(v) || isIPv6(v)
@@ -55,6 +58,14 @@ export function isCidr(v: string): boolean {
 
 /** A single address or a network, as the server's ParsePrefixOrAddr accepts. */
 export const isIPOrCidr = (v: string) => isIP(v) || isCidr(v)
+
+/** Port typed in a form: 0 when empty (default port), null when it is not a port. */
+export function parsePort(v: string): number | null {
+  const s = v.trim()
+  if (!s) return 0
+  const n = Number(s)
+  return /^\d+$/.test(s) && n >= 1 && n <= 65535 ? n : null
+}
 
 /** Split a textarea into trimmed non-empty lines. */
 export const lines = (text: string) =>

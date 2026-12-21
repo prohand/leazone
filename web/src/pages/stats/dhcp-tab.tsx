@@ -7,18 +7,19 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { Kpi, deltaPct, share } from "./common"
-import { LOCALE } from "@/lib/format"
+import { LOCALE, PCT } from "@/lib/format"
+import { t } from "@/lib/i18n"
 
 const pct = (used?: number | null, size?: number | null) => (used === null || used === undefined || !size ? null : Math.round((used / size) * 1000) / 10)
-const fmtPct = (v: number) => `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })} %`
+const fmtPct = (v: number) => `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })}${PCT}`
 
 export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
-  const t = s?.dhcp?.totals
+  const totals = s?.dhcp?.totals
   const bucket = s?.bucketSeconds ?? 3600
   const scopes = s?.scopes ?? []
   const used = scopes.reduce((a, x) => a + (x.used ?? 0), 0)
   const size = scopes.reduce((a, x) => a + (x.size ?? 0), 0)
-  const requests = (t?.ack ?? 0) + (t?.nak ?? 0)
+  const requests = (totals?.ack ?? 0) + (totals?.nak ?? 0)
   const p = s?.previous?.since ? s.previous.dhcp : undefined
   const history = new Map((s?.dhcp?.scopes ?? []).map((h) => [h.id, h.series ?? []]))
   // The 5 fullest scopes get a line in the chart (5 colours), in name order
@@ -42,58 +43,58 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-3 xl:grid-cols-6" data-testid="dhcp-kpis">
         <Kpi
-          title="Adresses utilisées"
+          title={t("Adresses utilisées")}
           value={size ? share(used, size) : "—"}
-          hint={size ? `${fmtInt.format(used)} sur ${fmtInt.format(size)} maintenant` : "aucune étendue"}
+          hint={size ? t("{a} sur {b} maintenant", { a: fmtInt.format(used), b: fmtInt.format(size) }) : t("aucune étendue")}
           loading={loading}
         />
         <Kpi
-          title="Attributions"
-          value={fmtInt.format(t?.ack ?? 0)}
-          hint="baux donnés ou renouvelés (ACK)"
-          delta={deltaPct(t?.ack ?? 0, p?.ack)}
+          title={t("Attributions")}
+          value={fmtInt.format(totals?.ack ?? 0)}
+          hint={t("baux donnés ou renouvelés (ACK)")}
+          delta={deltaPct(totals?.ack ?? 0, p?.ack)}
           loading={loading}
         />
-        <Kpi title="Offres" value={fmtInt.format(t?.offer ?? 0)} hint="réponses aux DISCOVER (OFFER)" delta={deltaPct(t?.offer ?? 0, p?.offer)} loading={loading} />
+        <Kpi title={t("Offres")} value={fmtInt.format(totals?.offer ?? 0)} hint={t("réponses aux DISCOVER (OFFER)")} delta={deltaPct(totals?.offer ?? 0, p?.offer)} loading={loading} />
         <Kpi
-          title="Refus (NAK)"
-          value={fmtInt.format(t?.nak ?? 0)}
-          hint={requests ? `${share(t?.nak, requests)} des demandes` : "adresse demandée refusée"}
-          tone={requests && (t?.nak ?? 0) / requests >= 0.05 ? "warning" : undefined}
-          delta={deltaPct(t?.nak ?? 0, p?.nak, "down")}
+          title={t("Refus (NAK)")}
+          value={fmtInt.format(totals?.nak ?? 0)}
+          hint={requests ? t("{p} des demandes", { p: share(totals?.nak, requests) }) : t("adresse demandée refusée")}
+          tone={requests && (totals?.nak ?? 0) / requests >= 0.05 ? "warning" : undefined}
+          delta={deltaPct(totals?.nak ?? 0, p?.nak, "down")}
           loading={loading}
         />
         <Kpi
-          title="Conflits (DECLINE)"
-          value={fmtInt.format(t?.decline ?? 0)}
-          hint="adresse déjà utilisée sur le réseau"
-          tone={(t?.decline ?? 0) > 0 ? "warning" : undefined}
-          delta={deltaPct(t?.decline ?? 0, p?.decline, "down")}
+          title={t("Conflits (DECLINE)")}
+          value={fmtInt.format(totals?.decline ?? 0)}
+          hint={t("adresse déjà utilisée sur le réseau")}
+          tone={(totals?.decline ?? 0) > 0 ? "warning" : undefined}
+          delta={deltaPct(totals?.decline ?? 0, p?.decline, "down")}
           loading={loading}
         />
-        <Kpi title="Ignorées" value={fmtInt.format(t?.ignored ?? 0)} hint="pas d'étendue ou trop de demandes" loading={loading} />
+        <Kpi title={t("Ignorées")} value={fmtInt.format(totals?.ignored ?? 0)} hint={t("pas d'étendue ou trop de demandes")} loading={loading} />
       </div>
 
       <Card className="gap-4" data-testid="dhcp-events-chart">
         <CardHeader>
-          <CardTitle>Événements DHCP</CardTitle>
-          <CardDescription>Par {bucket >= 86400 ? "jour" : "heure"} et par type, sur ce nœud.</CardDescription>
+          <CardTitle>{t("Événements DHCP")}</CardTitle>
+          <CardDescription>{bucket >= 86400 ? t("Par jour et par type, sur ce nœud.") : t("Par heure et par type, sur ce nœud.")}</CardDescription>
         </CardHeader>
         <CardContent>
           {s && (
             <TimeChart
               points={(s.dhcp?.series ?? []).map((p) => ({ ...p, ended: (p.release ?? 0) + (p.expire ?? 0) }))}
               series={[
-                { key: "ack", label: "Attributions", color: 3 },
-                { key: "offer", label: "Offres", color: 1 },
-                { key: "ended", label: "Libérés / expirés", color: 4 },
-                { key: "nak", label: "Refus", color: 2 },
-                { key: "decline", label: "Conflits", color: 5 },
+                { key: "ack", label: t("Attributions"), color: 3 },
+                { key: "offer", label: t("Offres"), color: 1 },
+                { key: "ended", label: t("Libérés / expirés"), color: 4 },
+                { key: "nak", label: t("Refus"), color: 2 },
+                { key: "decline", label: t("Conflits"), color: 5 },
               ]}
               bucketSeconds={bucket}
               mode="bars"
               height={240}
-              label="Événements DHCP par type"
+              label={t("Événements DHCP par type")}
               showTotal
             />
           )}
@@ -102,15 +103,15 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
 
       <Card className="gap-4" data-testid="dhcp-usage">
         <CardHeader>
-          <CardTitle>Remplissage des étendues</CardTitle>
+          <CardTitle>{t("Remplissage des étendues")}</CardTitle>
           <CardDescription>
-            Part des adresses utilisées, la plus haute de chaque {bucket >= 86400 ? "jour" : "heure"}
-            {scopes.length > 5 ? " (les 5 étendues les plus pleines)" : ""}.
+            {bucket >= 86400 ? t("Part des adresses utilisées, la plus haute de chaque jour") : t("Part des adresses utilisées, la plus haute de chaque heure")}
+            {scopes.length > 5 ? t(" (les 5 étendues les plus pleines)") : ""}.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           {scopes.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Aucune étendue DHCP.</p>
+            <p className="text-sm text-muted-foreground">{t("Aucune étendue DHCP.")}</p>
           ) : (
             <>
               {s && (
@@ -122,8 +123,8 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
                   height={220}
                   maxValue={100}
                   format={fmtPct}
-                  axisFormat={(v) => `${v} %`}
-                  label="Remplissage des étendues DHCP"
+                  axisFormat={(v) => `${v}${PCT}`}
+                  label={t("Remplissage des étendues DHCP")}
                 />
               )}
               <ScopeTable scopes={scopes} history={history} bucket={bucket} lineColor={lineColor} />
@@ -147,16 +148,16 @@ function ScopeTable({
   bucket: number
 }) {
   return (
-    <div className="-mx-2 overflow-x-auto">
-      <table className="w-full min-w-[640px] text-sm">
+    <div className="@container -mx-2 overflow-x-auto">
+      <table className="w-full text-sm">
         <thead className="text-xs text-muted-foreground">
           <tr className="border-b">
-            <th className="px-2 py-2 text-left font-medium">Étendue</th>
-            <th className="px-2 py-2 text-left font-medium">VLAN</th>
-            <th className="px-2 py-2 text-right font-medium">Utilisées</th>
-            <th className="w-[22%] px-2 py-2 text-left font-medium">Maintenant</th>
-            <th className="px-2 py-2 text-right font-medium">Maximum</th>
-            <th className="w-[18%] px-2 py-2 text-left font-medium">Tendance</th>
+            <th className="px-2 py-2 text-left font-medium">{t("Étendue")}</th>
+            <th className="hidden px-2 py-2 text-left font-medium @xl:table-cell">VLAN</th>
+            <th className="px-1 py-2 text-right font-medium @lg:px-2">{t("Utilisées")}</th>
+            <th className="w-[26%] px-2 py-2 text-left font-medium">{t("Maintenant")}</th>
+            <th className="hidden px-2 py-2 text-right font-medium @lg:table-cell">{t("Maximum")}</th>
+            <th className="hidden w-[18%] px-2 py-2 text-left font-medium @xl:table-cell">{t("Tendance")}</th>
           </tr>
         </thead>
         <tbody>
@@ -170,7 +171,7 @@ function ScopeTable({
                 <td className="px-2 py-2">
                   <div className="flex items-center gap-2">
                     {lineColor.has(sc.id) ? (
-                      <span className={cn("size-2.5 shrink-0 rounded-[3px]", colorClass[lineColor.get(sc.id)!].bg)} title="Couleur dans le graphe" />
+                      <span className={cn("size-2.5 shrink-0 rounded-[3px]", colorClass[lineColor.get(sc.id)!].bg)} title={t("Couleur dans le graphe")} />
                     ) : (
                       <span className="size-2.5 shrink-0" />
                     )}
@@ -180,18 +181,18 @@ function ScopeTable({
                   </div>
                   <div className="pl-4.5 font-mono text-xs text-muted-foreground">{sc.network}</div>
                 </td>
-                <td className="px-2 py-2">{sc.vlanId ? <Badge variant="outline">VLAN {sc.vlanId}</Badge> : <span className="text-muted-foreground">—</span>}</td>
-                <td className="px-2 py-2 text-right tabular-nums">
+                <td className="hidden px-2 py-2 @xl:table-cell">{sc.vlanId ? <Badge variant="outline">VLAN {sc.vlanId}</Badge> : <span className="text-muted-foreground">—</span>}</td>
+                <td className="px-1 py-2 text-right whitespace-nowrap tabular-nums @lg:px-2">
                   {fmtInt.format(sc.used ?? 0)} / {fmtInt.format(sc.size ?? 0)}
                 </td>
                 <td className="px-2 py-2">
                   <div className="flex items-center gap-2">
-                    <UsageBar percent={sc.percent} alert={sc.alert} threshold={sc.alertThreshold} label={`Remplissage de ${sc.name}`} />
-                    <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", usageToneClass[tone].text)}>{fmtPct(sc.percent ?? 0)}</span>
+                    <UsageBar percent={sc.percent} alert={sc.alert} threshold={sc.alertThreshold} label={t("Remplissage de {n}", { n: sc.name ?? "" })} />
+                    <span className={cn("w-10 shrink-0 text-right text-xs tabular-nums", usageToneClass[tone].text)}>{fmtPct(sc.percent ?? 0)}</span>
                   </div>
                 </td>
-                <td className="px-2 py-2 text-right text-xs tabular-nums">{peak >= 0 ? fmtPct(peak) : "—"}</td>
-                <td className="px-2 py-2" title={`Une valeur par ${bucket >= 86400 ? "jour" : "heure"}`}>
+                <td className="hidden px-2 py-2 text-right text-xs tabular-nums @lg:table-cell">{peak >= 0 ? fmtPct(peak) : "—"}</td>
+                <td className="hidden px-2 py-2 @xl:table-cell" title={bucket >= 86400 ? t("Une valeur par jour") : t("Une valeur par heure")}>
                   <Sparkline values={values} color={toneColor} />
                 </td>
               </tr>

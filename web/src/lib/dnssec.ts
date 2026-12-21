@@ -1,20 +1,21 @@
 import { useQuery } from "@tanstack/react-query"
 import { dnssecZonesQuery } from "@/api/queries"
 import type { DnssecKeyState } from "@/api/types"
+import { t } from "./i18n"
 import { useModules } from "./modules"
 
 export function algorithmLabel(a?: number): string {
   if (a === 13) return "ECDSA P-256"
   if (a === 15) return "Ed25519"
-  return a ? `algorithme ${a}` : "—"
+  return a ? t("algorithme {n}", { n: a }) : "—"
 }
 
 export const nsecLabel = { nsec: "NSEC", nsec3: "NSEC3" } as const
 
 export const keyStateLabel: Record<DnssecKeyState, string> = {
-  published: "publiée",
-  active: "active",
-  retired: "retirée",
+  published: t("publiée"),
+  active: t("active"),
+  retired: t("retirée"),
   "ds-pending": "DS en attente",
 }
 

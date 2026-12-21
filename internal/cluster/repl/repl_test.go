@@ -2,6 +2,7 @@ package repl
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -444,6 +445,27 @@ func TestAuditDeleteNotReplicated(t *testing.T) {
 	}
 }
 
+// History entries may be large: a batch for the peer stays small, but always
+// moves forward.
+func TestOutboxBatchSize(t *testing.T) {
+	ctx := context.Background()
+	db, a := node(t)
+	big := strings.Repeat("x", 3<<20)
+	for _, id := range []string{"h1", "h2", "h3"} {
+		exec(t, db, `INSERT INTO history(id, epoch, pos, ts, node_id, actor, ip, action, target, tables, rows, changes)
+			VALUES('`+id+`', 0, 1, 1, 'n', 'a', '', 'x', '', '', 1, '`+big+`')`)
+	}
+	for i := range 3 {
+		ids, rows, err := a.Outbox(ctx, 100)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("batch %d: %d rows, %v", i, len(rows), err)
+		}
+		if err := a.AckOutbox(ctx, ids[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Without a witness, two nodes cut from each other may both open epoch 5:
 // their entries (seq, 5) differ although the numbers match. The opener of
 // the epoch tells them apart, and the follower's entries become conflicts.
@@ -647,11 +669,17 @@ func TestDHCPClassesReplicate(t *testing.T) {
 		next_server = '10.0.0.5' WHERE id = 's1'`)
 	exec(t, adb, `INSERT INTO dhcp_reservations(id, scope_id, mac, ip, boot_file, options, created_at, updated_at)
 		VALUES ('r1', 's1', '02:00:00:00:00:01', '10.0.0.10', 'x.efi', '[{"code":150,"type":"ip","value":"10.0.0.6"}]', 1, 1)`)
+	exec(t, adb, `INSERT INTO dhcp6_scopes(id, name, network, range_start, range_end, preferred, valid, created_at, updated_at)
+		VALUES ('v6', 'LAN6', 'fd00::/64', 'fd00::100', 'fd00::1ff', 100, 200, 1, 1)`)
+	exec(t, adb, `INSERT INTO dhcp6_reservations(id, scope_id, ip, duid, created_at, updated_at) VALUES ('r6', 'v6', 'fd00::10', '00:04:01', 1, 1)`)
 	ch, _ := a.ChangesAfter(ctx, 0, 1000)
 	if err := b.Apply(ctx, ch); err != nil {
 		t.Fatal(err)
 	}
 	sameConfig(t, a, b)
+	if count(bdb, `SELECT COUNT(*) FROM dhcp6_reservations r JOIN dhcp6_scopes s ON s.id = r.scope_id WHERE r.duid = '00:04:01'`) != 1 {
+		t.Fatal("DHCPv6 configuration not replicated")
+	}
 	if count(bdb, `SELECT COUNT(*) FROM dhcp_scopes WHERE known_clients_only = 1 AND classes LIKE '%UEFI%' AND next_server = '10.0.0.5'`) != 1 ||
 		count(bdb, `SELECT COUNT(*) FROM dhcp_reservations WHERE boot_file = 'x.efi' AND options LIKE '%150%'`) != 1 {
 		t.Fatal("new DHCP columns not replicated")
@@ -663,5 +691,41 @@ func TestDHCPClassesReplicate(t *testing.T) {
 	rows := snap.Tables["dhcp_scopes"]
 	if len(rows) != 1 || rows[0]["classes"] == nil || rows[0]["known_clients_only"] == nil {
 		t.Fatal("classes missing from the snapshot")
+	}
+}
+
+// A UNIQUE value that moved to another row on the primary (reservation
+// addresses) does not make the snapshot fail on a secondary that still has
+// the old rows; extra shares the transaction.
+func TestSnapshotUniqueMoved(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	a.BeginEpoch(ctx, 1, "A", "node1", "bootstrap")
+	b.SetRecording(ctx, false, 0)
+	seed(t, adb)
+	scope(t, adb, "s1", "lan")
+	exec(t, adb, `INSERT INTO dhcp_reservations(id, scope_id, ip, created_at, updated_at) VALUES ('a', 's1', '10.0.0.10', 1, 1), ('b', 's1', '10.0.0.11', 1, 1)`)
+	snap, _ := a.Snapshot(ctx)
+	if err := b.ApplySnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	lease(t, bdb, "s1", "10.0.0.150")
+	exec(t, adb, `UPDATE dhcp_reservations SET ip = '10.0.0.12' WHERE id = 'b'`)
+	exec(t, adb, `UPDATE dhcp_reservations SET ip = '10.0.0.11' WHERE id = 'a'`)
+	snap, _ = a.Snapshot(ctx)
+	_, before, _ := b.Hashes(ctx)
+	if err := b.ApplySnapshot(ctx, snap, func(*sql.Tx) error { return errors.New("no") }); err == nil {
+		t.Fatal("error of extra ignored")
+	}
+	if _, after, _ := b.Hashes(ctx); after != before {
+		t.Fatal("snapshot not rolled back")
+	}
+	if err := b.ApplySnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	sameConfig(t, a, b)
+	if count(bdb, `SELECT COUNT(*) FROM dhcp_leases`) != 1 {
+		t.Fatal("lease of an unchanged scope lost")
 	}
 }

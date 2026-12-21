@@ -94,3 +94,48 @@ func TestLongInterfaceNameLabel(t *testing.T) {
 		t.Fatalf("up: %v", err)
 	}
 }
+
+// Ensure puts back a VIP removed from outside, retries when the interface
+// was not there for Up, and does nothing after Down.
+func TestEnsure(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	m, _ := New("10.77.1.10/24", "lzvip4", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := m.Up(); err == nil {
+		t.Fatal("up without interface")
+	}
+	l := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: "lzvip4"}, PeerName: "lzvip5"}
+	if err := netlink.LinkAdd(l); err != nil {
+		t.Skip(err)
+	}
+	defer netlink.LinkDel(l)
+	netlink.LinkSetUp(l)
+	link, _ := netlink.LinkByName("lzvip4")
+	check := func(when string, want bool) {
+		t.Helper()
+		cur, _ := m.existing(link)
+		if held, msg := m.Status(); (cur != nil) != want || held != want || msg != "" {
+			t.Fatalf("%s: address %v, held %v, error %q", when, cur, held, msg)
+		}
+	}
+	if err := m.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	check("interface created", true)
+	cur, _ := m.existing(link)
+	if err := netlink.AddrDel(link, cur); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	check("address removed", true)
+	if err := m.Down(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	check("after Down", false)
+}

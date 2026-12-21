@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useDebounced } from "@/hooks/use-debounced"
 import { isPeriod, isoToLocal, logTime, periods, type Period } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import { t, tr } from "@/lib/i18n"
 
 /* Building blocks shared by the DNS and DHCP log tabs. Filters live in the URL. */
 
@@ -114,7 +115,7 @@ export function UrlTextFilter({
             type="button"
             onClick={() => change("")}
             className="absolute top-1/2 right-2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-            aria-label={`Effacer : ${label}`}
+            aria-label={t("Effacer : {l}", { l: label })}
           >
             <X className="size-3.5" />
           </button>
@@ -179,7 +180,7 @@ export function PeriodFilter({ params, setParam, className }: { params: Params; 
   return (
     <>
       <Select value={period} onValueChange={onPeriod}>
-        <SelectTrigger className={cn("w-full sm:w-auto sm:min-w-40", className)} aria-label="Période">
+        <SelectTrigger className={cn("w-full sm:w-auto sm:min-w-40", className)} aria-label={t("Période")}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -193,7 +194,7 @@ export function PeriodFilter({ params, setParam, className }: { params: Params; 
       {period === "custom" && (
         <div className="col-span-2 flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
           <Label className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
-            Du
+            {t("Du")}
             <Input
               type="datetime-local"
               value={from}
@@ -203,7 +204,7 @@ export function PeriodFilter({ params, setParam, className }: { params: Params; 
             />
           </Label>
           <Label className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
-            au
+            {t("au")}
             <Input
               type="datetime-local"
               value={to}
@@ -260,13 +261,15 @@ export function LoadMore({
   return (
     <div ref={ref} className="flex items-center justify-between gap-2">
       <p className="text-xs text-muted-foreground">
-        {count} entrée{count > 1 ? "s" : ""}
-        {hasMore ? " affichée" + (count > 1 ? "s" : "") : ""}
+        {tr(
+          `${count} entrée${count > 1 ? "s" : ""}${hasMore ? ` affichée${count > 1 ? "s" : ""}` : ""}`,
+          `${count} ${count === 1 ? "entry" : "entries"}${hasMore ? " shown" : ""}`,
+        )}
       </p>
       {hasMore && (
         <Button variant="outline" onClick={onLoad} disabled={loading}>
           {loading && <Loader2 className="animate-spin" />}
-          Charger plus
+          {t("Charger plus")}
         </Button>
       )}
     </div>

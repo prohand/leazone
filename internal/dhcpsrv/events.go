@@ -49,7 +49,10 @@ func (e *Engine) emit(p Packet, r *Reply, ignored string) {
 		ev.Relay = gi.String()
 	}
 	e.mu.Lock()
-	s, _ := e.selectScope(p)
+	s := e.renewScope(p) // same choice as handle
+	if s == nil {
+		s, _ = e.selectScope(p)
+	}
 	if it, ok := e.ifaces[p.IfIndex]; ok {
 		ev.Interface = it.Name
 	}

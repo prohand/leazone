@@ -34,11 +34,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { setDensity, useDensity } from "@/hooks/use-density"
 import { errorMessage } from "@/lib/errors"
+import { matchesSearch } from "@/lib/search"
 import { cn } from "@/lib/utils"
 import { t } from "@/lib/i18n"
 
 /** Extra settings of a column. */
 type ColumnMetaInfo = {
+  /** Name shown in front of the value in a stacked row (see `stacked`). */
+  label?: string
   /** Classes added to the column's header and cells, e.g. "hidden sm:table-cell" to hide it on small screens. */
   className?: string
 }
@@ -84,17 +87,12 @@ export function SortHeader<T extends object>({ column, title }: { column: Column
 
 /** Header of an action column, read by screen readers only. */
 export function ActionsHeader() {
-  return <span className="sr-only">Actions</span>
+  return <span className="sr-only">{t("Actions")}</span>
 }
 
 // Case and accent insensitive "contains".
-const normalize = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const containsFilter: FilterFn<Features, any> = (row, columnId, value: string) => {
-  const v = row.getValue(columnId)
-  if (v === null || v === undefined) return false
-  return normalize(String(v)).includes(normalize(value))
-}
+const containsFilter: FilterFn<Features, any> = (row, columnId, value: string) => matchesSearch([row.getValue(columnId)], value)
 
 export const pageSizes = [25, 50, 100, 250] as const
 const pageSizeKey = "leazone.pageSize"
@@ -166,7 +164,7 @@ export function DataTable<T extends object>({
   error,
   onRetry,
   retrying,
-  searchPlaceholder = "Rechercher…",
+  searchPlaceholder = t("Rechercher…"),
   toolbar,
   empty = t("Aucun élément."),
   emptyFiltered = t("Aucun résultat."),
@@ -180,6 +178,7 @@ export function DataTable<T extends object>({
   paginate = true,
   selectable,
   bulkActions,
+  stacked,
 }: {
   columns: ColumnDef<T>[]
   data: T[] | undefined
@@ -210,6 +209,8 @@ export function DataTable<T extends object>({
   paginate?: boolean
   /** Adds a checkbox column; a function tells which rows can be selected. Needs a stable `getRowId`. */
   selectable?: boolean | ((row: T) => boolean)
+  /** On a phone, each row is a card (for tables too wide to hide columns). */
+  stacked?: boolean
   /** Buttons shown while rows are selected (e.g. "Supprimer"); `clear` empties the selection. */
   bulkActions?: (selected: T[], clear: () => void) => React.ReactNode
 }) {
@@ -348,7 +349,7 @@ export function DataTable<T extends object>({
         </div>
       )}
       <div className="rounded-lg border" data-density={density}>
-        <Table>
+        <Table stacked={stacked}>
           <TableHeader>
             {table.getHeaderGroups().map((hg) => (
               <TableRow key={hg.id} className="hover:bg-transparent">
@@ -405,7 +406,7 @@ export function DataTable<T extends object>({
                   }
                 >
                   {row.getAllCells().map((cell) => (
-                    <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}>
+                    <TableCell key={cell.id} label={cell.column.columnDef.meta?.label} className={cell.column.columnDef.meta?.className}>
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </TableCell>
                   ))}

@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { KeyRound, Loader2, Plus } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
-import { qk } from "@/api/queries"
-import type { RecordType, TsigAlgorithm, TsigKey } from "@/api/types"
+import { qk, tsigKeysQuery } from "@/api/queries"
+import type { RecordType, TsigAlgorithm, TsigKey, TsigUsage } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
 import { Field, FormError, LoadError } from "@/components/form-field"
@@ -30,16 +30,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { recordTypes } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
+import { t, tr } from "@/lib/i18n"
 import { lines } from "@/lib/net"
 
 /**
  * TSIG keys of the dynamic DNS updates (RFC 2136): cert-manager,
- * external-dns, acme.sh or nsupdate change records with them. The secret is
- * made by the server and shown once.
+ * external-dns, acme.sh or nsupdate change records with them. Keys of the
+ * other usage sign the copies of zones between DNS servers, and change
+ * nothing. The secret is made by the server and shown once.
  */
 export function TsigKeysCard() {
   const qc = useQueryClient()
-  const list = useQuery({ queryKey: qk.tsigKeys, queryFn: () => api.get("/dns/tsig-keys") })
+  const list = useQuery(tsigKeysQuery)
   const zoneNames = useZoneNames()
   const [editing, setEditing] = React.useState<{ key: TsigKey | null } | null>(null)
   const [created, setCreated] = React.useState<{ key: TsigKey; secret: string } | null>(null)
@@ -48,25 +50,26 @@ export function TsigKeysCard() {
   const remove = useMutation({
     mutationFn: (id: string) => api.delete("/dns/tsig-keys/{id}", { params: { id } }),
     onSuccess: () => {
-      toast.success("Clé supprimée.")
+      toast.success(t("Clé supprimée."))
       void qc.invalidateQueries({ queryKey: qk.tsigKeys })
     },
   })
 
   const items = list.data?.items ?? []
   return (
-    <Card>
+    <Card data-testid="tsig-card">
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
-          <CardTitle>Clés TSIG</CardTitle>
+          <CardTitle>{t("Clés TSIG")}</CardTitle>
           <CardDescription>
-            Pour modifier des enregistrements depuis un autre outil (cert-manager, external-dns, acme.sh, nsupdate) par
-            mise à jour DNS dynamique. Une mise à jour sans clé valide est toujours refusée. Seuls les enregistrements
-            ajoutés à la main peuvent changer, jamais ceux du DHCP.
+            {t(
+              "Pour modifier des enregistrements depuis un autre outil (cert-manager, external-dns, acme.sh, nsupdate) par mise à jour DNS dynamique. Une mise à jour sans clé valide est toujours refusée. Seuls les enregistrements ajoutés à la main peuvent changer, jamais ceux du DHCP.",
+            )}{" "}
+            {t("Une clé de transfert sert seulement à signer la copie de zones entre serveurs DNS : elle ne peut rien modifier.")}
           </CardDescription>
         </div>
         <Button onClick={() => setEditing({ key: null })}>
-          <Plus /> Créer une clé
+          <Plus /> {t("Créer une clé")}
         </Button>
       </CardHeader>
       <CardContent>
@@ -75,16 +78,16 @@ export function TsigKeysCard() {
         ) : list.isError ? (
           <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : items.length === 0 ? (
-          <EmptyState icon={KeyRound} title="Aucune clé" description="Créez une clé pour autoriser les mises à jour dynamiques." />
+          <EmptyState icon={KeyRound} title={t("Aucune clé")} description={t("Créez une clé pour autoriser les mises à jour dynamiques ou les transferts de zone.")} />
         ) : (
           <div className="rounded-lg border">
-            <Table>
+            <Table stacked>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead>Nom</TableHead>
-                  <TableHead className="hidden md:table-cell">Algorithme</TableHead>
-                  <TableHead className="hidden sm:table-cell">Zones</TableHead>
-                  <TableHead className="hidden lg:table-cell">Limites</TableHead>
+                  <TableHead>{t("Nom")}</TableHead>
+                  <TableHead>{t("Algorithme")}</TableHead>
+                  <TableHead>Zones</TableHead>
+                  <TableHead>{t("Limites")}</TableHead>
                   <TableHead>
                     <span className="sr-only">Actions</span>
                   </TableHead>
@@ -93,21 +96,38 @@ export function TsigKeysCard() {
               <TableBody>
                 {items.map((k) => (
                   <TableRow key={k.id}>
-                    <TableCell className="font-mono text-sm">{k.name}</TableCell>
-                    <TableCell className="hidden md:table-cell">
+                    <TableCell label={t("Nom")} className="font-mono text-sm">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="break-all">{k.name}</span>
+                        {k.usage === "transfer" && (
+                          <Badge variant="outline" className="font-sans">
+                            {t("transferts")}
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell label={t("Algorithme")}>
                       <Badge variant="secondary">{k.algorithm}</Badge>
                     </TableCell>
-                    <TableCell className="hidden font-mono text-xs sm:table-cell">{zoneNames(k.zones).join(", ")}</TableCell>
-                    <TableCell className="hidden text-xs text-muted-foreground lg:table-cell">
-                      <div>Noms : {k.names?.length ? <span className="font-mono">{k.names.join(", ")}</span> : "tous"}</div>
-                      <div>Types : {k.types?.length ? k.types.join(", ") : "tous"}</div>
+                    <TableCell label="Zones" className="font-mono text-xs whitespace-normal">{k.usage === "transfer" ? "—" : zoneNames(k.zones).join(", ")}</TableCell>
+                    <TableCell label={t("Limites")} className="text-xs whitespace-normal text-muted-foreground">
+                      {k.usage === "transfer" ? (
+                        t("Copie des zones où elle est choisie")
+                      ) : (
+                        <div>
+                          <div>{tr("Noms :", "Names:")} {k.names?.length ? <span className="font-mono">{k.names.join(", ")}</span> : t("tous")}</div>
+                          <div>{tr("Types :", "Types:")} {k.types?.length ? k.types.join(", ") : t("tous")}</div>
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="space-x-2 text-right whitespace-nowrap">
-                      <Button variant="outline" size="sm" onClick={() => setEditing({ key: k })}>
-                        Modifier
-                      </Button>
+                      {k.usage !== "transfer" && (
+                        <Button variant="outline" size="sm" onClick={() => setEditing({ key: k })}>
+                          {t("Modifier")}
+                        </Button>
+                      )}
                       <Button variant="outline" size="sm" onClick={() => setDeleting(k)}>
-                        Supprimer
+                        {t("Supprimer")}
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -123,14 +143,24 @@ export function TsigKeysCard() {
         onOpenChange={(o) => !o && setEditing(null)}
         onCreated={(key, secret) => {
           setEditing(null)
-          setCreated({ key, secret })
+          // An imported secret is already known: nothing to show.
+          if (secret) setCreated({ key, secret })
+          else toast.success(t("Clé créée."))
         }}
       />
       <SecretOnceDialog
-        title="Clé créée"
+        title={t("Clé créée")}
         description={
           created
-            ? `Clé « ${created.key.name} », algorithme ${created.key.algorithm}. Donnez ce secret à l'outil qui fait les mises à jour.`
+            ? created.key.usage === "transfer"
+              ? t("Clé « {name} », algorithme {alg}. Mettez le même nom, le même algorithme et ce secret sur l'autre serveur DNS.", {
+                  name: created.key.name ?? "",
+                  alg: created.key.algorithm ?? "",
+                })
+              : t("Clé « {name} », algorithme {alg}. Donnez ce secret à l'outil qui fait les mises à jour.", {
+                  name: created.key.name ?? "",
+                  alg: created.key.algorithm ?? "",
+                })
             : undefined
         }
         secret={created?.secret ?? null}
@@ -139,9 +169,13 @@ export function TsigKeysCard() {
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
-        title="Supprimer cette clé ?"
-        description={`Les outils qui utilisent « ${deleting?.name ?? ""} » ne pourront plus modifier les enregistrements.`}
-        confirmLabel="Supprimer"
+        title={t("Supprimer cette clé ?")}
+        description={
+          deleting?.usage === "transfer"
+            ? t("Les copies de zones signées avec « {name} » seront refusées.", { name: deleting.name ?? "" })
+            : t("Les outils qui utilisent « {name} » ne pourront plus modifier les enregistrements.", { name: deleting?.name ?? "" })
+        }
+        confirmLabel={t("Supprimer")}
         destructive
         onConfirm={() => deleting?.id && remove.mutateAsync(deleting.id)}
       />
@@ -167,10 +201,15 @@ function KeyDialog({
   const [zones, setZones] = React.useState<string[]>([])
   const [names, setNames] = React.useState("")
   const [types, setTypes] = React.useState<RecordType[]>([])
+  const [usage, setUsage] = React.useState<TsigUsage>("update")
+  const [secret, setSecret] = React.useState("")
+  const transfer = usage === "transfer"
 
   const save = useMutation({
     mutationFn: async () => {
-      const body = { name: name.trim(), algorithm, zones, names: lines(names), types }
+      const body = transfer
+        ? { name: name.trim(), algorithm, usage, secret: secret.trim() || undefined }
+        : { name: name.trim(), algorithm, usage, zones, names: lines(names), types }
       if (tsigKey?.id) {
         await api.put("/dns/tsig-keys/{id}", { params: { id: tsigKey.id }, body })
         return null
@@ -180,9 +219,9 @@ function KeyDialog({
     meta: { silent: true },
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: qk.tsigKeys })
-      if (r?.item && r.secret) onCreated(r.item, r.secret)
+      if (r?.item) onCreated(r.item, r.secret ?? "")
       else {
-        toast.success("Clé modifiée.")
+        toast.success(t("Clé modifiée."))
         onOpenChange(false)
       }
     },
@@ -196,12 +235,14 @@ function KeyDialog({
       setZones(tsigKey?.zones ?? [])
       setNames((tsigKey?.names ?? []).join("\n"))
       setTypes(tsigKey?.types ?? [])
+      setUsage(tsigKey?.usage ?? "update")
+      setSecret("")
       resetSave()
     }
   }, [open, tsigKey, resetSave])
 
-  const toggleType = (t: RecordType, on: boolean) => setTypes((cur) => (on ? [...cur, t] : cur.filter((x) => x !== t)))
-  const known = ["name", "algorithm", "zones", "names", "types"]
+  const toggleType = (type: RecordType, on: boolean) => setTypes((cur) => (on ? [...cur, type] : cur.filter((x) => x !== type)))
+  const known = ["name", "algorithm", "usage", "secret", "zones", "names", "types"]
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -214,16 +255,38 @@ function KeyDialog({
           }}
         >
           <DialogHeader>
-            <DialogTitle>{tsigKey ? `Modifier la clé ${tsigKey.name}` : "Créer une clé TSIG"}</DialogTitle>
+            <DialogTitle>{tsigKey ? t("Modifier la clé {name}", { name: tsigKey.name ?? "" }) : t("Créer une clé TSIG")}</DialogTitle>
             <DialogDescription>
               {tsigKey
-                ? "Le nom, l'algorithme et le secret ne changent pas : pour un nouveau secret, créez une autre clé."
-                : "Le secret est créé par le serveur et ne sera affiché qu'une seule fois."}
+                ? t("Le nom, l'algorithme et le secret ne changent pas : pour un nouveau secret, créez une autre clé.")
+                : t("Le secret est créé par le serveur et ne sera affiché qu'une seule fois.")}
             </DialogDescription>
           </DialogHeader>
           {!tsigKey && (
+            <Field
+              label={t("Usage de la clé")}
+              htmlFor="tsig-usage"
+              help={
+                transfer
+                  ? t("Signe la copie de zones avec un autre serveur DNS. La clé ne peut rien modifier.")
+                  : t("Un autre outil modifie des enregistrements avec cette clé.")
+              }
+              error={fieldError(save.error, "usage")}
+            >
+              <Select value={usage} onValueChange={(v) => setUsage(v as TsigUsage)}>
+                <SelectTrigger id="tsig-usage" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="update">{t("Mises à jour dynamiques")}</SelectItem>
+                  <SelectItem value="transfer">{t("Transferts de zone")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          {!tsigKey && (
             <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
-              <Field label="Nom de la clé" htmlFor="tsig-name" error={fieldError(save.error, "name")}>
+              <Field label={t("Nom de la clé")} htmlFor="tsig-name" error={fieldError(save.error, "name")}>
                 <Input
                   id="tsig-name"
                   autoFocus
@@ -231,11 +294,11 @@ function KeyDialog({
                   spellCheck={false}
                   className="font-mono"
                   value={name}
-                  placeholder="cert-manager"
+                  placeholder={transfer ? t("transfert") : "cert-manager"}
                   onChange={(e) => setName(e.target.value)}
                 />
               </Field>
-              <Field label="Algorithme" htmlFor="tsig-alg" error={fieldError(save.error, "algorithm")}>
+              <Field label={t("Algorithme")} htmlFor="tsig-alg" error={fieldError(save.error, "algorithm")}>
                 <Select value={algorithm} onValueChange={(v) => setAlgorithm(v as TsigAlgorithm)}>
                   <SelectTrigger id="tsig-alg" className="w-full">
                     <SelectValue />
@@ -248,48 +311,68 @@ function KeyDialog({
               </Field>
             </div>
           )}
-          <Field label="Zones autorisées" htmlFor="tsig-zones" error={fieldError(save.error, "zones")}>
-            <ZonePicker id="tsig-zones" value={zones} onChange={setZones} invalid={!!fieldError(save.error, "zones")} />
-          </Field>
-          <Field
-            label="Noms autorisés (facultatif)"
-            htmlFor="tsig-names"
-            help="Un par ligne, relatif à la zone (@ = la zone elle-même, * = n'importe quelle suite). Vide = tous les noms. Ex. : _acme-challenge et _acme-challenge.*"
-            error={fieldError(save.error, "names")}
-          >
-            <Textarea
-              id="tsig-names"
-              rows={3}
-              className="font-mono text-sm"
-              spellCheck={false}
-              value={names}
-              placeholder={"_acme-challenge\n_acme-challenge.*"}
-              onChange={(e) => setNames(e.target.value)}
-            />
-          </Field>
-          <div className="space-y-2">
-            <Label>Types autorisés (facultatif)</Label>
-            <div className="flex flex-wrap gap-x-4 gap-y-2">
-              {recordTypes.map((t) => (
-                <div key={t} className="flex items-center gap-1.5">
-                  <Checkbox id={`tsig-type-${t}`} checked={types.includes(t)} onCheckedChange={(v) => toggleType(t, v === true)} />
-                  <Label htmlFor={`tsig-type-${t}`} className="font-mono text-sm font-normal">
-                    {t}
-                  </Label>
+          {transfer ? (
+            <Field
+              label={t("Secret de l'autre serveur (facultatif)")}
+              htmlFor="tsig-secret"
+              help={t("Si la clé existe déjà sur l'autre serveur, collez son secret (base64). Vide = nouveau secret.")}
+              error={fieldError(save.error, "secret")}
+            >
+              <Input
+                id="tsig-secret"
+                type="password"
+                autoComplete="off"
+                className="font-mono"
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+              />
+            </Field>
+          ) : (
+            <>
+              <Field label={t("Zones autorisées")} htmlFor="tsig-zones" error={fieldError(save.error, "zones")}>
+                <ZonePicker id="tsig-zones" value={zones} onChange={setZones} invalid={!!fieldError(save.error, "zones")} />
+              </Field>
+              <Field
+                label={t("Noms autorisés (facultatif)")}
+                htmlFor="tsig-names"
+                help={t("Un par ligne, relatif à la zone (@ = la zone elle-même, * = n'importe quelle suite). Vide = tous les noms. Ex. : _acme-challenge et _acme-challenge.*")}
+                error={fieldError(save.error, "names")}
+              >
+                <Textarea
+                  id="tsig-names"
+                  rows={3}
+                  className="font-mono text-sm"
+                  spellCheck={false}
+                  value={names}
+                  placeholder={"_acme-challenge\n_acme-challenge.*"}
+                  onChange={(e) => setNames(e.target.value)}
+                />
+              </Field>
+              <div className="space-y-2">
+                <Label>{t("Types autorisés (facultatif)")}</Label>
+                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  {recordTypes.map((type) => (
+                    <div key={type} className="flex items-center gap-1.5">
+                      <Checkbox id={`tsig-type-${type}`} checked={types.includes(type)} onCheckedChange={(v) => toggleType(type, v === true)} />
+                      <Label htmlFor={`tsig-type-${type}`} className="font-mono text-sm font-normal">
+                        {type}
+                      </Label>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <p className="text-xs text-muted-foreground">Aucun coché = tous les types. Pour les certificats : TXT.</p>
-            {fieldError(save.error, "types") && <p className="text-sm text-destructive">{fieldError(save.error, "types")}</p>}
-          </div>
+                <p className="text-xs text-muted-foreground">{t("Aucun coché = tous les types. Pour les certificats : TXT.")}</p>
+                {fieldError(save.error, "types") && <p className="text-sm text-destructive">{fieldError(save.error, "types")}</p>}
+              </div>
+            </>
+          )}
           <FormError message={formError(save.error, known)} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              Annuler
+              {t("Annuler")}
             </Button>
-            <Button type="submit" disabled={save.isPending || zones.length === 0 || (!tsigKey && !name.trim())}>
+            <Button type="submit" disabled={save.isPending || (!transfer && zones.length === 0) || (!tsigKey && !name.trim())}>
               {save.isPending && <Loader2 className="animate-spin" />}
-              {tsigKey ? "Enregistrer" : "Créer"}
+              {tsigKey ? t("Enregistrer") : t("Créer")}
             </Button>
           </DialogFooter>
         </form>

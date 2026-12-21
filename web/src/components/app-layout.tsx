@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { findNavItem } from "@/lib/nav"
+import { useTitleOverride } from "@/lib/page-title"
 import { AppSidebar } from "./app-sidebar"
-import { SelfSignedBanner } from "./auth-shell"
+import { SelfSignedBanner, SelfSignedButton } from "./auth-shell"
 import { CommandPaletteProvider, useCommandPalette } from "./command-palette"
 import { DnsLookupProvider } from "./dns-lookup"
 import { OfflineBanner } from "./offline-banner"
@@ -21,7 +22,9 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 /** Title of the current page, from the navigation. */
 function usePageTitle(): string | undefined {
   const { pathname } = useLocation()
-  return pathname === "/account" ? t("Mon compte") : findNavItem(pathname)?.title
+  if (pathname === "/account") return t("Mon compte")
+  if (pathname.startsWith("/clients/")) return t("Fiche client")
+  return findNavItem(pathname)?.title
 }
 
 function TopBar() {
@@ -45,6 +48,7 @@ function TopBar() {
             {isMac ? "⌘" : "Ctrl"} K
           </kbd>
         </Button>
+        <SelfSignedButton />
         <ThemeToggle />
       </div>
     </header>
@@ -93,14 +97,16 @@ function usePageShortcuts() {
 
 export function AppLayout() {
   const { pathname } = useLocation()
-  const title = usePageTitle()
+  const pageTitle = usePageTitle()
+  // A page can name its content ("LAN · carte").
+  const tabTitle = useTitleOverride() ?? pageTitle
   const mainRef = React.useRef<HTMLElement>(null)
   usePageShortcuts()
 
   // Browser tab title: "Baux · Leazone".
   React.useEffect(() => {
-    document.title = title ? `${title} · Leazone` : "Leazone"
-  }, [title])
+    document.title = tabTitle ? `${tabTitle} · Leazone` : "Leazone"
+  }, [tabTitle])
   React.useEffect(() => () => void (document.title = "Leazone"), [])
 
   // New page: the focus goes to its content (screen readers start there),
@@ -132,7 +138,7 @@ export function AppLayout() {
           <AppSidebar />
           <SidebarInset className="min-w-0">
             <OfflineBanner />
-            <SelfSignedBanner />
+            <SelfSignedBanner foldable />
             <ReadOnlyBanner />
             <TopBar />
             <main

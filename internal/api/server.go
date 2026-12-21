@@ -24,7 +24,9 @@ import (
 	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpmgr"
 	"github.com/prohand/leazone/internal/dnsmgr"
+	"github.com/prohand/leazone/internal/history"
 	"github.com/prohand/leazone/internal/notify"
+	"github.com/prohand/leazone/internal/offsite"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
@@ -51,6 +53,7 @@ type Server struct {
 	stats    *stats.Recorder
 	qlog     *querylog.Log
 	backup   *backup.Service
+	offsite  *offsite.Service
 	notify   *notify.Service
 	// afterRestore reloads every service after a restore.
 	afterRestore func(ctx context.Context)
@@ -72,6 +75,8 @@ type Server struct {
 	setupCode string
 	update    *update.Checker
 	devices   *devices.Store
+	history   *history.Store
+	activity  *devices.Activity
 	dhcp6     *dhcp6.Server
 	setupMu   sync.Mutex
 	hasUsers  atomic.Bool
@@ -97,6 +102,9 @@ type Deps struct {
 	Stats    *stats.Recorder
 	QueryLog *querylog.Log
 	Backup   *backup.Service
+	// History keeps the configuration changes and undoes them.
+	History *history.Store
+	Offsite *offsite.Service
 	// Notify stores the alert settings and sends the alerts (built from
 	// Sys when nil).
 	Notify *notify.Service
@@ -115,21 +123,27 @@ type Deps struct {
 	Update *update.Checker
 	// Devices remembers the devices seen (built from DB when nil).
 	Devices *devices.Store
+	// Activity: last DNS question of each client address (nil: unknown).
+	Activity *devices.Activity
 	// DHCP6 is the stateless DHCPv6 server (nil: settings saved only).
 	DHCP6 *dhcp6.Server
 }
 
 // New builds the server and registers all routes.
 func New(d Deps) *Server {
-	s := &Server{cfg: d.Config, db: d.DB, auth: d.Auth, audit: d.Audit, tls: d.TLS, dns: d.DNS, dhcp: d.DHCP, cluster: d.Cluster, blocking: d.Blocking, stats: d.Stats, qlog: d.QueryLog, backup: d.Backup, afterRestore: d.AfterRestore, log: d.Log, ui: d.UI,
+	s := &Server{cfg: d.Config, db: d.DB, auth: d.Auth, audit: d.Audit, tls: d.TLS, dns: d.DNS, dhcp: d.DHCP, cluster: d.Cluster, blocking: d.Blocking, stats: d.Stats, qlog: d.QueryLog, backup: d.Backup, offsite: d.Offsite, afterRestore: d.AfterRestore, log: d.Log, ui: d.UI,
 		spec: d.Spec, mux: http.NewServeMux(), sys: d.Sys, restart: d.Restart, setupCode: d.SetupCode, update: d.Update}
 	if s.sys == nil {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
 	}
+	s.history = d.History
 	s.devices = d.Devices
 	s.dhcp6 = d.DHCP6
 	if s.devices == nil {
 		s.devices = &devices.Store{DB: d.DB}
+	}
+	if s.activity = d.Activity; s.activity == nil {
+		s.activity = &devices.Activity{}
 	}
 	s.notify = d.Notify
 	if s.notify == nil && s.sys.Box != nil && d.Config != nil {
@@ -228,7 +242,8 @@ const (
 type clientInfo struct {
 	IP       netip.Addr
 	ViaProxy bool   // request came through a trusted proxy
-	Origin   string // https://host[:port] as seen by the browser
+	Origin   string // https://host[:port] as seen by the browser (the public URL when the name is its own)
+	Direct   string // https://host[:port] of this very request
 	Host     string // host name without port, as seen by the browser
 }
 
@@ -243,6 +258,7 @@ func (s *Server) clientInfo(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer := remoteAddr(r)
 		ci := clientInfo{IP: peer, Origin: "https://" + r.Host, Host: hostOnly(r.Host)}
+		ci.Direct = ci.Origin
 		if inPrefixes(peer, s.cfg.Proxies()) {
 			ci.ViaProxy = true
 			if ip, ok := forwardedFor(r.Header.Values("X-Forwarded-For"), s.cfg.Proxies()); ok {
@@ -253,6 +269,7 @@ func (s *Server) clientInfo(next http.Handler) http.Handler {
 				host = r.Host
 			}
 			ci.Origin = "https://" + host
+			ci.Direct = ci.Origin
 			ci.Host = hostOnly(host)
 		}
 		if publicURL := s.cfg.Public(); publicURL != "" {
@@ -275,9 +292,10 @@ func remoteAddr(r *http.Request) netip.Addr {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		a, _ := netip.ParseAddr(r.RemoteAddr)
-		return a.Unmap()
+		return a.Unmap().WithZone("")
 	}
-	return ap.Addr().Unmap()
+	// Without the zone (fe80::1%eth0): prefixes never match a zoned address.
+	return ap.Addr().Unmap().WithZone("")
 }
 
 // forwardedFor returns the right-most address that is not a trusted proxy.

@@ -360,14 +360,16 @@ func (m *Manager) ifaceOf(a netip.Addr) (netif.Interface, bool) {
 	return netif.Interface{}, false
 }
 
-// subnetOf returns the interface (and its prefix) whose network contains a.
+// subnetOf returns the interface (and its prefix) whose network contains a
+// (the virtual IP held by this node does not count).
 func (m *Manager) subnetOf(a netip.Addr) (string, netip.Prefix, bool) {
 	if m.Ifaces == nil {
 		return "", netip.Prefix{}, false
 	}
+	vip := m.activeVIP()
 	for _, it := range m.Ifaces() {
 		for _, ad := range it.Addresses {
-			if ad.Prefix.Addr().Is4() && ad.Prefix.Masked().Contains(a) {
+			if ad.Prefix.Addr().Is4() && ad.Prefix.Addr() != vip && ad.Prefix.Masked().Contains(a) {
 				return it.Name, ad.Prefix, true
 			}
 		}

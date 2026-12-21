@@ -10,6 +10,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { t, tr } from "@/lib/i18n"
 
 export function RecoveryTab() {
   const qc = useQueryClient()
@@ -31,9 +32,9 @@ export function RecoveryTab() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Codes de secours</CardTitle>
+        <CardTitle>{t("Codes de secours")}</CardTitle>
         <CardDescription>
-          À utiliser si vous perdez votre passkey ou votre téléphone. Chaque code ne marche qu'une fois.
+          {t("À utiliser si vous perdez votre passkey ou votre téléphone. Chaque code ne marche qu'une fois.")}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -44,25 +45,27 @@ export function RecoveryTab() {
         ) : (
           <div>
             <div className="text-3xl font-semibold tabular-nums">{remaining}</div>
-            <p className="text-sm text-muted-foreground">code{remaining > 1 ? "s" : ""} restant{remaining > 1 ? "s" : ""} sur 10</p>
+            <p className="text-sm text-muted-foreground">
+              {tr(remaining > 1 ? "codes restants sur 10" : "code restant sur 10", remaining === 1 ? "code left out of 10" : "codes left out of 10")}
+            </p>
           </div>
         )}
         {status.isSuccess && remaining < 3 && (
           <Alert>
             <TriangleAlert />
-            <AlertDescription>Il vous reste peu de codes. Générez-en de nouveaux.</AlertDescription>
+            <AlertDescription>{t("Il vous reste peu de codes. Générez-en de nouveaux.")}</AlertDescription>
           </Alert>
         )}
         <Button variant="outline" onClick={() => setConfirm(true)}>
-          <RefreshCw /> Générer de nouveaux codes
+          <RefreshCw /> {t("Générer de nouveaux codes")}
         </Button>
       </CardContent>
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
-        title="Générer de nouveaux codes ?"
-        description="Les anciens codes ne marcheront plus."
-        confirmLabel="Générer"
+        title={t("Générer de nouveaux codes ?")}
+        description={t("Les anciens codes ne marcheront plus.")}
+        confirmLabel={t("Générer")}
         onConfirm={() => regenerate.mutateAsync()}
       />
       <RecoveryCodesDialog codes={codes} onDone={() => setCodes(null)} />

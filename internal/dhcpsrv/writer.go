@@ -7,15 +7,36 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/prohand/leazone/internal/store"
 )
 
-// leaseWriter persists lease changes in order, outside the engine lock:
+// leaseWriter is the Writer of the DHCPv4 leases.
+type leaseWriter struct{ *Writer }
+
+func newLeaseWriter(db leaseDB, log *slog.Logger) *leaseWriter {
+	return &leaseWriter{NewWriter(db.db, log)}
+}
+
+// put queues a copy of l (caller holds e.mu).
+func (w *leaseWriter) put(l *Lease) {
+	c := *l
+	w.Queue(l.IP, func(ctx context.Context, x Execer) error { return putLease(ctx, x, &c) })
+}
+
+// delete queues the removal of a lease (caller holds e.mu).
+func (w *leaseWriter) delete(scopeID string, ip netip.Addr) {
+	w.Queue(ip, func(ctx context.Context, x Execer) error { return deleteLease(ctx, x, scopeID, ip) })
+}
+
+// Writer persists lease changes in order, outside the engine lock:
 // the engine queues each change while it holds e.mu (so the database sees
 // them in the order of memory) and a single goroutine writes them, several
 // at a time in one transaction. Callers that must not answer before the
-// change is on disk (a DHCPACK) wait for it with wait, without the lock.
-type leaseWriter struct {
-	db  leaseDB
+// change is on disk (a DHCPACK) wait for it with Wait, without the lock.
+// The DHCPv6 engine uses one too.
+type Writer struct {
+	db  *store.DB
 	log *slog.Logger
 	q   chan dbOp
 
@@ -26,34 +47,25 @@ type leaseWriter struct {
 }
 
 type dbOp struct {
-	seq   uint64
-	put   *Lease // nil = delete
-	scope string
-	ip    netip.Addr
+	seq uint64
+	ip  netip.Addr // for the log
+	do  func(ctx context.Context, x Execer) error
 }
 
 // writeQueue bounds the changes waiting to be written: when it is full the
 // engine waits (back pressure) instead of growing memory.
 const writeQueue = 4096
 
-func newLeaseWriter(db leaseDB, log *slog.Logger) *leaseWriter {
-	w := &leaseWriter{db: db, log: log, q: make(chan dbOp, writeQueue), progress: make(chan struct{})}
+// NewWriter starts a writer.
+func NewWriter(db *store.DB, log *slog.Logger) *Writer {
+	w := &Writer{db: db, log: log, q: make(chan dbOp, writeQueue), progress: make(chan struct{})}
 	go w.run()
 	return w
 }
 
-// put queues a copy of l (caller holds e.mu).
-func (w *leaseWriter) put(l *Lease) {
-	c := *l
-	w.enqueue(dbOp{put: &c, scope: l.ScopeID, ip: l.IP})
-}
-
-// delete queues the removal of a lease (caller holds e.mu).
-func (w *leaseWriter) delete(scopeID string, ip netip.Addr) {
-	w.enqueue(dbOp{scope: scopeID, ip: ip})
-}
-
-func (w *leaseWriter) enqueue(op dbOp) {
+// Queue adds a change: do writes it, in the database or in a transaction.
+func (w *Writer) Queue(ip netip.Addr, do func(context.Context, Execer) error) {
+	op := dbOp{ip: ip, do: do}
 	w.mu.Lock()
 	w.queued++
 	op.seq = w.queued
@@ -61,8 +73,8 @@ func (w *leaseWriter) enqueue(op dbOp) {
 	w.q <- op
 }
 
-// wait returns once every change queued so far is written (or ctx ends).
-func (w *leaseWriter) wait(ctx context.Context) {
+// Wait returns once every change queued so far is written (or ctx ends).
+func (w *Writer) Wait(ctx context.Context) {
 	w.mu.Lock()
 	target := w.queued
 	for w.applied < target {
@@ -78,7 +90,7 @@ func (w *leaseWriter) wait(ctx context.Context) {
 	w.mu.Unlock()
 }
 
-func (w *leaseWriter) run() {
+func (w *Writer) run() {
 	for op := range w.q {
 		batch := []dbOp{op}
 	more:
@@ -99,12 +111,12 @@ func (w *leaseWriter) run() {
 	}
 }
 
-func (w *leaseWriter) write(batch []dbOp) {
+func (w *Writer) write(batch []dbOp) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	err := w.db.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := w.db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, op := range batch {
-			if err := op.apply(ctx, tx); err != nil {
+			if err := op.do(ctx, tx); err != nil {
 				return err
 			}
 		}
@@ -116,15 +128,8 @@ func (w *leaseWriter) write(batch []dbOp) {
 	// One bad change (its scope was just deleted...) must not lose the
 	// others: write them one by one.
 	for _, op := range batch {
-		if err := op.apply(ctx, w.db.db); err != nil {
+		if err := op.do(ctx, w.db); err != nil {
 			w.log.Error("lease persist failed", "ip", op.ip, "err", err)
 		}
 	}
-}
-
-func (op dbOp) apply(ctx context.Context, x execer) error {
-	if op.put != nil {
-		return putLease(ctx, x, op.put)
-	}
-	return deleteLease(ctx, x, op.scope, op.ip)
 }

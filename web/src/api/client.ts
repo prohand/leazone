@@ -394,4 +394,7 @@ export const api = {
     request("patch", path, options),
   delete: <P extends PathsWith<"delete">>(path: P, options?: Options<Op<P, "delete">>) =>
     request("delete", path, options),
+  /** Deletes, and returns the entry of the configuration history of this change (see useUndoToast). */
+  deleteTracked: async <P extends PathsWith<"delete">>(path: P, options: Options<Op<P, "delete">> = {}) =>
+    (await send("delete", path, options, "application/json")).headers.get("X-Leazone-History") ?? undefined,
 }

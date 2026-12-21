@@ -41,12 +41,13 @@ import { useWritable } from "@/hooks/use-cluster"
 import { useCurrentUser } from "@/hooks/use-session"
 import { fieldError, formError } from "@/lib/errors"
 import { formatDateTime, formatRelative } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { roleLabel } from "@/lib/permissions"
 
 const roles: Role[] = ["admin", "operator", "readonly"]
 
 type Pending =
-  | { kind: "delete" | "reset-mfa" | "reset-password" | "toggle"; user: User }
+  | { kind: "delete" | "reset-mfa" | "reset-password" | "unlink-sso" | "toggle"; user: User }
   | null
 
 export default function UsersPage() {
@@ -66,28 +67,35 @@ export default function UsersPage() {
     mutationFn: (v: { id: string; role?: Role; disabled?: boolean }) =>
       api.patch("/users/{id}", { params: { id: v.id }, body: { role: v.role, disabled: v.disabled } }),
     onSuccess: () => {
-      toast.success("Utilisateur modifié.")
+      toast.success(t("Utilisateur modifié."))
       refresh()
     },
   })
   const remove = useMutation({
     mutationFn: (id: string) => api.delete("/users/{id}", { params: { id } }),
     onSuccess: () => {
-      toast.success("Utilisateur supprimé.")
+      toast.success(t("Utilisateur supprimé."))
       refresh()
     },
   })
   const resetMfa = useMutation({
     mutationFn: (id: string) => api.post("/users/{id}/reset-mfa", { params: { id } }),
     onSuccess: () => {
-      toast.success("MFA réinitialisé. L'utilisateur devra le configurer à nouveau.")
+      toast.success(t("MFA réinitialisé. L'utilisateur devra le configurer à nouveau."))
+      refresh()
+    },
+  })
+  const unlinkSso = useMutation({
+    mutationFn: (id: string) => api.delete("/users/{id}/sso", { params: { id } }),
+    onSuccess: () => {
+      toast.success(t("Compte dissocié."))
       refresh()
     },
   })
   const resetPassword = useMutation({
     mutationFn: (u: User) => api.post("/users/{id}/reset-password", { params: { id: u.id ?? "" } }),
     onSuccess: (r, u) => {
-      setSecret({ title: `Mot de passe temporaire de ${u.username}`, value: r.temporaryPassword ?? "" })
+      setSecret({ title: t("Mot de passe temporaire de {user}", { user: u.username ?? "" }), value: r.temporaryPassword ?? "" })
       refresh()
     },
   })
@@ -97,14 +105,19 @@ export default function UsersPage() {
     () => [
       {
         accessorKey: "username",
-        header: ({ column }) => <SortHeader column={column} title="Identifiant" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Identifiant")} />,
         cell: ({ row }) => (
-          <div className="flex items-center gap-2 font-medium">
+          <div className="flex flex-wrap items-center gap-2 font-medium">
             {row.original.username}
-            {row.original.id === me?.id && <Badge variant="outline">Vous</Badge>}
+            {row.original.ssoLabel != null && (
+              <Badge variant="secondary" title={t("Lié à {label}", { label: row.original.ssoLabel })}>
+                SSO
+              </Badge>
+            )}
+            {row.original.id === me?.id && <Badge variant="outline">{t("Vous")}</Badge>}
             {row.original.disabled && (
               <Badge variant="destructive" className="sm:hidden">
-                Désactivé
+                {t("Désactivé")}
               </Badge>
             )}
           </div>
@@ -112,7 +125,7 @@ export default function UsersPage() {
       },
       {
         accessorKey: "role",
-        header: ({ column }) => <SortHeader column={column} title="Rôle" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Rôle")} />,
         cell: ({ row }) => row.original.role && <RoleBadge role={row.original.role} />,
       },
       {
@@ -124,7 +137,7 @@ export default function UsersPage() {
         enableGlobalFilter: false,
         cell: ({ row }) => {
           const u = row.original
-          if (!u.mfaEnabled) return <Badge variant="outline" className="text-warning">Non configuré</Badge>
+          if (!u.mfaEnabled) return <Badge variant="outline" className="text-warning">{t("Non configuré")}</Badge>
           return (
             <div className="flex items-center gap-2 text-muted-foreground">
               {(u.passkeyCount ?? 0) > 0 && (
@@ -143,17 +156,17 @@ export default function UsersPage() {
       },
       {
         id: "status",
-        accessorFn: (u) => (u.disabled ? "Désactivé" : "Actif"),
+        accessorFn: (u) => (u.disabled ? t("Désactivé") : t("Actif")),
         meta: { className: "hidden sm:table-cell" },
-        header: ({ column }) => <SortHeader column={column} title="État" />,
+        header: ({ column }) => <SortHeader column={column} title={t("État")} />,
         cell: ({ row }) =>
-          row.original.disabled ? <Badge variant="destructive">Désactivé</Badge> : <Badge variant="secondary">Actif</Badge>,
+          row.original.disabled ? <Badge variant="destructive">{t("Désactivé")}</Badge> : <Badge variant="secondary">{t("Actif")}</Badge>,
       },
       {
         id: "lastLogin",
         accessorFn: (u) => (u.lastLoginAt ? new Date(u.lastLoginAt).getTime() : 0),
         meta: { className: "hidden lg:table-cell" },
-        header: ({ column }) => <SortHeader column={column} title="Dernière connexion" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Dernière connexion")} />,
         enableGlobalFilter: false,
         cell: ({ row }) => (
           <span title={formatDateTime(row.original.lastLoginAt)}>{formatRelative(row.original.lastLoginAt)}</span>
@@ -161,7 +174,7 @@ export default function UsersPage() {
       },
       {
         id: "actions",
-        header: () => <span className="sr-only">Actions</span>,
+        header: () => <span className="sr-only">{t("Actions")}</span>,
         enableSorting: false,
         enableGlobalFilter: false,
         cell: ({ row }) => {
@@ -172,7 +185,7 @@ export default function UsersPage() {
             <div className="text-right">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" aria-label={`Actions pour ${u.username}`}>
+                  <Button variant="ghost" size="icon" aria-label={t("Actions pour {user}", { user: u.username ?? "" })}>
                     <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
@@ -180,7 +193,7 @@ export default function UsersPage() {
                   <DropdownMenuLabel>{u.username}</DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   <DropdownMenuSub>
-                    <DropdownMenuSubTrigger disabled={self}>Changer le rôle</DropdownMenuSubTrigger>
+                    <DropdownMenuSubTrigger disabled={self}>{t("Changer le rôle")}</DropdownMenuSubTrigger>
                     <DropdownMenuSubContent>
                       <DropdownMenuRadioGroup
                         value={u.role}
@@ -195,22 +208,27 @@ export default function UsersPage() {
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
                   <DropdownMenuItem disabled={self} onSelect={() => setPending({ kind: "toggle", user: u })}>
-                    {u.disabled ? "Réactiver" : "Désactiver"}
+                    {u.disabled ? t("Réactiver") : t("Désactiver")}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => setPending({ kind: "reset-password", user: u })}>
-                    Réinitialiser le mot de passe
+                    {t("Réinitialiser le mot de passe")}
                   </DropdownMenuItem>
                   <DropdownMenuItem disabled={!u.mfaEnabled} onSelect={() => setPending({ kind: "reset-mfa", user: u })}>
-                    Réinitialiser le MFA
+                    {t("Réinitialiser le MFA")}
                   </DropdownMenuItem>
+                  {u.ssoLabel != null && (
+                    <DropdownMenuItem onSelect={() => setPending({ kind: "unlink-sso", user: u })}>
+                      {t("Dissocier du fournisseur d'identité")}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
                     disabled={self}
                     onSelect={() => setPending({ kind: "delete", user: u })}
                   >
-                    Supprimer
+                    {t("Supprimer")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -234,35 +252,45 @@ export default function UsersPage() {
     switch (pending.kind) {
       case "delete":
         return {
-          title: `Supprimer ${u.username} ?`,
-          description: "Le compte, ses passkeys, sessions et jetons seront supprimés. Cette action est définitive.",
-          confirmLabel: "Supprimer",
+          title: t("Supprimer {user} ?", { user: u.username ?? "" }),
+          description: t("Le compte, ses passkeys, sessions et jetons seront supprimés. Cette action est définitive."),
+          confirmLabel: t("Supprimer"),
           destructive: true,
           onConfirm: () => remove.mutateAsync(id),
         }
       case "reset-mfa":
         return {
-          title: `Réinitialiser le MFA de ${u.username} ?`,
-          description: "Toutes ses passkeys, son TOTP et ses codes de secours seront supprimés. Il devra configurer le MFA à sa prochaine connexion.",
-          confirmLabel: "Réinitialiser",
+          title: t("Réinitialiser le MFA de {user} ?", { user: u.username ?? "" }),
+          description: t("Toutes ses passkeys, son TOTP et ses codes de secours seront supprimés. Il devra configurer le MFA à sa prochaine connexion."),
+          confirmLabel: t("Réinitialiser"),
           destructive: true,
           onConfirm: () => resetMfa.mutateAsync(id),
         }
+      case "unlink-sso":
+        return {
+          title: t("Dissocier {user} ?", { user: u.username ?? "" }),
+          description: u.hasPassword
+            ? t("Il ne pourra plus se connecter avec {label}. Ses sessions ouvertes de cette façon seront fermées.", { label: u.ssoLabel ?? "" })
+            : t("Ce compte n'a pas de mot de passe : il ne pourra plus se connecter tant que vous ne lui en donnez pas un (« Réinitialiser le mot de passe »), sauf avec une passkey."),
+          confirmLabel: t("Dissocier"),
+          destructive: true,
+          onConfirm: () => unlinkSso.mutateAsync(id),
+        }
       case "reset-password":
         return {
-          title: `Réinitialiser le mot de passe de ${u.username} ?`,
-          description: "Un mot de passe temporaire sera créé et ses sessions seront fermées.",
-          confirmLabel: "Réinitialiser",
+          title: t("Réinitialiser le mot de passe de {user} ?", { user: u.username ?? "" }),
+          description: t("Un mot de passe temporaire sera créé et ses sessions seront fermées."),
+          confirmLabel: t("Réinitialiser"),
           destructive: false,
           onConfirm: () => resetPassword.mutateAsync(u),
         }
       case "toggle":
         return {
-          title: u.disabled ? `Réactiver ${u.username} ?` : `Désactiver ${u.username} ?`,
+          title: u.disabled ? t("Réactiver {user} ?", { user: u.username ?? "" }) : t("Désactiver {user} ?", { user: u.username ?? "" }),
           description: u.disabled
-            ? "L'utilisateur pourra de nouveau se connecter."
-            : "L'utilisateur ne pourra plus se connecter. Ses jetons d'API ne marcheront plus.",
-          confirmLabel: u.disabled ? "Réactiver" : "Désactiver",
+            ? t("L'utilisateur pourra de nouveau se connecter.")
+            : t("L'utilisateur ne pourra plus se connecter. Ses jetons d'API ne marcheront plus."),
+          confirmLabel: u.disabled ? t("Réactiver") : t("Désactiver"),
           destructive: !u.disabled,
           onConfirm: () => update.mutateAsync({ id, disabled: !u.disabled }),
         }
@@ -272,12 +300,12 @@ export default function UsersPage() {
   return (
     <>
       <PageHeader
-        title="Utilisateurs"
-        description="Comptes qui peuvent ouvrir l'interface ou utiliser l'API."
+        title={t("Utilisateurs")}
+        description={t("Comptes qui peuvent ouvrir l'interface ou utiliser l'API.")}
         actions={
           <WriteGuard>
             <Button onClick={() => setCreating(true)} data-shortcut="new" aria-keyshortcuts="n">
-              <UserPlus /> Ajouter un utilisateur
+              <UserPlus /> {t("Ajouter un utilisateur")}
             </Button>
           </WriteGuard>
         }
@@ -290,16 +318,16 @@ export default function UsersPage() {
         onRetry={() => void list.refetch()}
         retrying={list.isFetching}
         getRowId={(u) => u.id ?? u.username ?? ""}
-        searchPlaceholder="Rechercher un utilisateur…"
+        searchPlaceholder={t("Rechercher un utilisateur…")}
         initialSorting={[{ id: "username", desc: false }]}
-        empty="Aucun utilisateur."
+        empty={t("Aucun utilisateur.")}
         toolbar={
           <Select value={roleFilter} onValueChange={(v) => setRoleFilter(v as "all" | Role)}>
-            <SelectTrigger className="w-44" aria-label="Filtrer par rôle">
+            <SelectTrigger className="w-44" aria-label={t("Filtrer par rôle")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Tous les rôles</SelectItem>
+              <SelectItem value="all">{t("Tous les rôles")}</SelectItem>
               {roles.map((r) => (
                 <SelectItem key={r} value={r}>
                   {roleLabel[r]}
@@ -315,8 +343,8 @@ export default function UsersPage() {
         onCreated={(username, temp) => {
           setCreating(false)
           refresh()
-          toast.success(`Utilisateur ${username} créé.`)
-          if (temp) setSecret({ title: `Mot de passe temporaire de ${username}`, value: temp })
+          toast.success(t("Utilisateur {user} créé.", { user: username }))
+          if (temp) setSecret({ title: t("Mot de passe temporaire de {user}", { user: username }), value: temp })
         }}
       />
       {confirmProps && (
@@ -324,7 +352,7 @@ export default function UsersPage() {
       )}
       <SecretOnceDialog
         title={secret?.title ?? ""}
-        description="Donnez-le à l'utilisateur par un moyen sûr. Il pourra le changer dans « Mon compte »."
+        description={t("Donnez-le à l'utilisateur par un moyen sûr. Il pourra le changer dans « Mon compte ».")}
         secret={secret?.value ?? null}
         onClose={() => setSecret(null)}
       />
@@ -344,7 +372,7 @@ function CreateUserDialog({
   const [username, setUsername] = React.useState("")
   const [role, setRole] = React.useState<Role>("readonly")
   const [password, setPassword] = React.useState("")
-  const [localError, setLocalError] = React.useState<string | null>(null)
+  const [localError, setLocalError] = React.useState<{ username?: string; password?: string }>({})
 
   const create = useMutation({
     mutationFn: () =>
@@ -360,32 +388,33 @@ function CreateUserDialog({
       setUsername("")
       setRole("readonly")
       setPassword("")
-      setLocalError(null)
+      setLocalError({})
       resetCreate()
     }
   }, [open, resetCreate])
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    setLocalError(null)
+    setLocalError({})
     if (!/^[a-z0-9][a-z0-9._-]{1,31}$/.test(username.trim()))
-      return setLocalError("2 à 32 caractères : lettres minuscules, chiffres, « . », « _ » ou « - ».")
-    if (password && password.length < 12) return setLocalError("Le mot de passe doit faire au moins 12 caractères.")
+      return setLocalError({ username: t("2 à 32 caractères : lettres minuscules, chiffres, « . », « _ » ou « - ».") })
+    if (password && password.length < 12) return setLocalError({ password: t("Le mot de passe doit faire au moins 12 caractères.") })
     create.mutate()
   }
 
-  const usernameError = localError ?? fieldError(create.error, "username")
+  const usernameError = localError.username ?? fieldError(create.error, "username")
+  const passwordError = localError.password ?? fieldError(create.error, "password")
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>Ajouter un utilisateur</DialogTitle>
-            <DialogDescription>Il devra configurer le MFA à sa première connexion si la politique l'exige.</DialogDescription>
+            <DialogTitle>{t("Ajouter un utilisateur")}</DialogTitle>
+            <DialogDescription>{t("Il devra configurer le MFA à sa première connexion si la politique l'exige.")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label htmlFor="new-username">Identifiant</Label>
+            <Label htmlFor="new-username">{t("Identifiant")}</Label>
             <Input
               id="new-username"
               autoFocus
@@ -393,12 +422,12 @@ function CreateUserDialog({
               spellCheck={false}
               value={username}
               onChange={(e) => setUsername(e.target.value.toLowerCase())}
-              placeholder="ex. : marie.dupont"
+              placeholder={t("ex. : marie.dupont")}
             />
             {usernameError && <p className="text-sm text-destructive">{usernameError}</p>}
           </div>
           <div className="space-y-2">
-            <Label htmlFor="new-role">Rôle</Label>
+            <Label htmlFor="new-role">{t("Rôle")}</Label>
             <Select value={role} onValueChange={(v) => setRole(v as Role)}>
               <SelectTrigger id="new-role" className="w-full">
                 <SelectValue />
@@ -412,11 +441,11 @@ function CreateUserDialog({
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              Opérateur : enregistrements DNS, baux et réservations. Lecture seule : consultation uniquement.
+              {t("Opérateur : enregistrements DNS, baux et réservations. Lecture seule : consultation uniquement.")}
             </p>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="new-password">Mot de passe (facultatif)</Label>
+            <Label htmlFor="new-password">{t("Mot de passe (facultatif)")}</Label>
             <Input
               id="new-password"
               type="password"
@@ -424,21 +453,19 @@ function CreateUserDialog({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
-            <p className="text-xs text-muted-foreground">Laissez vide pour générer un mot de passe temporaire.</p>
-            {fieldError(create.error, "password") && (
-              <p className="text-sm text-destructive">{fieldError(create.error, "password")}</p>
-            )}
+            <p className="text-xs text-muted-foreground">{t("Laissez vide pour générer un mot de passe temporaire.")}</p>
+            {passwordError && <p className="text-sm text-destructive">{passwordError}</p>}
           </div>
           {formError(create.error, ["username", "password"]) && (
             <p className="text-sm text-destructive">{formError(create.error, ["username", "password"])}</p>
           )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={create.isPending || !username.trim()}>
               {create.isPending && <Loader2 className="animate-spin" />}
-              Créer
+              {t("Créer")}
             </Button>
           </DialogFooter>
         </form>

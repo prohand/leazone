@@ -22,7 +22,7 @@ export function CustomizeDashboard({ layout, onChange }: { layout: DashboardLayo
           <SlidersHorizontal /> {t("Personnaliser")}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-96">
+      <PopoverContent align="end" className="w-[min(24rem,calc(100vw-2rem))]">
         <p className="text-sm font-medium">{t("Blocs du tableau de bord")}</p>
         <p className="mb-3 text-xs text-muted-foreground">{t("Gardé dans ce navigateur.")}</p>
         <ul className="space-y-1">

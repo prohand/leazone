@@ -16,38 +16,45 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useDebounced } from "@/hooks/use-debounced"
 import { useCurrentUser } from "@/hooks/use-session"
 import { formatDateTime } from "@/lib/format"
+import { t, tr } from "@/lib/i18n"
 import { can } from "@/lib/permissions"
 
 /* Action prefixes written by the server (grep of the audit calls in internal/). */
 const actionFilters = [
-  { value: "all", label: "Toutes les actions" },
-  { value: "auth.", label: "Connexions (auth.)" },
-  { value: "session.", label: "Sessions (session.)" },
-  { value: "user.", label: "Utilisateurs (user.)" },
-  { value: "passkey.", label: "Passkeys (passkey.)" },
-  { value: "totp.", label: "Codes à usage unique (totp.)" },
-  { value: "recovery_codes.", label: "Codes de secours (recovery_codes.)" },
-  { value: "token.", label: "Jetons d'API (token.)" },
-  { value: "settings.", label: "Paramètres (settings.)" },
-  { value: "tls.", label: "Certificat HTTPS (tls.)" },
-  { value: "modules.", label: "Modules (modules.)" },
-  { value: "interface.", label: "Interfaces (interface.)" },
-  { value: "vlan.", label: "VLAN (vlan.)" },
-  { value: "dns.", label: "DNS (dns.)" },
-  { value: "dnssec.", label: "DNSSEC (dnssec.)" },
-  { value: "dhcp.", label: "DHCP (dhcp.)" },
-  { value: "blocking.", label: "Blocage (blocking.)" },
-  { value: "logs.", label: "Journaux (logs.)" },
-  { value: "backup.", label: "Sauvegardes (backup.)" },
-  { value: "import.", label: "Import (import.)" },
-  { value: "cluster.", label: "Haute disponibilité (cluster.)" },
+  { value: "all", label: t("Toutes les actions") },
+  { value: "auth.", label: t("Connexions (auth.)") },
+  { value: "session.", label: t("Sessions (session.)") },
+  { value: "user.", label: t("Utilisateurs (user.)") },
+  { value: "passkey.", label: t("Passkeys (passkey.)") },
+  { value: "totp.", label: t("Codes à usage unique (totp.)") },
+  { value: "recovery_codes.", label: t("Codes de secours (recovery_codes.)") },
+  { value: "sso.", label: t("Connexion unique (sso.)") },
+  { value: "token.", label: t("Jetons d'API (token.)") },
+  { value: "settings.", label: t("Paramètres (settings.)") },
+  { value: "tls.", label: t("Certificat HTTPS (tls.)") },
+  { value: "modules.", label: t("Modules (modules.)") },
+  { value: "interface.", label: t("Interfaces (interface.)") },
+  { value: "vlan.", label: t("VLAN (vlan.)") },
+  { value: "dns.", label: t("DNS (dns.)") },
+  { value: "dnssec.", label: t("DNSSEC (dnssec.)") },
+  { value: "dhcp.", label: t("DHCP (dhcp.)") },
+  { value: "blocking.", label: t("Blocage (blocking.)") },
+  { value: "logs.", label: t("Journaux (logs.)") },
+  { value: "backup.", label: t("Sauvegardes (backup.)") },
+  { value: "history.", label: t("Historique (history.)") },
+  { value: "import.", label: t("Import (import.)") },
+  { value: "notify.", label: t("Notifications (notify.)") },
+  { value: "setup.", label: t("Premier démarrage (setup.)") },
+  { value: "system.", label: t("Système (system.)") },
+  { value: "cluster.", label: t("Haute disponibilité (cluster.)") },
 ]
 
 /** Readable label of the most common actions; the raw code stays visible next to it. */
-const actionLabel: Record<string, string> = {
+export const actionLabel: Record<string, string> = {
   "auth.login.success": "Connexion réussie",
   "auth.login.failure": "Échec de connexion",
   "auth.login.password_ok": "Mot de passe accepté (MFA attendu)",
+  "auth.login.sso_ok": "Fournisseur d'identité accepté (MFA attendu)",
   "auth.logout": "Déconnexion",
   "auth.mfa.failure": "Échec du second facteur",
   "auth.stepup.success": "Confirmation d'identité",
@@ -66,10 +73,18 @@ const actionLabel: Record<string, string> = {
   "totp.enable": "Application d'authentification activée",
   "totp.disable": "Application d'authentification désactivée",
   "recovery_codes.generate": "Codes de secours générés",
+  "sso.link": "Compte lié au fournisseur d'identité",
+  "sso.unlink": "Compte dissocié du fournisseur d'identité",
   "token.create": "Jeton d'API créé",
   "token.revoke": "Jeton d'API révoqué",
   "settings.update": "Paramètres modifiés",
   "tls.import": "Certificat importé",
+  "tls.acme.settings": "Réglages Let's Encrypt modifiés",
+  "tls.acme.request": "Certificat Let's Encrypt demandé",
+  "tls.acme.issue": "Obtention du certificat Let's Encrypt",
+  "notify.test": "Notification d'essai envoyée",
+  "setup.code.failure": "Code d'installation refusé",
+  "system.restart": "Redémarrage de Leazone",
   "modules.update": "Modules modifiés",
   "interface.update": "Interface modifiée",
   "vlan.create": "VLAN créé",
@@ -79,9 +94,17 @@ const actionLabel: Record<string, string> = {
   "dns.zone.update": "Zone modifiée",
   "dns.zone.delete": "Zone supprimée",
   "dns.zone.import": "Zone importée",
+  "dns.zone.transfer": "Copie de la zone par d'autres serveurs modifiée",
+  "dns.secondary.create": "Zone secondaire créée",
+  "dns.secondary.update": "Zone secondaire modifiée",
+  "dns.secondary.delete": "Zone secondaire supprimée",
+  "dns.secondary.refresh": "Zone secondaire copiée à la demande",
   "dns.record.create": "Enregistrement créé",
   "dns.record.update": "Enregistrement modifié",
   "dns.record.delete": "Enregistrement supprimé",
+  "dns.view.create": "Vue DNS créée",
+  "dns.view.update": "Vue DNS modifiée",
+  "dns.view.delete": "Vue DNS supprimée",
   "dns.forwarder.create": "Redirecteur ajouté",
   "dns.forwarder.update": "Redirecteur modifié",
   "dns.forwarder.delete": "Redirecteur supprimé",
@@ -101,7 +124,19 @@ const actionLabel: Record<string, string> = {
   "dhcp.reservation.create": "Réservation créée",
   "dhcp.reservation.update": "Réservation modifiée",
   "dhcp.reservation.delete": "Réservation supprimée",
+  "dhcp.reservation.import": "Réservations importées (CSV)",
   "dhcp.lease.release": "Bail libéré",
+  "dhcp.v6.update": "Réglages DHCPv6 modifiés",
+  "dhcp.v6.scope.create": "Étendue IPv6 créée",
+  "dhcp.v6.scope.update": "Étendue IPv6 modifiée",
+  "dhcp.v6.scope.delete": "Étendue IPv6 supprimée",
+  "dhcp.v6.reservation.create": "Réservation IPv6 créée",
+  "dhcp.v6.reservation.update": "Réservation IPv6 modifiée",
+  "dhcp.v6.reservation.delete": "Réservation IPv6 supprimée",
+  "dhcp.v6.lease.release": "Bail IPv6 libéré",
+  "dhcp.device.update": "Appareil modifié (nom, note, étiquettes)",
+  "dhcp.device.forget": "Appareil oublié",
+  "dhcp.wake": "Appareil réveillé (Wake-on-LAN)",
   "blocking.pause": "Blocage mis en pause",
   "blocking.resume": "Blocage repris",
   "blocking.refresh": "Listes de blocage actualisées",
@@ -114,11 +149,23 @@ const actionLabel: Record<string, string> = {
   "blocking.policy.create": "Règle « où bloquer » ajoutée",
   "blocking.policy.update": "Règle « où bloquer » modifiée",
   "blocking.policy.delete": "Règle « où bloquer » supprimée",
+  "blocking.services.update": t("Services bloqués partout modifiés"),
+  "blocking.service_rule.create": t("Règle de services ajoutée"),
+  "blocking.service_rule.update": t("Règle de services modifiée"),
+  "blocking.service_rule.delete": t("Règle de services supprimée"),
   "logs.settings.update": "Conservation des journaux modifiée",
   "logs.purge": "Journaux purgés",
   "backup.create": "Sauvegarde créée",
   "backup.download": "Sauvegarde téléchargée",
   "backup.restore": "Sauvegarde restaurée",
+  "history.undo": "Modification annulée",
+  "history.revert": "Retour à un état précédent",
+  "config.partial": "Modification interrompue",
+  "backup.destination.create": t("Destination de sauvegarde ajoutée"),
+  "backup.destination.update": t("Destination de sauvegarde modifiée"),
+  "backup.destination.delete": t("Destination de sauvegarde supprimée"),
+  "backup.destination.test": t("Destination de sauvegarde testée"),
+  "backup.destination.send": t("Envoi de sauvegarde demandé"),
   "import.technitium": "Import Technitium",
   "cluster.settings.update": "Réglages HA modifiés",
   "cluster.primary": "Nœud devenu primaire",
@@ -129,6 +176,13 @@ const actionLabel: Record<string, string> = {
   "cluster.conflicts": "Conflits de réplication détectés",
   "cluster.conflict.dismiss": "Conflit ignoré",
   "cluster.conflict.reapply": "Conflit réappliqué",
+  "cluster.conflict.dismiss_all": "Tous les conflits ignorés",
+  "cluster.conflict.reapply_all": "Tous les conflits réappliqués",
+  "cluster.create": "Cluster créé",
+  "cluster.join": "Cluster rejoint",
+  "cluster.leave": "Cluster quitté",
+  "cluster.setup.update": "Configuration du cluster modifiée",
+  "cluster.credentials.show": "Code d'adhésion affiché",
 }
 
 export function AuditTab() {
@@ -152,7 +206,7 @@ export function AuditTab() {
   })
 
   if (!isAdmin) {
-    return <EmptyState icon={Lock} title="Réservé aux administrateurs" description="Le journal d'audit n'est visible que par les administrateurs." />
+    return <EmptyState icon={Lock} title={t("Réservé aux administrateurs")} description={t("Le journal d'audit n'est visible que par les administrateurs.")} />
   }
 
   const rows = audit.data?.pages.flatMap((p) => p.items ?? []) ?? []
@@ -165,14 +219,14 @@ export function AuditTab() {
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Acteur, action, cible…"
+            placeholder={t("Acteur, action, cible…")}
             className="pl-8"
-            aria-label="Rechercher dans le journal"
+            aria-label={t("Rechercher dans le journal")}
             data-table-search=""
           />
         </div>
         <Select value={action} onValueChange={setAction}>
-          <SelectTrigger className="w-full sm:w-auto sm:min-w-56" aria-label="Filtrer par action">
+          <SelectTrigger className="w-full sm:w-auto sm:min-w-56" aria-label={t("Filtrer par action")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="max-h-80">
@@ -186,15 +240,15 @@ export function AuditTab() {
       </div>
 
       <div className="rounded-lg border">
-        <Table>
+        <Table stacked>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead>Date</TableHead>
-              <TableHead>Acteur</TableHead>
-              <TableHead>Action</TableHead>
-              <TableHead>Cible</TableHead>
-              <TableHead>Adresse IP</TableHead>
-              <TableHead>Résultat</TableHead>
+              <TableHead>{t("Date")}</TableHead>
+              <TableHead>{t("Acteur")}</TableHead>
+              <TableHead>{t("Action")}</TableHead>
+              <TableHead>{t("Cible")}</TableHead>
+              <TableHead>{t("Adresse IP")}</TableHead>
+              <TableHead>{t("Résultat")}</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
@@ -218,7 +272,7 @@ export function AuditTab() {
             ) : rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
-                  Aucune entrée.
+                  {t("Aucune entrée.")}
                 </TableCell>
               </TableRow>
             ) : (
@@ -230,12 +284,12 @@ export function AuditTab() {
 
       <div className="flex items-center justify-between">
         <p className="text-xs text-muted-foreground">
-          {rows.length} entrée{rows.length > 1 ? "s" : ""}
+          {tr(`${rows.length} entrée${rows.length > 1 ? "s" : ""}`, `${rows.length} ${rows.length === 1 ? "entry" : "entries"}`)}
         </p>
         {audit.hasNextPage && (
           <Button variant="outline" onClick={() => audit.fetchNextPage()} disabled={audit.isFetchingNextPage}>
             {audit.isFetchingNextPage && <Loader2 className="animate-spin" />}
-            Charger plus
+            {t("Charger plus")}
           </Button>
         )}
       </div>
@@ -247,34 +301,34 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
   const hasDetails = e.details && Object.keys(e.details).length > 0
   return (
     <TableRow>
-      <TableCell className="whitespace-nowrap">{formatDateTime(e.ts)}</TableCell>
-      <TableCell className="font-medium">{e.actor || "—"}</TableCell>
-      <TableCell>
+      <TableCell label={t("Date")} className="whitespace-nowrap">{formatDateTime(e.ts)}</TableCell>
+      <TableCell label={t("Acteur")} className="font-medium">{e.actor || "—"}</TableCell>
+      <TableCell label={t("Action")}>
         {e.action && actionLabel[e.action] ? (
-          <>
-            <span className="block">{actionLabel[e.action]}</span>
+          <div className="min-w-0">
+            <span className="block">{t(actionLabel[e.action])}</span>
             <span className="block font-mono text-[11px] text-muted-foreground">{e.action}</span>
-          </>
+          </div>
         ) : (
           <span className="font-mono text-xs">{e.action || "—"}</span>
         )}
       </TableCell>
-      <TableCell className="max-w-48 truncate" title={e.target}>
+      <TableCell label={t("Cible")} data-empty={e.target ? undefined : ""} className="max-w-48 truncate" title={e.target}>
         {e.target || "—"}
       </TableCell>
-      <TableCell className="font-mono text-xs">{e.ip || "—"}</TableCell>
-      <TableCell>
+      <TableCell label={t("Adresse IP")} data-empty={e.ip ? undefined : ""} className="font-mono text-xs">{e.ip || "—"}</TableCell>
+      <TableCell label={t("Résultat")}>
         {e.result === "failure" ? (
-          <Badge variant="destructive">Échec</Badge>
+          <Badge variant="destructive">{t("Échec")}</Badge>
         ) : (
-          <Badge variant="secondary">Succès</Badge>
+          <Badge variant="secondary">{t("Succès")}</Badge>
         )}
       </TableCell>
-      <TableCell className="text-right">
+      <TableCell data-empty={hasDetails ? undefined : ""} label={t("Détails")} className="text-right">
         {hasDetails && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Détails">
+              <Button variant="ghost" size="icon-sm" aria-label={t("Détails")}>
                 <Info />
               </Button>
             </PopoverTrigger>

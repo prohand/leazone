@@ -11,6 +11,7 @@ import { RequireAdmin } from "@/pages/forbidden"
 const LoginPage = React.lazy(() => import("@/pages/login"))
 const LoginMfaPage = React.lazy(() => import("@/pages/login-mfa"))
 const SetupMfaPage = React.lazy(() => import("@/pages/setup-mfa"))
+const SsoDonePage = React.lazy(() => import("@/pages/sso-done"))
 const SetupPage = React.lazy(() => import("@/pages/setup"))
 const DashboardPage = React.lazy(() => import("@/pages/dashboard"))
 const StatsPage = React.lazy(() => import("@/pages/stats"))
@@ -18,6 +19,7 @@ const AccountPage = React.lazy(() => import("@/pages/account"))
 const UsersPage = React.lazy(() => import("@/pages/users"))
 const SettingsPage = React.lazy(() => import("@/pages/settings"))
 const LogsPage = React.lazy(() => import("@/pages/logs"))
+const HistoryPage = React.lazy(() => import("@/pages/history"))
 const InterfacesPage = React.lazy(() => import("@/pages/interfaces"))
 const ZonesPage = React.lazy(() => import("@/pages/dns/zones"))
 const ZoneDetailPage = React.lazy(() => import("@/pages/dns/zone-detail"))
@@ -27,10 +29,12 @@ const ScopesPage = React.lazy(() => import("@/pages/dhcp/scopes"))
 const ScopeMapPage = React.lazy(() => import("@/pages/dhcp/scope-map"))
 const LeasesPage = React.lazy(() => import("@/pages/dhcp/leases"))
 const ReservationsPage = React.lazy(() => import("@/pages/dhcp/reservations"))
+const DevicesPage = React.lazy(() => import("@/pages/devices"))
 const ClientPage = React.lazy(() => import("@/pages/clients"))
 const ClusterPage = React.lazy(() => import("@/pages/cluster"))
 const BlockingPage = React.lazy(() => import("@/pages/blocking"))
 const DnssecPage = React.lazy(() => import("@/pages/dnssec"))
+const SecondaryZonePage = React.lazy(() => import("@/pages/dns/secondary-detail"))
 const DnssecZonePage = React.lazy(() => import("@/pages/dnssec/zone"))
 const NotFoundPage = React.lazy(() => import("@/pages/not-found"))
 
@@ -51,6 +55,8 @@ export const router = createBrowserRouter([
       { path: "/setup", element: <AuthGate allow={["setup_required", "cluster_syncing"]}><SetupPage /></AuthGate> },
       { path: "/login", element: <AuthGate allow="anonymous"><LoginPage /></AuthGate> },
       { path: "/login/mfa", element: <AuthGate allow="mfa_required"><LoginMfaPage /></AuthGate> },
+      // Any session state: also shown in a window of its own.
+      { path: "/sso-done", element: <SsoDonePage /> },
       { path: "/setup-mfa", element: <AuthGate allow="mfa_setup_required"><SetupMfaPage /></AuthGate> },
       {
         element: (
@@ -65,6 +71,7 @@ export const router = createBrowserRouter([
           { path: "/vlans", element: <VlansPage /> },
           { path: "/dns/zones", element: <ZonesPage /> },
           { path: "/dns/zones/:id", element: <ZoneDetailPage /> },
+          { path: "/dns/zones/secondary/:id", element: <SecondaryZonePage /> },
           { path: "/dns/forwarders", element: <ForwardersPage /> },
           { path: "/blocking", element: <RequireModule module="blocking"><BlockingPage /></RequireModule> },
           { path: "/dnssec", element: <RequireModule module="dnssec"><DnssecPage /></RequireModule> },
@@ -73,9 +80,11 @@ export const router = createBrowserRouter([
           { path: "/dhcp/scopes/:id/map", element: <ScopeMapPage /> },
           { path: "/dhcp/leases", element: <LeasesPage /> },
           { path: "/dhcp/reservations", element: <ReservationsPage /> },
+          { path: "/devices", element: <DevicesPage /> },
           { path: "/clients/:id", element: <ClientPage /> },
           { path: "/cluster", element: <ClusterPage /> },
           { path: "/logs", element: <LogsPage /> },
+          { path: "/history", element: <RequireAdmin><HistoryPage /></RequireAdmin> },
           { path: "/account", element: <AccountPage /> },
           { path: "/users", element: <RequireAdmin><UsersPage /></RequireAdmin> },
           { path: "/settings", element: <RequireAdmin><SettingsPage /></RequireAdmin> },

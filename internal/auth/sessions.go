@@ -36,6 +36,7 @@ type Session struct {
 	ElevatedUntil *time.Time
 	IP            string
 	UserAgent     string
+	Via           string // how it was opened: "", ViaSSO or ViaSSOMFA
 }
 
 // ErrNoSession means the cookie is missing, unknown, expired or revoked.
@@ -54,6 +55,10 @@ func hashToken(t string) string {
 
 // CreateSession starts a session and returns the cookie value.
 func (s *Service) CreateSession(ctx context.Context, userID string, level Level, ip, ua string) (string, *Session, error) {
+	return s.createSession(ctx, userID, level, "", ip, ua)
+}
+
+func (s *Service) createSession(ctx context.Context, userID string, level Level, via, ip, ua string) (string, *Session, error) {
 	token := base64.RawURLEncoding.EncodeToString(randomBytes(32))
 	now := s.Now()
 	exp := now.Add(time.Duration(s.Security().SessionMaxHours) * time.Hour)
@@ -65,23 +70,23 @@ func (s *Service) CreateSession(ctx context.Context, userID string, level Level,
 	}
 	sess := &Session{IDHash: hashToken(token), PublicID: ids.New(), UserID: userID, Level: level,
 		CSRF: base64.RawURLEncoding.EncodeToString(randomBytes(24)), CreatedAt: now, LastSeenAt: now,
-		ExpiresAt: exp, IP: ip, UserAgent: ua}
+		ExpiresAt: exp, IP: ip, UserAgent: ua, Via: via}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(id_hash, public_id, user_id, auth_level, csrf_token, created_at,
-		last_seen_at, expires_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		sess.IDHash, sess.PublicID, userID, level, sess.CSRF, now.UnixMilli(), now.UnixMilli(), exp.UnixMilli(), ip, ua)
+		last_seen_at, expires_at, ip, user_agent, login_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sess.IDHash, sess.PublicID, userID, level, sess.CSRF, now.UnixMilli(), now.UnixMilli(), exp.UnixMilli(), ip, ua, via)
 	if err != nil {
 		return "", nil, err
 	}
 	return token, sess, nil
 }
 
-const sessionCols = `id_hash, public_id, user_id, auth_level, csrf_token, created_at, last_seen_at, expires_at, elevated_until, ip, user_agent`
+const sessionCols = `id_hash, public_id, user_id, auth_level, csrf_token, created_at, last_seen_at, expires_at, elevated_until, ip, user_agent, login_via`
 
 func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 	var se Session
 	var created, seen, exp int64
 	var elev sql.NullInt64
-	if err := row.Scan(&se.IDHash, &se.PublicID, &se.UserID, &se.Level, &se.CSRF, &created, &seen, &exp, &elev, &se.IP, &se.UserAgent); err != nil {
+	if err := row.Scan(&se.IDHash, &se.PublicID, &se.UserID, &se.Level, &se.CSRF, &created, &seen, &exp, &elev, &se.IP, &se.UserAgent, &se.Via); err != nil {
 		return nil, err
 	}
 	se.CreatedAt, se.LastSeenAt, se.ExpiresAt = time.UnixMilli(created), time.UnixMilli(seen), time.UnixMilli(exp)
@@ -181,7 +186,7 @@ func (s *Service) promoteSession(ctx context.Context, se *Session, ip, ua string
 	}
 	ns := &Session{IDHash: hashToken(token), PublicID: ids.New(), UserID: se.UserID, Level: LevelFull,
 		CSRF: base64.RawURLEncoding.EncodeToString(randomBytes(24)), CreatedAt: now, LastSeenAt: now,
-		ExpiresAt: now.Add(time.Duration(s.Security().SessionMaxHours) * time.Hour), ElevatedUntil: &elev, IP: ip, UserAgent: ua}
+		ExpiresAt: now.Add(time.Duration(s.Security().SessionMaxHours) * time.Hour), ElevatedUntil: &elev, IP: ip, UserAgent: ua, Via: se.Via}
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		if before != nil {
 			if err := before(tx); err != nil {
@@ -198,9 +203,9 @@ func (s *Service) promoteSession(ctx context.Context, se *Session, ip, ua string
 			return ErrNoSession // already promoted or revoked
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO sessions(id_hash, public_id, user_id, auth_level, csrf_token, created_at,
-			last_seen_at, expires_at, elevated_until, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			last_seen_at, expires_at, elevated_until, ip, user_agent, login_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ns.IDHash, ns.PublicID, ns.UserID, ns.Level, ns.CSRF, now.UnixMilli(), now.UnixMilli(), ns.ExpiresAt.UnixMilli(),
-			elev.UnixMilli(), ip, ua)
+			elev.UnixMilli(), ip, ua, ns.Via)
 		return err
 	})
 	if err != nil {

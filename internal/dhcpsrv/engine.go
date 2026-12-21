@@ -244,7 +244,7 @@ func (e *Engine) store(_ context.Context, l *Lease) {
 
 // persisted returns once the lease changes made so far are written to the
 // database (or ctx ends). Call it without e.mu.
-func (e *Engine) persisted(ctx context.Context) { e.w.wait(ctx) }
+func (e *Engine) persisted(ctx context.Context) { e.w.Wait(ctx) }
 
 // TakeOutbox returns and clears the lease changes not yet sent to the peer.
 func (e *Engine) TakeOutbox() []Lease {
@@ -396,7 +396,8 @@ func (s *scopeRT) reservationFor(mac, cid string) *dhcpconf.Reservation {
 func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now time.Time, skip map[uint32]bool) (netip.Addr, bool) {
 	if r := s.reservationFor(mac, cid); r != nil {
 		a, _ := netip.ParseAddr(r.IP)
-		if l := e.leaseAt(s.ID, dhcpconf.U32(a)); l != nil && l.Active(now) && !l.sameClient(mac, cid) {
+		if l := e.leaseAt(s.ID, dhcpconf.U32(a)); l != nil && l.Active(now) && !l.sameClient(mac, cid) &&
+			!reservationMatches(r, l.MAC, l.ClientID) { // same device, other client identifier (PXE then OS)
 			// The client gets no other address: it would have to move to its
 			// reservation later, and the conflict must be fixed anyway.
 			if l.State == StateDeclined {
@@ -549,7 +550,12 @@ func (e *Engine) Sweep(ctx context.Context) {
 				was := *l
 				nl := *l
 				nl.State, nl.DNSName = StateExpired, ""
-				e.store(ctx, &nl)
+				// Not a new change (same clock and owner, not sent): each node
+				// expires its own copy, and a renewal done by the peer that we
+				// did not get yet must win over this expiry.
+				m[ip] = &nl
+				e.version.Add(1)
+				e.w.put(&nl)
 				if was.State == StateBound && sc != nil {
 					done = append(done, ended{sc.Scope, was})
 					if e.OnEvent != nil {

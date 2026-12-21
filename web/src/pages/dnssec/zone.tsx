@@ -37,6 +37,7 @@ import { algorithmLabel, keyStateClass, keyStateLabel, nsecLabel } from "@/lib/d
 import { downloadText } from "@/lib/download"
 import { errorMessage, toastError } from "@/lib/errors"
 import { formatDate, formatDateTime, formatRelativeShort } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { DsPendingBadge, SignedBadge } from "./badges"
 
@@ -61,7 +62,7 @@ export default function DnssecZonePage() {
     onSuccess: (z, type) => {
       update(z)
       toast.success(
-        type === "ksk" ? "Nouvelle KSK créée. Donnez le nouveau DS à votre registrar." : "Changement de ZSK lancé.",
+        type === "ksk" ? t("Nouvelle KSK créée. Donnez le nouveau DS à votre registrar.") : t("Changement de ZSK lancé."),
       )
     },
   })
@@ -69,14 +70,14 @@ export default function DnssecZonePage() {
     mutationFn: () => api.post("/dnssec/zones/{id}/ds-published", { params: { id } }),
     onSuccess: (z) => {
       update(z)
-      toast.success("Merci ! L'ancienne clé sera retirée.")
+      toast.success(t("Merci ! L'ancienne clé sera retirée."))
     },
   })
   const disable = useMutation({
     mutationFn: () => api.post("/dnssec/zones/{id}/disable", { params: { id } }),
     onSuccess: (z) => {
       update(z)
-      toast.success("Signature arrêtée.")
+      toast.success(t("Signature arrêtée."))
     },
   })
 
@@ -87,9 +88,9 @@ export default function DnssecZonePage() {
       const text = await api.get("/dnssec/zones/{id}/export", { params: { id } })
       const name = (zone.data?.name ?? "zone").replace(/\.$/, "")
       downloadText(`${name}.keys.txt`, typeof text === "string" ? text : "")
-      toast.success("Clés exportées. Gardez ce fichier en lieu sûr : il contient les clés privées.")
+      toast.success(t("Clés exportées. Gardez ce fichier en lieu sûr : il contient les clés privées."))
     } catch (e) {
-      toastError(e, "Export impossible")
+      toastError(e, t("Export impossible"))
     } finally {
       setExporting(false)
     }
@@ -101,12 +102,12 @@ export default function DnssecZonePage() {
     return (
       <EmptyState
         icon={ShieldCheck}
-        title={notFound ? "Zone introuvable" : "Erreur"}
-        description={notFound ? "Elle a peut-être été supprimée, ou ce n'est pas une zone directe." : errorMessage(zone.error)}
+        title={notFound ? t("Zone introuvable") : t("Erreur")}
+        description={notFound ? t("Elle a peut-être été supprimée, ou ce n'est pas une zone directe.") : errorMessage(zone.error)}
         action={
           <Button asChild variant="outline">
             <Link to="/dnssec">
-              <ArrowLeft /> Retour
+              <ArrowLeft /> {t("Retour")}
             </Link>
           </Button>
         }
@@ -144,7 +145,7 @@ export default function DnssecZonePage() {
                 {z.nextZskRollover && (
                   <>
                     <span aria-hidden>·</span>
-                    <span title={formatDateTime(z.nextZskRollover)}>prochaine ZSK {formatRelativeShort(z.nextZskRollover)}</span>
+                    <span title={formatDateTime(z.nextZskRollover)}>{t("prochaine ZSK {d}", { d: formatRelativeShort(z.nextZskRollover) })}</span>
                   </>
                 )}
               </>
@@ -153,7 +154,7 @@ export default function DnssecZonePage() {
         </div>
         <Button asChild variant="outline">
           <Link to={`/dns/zones/${encodeURIComponent(id)}`}>
-            <Globe /> Enregistrements
+            <Globe /> {t("Enregistrements")}
           </Link>
         </Button>
       </div>
@@ -161,17 +162,16 @@ export default function DnssecZonePage() {
       {!z.enabled ? (
         <Card className="max-w-2xl" data-testid="not-signed">
           <CardHeader>
-            <CardTitle>Cette zone n'est pas signée</CardTitle>
+            <CardTitle>{t("Cette zone n'est pas signée")}</CardTitle>
             <CardDescription>
-              Leazone crée les clés, signe la zone et la re-signe à chaque changement. Les clés sont copiées (chiffrées) sur
-              l'autre nœud. Vous donnerez ensuite un enregistrement DS à votre registrar.
+              {t("Leazone crée les clés, signe la zone et la re-signe à chaque changement. Les clés sont copiées (chiffrées) sur l'autre nœud. Vous donnerez ensuite un enregistrement DS à votre registrar.")}
             </CardDescription>
           </CardHeader>
           {canConfig && (
             <CardContent>
               <WriteGuard>
                 <Button onClick={() => setSigning(true)}>
-                  <PenLine /> Signer la zone
+                  <PenLine /> {t("Signer la zone")}
                 </Button>
               </WriteGuard>
             </CardContent>
@@ -182,16 +182,15 @@ export default function DnssecZonePage() {
           {z.dsPending && (
             <Alert className="border-warning/50 bg-warning/5" data-testid="ds-pending">
               <TriangleAlert className="text-warning" />
-              <AlertTitle>Nouveau DS à publier</AlertTitle>
+              <AlertTitle>{t("Nouveau DS à publier")}</AlertTitle>
               <AlertDescription className="space-y-3">
                 <p>
-                  Une nouvelle KSK attend son DS. Donnez le DS ci-dessous à votre registrar, attendez qu'il soit en ligne, puis
-                  confirmez.
+                  {t("Une nouvelle KSK attend son DS. Donnez le DS ci-dessous à votre registrar, attendez qu'il soit en ligne, puis confirmez.")}
                 </p>
                 {canConfig && (
                   <WriteGuard>
                     <Button size="sm" onClick={() => dsPublished.mutate()} disabled={dsPublished.isPending}>
-                      {dsPublished.isPending ? <Loader2 className="animate-spin" /> : <CircleCheck />} J'ai publié le DS
+                      {dsPublished.isPending ? <Loader2 className="animate-spin" /> : <CircleCheck />} {t("J'ai publié le DS")}
                     </Button>
                   </WriteGuard>
                 )}
@@ -201,21 +200,20 @@ export default function DnssecZonePage() {
 
           <Card data-testid="ds-card">
             <CardHeader>
-              <CardTitle>Enregistrement DS</CardTitle>
+              <CardTitle>{t("Enregistrement DS")}</CardTitle>
               <CardDescription>
-                À donner à votre registrar (bureau d'enregistrement). Tant que le DS n'est pas publié, la zone reste valide mais
-                non sécurisée.
+                {t("À donner à votre registrar (bureau d'enregistrement). Tant que le DS n'est pas publié, la zone reste valide mais non sécurisée.")}
               </CardDescription>
             </CardHeader>
             <CardContent>
               {(z.ds ?? []).length === 0 ? (
-                <p className="text-sm text-muted-foreground">Pas encore de DS : les clés sont en cours de création.</p>
+                <p className="text-sm text-muted-foreground">{t("Pas encore de DS : les clés sont en cours de création.")}</p>
               ) : (
                 <ul className="space-y-2">
                   {(z.ds ?? []).map((ds) => (
                     <li key={ds} className="flex items-start gap-2 rounded-lg border bg-muted/30 p-2 pl-3">
                       <code className="min-w-0 flex-1 py-1.5 font-mono text-xs break-all">{ds}</code>
-                      <CopyButton value={ds} iconOnly size="icon-sm" variant="ghost" label="Copier le DS" />
+                      <CopyButton value={ds} iconOnly size="icon-sm" variant="ghost" label={t("Copier le DS")} />
                     </li>
                   ))}
                 </ul>
@@ -225,10 +223,9 @@ export default function DnssecZonePage() {
 
           <Card className="gap-4">
             <CardHeader>
-              <CardTitle>Clés</CardTitle>
+              <CardTitle>{t("Clés")}</CardTitle>
               <CardDescription>
-                La KSK signe les clés et correspond au DS. La ZSK signe les enregistrements et change toute seule
-                régulièrement.
+                {t("La KSK signe les clés et correspond au DS. La ZSK signe les enregistrements et change toute seule régulièrement.")}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -238,33 +235,33 @@ export default function DnssecZonePage() {
 
           <Card className="gap-4">
             <CardHeader>
-              <CardTitle>Actions</CardTitle>
+              <CardTitle>{t("Actions")}</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2">
               {canConfig && (
                 <WriteGuard className="flex-wrap gap-2">
                   <Button variant="outline" onClick={() => setConfirm("zsk")}>
-                    <RefreshCw /> Changer la ZSK
+                    <RefreshCw /> {t("Changer la ZSK")}
                   </Button>
                   <Button variant="outline" onClick={() => setConfirm("ksk")} disabled={z.dsPending}>
-                    <KeyRound /> Changer la KSK
+                    <KeyRound /> {t("Changer la KSK")}
                   </Button>
                 </WriteGuard>
               )}
               {perms.allowed("admin") && (
                 <Button variant="outline" onClick={exportKeys} disabled={exporting}>
-                  {exporting ? <Loader2 className="animate-spin" /> : <Download />} Exporter les clés
+                  {exporting ? <Loader2 className="animate-spin" /> : <Download />} {t("Exporter les clés")}
                 </Button>
               )}
               {canConfig && (
                 <WriteGuard>
                   <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setConfirm("disable")}>
-                    <PowerOff /> Arrêter la signature
+                    <PowerOff /> {t("Arrêter la signature")}
                   </Button>
                 </WriteGuard>
               )}
               {!canConfig && !perms.allowed("admin") && (
-                <p className="text-sm text-muted-foreground">Seul un administrateur peut changer les clés.</p>
+                <p className="text-sm text-muted-foreground">{t("Seul un administrateur peut changer les clés.")}</p>
               )}
             </CardContent>
           </Card>
@@ -275,25 +272,25 @@ export default function DnssecZonePage() {
       <ConfirmDialog
         open={confirm === "zsk"}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title="Changer la ZSK maintenant ?"
-        description="Une nouvelle clé de signature est publiée puis prend le relais. Rien à faire chez le registrar. Ce changement est aussi fait automatiquement."
-        confirmLabel="Changer la ZSK"
+        title={t("Changer la ZSK maintenant ?")}
+        description={t("Une nouvelle clé de signature est publiée puis prend le relais. Rien à faire chez le registrar. Ce changement est aussi fait automatiquement.")}
+        confirmLabel={t("Changer la ZSK")}
         onConfirm={() => rollover.mutateAsync("zsk")}
       />
       <ConfirmDialog
         open={confirm === "ksk"}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title="Changer la KSK ?"
-        description="Une nouvelle KSK est créée, avec un nouveau DS. Vous devrez donner ce nouveau DS à votre registrar, puis cliquer sur « J'ai publié le DS ». L'ancienne clé reste active jusque-là."
-        confirmLabel="Changer la KSK"
+        title={t("Changer la KSK ?")}
+        description={t("Une nouvelle KSK est créée, avec un nouveau DS. Vous devrez donner ce nouveau DS à votre registrar, puis cliquer sur « J'ai publié le DS ». L'ancienne clé reste active jusque-là.")}
+        confirmLabel={t("Changer la KSK")}
         onConfirm={() => rollover.mutateAsync("ksk")}
       />
       <ConfirmDialog
         open={confirm === "disable"}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title={`Arrêter la signature de ${z.name} ?`}
-        description="Retirez d'abord le DS chez le registrar, sinon la zone devient injoignable pour les résolveurs qui valident."
-        confirmLabel="Arrêter la signature"
+        title={t("Arrêter la signature de {name} ?", { name: z.name ?? "" })}
+        description={t("Retirez d'abord le DS chez le registrar, sinon la zone devient injoignable pour les résolveurs qui valident.")}
+        confirmLabel={t("Arrêter la signature")}
         destructive
         onConfirm={() => disable.mutateAsync()}
       />
@@ -303,19 +300,19 @@ export default function DnssecZonePage() {
 
 function KeysTable({ keys }: { keys: DnssecKey[] }) {
   const [open, setOpen] = React.useState<string | null>(null)
-  if (keys.length === 0) return <p className="text-sm text-muted-foreground">Aucune clé.</p>
+  if (keys.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucune clé.")}</p>
   return (
     <div className="rounded-lg border">
-      <Table>
+      <Table stacked>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="text-xs text-muted-foreground">Rôle</TableHead>
+            <TableHead className="text-xs text-muted-foreground">{t("Rôle")}</TableHead>
             <TableHead className="text-xs text-muted-foreground">Tag</TableHead>
-            <TableHead className="text-xs text-muted-foreground">Algorithme</TableHead>
-            <TableHead className="text-xs text-muted-foreground">État</TableHead>
-            <TableHead className="text-xs text-muted-foreground">Créée</TableHead>
-            <TableHead className="text-xs text-muted-foreground">Active depuis</TableHead>
-            <TableHead className="text-xs text-muted-foreground">Retrait</TableHead>
+            <TableHead className="text-xs text-muted-foreground">{t("Algorithme")}</TableHead>
+            <TableHead className="text-xs text-muted-foreground">{t("État")}</TableHead>
+            <TableHead className="text-xs text-muted-foreground">{t("Créée")}</TableHead>
+            <TableHead className="text-xs text-muted-foreground">{t("Active depuis")}</TableHead>
+            <TableHead className="text-xs text-muted-foreground">{t("Retrait")}</TableHead>
             <TableHead className="w-0" />
           </TableRow>
         </TableHeader>
@@ -326,25 +323,25 @@ function KeysTable({ keys }: { keys: DnssecKey[] }) {
             return (
               <React.Fragment key={id}>
                 <TableRow className={cn(k.state === "retired" && "text-muted-foreground")} data-testid={`key-${k.keyTag}`}>
-                  <TableCell>
+                  <TableCell label={t("Rôle")}>
                     <Badge variant={k.role === "ksk" ? "default" : "secondary"}>{k.role === "ksk" ? "KSK" : "ZSK"}</Badge>
                   </TableCell>
-                  <TableCell className="font-mono tabular-nums">{k.keyTag ?? "—"}</TableCell>
-                  <TableCell className="whitespace-nowrap">{algorithmLabel(k.algorithm)}</TableCell>
-                  <TableCell>
+                  <TableCell label="Tag" className="font-mono tabular-nums">{k.keyTag ?? "—"}</TableCell>
+                  <TableCell label={t("Algorithme")} className="whitespace-nowrap">{algorithmLabel(k.algorithm)}</TableCell>
+                  <TableCell label={t("État")}>
                     {k.state && (
                       <Badge variant="outline" className={keyStateClass[k.state]}>
                         {keyStateLabel[k.state]}
                       </Badge>
                     )}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap" title={formatDateTime(k.createdAt)}>
+                  <TableCell label={t("Créée")} className="whitespace-nowrap" title={formatDateTime(k.createdAt)}>
                     {formatDate(k.createdAt)}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap" title={k.activeAt ? formatDateTime(k.activeAt) : undefined}>
+                  <TableCell label={t("Active depuis")} data-empty={k.activeAt ? undefined : ""} className="whitespace-nowrap" title={k.activeAt ? formatDateTime(k.activeAt) : undefined}>
                     {k.activeAt ? formatDate(k.activeAt) : "—"}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap" title={k.retireAt ? formatDateTime(k.retireAt) : undefined}>
+                  <TableCell label={t("Retrait")} data-empty={k.retireAt ? undefined : ""} className="whitespace-nowrap" title={k.retireAt ? formatDateTime(k.retireAt) : undefined}>
                     {k.retireAt ? formatRelativeShort(k.retireAt) : "—"}
                   </TableCell>
                   <TableCell className="text-right">
@@ -366,7 +363,7 @@ function KeysTable({ keys }: { keys: DnssecKey[] }) {
                     <TableCell colSpan={8} className="bg-muted/30">
                       <div className="flex items-start gap-2">
                         <code className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap">{k.dnskey}</code>
-                        <CopyButton value={k.dnskey} iconOnly size="icon-sm" variant="ghost" label="Copier la DNSKEY" />
+                        <CopyButton value={k.dnskey} iconOnly size="icon-sm" variant="ghost" label={t("Copier la DNSKEY")} />
                       </div>
                     </TableCell>
                   </TableRow>
@@ -413,7 +410,7 @@ function SignDialog({
       }),
     onSuccess: (z) => {
       onSigned(z)
-      toast.success("Zone signée. Donnez maintenant le DS à votre registrar.")
+      toast.success(t("Zone signée. Donnez maintenant le DS à votre registrar."))
       onOpenChange(false)
     },
   })
@@ -431,31 +428,31 @@ function SignDialog({
     <Dialog open={open} onOpenChange={(o) => !enable.isPending && onOpenChange(o)}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Signer {zone.name}</DialogTitle>
-          <DialogDescription>Les valeurs recommandées conviennent dans presque tous les cas.</DialogDescription>
+          <DialogTitle>{t("Signer {name}", { name: zone.name ?? "" })}</DialogTitle>
+          <DialogDescription>{t("Les valeurs recommandées conviennent dans presque tous les cas.")}</DialogDescription>
         </DialogHeader>
         <div className="space-y-5">
           <div className="space-y-3">
-            <p className="text-sm font-medium">Algorithme</p>
+            <p className="text-sm font-medium">{t("Algorithme")}</p>
             <RadioGroup value={algorithm} onValueChange={(v) => setAlgorithm(v as "13" | "15")}>
-              <Choice value="13" id="alg-13" label="ECDSA P-256 (recommandé)" help="Compris par tous les résolveurs." />
-              <Choice value="15" id="alg-15" label="Ed25519" help="Plus récent et plus compact, mais pas encore compris partout." />
+              <Choice value="13" id="alg-13" label={t("ECDSA P-256 (recommandé)")} help={t("Compris par tous les résolveurs.")} />
+              <Choice value="15" id="alg-15" label="Ed25519" help={t("Plus récent et plus compact, mais pas encore compris partout.")} />
             </RadioGroup>
           </div>
           <div className="space-y-3">
-            <p className="text-sm font-medium">Preuve d'absence d'un nom</p>
+            <p className="text-sm font-medium">{t("Preuve d'absence d'un nom")}</p>
             <RadioGroup value={nsecMode} onValueChange={(v) => setNsecMode(v as "nsec3" | "nsec")}>
-              <Choice value="nsec3" id="nsec3" label="NSEC3 (recommandé)" help="Cache la liste des noms de la zone." />
-              <Choice value="nsec" id="nsec" label="NSEC" help="Plus simple, mais permet de lister tous les noms de la zone." />
+              <Choice value="nsec3" id="nsec3" label={t("NSEC3 (recommandé)")} help={t("Cache la liste des noms de la zone.")} />
+              <Choice value="nsec" id="nsec" label="NSEC" help={t("Plus simple, mais permet de lister tous les noms de la zone.")} />
             </RadioGroup>
           </div>
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={enable.isPending}>
-            Annuler
+            {t("Annuler")}
           </Button>
           <Button onClick={() => enable.mutate()} disabled={enable.isPending}>
-            {enable.isPending ? <Loader2 className="animate-spin" /> : <ShieldCheck />} Signer la zone
+            {enable.isPending ? <Loader2 className="animate-spin" /> : <ShieldCheck />} {t("Signer la zone")}
           </Button>
         </DialogFooter>
       </DialogContent>

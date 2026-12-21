@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { useCurrentUser } from "@/hooks/use-session"
 import { algorithmLabel, nsecLabel } from "@/lib/dnssec"
 import { formatDateTime, formatRelativeShort } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { useModules } from "@/lib/modules"
 import { can } from "@/lib/permissions"
 
@@ -26,13 +27,13 @@ export default function DnssecPage() {
     () => [
       {
         accessorKey: "name",
-        header: ({ column }) => <SortHeader column={column} title="Zone" />,
-        cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
+        header: ({ column }) => <SortHeader column={column} title={t("Zone")} />,
+        cell: ({ row }) => <span className="font-medium break-all whitespace-normal">{row.original.name}</span>,
       },
       {
         id: "state",
-        accessorFn: (z) => (z.enabled ? "signée" : "non signée"),
-        header: ({ column }) => <SortHeader column={column} title="État" />,
+        accessorFn: (z) => (z.enabled ? t("signée") : t("non signée")),
+        header: ({ column }) => <SortHeader column={column} title={t("État")} />,
         cell: ({ row }) => (
           <div className="flex flex-wrap items-center gap-1.5">
             <SignedBadge enabled={row.original.enabled} />
@@ -43,20 +44,23 @@ export default function DnssecPage() {
       {
         id: "algorithm",
         accessorFn: (z) => (z.enabled ? algorithmLabel(z.algorithm) : ""),
-        header: ({ column }) => <SortHeader column={column} title="Algorithme" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Algorithme")} />,
+        meta: { className: "hidden sm:table-cell" },
         cell: ({ row }) => (row.original.enabled ? algorithmLabel(row.original.algorithm) : <span className="text-muted-foreground">—</span>),
       },
       {
         id: "nsec",
         accessorFn: (z) => (z.enabled && z.nsecMode ? nsecLabel[z.nsecMode] : ""),
-        header: ({ column }) => <SortHeader column={column} title="Preuve d'absence" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Preuve d'absence")} />,
+        meta: { className: "hidden sm:table-cell" },
         cell: ({ getValue }) => (getValue() ? <Badge variant="outline">{String(getValue())}</Badge> : <span className="text-muted-foreground">—</span>),
       },
       {
         id: "next",
         accessorFn: (z) => (z.enabled ? (z.nextZskRollover ?? "") : ""),
         enableGlobalFilter: false,
-        header: ({ column }) => <SortHeader column={column} title="Prochain changement de ZSK" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Prochain changement de ZSK")} />,
+        meta: { className: "hidden sm:table-cell" },
         cell: ({ row }) =>
           row.original.enabled && row.original.nextZskRollover ? (
             <span title={formatDateTime(row.original.nextZskRollover)}>{formatRelativeShort(row.original.nextZskRollover)}</span>
@@ -73,19 +77,19 @@ export default function DnssecPage() {
     <>
       <PageHeader
         title="DNSSEC"
-        description="Signature des zones : les résolveurs qui valident peuvent vérifier que les réponses viennent bien de vous."
+        description={t("Signature des zones : les résolveurs qui valident peuvent vérifier que les réponses viennent bien de vous.")}
       />
       <p className="mb-4 text-sm text-muted-foreground">
-        Validation des réponses des redirecteurs :{" "}
+        {t("Validation des réponses des redirecteurs :")}{" "}
         <span className={modules.dnssecValidation ? "font-medium text-success" : "font-medium"}>
-          {modules.dnssecValidation ? "activée" : "désactivée"}
+          {modules.dnssecValidation ? t("activée") : t("désactivée")}
         </span>
         {can(user?.role, "admin") && (
           <>
             {" "}
             ·{" "}
             <Link to="/settings?tab=modules" className="text-brand hover:underline">
-              Modules
+              {t("Modules")}
             </Link>
           </>
         )}
@@ -93,11 +97,11 @@ export default function DnssecPage() {
       {!list.isPending && !list.isError && items.length === 0 ? (
         <EmptyState
           icon={ShieldCheck}
-          title="Aucune zone directe"
-          description="DNSSEC signe les zones directes (ex. : maison.lan). Créez-en une d'abord."
+          title={t("Aucune zone directe")}
+          description={t("DNSSEC signe les zones directes (ex. : maison.lan). Créez-en une d'abord.")}
           action={
             <Button asChild variant="outline">
-              <Link to="/dns/zones">Zones DNS</Link>
+              <Link to="/dns/zones">{t("Zones DNS")}</Link>
             </Button>
           }
         />
@@ -110,7 +114,7 @@ export default function DnssecPage() {
           onRetry={() => void list.refetch()}
           retrying={list.isFetching}
           getRowId={(z) => z.zoneId ?? z.name ?? ""}
-          searchPlaceholder="Rechercher une zone…"
+          searchPlaceholder={t("Rechercher une zone…")}
           initialSorting={[{ id: "name", desc: false }]}
           onRowClick={(z) => navigate(`/dnssec/${encodeURIComponent(z.zoneId ?? "")}`)}
         />

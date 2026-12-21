@@ -24,6 +24,8 @@ info:
       - `urn:leazone:upstream` (502) -> a remote server (Technitium import) failed
       - `urn:leazone:not-primary` (409) -> this node is a cluster secondary: config is read-only here; `primaryUrl` gives the primary UI
       - `urn:leazone:read-only` (409) -> config temporarily read-only (update in progress, switchover)
+
+    `X-Leazone-History` on the answer to a change gives its entry in the configuration history (see `/history/{id}/undo`).
 servers:
   - url: /api/v1
 security:
@@ -289,7 +291,8 @@ paths:
       summary: Password step-up, only for accounts without a usable passkey or TOTP
       description: >
         Before adding a first factor or an API token from a session older than 5 minutes. Accounts that
-        have a factor accepted by the policy get 403 and must use it. A wrong password answers 422
+        have a factor accepted by the policy get 403 and must use it, like accounts whose required second
+        factor is checked by the identity provider (POST /auth/step-up/sso). A wrong password answers 422
         (errors.password), not 401: the session stays valid.
       requestBody:
         required: true
@@ -306,6 +309,71 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+
+  /auth/sso/begin:
+    post:
+      summary: Start a login at the identity provider (OpenID Connect)
+      description: >
+        Answers the address to open and sets a short-lived cookie that binds the login to this browser
+        (10 minutes, one use). `next` is the internal page to open afterwards. 409 when single sign-on is
+        off or when the interface is not open at its public address, 502 when the provider does not answer.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                next: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoBegin" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+  /auth/sso/callback:
+    get:
+      summary: Answer of the identity provider (opened by the browser, not by API clients)
+      description: >
+        Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`,
+        `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason
+        of the refusal.
+      security: []
+      parameters:
+        - { name: state, in: query, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: iss, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "303": { description: Redirect to the interface }
+        "403": { $ref: "#/components/responses/Problem" }
+  /auth/step-up/sso:
+    post:
+      summary: Step-up by a new login at the identity provider
+      description: >
+        Only for accounts linked to the provider without a usable passkey or TOTP (`ssoStepUp` of GET /me).
+        The provider must prove that the login is new (`auth_time`) and, when the policy requires MFA, that
+        it checked a second factor. `next` is the page to open afterwards ("" = opened in its own window).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                next: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoBegin" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
 
   /me:
     get:
@@ -331,6 +399,24 @@ paths:
                 newPassword: { type: string, minLength: 12 }
       responses:
         "204": { description: Changed }
+
+  /me/sso:
+    post:
+      summary: Link the own account to an account of the identity provider (step-up required)
+      description: Answers the address to open. An identity is linked to one account, by issuer and subject.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoBegin" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it.
+      responses:
+        "204": { description: Unlinked }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /me/passkeys:
     get:
@@ -615,6 +701,14 @@ paths:
       summary: Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens; the user must set up MFA again.
       responses:
         "204": { description: Done }
+  /users/{id}/sso:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it.
+      responses:
+        "204": { description: Unlinked }
+        "409": { $ref: "#/components/responses/Problem" }
   /users/{id}/reset-password:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -726,6 +820,61 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SecuritySettings" }
+
+  /settings/sso:
+    get:
+      summary: Single sign-on settings (admin). The client secret is never returned.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoSettings" }
+    put:
+      summary: Save the single sign-on settings (admin, step-up required)
+      description: >
+        An empty clientSecret keeps the saved one, except when the issuer changes: it must be typed again.
+        Turning single sign-on on needs a public https:// address. Turning it off or changing the issuer
+        ends the sessions opened by the provider.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SsoInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoSettings" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /settings/sso/test:
+    post:
+      summary: Check the discovery document and the signing keys of a provider (admin, step-up required)
+      description: Works on every node of a cluster. No secret is sent, only a real login verifies it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issuer]
+              properties:
+                issuer: { type: string }
+                caPem: { type: string }
+      responses:
+        "200":
+          description: Result of the check
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, warnings]
+                properties:
+                  ok: { type: boolean }
+                  error: { type: string }
+                  warnings: { type: array, items: { type: string } }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /settings/tls:
     get:
@@ -864,6 +1013,84 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/AuditEntry" } }
                   nextCursor: { type: [string, "null"] }
 
+  /history:
+    get:
+      summary: History of the configuration (admin), newest first
+      description: >-
+        One entry per user action that changed the configuration (zones, manual records, forwarders, interfaces, VLANs,
+        scopes, reservations, blocking and some settings), kept `historyDays` days (log settings). Accounts, access,
+        keys, certificates and secrets are never in it.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+        - { name: cursor, in: query, schema: { type: string }, description: "nextCursor of the previous page (422 when malformed)" }
+        - { name: q, in: query, schema: { type: string }, description: "Search in actor, action, target, IP and values" }
+        - { name: kind, in: query, schema: { type: string, enum: [dns, dhcp, blocking, interfaces, settings] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/HistoryEntry" } }
+                  nextCursor: { type: [string, "null"] }
+  /history/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: One entry of the history with its values before and after (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/HistoryEntry"
+                  - type: object
+                    required: [changes]
+                    properties:
+                      changes: { type: array, items: { $ref: "#/components/schemas/HistoryChange" }, description: "The first 200" }
+  /history/{id}/undo:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Put back the values before one entry (config.write, primary only)
+      description: >-
+        All or nothing. 409 when something changed since (the message says what) or when the entry cannot be undone.
+        Asks for a step-up when the undo deletes a zone or a scope, or changes the modules or the log settings. The undo
+        is an entry too: undo it to redo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HistoryUndoRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HistoryUndoResult" }
+  /history/{id}/revert:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Go back to the configuration right after one entry (config.write, primary only)
+      description: Undoes every later entry, newest first, as one change. Same rules as undo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HistoryUndoRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HistoryUndoResult" }
+
   /interfaces:
     get:
       summary: Network interfaces of the host (physical, VLAN, bond, bridge) with Leazone settings
@@ -960,12 +1187,58 @@ paths:
               properties:
                 name: { type: string }
                 type: { type: string, example: A }
+                client: { type: string, description: "Answer as this client address would get it (view, recursion rights, blocking). Default: the server itself." }
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LookupResult" }
+  /dns/views:
+    get:
+      summary: Views of the DNS (split-horizon), networks whose clients get their own records
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/DnsView" } }
+    post:
+      summary: Create a view (config.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DnsViewInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnsView" }
+  /dns/views/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Change the name and networks of a view (config.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DnsViewInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnsView" }
+    delete:
+      summary: Delete a view (config.write). Refused (409) while records are limited to it.
+      responses:
+        "204": { description: Deleted }
 
   /dns/zones:
     get:
@@ -1110,9 +1383,115 @@ paths:
       responses:
         "204": { description: Deleted }
 
+  /dns/zones/{id}/transfer:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Choose who may copy a zone (AXFR) and who is told of its changes (config.write, step-up required)
+      description: |
+        By default nobody may copy a zone. A request must come from one of `networks` and be
+        signed with one of `keys` when both are given. The copy holds what a client without
+        view gets, DHCP records included; a signed zone goes out signed. TCP only, an IXFR
+        gets the whole zone. NOTIFY is sent by the primary node of a cluster.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ZoneTransfer" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Zone" }
+
+  /dns/secondary-zones:
+    get:
+      summary: Secondary zones (copied from other DNS servers), with the state of the copy on this node
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/SecondaryZone" } }
+    post:
+      summary: Create a secondary zone (config.write). It is copied at once, in the background.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecondaryZoneInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecondaryZone" }
+  /dns/secondary-zones/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: One secondary zone
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecondaryZone" }
+    put:
+      summary: Change the primaries and the TSIG key of a secondary zone (config.write). Its name does not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecondaryZoneInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecondaryZone" }
+    delete:
+      summary: Delete a secondary zone and its copy (config.write, step-up required)
+      responses:
+        "204": { description: Deleted }
+  /dns/secondary-zones/{id}/refresh:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Copy a secondary zone again on this node, whatever its serial (records.write)
+      description: Waits 20 seconds at most; a longer copy goes on (`status.refreshing`). A failed copy is reported in `status.error`.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecondaryZone" }
+  /dns/secondary-zones/{id}/records:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Records of the copy held by this node (read-only), without the signatures and the NSEC chain
+      parameters:
+        - { name: search, in: query, schema: { type: string }, description: "Text in the name, the type or the value" }
+        - { name: limit, in: query, schema: { type: integer, default: 5000, maximum: 5000 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/SecondaryRecord" } }
+                  total: { type: integer, description: "Records matching the search, listed or not" }
+
   /dns/tsig-keys:
     get:
-      summary: TSIG keys of the dynamic updates (admin). Secrets are never returned.
+      summary: TSIG keys of the dynamic updates and of the zone transfers (admin). Secrets are never returned.
       responses:
         "200":
           description: OK
@@ -1123,12 +1502,13 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/TsigKey" } }
     post:
-      summary: Create a TSIG key (admin, step-up required). The secret is generated and returned once.
+      summary: Create a TSIG key (admin, step-up required). The secret is generated and returned once, unless given (transfer key).
       description: |
         A signed dynamic update (RFC 2136, e.g. nsupdate, cert-manager rfc2136, external-dns,
         acme.sh dns_nsupdate) may then change the manual records of the key's zones, limited
         to `names` and `types` when given. Unsigned updates are always refused; on a cluster
-        only the primary accepts them.
+        only the primary accepts them. A key of usage `transfer` changes nothing: it signs the
+        copies of the zones it is chosen for, and has no zones, names nor types here.
       requestBody:
         required: true
         content:
@@ -1143,7 +1523,7 @@ paths:
                 type: object
                 properties:
                   item: { $ref: "#/components/schemas/TsigKey" }
-                  secret: { type: string, description: "Base64 secret, shown once" }
+                  secret: { type: string, description: "Base64 secret, shown once; empty when it was given" }
         "403": { $ref: "#/components/responses/Problem" }
   /dns/tsig-keys/{id}:
     parameters:
@@ -1468,7 +1848,7 @@ paths:
               schema: { $ref: "#/components/schemas/Reservation" }
   /dhcp/v6:
     get:
-      summary: Stateless DHCPv6 (RFC 3736) settings, shared by the nodes, and state of the server on this node
+      summary: DHCPv6 service (interfaces, DNS servers and search list), shared by the nodes, and state of the server on this node
       responses:
         "200":
           description: OK
@@ -1489,6 +1869,161 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DHCP6View" }
         "422": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/scopes:
+    get:
+      summary: IPv6 scopes (DHCPv6 address assignment, IA_NA only) with their usage
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Scope6" } }
+    post:
+      summary: Create an IPv6 scope (config.write). Its ip6.arpa zone is created automatically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Scope6Input" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scope6" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/scopes/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: One IPv6 scope
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scope6" }
+        "404": { $ref: "#/components/responses/Problem" }
+    put:
+      summary: Replace an IPv6 scope (config.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Scope6Input" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scope6" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Delete an IPv6 scope, its reservations and leases (config.write, step-up required)
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/reservations:
+    get:
+      summary: IPv6 reservations
+      parameters:
+        - { name: scope, in: query, schema: { type: string }, description: "Scope ID" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Reservation6" } }
+    post:
+      summary: Reserve an IPv6 address for a device, by DUID, by MAC address, or both (leases.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reservation6Input" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reservation6" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/reservations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Replace an IPv6 reservation (leases.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reservation6Input" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reservation6" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Delete an IPv6 reservation (leases.write)
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/leases:
+    get:
+      summary: DHCPv6 leases (bound and declined; ended ones of the last 30 days with all=true)
+      parameters:
+        - { name: scope, in: query, schema: { type: string } }
+        - { name: mac, in: query, schema: { type: string }, description: "MAC address of the device, when known" }
+        - { name: state, in: query, schema: { type: string, enum: [bound, released, expired, declined] } }
+        - { name: q, in: query, schema: { type: string }, description: "Search address, DUID, MAC, host name" }
+        - { name: all, in: query, schema: { type: boolean }, description: "Include released/expired" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Lease6" } }
+  /dhcp/v6/leases/{scope}/{ip}:
+    parameters:
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: ip, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Release a DHCPv6 lease now (leases.write). The client learns it at its next renewal.
+      responses:
+        "204": { description: Released }
+        "404": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/leases/{scope}/{ip}/reserve:
+    parameters:
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: ip, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Turn a DHCPv6 lease into a reservation (leases.write)
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reservation6" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dhcp/devices:
     get:
       summary: Devices seen on the network (MAC of an active lease), the newest first. Learned on each node every 30 s; devices present at the first check are dated from that check.
@@ -1516,6 +2051,58 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Device" }
         "404": { $ref: "#/components/responses/Problem" }
+  /devices:
+    get:
+      summary: Every device known (leases, reservations, DNS questions, names given by the users), the most recently active first
+      description: >
+        Built from what this node knows, without scanning the network. A device with a fixed address appears by its IP address
+        when it has asked this node a DNS question within the last 24 hours (memory of this node), or once it has a name.
+      responses:
+        "200":
+          description: OK (10000 devices at most, `total` counts them all)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/InventoryDevice" } }
+                  total: { type: integer }
+  /devices/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, description: "MAC address, or IP address of a device without a known MAC" }
+    get:
+      summary: One device
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InventoryDevice" }
+        "404": { $ref: "#/components/responses/Problem" }
+    put:
+      summary: Set the name, note and tags of a device (leases.write). All empty removes them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceLabel" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceLabel" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Forget a device (leases.write)
+      description: >
+        Removes its name, note and tags, and hides it until it is active again (it then counts as a new device). Refused (409)
+        for an active device and for one with a reservation.
+      responses:
+        "204": { description: Forgotten }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dhcp/wake:
     post:
       summary: Wake-on-LAN (leases.write)
@@ -1833,6 +2420,11 @@ paths:
                   reason: { type: string, description: "e.g. liste « OISD », règle manuelle, liste blanche" }
                   matched: { type: string, description: "Domain of the list entry that matched" }
                   policyActive: { type: boolean, description: "Blocking applies to this client" }
+                  rewrite: { type: string, description: "Not blocked, but answered as an alias of this host (safe search)" }
+                  other:
+                    type: array
+                    items: { type: string }
+                    description: "Service and safe search rules about this name that do not apply to this client now"
   /blocking/lists:
     get:
       summary: Subscribed lists
@@ -1943,6 +2535,73 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BlockPolicy" }
+  /blocking/services:
+    get:
+      summary: Catalogue of the services that can be blocked, what is blocked everywhere, and the rules by target and hour
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [catalog, global, rules]
+                properties:
+                  catalog: { type: array, items: { $ref: "#/components/schemas/BlockService" } }
+                  global: { $ref: "#/components/schemas/ServiceSet" }
+                  rules: { type: array, items: { $ref: "#/components/schemas/ServiceRule" } }
+  /blocking/services/global:
+    put:
+      summary: Services blocked and safe search forced for every client, always (config.write)
+      description: >
+        A blocking policy that turns blocking off for a target (interface, VLAN, network) also leaves it out of this.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceSet" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceSet" }
+  /blocking/services/rules:
+    post:
+      summary: Block services or force safe search for a target, at some hours or always (config.write)
+      description: >
+        Rules add up. A policy that turns blocking off for a more precise target wins over the rule.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRuleInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceRule" }
+  /blocking/services/rules/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Update a service rule (config.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRuleInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceRule" }
+    delete:
+      summary: Remove a service rule (config.write)
+      responses:
+        "204": { description: Deleted }
   /blocking/policies/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2106,7 +2765,7 @@ paths:
         - { name: client, in: query, schema: { type: string }, description: "Client IP or network (CIDR)" }
         - { name: type, in: query, schema: { type: string }, description: "A, AAAA, MX..." }
         - { name: rcode, in: query, schema: { type: string }, description: "NOERROR, NXDOMAIN, SERVFAIL, REFUSED" }
-        - { name: source, in: query, schema: { type: string, enum: [local, cache, forwarder, blocked, refused, error] } }
+        - { name: source, in: query, schema: { type: string, enum: [local, cache, stale, forwarder, blocked, safesearch, refused, error] } }
         - { name: cname, in: query, schema: { type: boolean }, description: "Only queries whose first answer is an alias (CNAME)" }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
@@ -2153,7 +2812,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LogSettings" }
     put:
-      summary: Update log settings (config.write)
+      summary: Update log settings (config.write; step-up required to disable a log or keep it for less time)
       requestBody:
         required: true
         content:
@@ -2226,6 +2885,122 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RestoreResult" }
+  /backup/destinations:
+    get:
+      summary: Places outside the server where the daily encrypted backup is copied, with the last result on this node (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, sends, autoBackup]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/BackupDestination" } }
+                  sends: { type: boolean, description: "This node sends (single node or primary)" }
+                  autoBackup: { type: boolean, description: "Daily backups are on: without them nothing is sent" }
+    post:
+      summary: Add a destination (admin, step-up)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupDestinationInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupDestination" }
+  /backup/destinations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Update a destination (admin, step-up)
+      description: >
+        An empty secret keeps the saved one, only for the same server and account (type, endpoint, region, bucket,
+        access key, host, port, user, host key): otherwise it must be typed again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupDestinationInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupDestination" }
+    delete:
+      summary: Remove a destination (admin, step-up); the files already sent stay there
+      responses:
+        "204": { description: Deleted }
+  /backup/destinations/test:
+    post:
+      summary: Test a destination, saved or not (admin, step-up, any node)
+      description: >
+        Writes a small file, lists it, reads it and deletes it. SFTP: while the key of the server is not the one in
+        hostKey, nothing is sent and the answer carries the key and its fingerprint, to be confirmed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/BackupDestinationInput"
+                - type: object
+                  properties:
+                    id: { type: string, description: "Saved destination whose secret is used when secret is empty" }
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, error, hostKey, fingerprint, changed]
+                properties:
+                  ok: { type: boolean }
+                  error: { type: string }
+                  hostKey: { type: string, description: "SFTP: key to confirm, empty otherwise" }
+                  fingerprint: { type: string, example: "SHA256:…" }
+                  changed: { type: boolean, description: "Another key had been confirmed for this server" }
+  /backup/destinations/{id}/send:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Make a backup and send it now (admin, step-up, primary only)
+      description: Replaces the copy of the day. Runs in the background, see sending and state of the destination.
+      responses:
+        "202": { description: Started }
+  /backup/destinations/{id}/files:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Leazone backups found on a destination, newest first (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/BackupCopy" } }
+  /backup/destinations/{id}/files/{name}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Read a backup from a destination, to restore it (admin, step-up, 32 MB max)
+      responses:
+        "200":
+          description: The file
+          content:
+            application/yaml:
+              schema: { type: string }
   /backups:
     get:
       summary: Automatic daily backups kept in /data/backups (admin). Needs LEAZONE_BACKUP_PASSWORD_FILE.
@@ -2308,6 +3083,14 @@ components:
         passkeysAvailable: { type: boolean }
         passkeysUnavailableReason: { type: string }
         selfSignedCertificate: { type: boolean, description: "Show the warning banner" }
+        sso:
+          type: object
+          description: Login at an identity provider; absent when it is off
+          required: [name, available]
+          properties:
+            name: { type: string }
+            available: { type: boolean, description: "false when the interface is not open at its public address" }
+            unavailableReason: { type: string }
 
     GeneralSettings:
       type: object
@@ -2464,6 +3247,18 @@ components:
         totpAllowed:
           type: boolean
           description: "The security policy accepts TOTP as a second factor (step-up, enrollment)."
+        hasPassword: { type: boolean, description: "false for an account created by single sign-on" }
+        passwordStepUp: { type: boolean, description: "Step-up with the password (no usable passkey or TOTP)" }
+        ssoStepUp: { type: boolean, description: "Step-up by a new login at the identity provider" }
+        sso:
+          description: Linked account of the identity provider (null when none)
+          oneOf:
+            - type: object
+              required: [label, linkedAt]
+              properties:
+                label: { type: string }
+                linkedAt: { type: string, format: date-time }
+            - type: "null"
 
     Passkey:
       type: object
@@ -2509,6 +3304,57 @@ components:
         totpEnabled: { type: boolean }
         createdAt: { type: string, format: date-time }
         lastLoginAt: { type: [string, "null"], format: date-time }
+        hasPassword: { type: boolean, description: "false for an account created by single sign-on" }
+        ssoLabel: { type: [string, "null"], description: "Linked account of the identity provider" }
+
+    SsoBegin:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, description: "Address of the identity provider to open" }
+
+    SsoGroupRole:
+      type: object
+      required: [group, role]
+      properties:
+        group: { type: string, maxLength: 256 }
+        role: { $ref: "#/components/schemas/Role" }
+
+    SsoCommon:
+      type: object
+      required: [enabled, name, issuer, clientId, publicClient, scopes, caPem, autoCreate, groupsClaim, groups, defaultRole, syncRole, trustMfa, acrValues]
+      properties:
+        enabled: { type: boolean }
+        name: { type: string, maxLength: 40, description: "Shown on the login button" }
+        issuer: { type: string, description: "https:// address, exactly as announced by the provider" }
+        clientId: { type: string }
+        publicClient: { type: boolean, description: "No client secret" }
+        scopes: { type: array, items: { type: string }, description: "openid is always asked" }
+        caPem: { type: string, description: "Certificates of an internal authority (PEM)" }
+        autoCreate: { type: boolean, description: "Create an account at the first login of an unknown identity" }
+        groupsClaim: { type: string, description: "Claim of the ID token with the groups; a.b reads b inside a" }
+        groups: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/SsoGroupRole" } }
+        defaultRole: { type: string, enum: ["", readonly], description: "Without a matching group; empty = no access" }
+        syncRole: { type: boolean, description: "Apply the groups at each login. The last admin with a password keeps the role." }
+        trustMfa: { type: boolean, description: "The provider checks the second factor: the local one is not asked" }
+        acrValues: { type: array, maxItems: 10, items: { type: string }, description: "With trustMfa, accepted acr values" }
+
+    SsoInput:
+      allOf:
+        - $ref: "#/components/schemas/SsoCommon"
+        - type: object
+          properties:
+            clientSecret: { type: string, description: "Write-only; empty keeps the saved one" }
+
+    SsoSettings:
+      allOf:
+        - $ref: "#/components/schemas/SsoCommon"
+        - type: object
+          required: [secretSaved, redirectUri, linkedUsers]
+          properties:
+            secretSaved: { type: boolean }
+            redirectUri: { type: string, description: "To register at the provider; empty without a public https:// address" }
+            linkedUsers: { type: integer }
 
     SecuritySettings:
       type: object
@@ -2682,6 +3528,81 @@ components:
         result: { type: string, enum: [success, failure] }
         details: { type: object }
 
+    HistoryEntry:
+      type: object
+      required: [id, ts, nodeId, actor, ip, action, target, tables, rows, undoable]
+      properties:
+        id: { type: string }
+        ts: { type: string, format: date-time }
+        nodeId: { type: string, description: "Node where the change was made (cluster)" }
+        actor: { type: string }
+        ip: { type: string }
+        action: { type: string, example: dns.record.update, description: "Same names as the audit log" }
+        target: { type: string }
+        tables: { type: array, items: { type: string }, example: [records] }
+        rows: { type: integer, description: "Rows changed" }
+        undoable: { type: boolean, description: "Nothing rules the undo out beforehand; a later change of the same rows still can" }
+        reason:
+          type: string
+          enum: [undone, restore, before-restore, size, lost, empty]
+          description: >-
+            Why it cannot be undone: already undone, a restore of a backup, made before one, too large to be kept, lost
+            in a change of primary, nothing left to undo
+        undoneBy:
+          type: object
+          required: [id, ts, actor]
+          properties:
+            id: { type: string }
+            ts: { type: string, format: date-time }
+            actor: { type: string }
+        undid:
+          type: object
+          description: What this undo undid
+          required: [action, target, count, revert]
+          properties:
+            action: { type: string }
+            target: { type: string }
+            count: { type: integer }
+            revert: { type: boolean }
+
+    HistoryChange:
+      type: object
+      description: One row, with the fields that differ
+      required: [table, label, op, fields]
+      properties:
+        table: { type: string, example: records }
+        label: { type: string, example: www.maison.lan A }
+        op: { type: string, enum: [create, update, delete] }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string }
+              before: { description: "Any JSON value; null when absent" }
+              after: { description: "Any JSON value; null when absent" }
+
+    HistoryUndoRequest:
+      type: object
+      properties:
+        dryRun: { type: boolean, default: false, description: "Check everything, change nothing" }
+        last: { type: string, description: "`last` of the preview: 409 when a change was made since (revert)" }
+
+    HistoryUndoResult:
+      type: object
+      required: [count, rows, changes, warnings, stepUp, last, action, target]
+      properties:
+        id: { type: string, description: "Entry of the undo (absent for a dry run)" }
+        count: { type: integer, description: "Entries undone" }
+        rows: { type: integer, description: "Rows changed" }
+        changes: { type: array, items: { $ref: "#/components/schemas/HistoryChange" }, description: "The first 200" }
+        warnings: { type: array, items: { type: string } }
+        stepUp: { type: boolean, description: "A confirmation of identity is needed" }
+        last: { type: string, description: "Newest entry of the history" }
+        action: { type: string }
+        target: { type: string }
+
     NetAddress:
       type: object
       properties:
@@ -2726,6 +3647,8 @@ components:
         recursionNetworks: { type: array, items: { type: string }, description: "CIDR allowed to use recursion (forwarders). Local zones answer everyone." }
         extraListenAddresses: { type: array, items: { type: string }, description: "Extra IPs to listen on (e.g. 127.0.0.1). The unspecified addresses 0.0.0.0 and :: are refused." }
         recursive: { type: boolean, description: "Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false." }
+        serveStale: { type: boolean, description: "Answer from an expired cache entry (TTL 30 s, RFC 8767) when the upstreams do not answer. Default true. Omitted: unchanged." }
+        staleMaxAge: { type: integer, minimum: 60, maximum: 604800, description: "Longest time (seconds) after its expiry that an entry may be served. Default 86400. Omitted: unchanged." }
 
     DnsStatus:
       type: object
@@ -2738,6 +3661,7 @@ components:
             entries: { type: integer }
             hits: { type: integer }
             misses: { type: integer }
+            stale: { type: integer, description: "Answers given from an expired entry" }
         forwarders:
           type: array
           items:
@@ -2752,8 +3676,9 @@ components:
       type: object
       properties:
         rcode: { type: string, example: NOERROR }
-        source: { type: string, enum: [local, cache, forwarder, blocked, refused, error] }
+        source: { type: string, enum: [local, cache, stale, forwarder, blocked, safesearch, refused, error] }
         forwarder: { type: string }
+        view: { type: string, description: "Name of the view of the client, absent when it is in none" }
         latencyMs: { type: number }
         answers: { type: array, items: { type: string }, description: "Records in presentation format" }
         authority: { type: array, items: { type: string } }
@@ -2778,9 +3703,65 @@ components:
         ttl: { type: integer, description: "Default TTL of records" }
         soa: { $ref: "#/components/schemas/Soa" }
         serial: { type: integer }
+        transfer: { $ref: "#/components/schemas/ZoneTransfer" }
         recordCount: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+
+    ZoneTransfer:
+      type: object
+      properties:
+        networks: { type: array, items: { type: string }, description: "Addresses or networks (CIDR) that may copy the zone" }
+        keys: { type: array, items: { type: string }, description: "Ids of TSIG keys of usage transfer" }
+        notify: { type: array, items: { type: string }, description: "IP or IP:port of the servers told of each change (NOTIFY)" }
+
+    SecondaryZone:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string, example: example.org }
+        kind: { type: string, enum: [primary, reverse], description: "Kind of the name: domain or reverse zone" }
+        primaries: { type: array, items: { type: string }, description: "IP:port, in the order tried" }
+        tsigKeyId: { type: string, description: "Key that signs the transfers, empty = none" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        status: { $ref: "#/components/schemas/SecondaryZoneStatus" }
+
+    SecondaryZoneStatus:
+      type: object
+      description: Copy held by this node (each node of a cluster has its own)
+      properties:
+        state:
+          type: string
+          enum: [ok, late, empty, expired]
+          description: "late: served, but the last check failed. empty: never copied. expired: not confirmed for longer than the SOA allows. The last two answer SERVFAIL."
+        refreshing: { type: boolean }
+        serial: { type: integer }
+        records: { type: integer }
+        signed: { type: boolean, description: "DNSSEC signatures copied with the zone" }
+        primary: { type: string, description: "Server of the last copy" }
+        transferredAt: { type: [string, "null"], format: date-time }
+        checkedAt: { type: [string, "null"], format: date-time, description: "Last time a primary confirmed the copy" }
+        nextCheckAt: { type: [string, "null"], format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+        error: { type: string, description: "Error of the last check, empty = none" }
+
+    SecondaryZoneInput:
+      type: object
+      required: [primaries]
+      properties:
+        name: { type: string, description: "Read at creation only. For a reverse zone, may be a network like 192.168.1.0/24" }
+        primaries: { type: array, items: { type: string }, description: "IP or IP:port, 5 at most" }
+        tsigKeyId: { type: string }
+
+    SecondaryRecord:
+      type: object
+      properties:
+        name: { type: string, description: "Relative to the zone, @ for the apex" }
+        fqdn: { type: string }
+        type: { type: string }
+        ttl: { type: integer }
+        value: { type: string }
 
     ZoneInput:
       type: object
@@ -2805,6 +3786,7 @@ components:
         data: { $ref: "#/components/schemas/RecordData" }
         value: { type: string, description: "Data in presentation format, e.g. '10 mail.maison.lan.'" }
         source: { type: string, enum: [manual, dhcp] }
+        viewId: { type: string, description: "View the record is limited to, empty = every client" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
@@ -2816,6 +3798,33 @@ components:
         type: { $ref: "#/components/schemas/RecordType" }
         ttl: { type: [integer, "null"] }
         data: { $ref: "#/components/schemas/RecordData" }
+        viewId:
+          type: [string, "null"]
+          description: >-
+            Limits an A, AAAA or CNAME record to the clients of a view (empty = every client; absent on an update: unchanged).
+            For a name with records of its view, a client gets none of the default A, AAAA and CNAME records of that name.
+
+    DnsView:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string, example: VPN }
+        networks: { type: array, items: { type: string }, example: ["10.8.0.0/24"] }
+        records: { type: integer, description: "Records limited to this view" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    DnsViewInput:
+      type: object
+      required: [name, networks]
+      properties:
+        name: { type: string, maxLength: 50 }
+        networks:
+          type: array
+          items: { type: string }
+          minItems: 1
+          maxItems: 100
+          description: CIDRs. A network can only be in one view; the most specific one that contains a client gives its view.
 
     RecordData:
       type: object
@@ -2852,13 +3861,19 @@ components:
       type: string
       enum: [hmac-sha256, hmac-sha512]
 
+    TsigUsage:
+      type: string
+      enum: [update, transfer]
+      description: "update: changes records (dynamic updates). transfer: signs the copies of zones. A key never does both."
+
     TsigKey:
       type: object
       properties:
         id: { type: string }
         name: { type: string, example: cert-manager, description: "Key name (without the final dot)" }
         algorithm: { $ref: "#/components/schemas/TsigAlgorithm" }
-        zones: { type: array, items: { type: string }, description: "Zone ids the key may change" }
+        usage: { $ref: "#/components/schemas/TsigUsage" }
+        zones: { type: array, items: { type: string }, description: "Zone ids the key may change (usage update)" }
         names: { type: array, items: { type: string }, description: "Name patterns relative to the zone (* = any characters); empty = every name" }
         types: { type: array, items: { $ref: "#/components/schemas/RecordType" }, description: "Record types; empty = every type" }
         createdAt: { type: string, format: date-time }
@@ -2866,11 +3881,12 @@ components:
 
     TsigKeyInput:
       type: object
-      required: [zones]
       properties:
         name: { type: string, description: "Read at creation only", example: cert-manager }
         algorithm: { $ref: "#/components/schemas/TsigAlgorithm" }
-        zones: { type: array, items: { type: string }, minItems: 1 }
+        usage: { $ref: "#/components/schemas/TsigUsage", description: "Read at creation only, update by default" }
+        secret: { type: string, description: "Base64 secret of a key made on another server (usage transfer, creation only); empty = a new one" }
+        zones: { type: array, items: { type: string }, description: "At least one for the usage update, ignored for transfer" }
         names: { type: array, items: { type: string }, example: ["_acme-challenge", "_acme-challenge.*"] }
         types: { type: array, items: { $ref: "#/components/schemas/RecordType" }, example: [TXT] }
 
@@ -3131,7 +4147,7 @@ components:
 
     DHCP6Status:
       type: object
-      required: [enabled, listening, port, interfaces, answered, stateful, ignored, lastRequest]
+      required: [enabled, listening, port, interfaces, answered, stateful, assigned, ignored, lastRequest]
       properties:
         enabled: { type: boolean }
         listening: { type: boolean }
@@ -3147,7 +4163,8 @@ components:
               joined: { type: boolean, description: "Multicast group ff02::1:2 joined on this node" }
               error: { type: string }
         answered: { type: integer }
-        stateful: { type: integer, description: "Address requests received (Solicit, Request...): not served, stateless only" }
+        stateful: { type: integer, description: "Address requests left unanswered (Solicit, Request...): no IPv6 scope for the network, or client of the other node" }
+        assigned: { type: integer, description: "Answers to the clients asking for an address" }
         ignored: { type: integer }
         lastRequest: { type: string, format: date-time, nullable: true }
 
@@ -3157,6 +4174,76 @@ components:
       properties:
         settings: { $ref: "#/components/schemas/DHCP6Settings" }
         status: { $ref: "#/components/schemas/DHCP6Status" }
+
+    Scope6Input:
+      type: object
+      required: [name, network, rangeStart, rangeEnd]
+      properties:
+        name: { type: string }
+        enabled: { type: boolean, default: true }
+        network: { type: string, description: "IPv6 prefix, /64 to /120, global or ULA" }
+        rangeStart: { type: string }
+        rangeEnd: { type: string, description: "65536 addresses at most" }
+        exclusions: { type: array, items: { $ref: "#/components/schemas/IpRange" } }
+        preferredLifetime: { type: integer, description: "Seconds (default 43200)" }
+        validLifetime: { type: integer, description: "Seconds (default 86400)" }
+        dnsServers: { type: array, items: { type: string }, description: "Empty: those of the DHCPv6 service" }
+        domain: { type: string, description: "Search domain; empty: those of the DHCPv6 service" }
+        rapidCommit: { type: boolean, description: "Accept the two-message exchange (RFC 8415, Rapid Commit)" }
+        ddnsEnabled: { type: boolean, default: true, description: "Register AAAA and PTR records of the leases" }
+        ddnsDomain: { type: string }
+    Scope6:
+      allOf:
+        - $ref: "#/components/schemas/Scope6Input"
+        - type: object
+          required: [id, enabled, exclusions, preferredLifetime, validLifetime, dnsServers, domain, rapidCommit, ddnsEnabled, ddnsDomain, size, used, activeLeases, reverseZones, interface]
+          properties:
+            id: { type: string }
+            size: { type: integer, description: "Addresses in the range minus exclusions" }
+            used: { type: integer, description: "Leased, declined or reserved addresses of the range" }
+            activeLeases: { type: integer }
+            reverseZones: { type: array, items: { type: string } }
+            interface: { type: string, description: "Interface of this node on the network, empty when none" }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    Reservation6Input:
+      type: object
+      required: [scopeId, ip]
+      properties:
+        scopeId: { type: string }
+        ip: { type: string }
+        duid: { type: string, description: "Hexadecimal DUID (separators accepted)" }
+        mac: { type: string, description: "Used when the MAC address of the client is known (DUID-LL/LLT, relay option 79, neighbor table)" }
+        hostname: { type: string }
+        description: { type: string }
+    Reservation6:
+      allOf:
+        - $ref: "#/components/schemas/Reservation6Input"
+        - type: object
+          required: [id, scopeName, duid, mac, hostname, description]
+          properties:
+            id: { type: string }
+            scopeName: { type: string }
+            createdAt: { type: string, format: date-time }
+    Lease6:
+      type: object
+      required: [scopeId, scopeName, ip, duid, iaid, mac, hostname, deviceName, state, starts, ends, relay, reserved, dnsName]
+      properties:
+        scopeId: { type: string }
+        scopeName: { type: string }
+        ip: { type: string }
+        duid: { type: string }
+        iaid: { type: string, description: "Interface of the device that asked (hexadecimal)" }
+        mac: { type: string, description: "Empty when not known" }
+        hostname: { type: string }
+        deviceName: { type: string, description: "Name given to the device by a user (page Appareils)" }
+        state: { type: string, enum: [bound, released, expired, declined] }
+        starts: { type: string, format: date-time }
+        ends: { type: string, format: date-time, description: "End of the valid lifetime" }
+        relay: { type: string, description: "Relay address, empty when none" }
+        reserved: { type: boolean }
+        dnsName: { type: [string, "null"], description: "FQDN registered in DNS" }
+        servedBy: { type: string, description: "Cluster only: name of the node that last gave or renewed the lease" }
 
     Device:
       type: object
@@ -3178,6 +4265,7 @@ components:
         mac: { type: string }
         clientId: { type: string }
         hostname: { type: string }
+        deviceName: { type: string, description: "Name given to the device by a user (page Appareils)" }
         state: { type: string, enum: [offered, bound, released, expired, declined] }
         starts: { type: string, format: date-time }
         ends: { type: string, format: date-time }
@@ -3187,6 +4275,36 @@ components:
         reserved: { type: boolean }
         dnsName: { type: [string, "null"], description: "FQDN registered in DNS" }
         servedBy: { type: string, description: "Cluster only: name of the node that last gave or renewed the lease" }
+
+    DeviceLabel:
+      type: object
+      required: [name, note, tags]
+      properties:
+        name: { type: string, maxLength: 64 }
+        note: { type: string, maxLength: 1000 }
+        tags: { type: array, maxItems: 10, items: { type: string, maxLength: 32 } }
+
+    InventoryDevice:
+      type: object
+      required: [id, mac, name, hostname, note, tags, ips, manufacturer, randomMac, scopeId, scopeName, vlanId, firstSeen, lastSeen, active, reserved, source]
+      properties:
+        id: { type: string, description: "MAC address, or IP address when the MAC is not known" }
+        mac: { type: string }
+        name: { type: string, description: "Given by a user" }
+        hostname: { type: string, description: "Sent by the device (DHCP) or set in its reservation" }
+        note: { type: string }
+        tags: { type: array, items: { type: string } }
+        ips: { type: array, items: { type: string }, description: "Addresses held now, else the last one known" }
+        manufacturer: { type: string, description: "From the IEEE listing embedded in Leazone; empty when unknown or for a random MAC" }
+        randomMac: { type: boolean, description: "Locally administered MAC address (random, private address)" }
+        scopeId: { type: string }
+        scopeName: { type: string }
+        vlanId: { type: [integer, "null"] }
+        firstSeen: { type: [string, "null"], format: date-time }
+        lastSeen: { type: [string, "null"], format: date-time, description: "Last lease given or renewed, or last DNS question to this node" }
+        active: { type: boolean, description: "Holds a lease now, or asked this node a DNS question within the last hour" }
+        reserved: { type: boolean }
+        source: { type: string, enum: [dhcp, reservation, dns, label] }
 
     TechnitiumImportInput:
       type: object
@@ -3342,6 +4460,7 @@ components:
         queries: { type: integer, description: "Queries checked since start (this node)" }
         blocked: { type: integer }
         percent: { type: number }
+        rewritten: { type: integer, description: "Answers forced to a safe search" }
         top:
           type: array
           items:
@@ -3387,21 +4506,75 @@ components:
         enabled: { type: boolean, description: "true: blocking on for this target, false: off" }
         comment: { type: string }
         schedule:
-          type: [object, "null"]
-          description: >
-            Hours when the policy applies, in the server time zone (null = always). Outside them, the next policy that
-            matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days
-            name the day the window starts).
-          required: [days, from, to]
-          properties:
-            days: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "1 = Monday … 7 = Sunday" }
-            from: { type: string, example: "21:00" }
-            to: { type: string, example: "07:00" }
+          oneOf:
+            - $ref: "#/components/schemas/BlockSchedule"
+            - type: "null"
+
+    BlockSchedule:
+      type: object
+      description: >
+        Hours when the policy or the rule applies, in the server time zone (null = always). Outside them, the next
+        policy that matches (wider network, VLAN, interface) or the default applies. to before from spans midnight
+        (the days name the day the window starts).
+      required: [days, from, to]
+      properties:
+        days: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "1 = Monday … 7 = Sunday" }
+        from: { type: string, example: "21:00" }
+        to: { type: string, example: "07:00" }
 
     BlockPolicy:
       allOf:
         - $ref: "#/components/schemas/BlockPolicyInput"
         - type: object
+          properties:
+            id: { type: string }
+
+    BlockService:
+      type: object
+      required: [id, name, category, domains, note]
+      properties:
+        id: { type: string, example: tiktok }
+        name: { type: string, example: TikTok }
+        category: { type: string, enum: [social, messaging, video, games, ai] }
+        domains: { type: array, items: { type: string }, description: "Blocked with their sub-domains" }
+        note: { type: string, description: "What else is affected, or what still works (French); empty: nothing to know" }
+
+    SafeSearch:
+      type: object
+      required: [google, bing, duckduckgo, youtube]
+      properties:
+        google: { type: boolean }
+        bing: { type: boolean }
+        duckduckgo: { type: boolean }
+        youtube: { type: string, enum: ["", moderate, strict], description: "Restricted mode; empty: off" }
+
+    ServiceSet:
+      type: object
+      required: [services, safeSearch]
+      properties:
+        services: { type: array, items: { type: string }, description: "Ids of the catalogue" }
+        safeSearch: { $ref: "#/components/schemas/SafeSearch" }
+
+    ServiceRuleInput:
+      allOf:
+        - $ref: "#/components/schemas/ServiceSet"
+        - type: object
+          required: [targetKind]
+          properties:
+            targetKind: { type: string, enum: [all, interface, vlan, network] }
+            target: { type: string, description: "Interface name, VLAN number or CIDR; empty for all" }
+            enabled: { type: boolean, default: true }
+            comment: { type: string }
+            schedule:
+              oneOf:
+                - $ref: "#/components/schemas/BlockSchedule"
+                - type: "null"
+
+    ServiceRule:
+      allOf:
+        - $ref: "#/components/schemas/ServiceRuleInput"
+        - type: object
+          required: [id, enabled]
           properties:
             id: { type: string }
 
@@ -3437,7 +4610,7 @@ components:
         generatedAt: { type: string, format: date-time }
         node: { type: string }
         uptimeSeconds: { type: integer }
-        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> host name of its active DHCP lease" }
+        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> name given to the device, else host name of its active DHCP lease" }
         dns:
           type: object
           properties:
@@ -3531,6 +4704,7 @@ components:
           properties:
             selfSignedCertificate: { type: boolean, description: "The browser sees the self-signed certificate (false behind a trusted proxy)" }
             dnsListeners: { type: array, items: { $ref: "#/components/schemas/DnsListener" } }
+            recursive: { type: boolean, description: "Recursive resolution is on: no global forwarder needed" }
         blocking:
           type: [object, "null"]
           description: "null when the module is off"
@@ -3551,15 +4725,17 @@ components:
         since: { type: [string, "null"], format: date-time, description: "Start of the oldest hour with data in the period" }
         retentionDays: { type: integer }
         names: { type: boolean, description: "false: the DNS query log is off, top lists only cover the last 24 h" }
-        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> host name of its active DHCP lease" }
+        clientNames: { type: object, additionalProperties: { type: string }, description: "Top client address -> name given to the device, else host name of its active DHCP lease" }
         dns:
           type: object
           properties:
             queries: { type: integer }
             cached: { type: integer }
+            stale: { type: integer, description: "Answers from expired cache entries (the upstreams did not answer)" }
             local: { type: integer }
             forwarded: { type: integer }
             blocked: { type: integer }
+            safeSearch: { type: integer, description: "Search engines answered with their filtered version" }
             refused: { type: integer }
             failed: { type: integer, description: "SERVFAIL or error" }
             nxdomain: { type: integer }
@@ -3576,9 +4752,11 @@ components:
                   t: { type: string, format: date-time }
                   queries: { type: integer }
                   cached: { type: integer }
+                  stale: { type: integer }
                   local: { type: integer }
                   forwarded: { type: integer }
                   blocked: { type: integer }
+                  safeSearch: { type: integer }
                   other: { type: integer, description: "Refused and errors" }
                   nxdomain: { type: integer }
                   servfail: { type: integer }
@@ -3752,12 +4930,12 @@ components:
         clientName:
           type: string
           description: >
-            Host name of the client's active DHCP lease (now, not at the time of the query). Absent when the
-            client has no active lease with a host name.
+            Name given to the device, else host name of the client's active DHCP lease (now, not at the time of
+            the query). Absent when there is neither.
         name: { type: string }
         type: { type: string, description: "Type asked by the client (QTYPE)" }
         rcode: { type: string }
-        source: { type: string, enum: [local, cache, forwarder, blocked, refused, error] }
+        source: { type: string, enum: [local, cache, stale, forwarder, blocked, safesearch, refused, error] }
         latencyMs: { type: number }
         answer: { type: string, description: "First answer (short), if any" }
 
@@ -3783,6 +4961,7 @@ components:
         dhcpEvents: { type: boolean, default: true }
         retentionDays: { type: integer, minimum: 1, maximum: 365, default: 7 }
         maxSizeMb: { type: integer, minimum: 10, maximum: 100000, default: 500 }
+        historyDays: { type: integer, minimum: 1, maximum: 365, default: 90, description: "Days kept in the configuration history" }
 
     LogStatus:
       type: object
@@ -3792,6 +4971,68 @@ components:
         sizeBytes: { type: integer }
         oldest: { type: [string, "null"], format: date-time }
         dropped: { type: integer, description: "Entries not written (too many at once) since start" }
+
+    BackupDestinationFields:
+      type: object
+      required: [type, name, enabled, keep]
+      description: Only the fields of the type are used and kept.
+      properties:
+        type: { type: string, enum: [s3, sftp, folder] }
+        name: { type: string, maxLength: 60 }
+        enabled: { type: boolean }
+        keep: { type: integer, minimum: 1, maximum: 365, description: "Copies of this node kept there, one a day" }
+        endpoint: { type: string, description: "S3: https://server[:port]; empty = Amazon S3", example: "https://minio.lan:9000" }
+        region: { type: string, example: eu-west-3 }
+        bucket: { type: string }
+        prefix: { type: string, example: leazone }
+        accessKey: { type: string }
+        pathStyle: { type: boolean, description: "https://server/bucket instead of https://bucket.server" }
+        ca: { type: string, description: "S3: PEM certificate of a private authority" }
+        host: { type: string, description: SFTP }
+        port: { type: integer, description: "SFTP, 22 by default" }
+        user: { type: string }
+        auth: { type: string, enum: ["", password, key] }
+        hostKey: { type: string, description: "SFTP: confirmed key of the server (ssh-ed25519 AAAA…)" }
+        path: { type: string, description: "SFTP: folder on the server. folder: absolute path in the container" }
+
+    BackupDestinationInput:
+      allOf:
+        - $ref: "#/components/schemas/BackupDestinationFields"
+        - type: object
+          properties:
+            secret: { type: string, description: "S3 secret key, password or private key; empty = keep the saved one" }
+
+    BackupDestination:
+      allOf:
+        - $ref: "#/components/schemas/BackupDestinationFields"
+        - type: object
+          required: [id, secretSet, fingerprint, state, sending]
+          properties:
+            id: { type: string }
+            secretSet: { type: boolean }
+            fingerprint: { type: string, description: "SFTP: fingerprint of hostKey" }
+            sending: { type: boolean, description: "A send or a test is running" }
+            state:
+              type: object
+              description: Last result on this node (only the primary sends)
+              properties:
+                triedAt: { type: string, format: date-time }
+                sentAt: { type: string, format: date-time, description: "Last success" }
+                name: { type: string, description: "File of the last success" }
+                size: { type: integer }
+                error: { type: string, description: "Of the last try" }
+                warning: { type: string, description: "Sent, but old copies could not be deleted" }
+                fails: { type: integer, description: "Failures in a row; tried again after 15 minutes, then up to 2 hours" }
+
+    BackupCopy:
+      type: object
+      required: [name, size, node, date, mine]
+      properties:
+        name: { type: string }
+        size: { type: integer }
+        node: { type: string, description: "Name of the node, from the file name" }
+        date: { type: string, format: date }
+        mine: { type: boolean, description: "Sent by this node" }
 
     RestoreResult:
       type: object
@@ -3814,3 +5055,7 @@ components:
               username: { type: string }
               disabled: { type: boolean, description: "Deleted since the backup: restored disabled, without API tokens" }
               kept: { type: array, items: { type: string, enum: [password, disabled, role] } }
+        tsigKeys:
+          type: array
+          description: Names of the TSIG keys of the backup not restored (backup of this installation only), deleted here since.
+          items: { type: string }

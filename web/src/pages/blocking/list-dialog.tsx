@@ -12,15 +12,16 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { formatLabel, suggestedLists } from "@/lib/blocking"
 import { fieldError, formError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { urlHost } from "@/lib/net"
 
 type Form = { name: string; url: string; format: BlockListFormat }
 
 const formats: { value: BlockListFormat; help: string }[] = [
-  { value: "auto", help: "Leazone reconnaît le format tout seul." },
-  { value: "hosts", help: "Lignes « 0.0.0.0 domaine »." },
-  { value: "domains", help: "Un domaine par ligne." },
-  { value: "adblock", help: "Lignes « ||domaine^ »." },
+  { value: "auto", help: t("Leazone reconnaît le format tout seul.") },
+  { value: "hosts", help: t("Lignes « 0.0.0.0 domaine ».") },
+  { value: "domains", help: t("Un domaine par ligne.") },
+  { value: "adblock", help: t("Lignes « ||domaine^ ».") },
 ]
 
 /** Add or edit a subscribed list. */
@@ -48,7 +49,7 @@ export function ListDialog({
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.blockLists })
       void qc.invalidateQueries({ queryKey: qk.blockingStatus })
-      toast.success(list ? "Liste modifiée." : "Liste ajoutée. Téléchargement en cours…")
+      toast.success(list ? t("Liste modifiée.") : t("Liste ajoutée. Téléchargement en cours…"))
       onOpenChange(false)
     },
   })
@@ -73,9 +74,9 @@ export function ListDialog({
     e.preventDefault()
     const errs: Record<string, string> = {}
     const url = form.url.trim()
-    if (!form.name.trim()) errs.name = "Obligatoire."
-    if (!/^https?:\/\//i.test(url) || !urlHost(url)) errs.url = "Adresse http:// ou https:// complète."
-    else if (!list && urls.has(url)) errs.url = "Cette liste est déjà dans vos abonnements."
+    if (!form.name.trim()) errs.name = t("Obligatoire.")
+    if (!/^https?:\/\//i.test(url) || !urlHost(url)) errs.url = t("Adresse http:// ou https:// complète.")
+    else if (!list && urls.has(url)) errs.url = t("Cette liste est déjà dans vos abonnements.")
     setLocal(errs)
     if (Object.keys(errs).length) return
     save.mutate({ name: form.name.trim(), url, format: form.format, enabled: list ? list.enabled !== false : true })
@@ -86,15 +87,15 @@ export function ListDialog({
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>{list ? "Modifier la liste" : "Ajouter une liste"}</DialogTitle>
+            <DialogTitle>{list ? t("Modifier la liste") : t("Ajouter une liste")}</DialogTitle>
             <DialogDescription>
-              Liste publique de domaines à bloquer. Elle est téléchargée tout de suite, puis mise à jour régulièrement.
+              {t("Liste publique de domaines à bloquer. Elle est téléchargée tout de suite, puis mise à jour régulièrement.")}
             </DialogDescription>
           </DialogHeader>
 
           {!list && (
             <div className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">Suggestions</p>
+              <p className="text-xs font-medium text-muted-foreground">{t("Suggestions")}</p>
               <div className="flex flex-wrap gap-2">
                 {suggestedLists.map((s) => {
                   const added = urls.has(s.url)
@@ -105,7 +106,7 @@ export function ListDialog({
                       variant="outline"
                       size="sm"
                       disabled={added}
-                      title={added ? "Déjà ajoutée" : s.url}
+                      title={added ? t("Déjà ajoutée") : s.url}
                       onClick={() => {
                         set({ name: s.name, url: s.url, format: s.format })
                         setLocal({})
@@ -119,10 +120,10 @@ export function ListDialog({
             </div>
           )}
 
-          <Field label="Nom" htmlFor="bl-name" error={err("name")}>
-            <Input id="bl-name" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Publicités" />
+          <Field label={t("Nom")} htmlFor="bl-name" error={err("name")}>
+            <Input id="bl-name" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder={t("Publicités")} />
           </Field>
-          <Field label="Adresse (URL)" htmlFor="bl-url" error={err("url")}>
+          <Field label={t("Adresse (URL)")} htmlFor="bl-url" error={err("url")}>
             <Input
               id="bl-url"
               autoCapitalize="none"
@@ -133,7 +134,7 @@ export function ListDialog({
               placeholder="https://…"
             />
           </Field>
-          <Field label="Format" htmlFor="bl-format" help={formats.find((f) => f.value === form.format)?.help} error={err("format")}>
+          <Field label={t("Format")} htmlFor="bl-format" help={formats.find((f) => f.value === form.format)?.help} error={err("format")}>
             <Select value={form.format} onValueChange={(v) => set({ format: v as BlockListFormat })}>
               <SelectTrigger id="bl-format" className="w-full">
                 <SelectValue />
@@ -150,11 +151,11 @@ export function ListDialog({
           <FormError message={formError(save.error, ["name", "url", "format"])} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}
-              {list ? "Enregistrer" : "Ajouter"}
+              {list ? t("Enregistrer") : t("Ajouter")}
             </Button>
           </DialogFooter>
         </form>

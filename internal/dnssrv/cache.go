@@ -12,39 +12,57 @@ import (
 )
 
 // cache is an LRU of upstream answers with TTL clamping and negative caching
-// (RFC 2308).
+// (RFC 2308). An expired answer is kept for staleFor more: it is served when
+// the upstreams do not answer (RFC 8767).
 type cache struct {
 	mu     sync.Mutex
 	max    int
 	minTTL uint32
 	maxTTL uint32
 	negMax uint32
-	ll     *list.List
-	items  map[string]*list.Element
-	now    func() time.Time
-	hits   atomic.Uint64
-	misses atomic.Uint64
+	// staleFor is how long an expired answer may still be served (0 = never).
+	staleFor time.Duration
+	bytes    int // size of the answers held
+	ll       *list.List
+	items    map[string]*list.Element
+	now      func() time.Time
+	hits     atomic.Uint64
+	misses   atomic.Uint64
 }
 
 type cacheEntry struct {
 	key     string
 	qname   string
 	msg     *dns.Msg
+	size    int
 	stored  time.Time
 	expires time.Time
+	// Until retryAt, a failed or slow refresh of this expired answer is not
+	// tried again.
+	retryAt time.Time
 }
+
+const (
+	// staleTTL is the TTL of the records of an expired answer (RFC 8767 §4).
+	staleTTL = 30
+	// staleRetry is the pause after a failed refresh of an expired answer.
+	staleRetry = 30 * time.Second
+)
+
+// maxEntryBytes is the average size allowed per entry: the memory stays
+// bounded when many answers are large (up to 64 KB over TCP).
+const maxEntryBytes = 4096
 
 func newCache() *cache {
 	return &cache{ll: list.New(), items: map[string]*list.Element{}, now: time.Now}
 }
 
-func (c *cache) configure(max int, minTTL, maxTTL, negMax uint32) {
+func (c *cache) configure(max int, minTTL, maxTTL, negMax uint32, staleFor time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.max, c.minTTL, c.maxTTL, c.negMax = max, minTTL, maxTTL, negMax
-	for c.ll.Len() > c.max {
-		c.removeOldest()
-	}
+	c.staleFor = staleFor
+	c.shrink()
 }
 
 // cacheKey identifies an upstream answer. The CD bit is part of it: an
@@ -73,7 +91,7 @@ func (c *cache) clamp(ttl uint32) uint32 {
 }
 
 // ttlOf computes how long a response may be cached; ok=false: do not cache.
-func (c *cache) ttlOf(m *dns.Msg) (uint32, bool) {
+func (c *cache) ttlOf(qtype uint16, m *dns.Msg) (uint32, bool) {
 	if m.Truncated {
 		return 0, false
 	}
@@ -82,7 +100,7 @@ func (c *cache) ttlOf(m *dns.Msg) (uint32, bool) {
 	default:
 		return 0, false
 	}
-	if m.Rcode == dns.RcodeSuccess && len(m.Answer) > 0 {
+	if m.Rcode == dns.RcodeSuccess && answered(qtype, m.Answer) {
 		ttl := ^uint32(0)
 		for _, rr := range append(append([]dns.RR{}, m.Answer...), m.Ns...) {
 			if rr.Header().Ttl < ttl {
@@ -91,7 +109,8 @@ func (c *cache) ttlOf(m *dns.Msg) (uint32, bool) {
 		}
 		return c.clamp(ttl), true
 	}
-	// Negative answer: TTL from the SOA in the authority section.
+	// Negative answer: TTL from the SOA in the authority section, and from
+	// the CNAME chain that leads there.
 	neg := uint32(30)
 	for _, rr := range m.Ns {
 		if soa, ok := rr.(*dns.SOA); ok {
@@ -101,10 +120,22 @@ func (c *cache) ttlOf(m *dns.Msg) (uint32, bool) {
 			}
 		}
 	}
-	if neg > c.negMax {
-		neg = c.negMax
+	for _, rr := range m.Answer {
+		neg = min(neg, rr.Header().Ttl)
 	}
+	neg = min(neg, c.negMax)
 	return neg, neg > 0
+}
+
+// answered reports whether the answer section holds the type asked, not
+// only a CNAME chain that ends without it.
+func answered(qtype uint16, answer []dns.RR) bool {
+	for _, rr := range answer {
+		if qtype == dns.TypeANY || rr.Header().Rrtype == qtype {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *cache) set(q dns.Question, do, cd bool, m *dns.Msg) {
@@ -113,22 +144,24 @@ func (c *cache) set(q dns.Question, do, cd bool, m *dns.Msg) {
 	if c.max <= 0 {
 		return
 	}
-	ttl, ok := c.ttlOf(m)
-	if !ok {
+	key := cacheKey(q, do, cd)
+	ttl, ok := c.ttlOf(q.Qtype, m)
+	if !ok || ttl == 0 {
+		// Not to be kept. A real answer still replaces the one held, which
+		// is out of date.
+		if el, held := c.items[key]; held && (m.Rcode == dns.RcodeSuccess || m.Rcode == dns.RcodeNameError) {
+			c.remove(el)
+		}
 		return
 	}
 	now := c.now()
-	key := cacheKey(q, do, cd)
-	e := &cacheEntry{key: key, qname: strings.ToLower(q.Name), msg: m.Copy(), stored: now, expires: now.Add(time.Duration(ttl) * time.Second)}
+	e := &cacheEntry{key: key, qname: strings.ToLower(q.Name), msg: m.Copy(), size: m.Len(), stored: now, expires: now.Add(time.Duration(ttl) * time.Second)}
 	if el, ok := c.items[key]; ok {
-		el.Value = e
-		c.ll.MoveToFront(el)
-		return
+		c.remove(el)
 	}
 	c.items[key] = c.ll.PushFront(e)
-	for c.ll.Len() > c.max {
-		c.removeOldest()
-	}
+	c.bytes += e.size
+	c.shrink()
 }
 
 // get returns a copy of the cached answer with decremented TTLs.
@@ -143,8 +176,9 @@ func (c *cache) get(q dns.Question, do, cd bool) *dns.Msg {
 	e := el.Value.(*cacheEntry)
 	now := c.now()
 	if !now.Before(e.expires) {
-		c.ll.Remove(el)
-		delete(c.items, e.key)
+		if !now.Before(e.expires.Add(c.staleFor)) {
+			c.remove(el)
+		}
 		c.misses.Add(1)
 		return nil
 	}
@@ -173,13 +207,54 @@ func (c *cache) get(q dns.Question, do, cd bool) *dns.Msg {
 	return m
 }
 
-func (c *cache) removeOldest() {
-	el := c.ll.Back()
-	if el == nil {
-		return
+// stale returns a copy of an expired answer still held (nil: none), and
+// whether its last refresh failed too recently to try another one.
+func (c *cache) stale(q dns.Question, do, cd bool) (m *dns.Msg, wait bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.items[cacheKey(q, do, cd)]
+	if !ok {
+		return nil, false
 	}
+	e := el.Value.(*cacheEntry)
+	now := c.now()
+	if now.Before(e.expires) || !now.Before(e.expires.Add(c.staleFor)) {
+		return nil, false
+	}
+	c.ll.MoveToFront(el)
+	m = e.msg.Copy()
+	for _, sec := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
+		for _, rr := range sec {
+			if rr.Header().Rrtype != dns.TypeOPT {
+				rr.Header().Ttl = staleTTL
+			}
+		}
+	}
+	return m, now.Before(e.retryAt)
+}
+
+// refreshFailed notes that the expired answer held could not be refreshed
+// (or not in time): it is served without asking again for staleRetry.
+func (c *cache) refreshFailed(q dns.Question, do, cd bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[cacheKey(q, do, cd)]; ok {
+		el.Value.(*cacheEntry).retryAt = c.now().Add(staleRetry)
+	}
+}
+
+// shrink drops the least recently used entries over the limits.
+func (c *cache) shrink() {
+	for c.ll.Len() > c.max || c.bytes > c.max*maxEntryBytes {
+		c.remove(c.ll.Back())
+	}
+}
+
+func (c *cache) remove(el *list.Element) {
+	e := el.Value.(*cacheEntry)
 	c.ll.Remove(el)
-	delete(c.items, el.Value.(*cacheEntry).key)
+	c.bytes -= e.size
+	delete(c.items, e.key)
 }
 
 // flush removes everything (name == "") or name and its sub-names.
@@ -189,16 +264,16 @@ func (c *cache) flush(name string) int {
 	if name == "" {
 		n := c.ll.Len()
 		c.ll.Init()
+		c.bytes = 0
 		c.items = map[string]*list.Element{}
 		return n
 	}
 	name = strings.ToLower(dns.Fqdn(name))
 	n := 0
-	for k, el := range c.items {
+	for _, el := range c.items {
 		q := el.Value.(*cacheEntry).qname
 		if q == name || strings.HasSuffix(q, "."+name) {
-			c.ll.Remove(el)
-			delete(c.items, k)
+			c.remove(el)
 			n++
 		}
 	}

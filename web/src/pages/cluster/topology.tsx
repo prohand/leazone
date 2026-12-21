@@ -1,5 +1,8 @@
 import type { ClusterNode, ClusterView } from "@/api/types"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { LOCALE } from "@/lib/format"
+import { t } from "@/lib/i18n"
+import { clip, withoutPrefix, witnessTarget } from "@/lib/topology"
 import { cn } from "@/lib/utils"
 
 /*
@@ -20,14 +23,14 @@ const fill: Record<LinkState, string> = {
   down: "fill-destructive",
   unknown: "fill-muted-foreground",
 }
-const linkLabel: Record<LinkState, string> = { ok: "lien OK", down: "coupé", unknown: "inconnu d'ici" }
+const linkLabel: Record<LinkState, string> = { ok: t("lien OK"), down: t("coupé"), unknown: t("inconnu d'ici") }
 
 const roleLabel: Record<string, string> = {
-  primary: "primaire",
-  secondary: "secondaire",
-  standalone: "seul",
-  fenced: "isolé",
-  syncing: "synchro",
+  primary: t("primaire"),
+  secondary: t("secondaire"),
+  standalone: t("seul"),
+  fenced: t("isolé"),
+  syncing: t("synchro"),
 }
 
 const W = 640
@@ -70,15 +73,15 @@ function NodeBox({ n, cx, holdsVip }: { n?: ClusterNode; cx: number; holdsVip: b
       />
       <circle cx={x + 18} cy={y + 22} r={5} className={!n ? "fill-muted-foreground/40" : online ? "fill-success" : "fill-destructive"} />
       <text x={x + 30} y={y + 26} className="fill-foreground text-[14px] font-semibold">
-        {n ? (n.name || n.addr || "?").slice(0, 20) : "autre nœud"}
-        {n?.self ? " (ici)" : ""}
+        {n ? clip(n.name || n.addr || "?", n.self ? 14 : 20) : t("autre nœud")}
+        {n?.self ? t(" (ici)") : ""}
       </text>
       <text x={x + 18} y={y + 46} className="fill-muted-foreground font-mono text-[11px]">
-        {n?.addr ?? "jamais vu"}
+        {n?.addr ? clip(n.addr, 25) : t("jamais vu")}
       </text>
       <text x={x + 18} y={y + 64} className={cn("text-[11px] font-medium", primary ? "fill-brand" : "fill-muted-foreground")}>
         {n ? (online ? (roleLabel[n.role ?? ""] ?? n.role) : "injoignable") : ""}
-        {holdsVip ? " · tient l'IP virtuelle" : ""}
+        {holdsVip ? t(" · tient l'IP virtuelle") : ""}
       </text>
     </g>
   )
@@ -94,33 +97,38 @@ export function TopologyCard({ view }: { view: ClusterView }) {
 
   const peerLink: LinkState = !peer ? "unknown" : peer.online ? "ok" : "down"
   const selfWitness: LinkState = !hasWitness ? "unknown" : w?.reachable ? "ok" : "down"
-  // The witness container knows the primary: if it names the peer, the peer reached it.
-  const peerWitness: LinkState = hasWitness && peer && w?.primary && w.primary === peer.id && peer.online ? "ok" : "unknown"
+  // The witness container knows the name of the primary: if it is the peer, the peer reached it.
+  const peerWitness: LinkState = hasWitness && peer && w?.primary && w.primary === peer.name && peer.online ? "ok" : "unknown"
   // VIP holder: this node says whether it holds it; otherwise the primary (when it is the peer).
   const vipOnSelf = !!vip?.heldHere
   const vipOnPeer = !!vip && !vip.heldHere && peer?.role === "primary" && !!peer.online
   const vipX = vipOnSelf ? LEFT : vipOnPeer ? RIGHT : W / 2
   const height = hasWitness ? 300 : 200
+  // The boxes follow their text (width of a character: 7.3 in mono, about 6.8 otherwise).
+  const vipText = t("IP virtuelle {ip}", { ip: withoutPrefix(vip?.address ?? "") })
+  const vipW = Math.max(190, vipText.length * 7.3 + 32)
+  const witText = clip(`${t("Témoin")}${w?.mode === "ping" ? " (ping)" : ""}${w?.address ? ` · ${witnessTarget(w.address)}` : ""}`, 60)
+  const witW = Math.max(180, witText.length * 6.8 + 28)
 
   return (
     <Card className="my-4 gap-2" data-testid="cluster-topology">
       <CardHeader>
-        <CardTitle className="text-base">Schéma du cluster</CardTitle>
-        <CardDescription>Vu depuis ce nœud. Trait plein vert : lien OK ; rouge pointillé : coupé ; gris pointillé : inconnu d'ici.</CardDescription>
+        <CardTitle className="text-base">{t("Schéma du cluster")}</CardTitle>
+        <CardDescription>{t("Vu depuis ce nœud. Trait plein vert : lien OK ; rouge pointillé : coupé ; gris pointillé : inconnu d'ici.")}</CardDescription>
       </CardHeader>
       <CardContent>
         <svg
           viewBox={`0 ${vip ? 0 : 80} ${W} ${vip ? height : height - 80}`}
           className="mx-auto block w-full max-w-3xl"
           role="img"
-          aria-label={`Nœud ${self?.name ?? "local"} ${linkLabel[peerLink]} avec ${peer?.name ?? "l'autre nœud"}${hasWitness ? `, témoin ${linkLabel[selfWitness]}` : ""}${vip ? `, IP virtuelle ${vip.address}` : ""}`}
+          aria-label={`${t("Nœud {a} {l} avec {b}", { a: self?.name ?? t("local"), l: linkLabel[peerLink], b: peer?.name ?? t("l'autre nœud") })}${hasWitness ? t(", témoin {l}", { l: linkLabel[selfWitness] }) : ""}${vip ? t(", IP virtuelle {ip}", { ip: String(vip.address) }) : ""}`}
         >
           {vip && (
             <g data-testid="topo-vip">
               <Link x1={W / 2} y1={VIP_Y + 16} x2={vipX} y2={NODE_Y - NODE_H / 2} state={vipOnSelf || vipOnPeer ? "ok" : "down"} />
-              <rect x={W / 2 - 95} y={VIP_Y - 18} width={190} height={36} rx={18} className={cn("fill-card stroke-2", vip.error ? "stroke-destructive" : "stroke-brand")} />
+              <rect x={W / 2 - vipW / 2} y={VIP_Y - 18} width={vipW} height={36} rx={18} className={cn("fill-card stroke-2", vip.error ? "stroke-destructive" : "stroke-brand")} />
               <text x={W / 2} y={VIP_Y + 5} textAnchor="middle" className="fill-foreground font-mono text-[12px]">
-                IP virtuelle {vip.address}
+                {vipText}
               </text>
             </g>
           )}
@@ -130,16 +138,16 @@ export function TopologyCard({ view }: { view: ClusterView }) {
             x2={RIGHT - NODE_W / 2}
             y2={NODE_Y}
             state={peerLink}
-            label={peer?.online && typeof peer.latencyMs === "number" ? `${peer.latencyMs.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} ms` : linkLabel[peerLink]}
+            label={peer?.online && typeof peer.latencyMs === "number" ? `${peer.latencyMs.toLocaleString(LOCALE, { maximumFractionDigits: 1 })} ms` : linkLabel[peerLink]}
           />
           {hasWitness && (
             <>
               <Link x1={LEFT} y1={NODE_Y + NODE_H / 2} x2={W / 2 - 40} y2={WIT_Y - 16} state={selfWitness} />
               <Link x1={RIGHT} y1={NODE_Y + NODE_H / 2} x2={W / 2 + 40} y2={WIT_Y - 16} state={peerWitness} />
               <g data-testid="topo-witness">
-                <rect x={W / 2 - 90} y={WIT_Y - 18} width={180} height={36} rx={8} className={cn("fill-card stroke-2", w?.reachable ? "stroke-border" : "stroke-destructive")} />
+                <rect x={W / 2 - witW / 2} y={WIT_Y - 18} width={witW} height={36} rx={8} className={cn("fill-card stroke-2", w?.reachable ? "stroke-border" : "stroke-destructive")} />
                 <text x={W / 2} y={WIT_Y + 4} textAnchor="middle" className="fill-foreground text-[12px]">
-                  Témoin {w?.mode === "ping" ? "(ping)" : ""} {w?.address ? `· ${w.address}` : ""}
+                  {witText}
                 </text>
               </g>
             </>

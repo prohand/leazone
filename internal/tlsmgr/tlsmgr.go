@@ -132,6 +132,23 @@ func New(ctx context.Context, db *store.DB, box *secrets.Box, log *slog.Logger, 
 // renewBefore is how long before expiry a self-signed certificate is renewed.
 const renewBefore = 30 * 24 * time.Hour
 
+// acmeRenewBefore is how long before expiry an ACME certificate is renewed:
+// 30 days, or a third of its lifetime when it is a short one.
+func (i Info) acmeRenewBefore() time.Duration {
+	return min(renewBefore, i.NotAfter.Sub(i.NotBefore)/3)
+}
+
+// WarnBefore is how long before expiry the admin is told: 14 days, or less
+// for a short-lived ACME certificate (half the time left to renew it, so
+// that a normal renewal gives no alert).
+func (i Info) WarnBefore() time.Duration {
+	const warn = 14 * 24 * time.Hour
+	if i.Source == SourceACME {
+		return min(warn, i.acmeRenewBefore()/2)
+	}
+	return warn
+}
+
 // RenewIfNeeded regenerates the self-signed certificate when it expires in
 // less than 30 days (or already expired). File and imported certificates are
 // left alone (only a warning is logged when they expire soon). Let's Encrypt
@@ -140,7 +157,7 @@ func (m *Manager) RenewIfNeeded(ctx context.Context) error {
 	info := m.Info()
 	left := time.Until(info.NotAfter)
 	if info.Source == SourceACME {
-		if left < 14*24*time.Hour {
+		if left < info.WarnBefore() {
 			m.log.Warn("Let's Encrypt certificate expires soon and was not renewed: see Settings > HTTPS",
 				"notAfter", info.NotAfter.Format(time.DateOnly))
 		}

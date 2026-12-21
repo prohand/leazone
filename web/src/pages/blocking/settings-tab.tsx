@@ -16,6 +16,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
 import { usePermissions } from "@/hooks/use-cluster"
 import { fieldError, formError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
+import { useSyncedForm } from "@/lib/synced-form"
 
 type Mode = NonNullable<BlockingSettings["responseMode"]>
 type Form = { responseMode: Mode; refreshHours: string; defaultEnabled: boolean }
@@ -40,19 +42,16 @@ export function SettingsTab() {
 function SettingsForm({ canEdit }: { canEdit: boolean }) {
   const qc = useQueryClient()
   const settings = useQuery(blockingSettingsQuery)
-  const [form, setForm] = React.useState<Form | null>(null)
+  const [form, setForm] = useSyncedForm<Form>(settings.data && toForm(settings.data))
   const [local, setLocal] = React.useState<Record<string, string>>({})
-
-  React.useEffect(() => {
-    if (settings.data) setForm(toForm(settings.data))
-  }, [settings.data])
 
   const save = useMutation({
     mutationFn: (body: BlockingSettings) => api.put("/blocking/settings", { body }),
     meta: { silent: true },
     onSuccess: (s) => {
       qc.setQueryData(qk.blockingSettings, s)
-      toast.success("Réglages du blocage enregistrés.")
+      setForm(toForm(s))
+      toast.success(t("Réglages du blocage enregistrés."))
     },
   })
 
@@ -69,7 +68,7 @@ function SettingsForm({ canEdit }: { canEdit: boolean }) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const h = Number(form.refreshHours)
-    if (!/^\d+$/.test(form.refreshHours.trim()) || h < 1 || h > 168) return setLocal({ refreshHours: "Entre 1 et 168 heures (7 jours)." })
+    if (!/^\d+$/.test(form.refreshHours.trim()) || h < 1 || h > 168) return setLocal({ refreshHours: t("Entre 1 et 168 heures (7 jours).") })
     save.mutate({ responseMode: form.responseMode, refreshHours: h, defaultEnabled: form.defaultEnabled })
   }
 
@@ -78,28 +77,28 @@ function SettingsForm({ canEdit }: { canEdit: boolean }) {
       <Card>
         <CardContent className="space-y-6">
           <fieldset disabled={!canEdit} className="min-w-0 space-y-6">
-            <Field label="Réponse pour un domaine bloqué" error={err("responseMode")}>
+            <Field label={t("Réponse pour un domaine bloqué")} error={err("responseMode")}>
               <RadioGroup value={form.responseMode} onValueChange={(v) => set({ responseMode: v as Mode })} disabled={!canEdit}>
                 <div className="flex items-start gap-3">
                   <RadioGroupItem value="nxdomain" id="bs-nx" className="mt-0.5" />
                   <Label htmlFor="bs-nx" className="flex flex-col items-start gap-0.5 font-normal">
-                    <span className="font-medium">NXDOMAIN (le domaine n'existe pas)</span>
-                    <span className="text-xs text-muted-foreground">Recommandé : les applications abandonnent vite.</span>
+                    <span className="font-medium">{t("NXDOMAIN (le domaine n'existe pas)")}</span>
+                    <span className="text-xs text-muted-foreground">{t("Recommandé : les applications abandonnent vite.")}</span>
                   </Label>
                 </div>
                 <div className="flex items-start gap-3">
                   <RadioGroupItem value="null-ip" id="bs-null" className="mt-0.5" />
                   <Label htmlFor="bs-null" className="flex flex-col items-start gap-0.5 font-normal">
-                    <span className="font-medium">Adresse nulle 0.0.0.0 et ::</span>
-                    <span className="text-xs text-muted-foreground">Pour les appareils qui réessayent sans fin après un NXDOMAIN.</span>
+                    <span className="font-medium">{t("Adresse nulle 0.0.0.0 et ::")}</span>
+                    <span className="text-xs text-muted-foreground">{t("Pour les appareils qui réessayent sans fin après un NXDOMAIN.")}</span>
                   </Label>
                 </div>
               </RadioGroup>
             </Field>
             <Field
-              label="Mise à jour des listes (heures)"
+              label={t("Mise à jour des listes (heures)")}
               htmlFor="bs-hours"
-              help="Entre 1 et 168 (7 jours). Défaut : 24."
+              help={t("Entre 1 et 168 (7 jours). Défaut : 24.")}
               error={err("refreshHours")}
               className="sm:max-w-xs"
             >
@@ -122,9 +121,9 @@ function SettingsForm({ canEdit }: { canEdit: boolean }) {
                 className="mt-0.5"
               />
               <Label htmlFor="bs-default" className="flex flex-col items-start gap-0.5 font-normal">
-                <span className="font-medium">Bloquer partout par défaut</span>
+                <span className="font-medium">{t("Bloquer partout par défaut")}</span>
                 <span className="text-xs text-muted-foreground">
-                  S'applique là où aucune règle de l'onglet « Où bloquer » ne correspond.
+                  {t("S'applique là où aucune règle de l'onglet « Où bloquer » ne correspond.")}
                 </span>
               </Label>
             </div>
@@ -135,7 +134,7 @@ function SettingsForm({ canEdit }: { canEdit: boolean }) {
           <CardFooter className="justify-end">
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}
-              Enregistrer
+              {t("Enregistrer")}
             </Button>
           </CardFooter>
         )}

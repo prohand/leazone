@@ -186,7 +186,7 @@ func (h *harness) startWith(tn *testNode, preferred string, mod func(*config.Con
 	nodeID := "id-" + tn.name
 	d := Deps{Config: cfg, DB: tn.db, Repl: rs, Box: box, NodeID: nodeID, Log: quiet.With("node", tn.name),
 		ConfigApplied: func(context.Context) {}, DHCP: eng,
-		SetDEK: func(_ context.Context, k []byte) error { return box.Replace(k) }}
+		WrapDEK: func([]byte) string { return "x" }}
 	if mod != nil {
 		mod(cfg, &d)
 	}

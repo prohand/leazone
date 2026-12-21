@@ -277,6 +277,9 @@ func (c *Config) validate() error {
 	if c.DHCPPort < 1 || c.DHCPPort > 65534 {
 		return fmt.Errorf("dhcp_port / LEAZONE_DHCP_PORT: invalid port %d (1 to 65534: clients are answered on the next port)", c.DHCPPort)
 	}
+	if c.DHCP6Port < 1 || c.DHCP6Port > 65535 {
+		return fmt.Errorf("dhcp6_port / LEAZONE_DHCP6_PORT: invalid port %d (1 to 65535)", c.DHCP6Port)
+	}
 	switch strings.ToLower(c.LogLevel) {
 	case "debug", "info", "warn", "warning", "error", "":
 	default:
@@ -424,7 +427,8 @@ func NormalizePublicURL(v string) (string, error) {
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return "", fmt.Errorf("l'adresse doit ressembler à https://leazone.mondomaine.lan")
 	}
-	return strings.TrimRight(u.Scheme+"://"+u.Host, "/"), nil
+	// Same form as the Origin header of the browsers: lower case, no default port.
+	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443"), nil
 }
 
 // ParsePrefixOrAddr accepts "10.0.0.0/8" or a single address "10.0.0.5".

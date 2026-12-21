@@ -21,6 +21,12 @@ func (c *countReload) ReloadSoon() { c.n.Add(1) }
 
 func setup(t *testing.T) (*Updater, *dhcpconf.Scope, *countReload) {
 	t.Helper()
+	u, sc, rl, _ := setupDB(t)
+	return u, sc, rl
+}
+
+func setupDB(t *testing.T) (*Updater, *dhcpconf.Scope, *countReload, *store.DB) {
+	t.Helper()
 	ctx := context.Background()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	db, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
@@ -44,7 +50,7 @@ func setup(t *testing.T) (*Updater, *dhcpconf.Scope, *countReload) {
 		t.Fatal(err)
 	}
 	rl := &countReload{}
-	return &Updater{DNS: dns, DHCP: dhcp, Reload: rl, Log: log}, sc, rl
+	return &Updater{DNS: dns, DHCP: dhcp, Reload: rl, Log: log}, sc, rl, db
 }
 
 func lease(ip, mac, host string) dhcpsrv.Lease {
@@ -119,5 +125,21 @@ func TestReservationNameNotSquatted(t *testing.T) {
 	}
 	if name := u.Bound(ctx, sc, lease("10.0.10.121", "02:00:00:00:00:67", "NAS")); name != "" {
 		t.Fatalf("client took the name of a reservation: %q", name)
+	}
+}
+
+// The scope of a network inside a wider reverse zone registers there.
+func TestReverseInWiderZone(t *testing.T) {
+	u, _, _ := setup(t)
+	ctx := context.Background()
+	if _, err := u.DNS.CreateZone(ctx, dnsconf.ZoneInput{Name: "192.168.0.0/16"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.DNS.EnsureReverseZones(ctx, netip.MustParsePrefix("192.168.20.0/24")); err != nil {
+		t.Fatal(err)
+	}
+	z, rel, ok := u.reverse(ctx, netip.MustParseAddr("192.168.20.5"))
+	if !ok || z.Name != "168.192.in-addr.arpa" || rel != "5.20" {
+		t.Fatalf("%v %q %v", z, rel, ok)
 	}
 }

@@ -1,9 +1,12 @@
 package api
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/config"
+	"github.com/prohand/leazone/internal/devices"
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/dnssrv"
 	"github.com/prohand/leazone/internal/querylog"
@@ -51,8 +55,8 @@ type dashboard struct {
 	Node          string        `json:"node"`
 	UptimeSeconds int64         `json:"uptimeSeconds"`
 	DNS           stats.Summary `json:"dns"`
-	// ClientNames maps the top clients to the host name of their active
-	// DHCP lease.
+	// ClientNames maps the top clients to the name given to the device, else
+	// to the host name of their active DHCP lease.
 	ClientNames map[string]string `json:"clientNames"`
 	DHCP        struct {
 		ActiveLeases int         `json:"activeLeases"`
@@ -76,6 +80,8 @@ type dashSetup struct {
 	// (false behind a trusted proxy, which shows its own).
 	SelfSignedCertificate bool                    `json:"selfSignedCertificate"`
 	DNSListeners          []dnssrv.ListenerStatus `json:"dnsListeners"`
+	// Recursive: names are resolved without forwarders.
+	Recursive bool `json:"recursive"`
 }
 
 type dashHA struct {
@@ -125,6 +131,11 @@ func (s *Server) buildDashboard(r *http.Request) (*dashboard, error) {
 	d := &dashboard{GeneratedAt: time.Now().UTC(), Node: s.cfg.NodeName}
 	d.Setup.SelfSignedCertificate = s.tls != nil && s.tls.SelfSigned() && !client(r).ViaProxy
 	d.Setup.DNSListeners = []dnssrv.ListenerStatus{}
+	if s.dns != nil {
+		if set, err := s.dns.Store.Settings(ctx); err == nil {
+			d.Setup.Recursive = set.Recursive
+		}
+	}
 	if s.stats != nil {
 		d.UptimeSeconds = int64(time.Since(s.stats.Started()).Seconds())
 		d.DNS = s.stats.Summary(10)
@@ -132,7 +143,7 @@ func (s *Server) buildDashboard(r *http.Request) (*dashboard, error) {
 	d.DHCP.Scopes = []dashScope{}
 	d.ClientNames = map[string]string{}
 	if s.dhcp != nil {
-		d.ClientNames = s.leaseNames(d.DNS.TopClients)
+		d.ClientNames = s.clientNames(ctx, d.DNS.TopClients)
 		scopes, err := s.dhcp.Conf.Scopes(ctx)
 		if err != nil {
 			return nil, err
@@ -229,27 +240,50 @@ func (s *Server) buildDashboard(r *http.Request) (*dashboard, error) {
 	return d, nil
 }
 
-// leaseNames maps the given clients to the host name of their active DHCP
-// lease (clients without one are left out).
-func (s *Server) leaseNames(clients []stats.Count) map[string]string {
+// clientNames names the given clients (see hostNames).
+func (s *Server) clientNames(ctx context.Context, clients []stats.Count) map[string]string {
 	want := map[string]bool{}
 	for _, c := range clients {
 		want[c.Name] = true
 	}
-	return s.hostNames(want)
+	return s.hostNames(ctx, want)
 }
 
-// hostNames maps the wanted IP addresses to the host name of their active
-// DHCP lease (addresses without one are left out).
-func (s *Server) hostNames(want map[string]bool) map[string]string {
+// hostNames maps the wanted IP addresses to the name of the device: the one
+// given by a user (page Appareils), else the host name of its active DHCP
+// lease. Addresses without a name are left out.
+func (s *Server) hostNames(ctx context.Context, want map[string]bool) map[string]string {
 	out := map[string]string{}
-	if s.dhcp == nil || len(want) == 0 {
+	if len(want) == 0 {
+		return out
+	}
+	names := s.deviceNames(ctx)
+	for ip := range want {
+		n := names[ip]
+		if a, err := netip.ParseAddr(ip); n == "" && err == nil {
+			n = names[devices.MACOf(a)]
+		}
+		if n != "" {
+			out[ip] = n
+		}
+	}
+	if s.dhcp == nil {
 		return out
 	}
 	now := time.Now()
+	lease := func(ip, mac, hostname string) {
+		if n := cmp.Or(names[mac], out[ip], hostname); want[ip] && n != "" {
+			out[ip] = n
+		}
+	}
 	for _, l := range s.dhcp.Engine.Leases() {
-		if ip := l.IP.String(); want[ip] && l.Hostname != "" && l.Active(now) {
-			out[ip] = l.Hostname
+		if l.Active(now) {
+			lease(l.IP.String(), l.MAC, l.Hostname)
+		}
+	}
+	for _, l := range s.dhcp.Engine6.Leases() {
+		if l.Active(now) {
+			lease(l.IP.String(), l.MAC, l.Hostname)
 		}
 	}
 	return out
@@ -368,23 +402,24 @@ func (s *Server) dnsLog(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": s.withClientNames(items), "nextCursor": next})
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.withClientNames(r.Context(), items), "nextCursor": next})
 }
 
 // dnsLogItem is a DNS log entry with the host name of its client.
 type dnsLogItem struct {
 	querylog.DNSEntry
-	// ClientName: host name of the client's active DHCP lease (now, not at
-	// the time of the query); empty when it has none.
+	// ClientName: name given to the device, else host name of the client's
+	// active DHCP lease (now, not at the time of the query); empty when it
+	// has none.
 	ClientName string `json:"clientName,omitempty"`
 }
 
-func (s *Server) withClientNames(entries []querylog.DNSEntry) []dnsLogItem {
+func (s *Server) withClientNames(ctx context.Context, entries []querylog.DNSEntry) []dnsLogItem {
 	want := map[string]bool{}
 	for _, e := range entries {
 		want[e.Client] = true
 	}
-	names := s.hostNames(want)
+	names := s.hostNames(ctx, want)
 	out := make([]dnsLogItem, len(entries))
 	for i, e := range entries {
 		out[i] = dnsLogItem{DNSEntry: e, ClientName: names[e.Client]}
@@ -428,6 +463,10 @@ func (s *Server) getLogSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) putLogSettings(w http.ResponseWriter, r *http.Request) {
 	in := querylog.DefaultSettings()
+	old, oldErr := querylog.LoadSettings(r.Context(), s.db)
+	if oldErr == nil {
+		in.HistoryDays = old.HistoryDays // a script written before this field does not reset it
+	}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
@@ -438,7 +477,7 @@ func (s *Server) putLogSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	// Turning logging off or shortening the retention erases history, like
 	// the purge: it needs the same step-up.
-	if old, err := querylog.LoadSettings(r.Context(), s.db); err == nil && logsWeakened(old, in) && !s.elevated(w, current(r)) {
+	if oldErr == nil && logsWeakened(old, in) && !s.elevated(w, current(r)) {
 		return
 	}
 	if err := s.db.PutSetting(r.Context(), querylog.SettingsKey, in); err != nil {
@@ -453,7 +492,7 @@ func (s *Server) putLogSettings(w http.ResponseWriter, r *http.Request) {
 // logsWeakened reports whether the new settings keep less than the old ones.
 func logsWeakened(old, in querylog.Settings) bool {
 	return (old.DNSQueries && !in.DNSQueries) || (old.DHCPEvents && !in.DHCPEvents) ||
-		in.RetentionDays < old.RetentionDays || in.MaxSizeMB < old.MaxSizeMB
+		in.RetentionDays < old.RetentionDays || in.MaxSizeMB < old.MaxSizeMB || in.HistoryDays < old.HistoryDays
 }
 
 func (s *Server) logStatus(w http.ResponseWriter, r *http.Request) {

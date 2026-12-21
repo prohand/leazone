@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { t } from "@/lib/i18n"
 
 function Command({
   className,
@@ -28,8 +29,8 @@ function Command({
 }
 
 function CommandDialog({
-  title = "Recherche",
-  description = "Chercher une page ou une action",
+  title = t("Recherche"),
+  description = t("Chercher une page ou une action"),
   children,
   className,
   showCloseButton = true,

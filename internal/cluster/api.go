@@ -111,6 +111,24 @@ func (n *Node) AfterWrite(ctx context.Context) {
 	n.log().Warn("configuration change not yet replicated (the other node is down or late)", "seq", seq)
 }
 
+// ReachablePrimary returns the name of the other node when it is primary and
+// answers ("" otherwise).
+func (n *Node) ReachablePrimary() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.role == proto.RolePrimary {
+		return ""
+	}
+	p := n.livePrimary()
+	if p == nil {
+		return ""
+	}
+	if p.status.Name == "" {
+		return p.addr
+	}
+	return p.status.Name
+}
+
 // NodeView is a node as shown on the Cluster page.
 type NodeView struct {
 	ID          string     `json:"id"`

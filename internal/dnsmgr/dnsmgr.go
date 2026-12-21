@@ -51,6 +51,13 @@ type Manager struct {
 	lastSoon time.Time // start of the last reload run by ReloadSoon
 	fails    int       // failed ReloadSoon reloads in a row
 
+	// Zone transfers (secondary.go, publish.go).
+	wake        chan struct{} // something to do now
+	fetches     chan struct{} // zones being copied
+	secMu       sync.Mutex    // protects secondaries; taken after mu
+	secondaries map[string]*secondary
+	published   map[string]*published // runTransfers only
+
 	warned sync.Map // extra listen addresses already reported as ignored
 }
 
@@ -111,7 +118,9 @@ func (m *Manager) reloadSoonRun() {
 
 // New builds a manager.
 func New(store *dnsconf.Store, engine *dnssrv.Engine, ifaces Interfaces, log *slog.Logger) *Manager {
-	m := &Manager{Store: store, Engine: engine, Ifaces: ifaces, log: log}
+	m := &Manager{Store: store, Engine: engine, Ifaces: ifaces, log: log,
+		wake: make(chan struct{}, 1), fetches: make(chan struct{}, maxFetches)}
+	engine.SetNotifyHandler(m.notified)
 	ifaces.Subscribe(func([]netif.Interface) { m.refreshListeners(context.Background()) })
 	return m
 }
@@ -136,6 +145,11 @@ func (m *Manager) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	views, err := m.Store.Views(ctx)
+	if err != nil {
+		return err
+	}
+	m.Engine.SetViews(views)
 	if m.DB != nil {
 		mods, err := modules.Get(ctx, m.DB)
 		if err != nil {
@@ -152,14 +166,18 @@ func (m *Manager) Reload(ctx context.Context) error {
 		}
 		m.Engine.SetDNSSEC(c)
 	}
+	var keys []dnssrv.TSIGKey
 	if m.TSIG != nil {
-		keys, err := m.TSIG.ServerKeys(ctx)
-		if err != nil {
+		if keys, err = m.TSIG.ServerKeys(ctx); err != nil {
 			return err
 		}
 		m.Engine.SetTSIGKeys(keys)
 	}
+	if err := m.loadSecondaries(ctx, keys); err != nil {
+		return err
+	}
 	m.Engine.Load(zones, recs, fwd, st)
+	m.wakeTransfers()
 	return m.applyListeners(ctx, st)
 }
 
@@ -213,6 +231,7 @@ func (m *Manager) applyListeners(ctx context.Context, st dnsconf.Settings) error
 // Run retries failed listeners, keeps the forwarders' health current,
 // renews signatures and maintains DNSSEC keys until ctx is done.
 func (m *Manager) Run(ctx context.Context) {
+	go m.runTransfers(ctx)
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
 	var lastMaintain time.Time

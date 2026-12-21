@@ -1,7 +1,9 @@
+import { Link } from "react-router"
 import { useQuery } from "@tanstack/react-query"
 import { Check, CirclePause, Loader2, Play, ShieldBan, ShieldCheck } from "lucide-react"
 import { blockingStatusQuery, blockRulesQuery } from "@/api/queries"
 import type { BlockingStatus } from "@/api/types"
+import { LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Badge } from "@/components/ui/badge"
@@ -11,17 +13,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { usePermissions } from "@/hooks/use-cluster"
 import { blockedPercent, fmtInt, formatUntil, pauseChoices, useAddRule, usePauseBlocking } from "@/lib/blocking"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** "actif" / "en pause jusqu'à 14:35" / "désactivé", with its tone. */
 export function blockingState(s?: BlockingStatus): { label: string; tone: "ok" | "paused" | "off" } {
   if (!s) return { label: "—", tone: "off" }
-  if (s.enabled === false) return { label: "Module désactivé", tone: "off" }
+  if (s.enabled === false) return { label: t("Module désactivé"), tone: "off" }
   if (s.paused) {
     const until = formatUntil(s.pausedUntil)
-    return { label: until ? `En pause jusqu'à ${until}` : "En pause", tone: "paused" }
+    return { label: until ? t("En pause jusqu'à {d}", { d: until }) : t("En pause"), tone: "paused" }
   }
-  return { label: "Actif", tone: "ok" }
+  return { label: t("Actif"), tone: "ok" }
 }
 
 function Stat({ label, value, className }: { label: string; value: string; className?: string }) {
@@ -77,12 +80,24 @@ export function StatusCard() {
                 {status.isError
                   ? errorMessage(status.error)
                   : state.tone === "paused"
-                    ? "Tous les noms sont résolus normalement pendant la pause."
+                    ? t("Tous les noms sont résolus normalement pendant la pause.")
                     : state.tone === "off"
                       ? s
-                        ? "Aucun domaine n'est bloqué : toutes les requêtes sont résolues normalement. Activez le blocage dans l'onglet « Réglages »."
+                        ? `${t("Aucun domaine n'est bloqué : toutes les requêtes sont résolues normalement.")} `
                         : ""
-                      : "Module actif : les domaines des listes reçoivent une réponse vide."}
+                      : t("Module actif : les domaines des listes ne sont pas résolus.")}
+                {s?.enabled === false &&
+                  (perms.allowed("admin") ? (
+                    <>
+                      {t("Activez le module dans")}{" "}
+                      <Link to="/settings?tab=modules" className="underline underline-offset-2">
+                        {t("Paramètres › Modules")}
+                      </Link>
+                      .
+                    </>
+                  ) : (
+                    t("Un administrateur peut activer le module.")
+                  ))}
               </p>
             </div>
           </div>
@@ -91,7 +106,7 @@ export function StatusCard() {
               <div className="flex flex-wrap items-center gap-2">
                 {s?.paused && (
                   <Button onClick={() => pause.mutate(0)} disabled={pause.isPending}>
-                    {busy === 0 ? <Loader2 className="animate-spin" /> : <Play />} Reprendre
+                    {busy === 0 ? <Loader2 className="animate-spin" /> : <Play />} {t("Reprendre")}
                   </Button>
                 )}
                 {pauseChoices.map((c) => (
@@ -104,14 +119,15 @@ export function StatusCard() {
             </WriteGuard>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          <Stat label="Requêtes vérifiées" value={s ? fmtInt.format(s.queries ?? 0) : "—"} />
-          <Stat label="Requêtes bloquées" value={s ? fmtInt.format(s.blocked ?? 0) : "—"} />
-          <Stat label="Part bloquée" value={blockedPercent(s)} className={(s?.blocked ?? 0) > 0 ? "text-destructive" : undefined} />
-          <Stat label="Domaines chargés" value={s ? fmtInt.format(s.domains ?? 0) : "—"} />
-          <Stat label="Listes" value={s ? fmtInt.format(s.lists ?? 0) : "—"} />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
+          <Stat label={t("Requêtes vérifiées")} value={s ? fmtInt.format(s.queries ?? 0) : "—"} />
+          <Stat label={t("Requêtes bloquées")} value={s ? fmtInt.format(s.blocked ?? 0) : "—"} />
+          <Stat label={t("Part bloquée")} value={blockedPercent(s)} className={(s?.blocked ?? 0) > 0 ? "text-destructive" : undefined} />
+          {(s?.rewritten ?? 0) > 0 && <Stat label={t("Recherches filtrées")} value={fmtInt.format(s?.rewritten ?? 0)} />}
+          <Stat label={t("Domaines chargés")} value={s ? fmtInt.format(s.domains ?? 0) : "—"} />
+          <Stat label={t("Listes")} value={s ? fmtInt.format(s.lists ?? 0) : "—"} />
         </div>
-        <p className="text-xs text-muted-foreground">Compteurs de ce nœud depuis son démarrage. Mis à jour toutes les 5 s.</p>
+        <p className="text-xs text-muted-foreground">{t("Compteurs de ce nœud depuis son démarrage. Mis à jour toutes les 5 s.")}</p>
       </CardContent>
     </Card>
   )
@@ -130,49 +146,51 @@ export function TopBlockedCard() {
   return (
     <Card className="gap-4">
       <CardHeader>
-        <CardTitle>Les plus bloqués</CardTitle>
-        <CardDescription>Si un site utile ne marche plus, autorisez son domaine.</CardDescription>
+        <CardTitle>{t("Les plus bloqués")}</CardTitle>
+        <CardDescription>{t("Si un site utile ne marche plus, autorisez son domaine.")}</CardDescription>
       </CardHeader>
       <CardContent>
-        {top.length === 0 ? (
+        {status.isError && !status.data ? (
+          <LoadError error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
+        ) : top.length === 0 ? (
           <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-            {status.isPending ? "Chargement…" : "Rien de bloqué pour l'instant."}
+            {status.isPending ? t("Chargement…") : t("Rien de bloqué pour l'instant.")}
           </p>
         ) : (
           <div className="rounded-lg border">
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="text-xs text-muted-foreground">Domaine</TableHead>
-                  <TableHead className="text-right text-xs text-muted-foreground">Bloqué</TableHead>
+                  <TableHead className="text-xs text-muted-foreground">{t("Domaine")}</TableHead>
+                  <TableHead className="text-right text-xs text-muted-foreground">{t("Bloqué")}</TableHead>
                   {canAllow && <TableHead className="w-0" />}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {top.map((t) => {
-                  const ok = allowed.has(t.domain)
-                  const busy = add.isPending && add.variables?.domain === t.domain
+                {top.map((x) => {
+                  const ok = allowed.has(x.domain)
+                  const busy = add.isPending && add.variables?.domain === x.domain
                   return (
-                    <TableRow key={t.domain}>
-                      <TableCell className="max-w-[11rem] truncate font-mono text-xs sm:max-w-[16rem]" title={t.domain}>
-                        {t.domain}
+                    <TableRow key={x.domain}>
+                      <TableCell className="max-w-[11rem] truncate font-mono text-xs sm:max-w-[16rem]" title={x.domain}>
+                        {x.domain}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums">{fmtInt.format(t.count ?? 0)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtInt.format(x.count ?? 0)}</TableCell>
                       {canAllow && (
                         <TableCell className="text-right">
                           {ok ? (
                             <Badge variant="outline" className="border-success/40 text-success">
-                              <Check /> autorisé
+                              <Check /> {t("autorisé")}
                             </Badge>
                           ) : (
                             <Button
                               variant="outline"
                               size="xs"
                               disabled={busy}
-                              aria-label={`Autoriser ${t.domain}`}
-                              onClick={() => t.domain && add.mutate({ domain: t.domain, kind: "allow", comment: "Autorisé depuis les plus bloqués" })}
+                              aria-label={t("Autoriser {name}", { name: x.domain ?? "" })}
+                              onClick={() => x.domain && add.mutate({ domain: x.domain, kind: "allow", comment: t("Autorisé depuis les plus bloqués") })}
                             >
-                              {busy && <Loader2 className="animate-spin" />} Autoriser
+                              {busy && <Loader2 className="animate-spin" />} {t("Autoriser")}
                             </Button>
                           )}
                         </TableCell>

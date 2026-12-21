@@ -90,3 +90,26 @@ func TestLeaseWrittenBeforeReply(t *testing.T) {
 		}
 	}
 }
+
+// One device sending in a loop does not use up the rate of its network, and
+// is served again once it has a token.
+func TestLoopingClientDoesNotStarveLink(t *testing.T) {
+	e, _, _ := newEngine(t)
+	s := NewServer(e, 0, quiet)
+	now := time.Now()
+	clock := func() time.Time { return now }
+	s.now = clock
+	s.perMAC.SetClock(clock)
+	s.perLink.SetClock(clock)
+	loop := Packet{Msg: discover(mac(1)), IfIndex: 10}
+	for i := 0; i < 10*linkBurst; i++ {
+		s.admit(loop)
+	}
+	if !s.admit(Packet{Msg: discover(mac(2)), IfIndex: 10}) {
+		t.Fatal("another client refused")
+	}
+	now = now.Add(time.Second / macRate)
+	if !s.admit(loop) {
+		t.Fatal("client still refused after its silence")
+	}
+}

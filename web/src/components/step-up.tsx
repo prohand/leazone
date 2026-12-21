@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Fingerprint, KeyRound, Loader2, RefreshCw, ShieldCheck } from "lucide-react"
+import { ExternalLink, Fingerprint, KeyRound, Loader2, RefreshCw, ShieldCheck } from "lucide-react"
 import { api, isApiError, isSessionMissing, ProblemType, setStepUpHandler } from "@/api/client"
 import { meQuery, qk, sessionQuery, systemInfoQuery } from "@/api/queries"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -17,6 +17,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
+import { onSsoDone, ssoMessage } from "@/lib/sso"
 import { authenticate, webauthnSupported } from "@/lib/webauthn"
 import { CodeInput } from "./code-input"
 
@@ -77,8 +79,10 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
   const hasPasskey = (me.data?.passkeyCount ?? 0) > 0 && info.data?.passkeysAvailable !== false && webauthnSupported()
   // A TOTP enabled before the policy switched to "passkey only" is refused by the server (except as a proof in the setup).
   const hasTotp = !!me.data?.totpEnabled && (me.data?.totpAllowed !== false || setup)
-  // No usable second factor at all: the server asks for the password.
-  const usePassword = !setup && (me.data?.passkeyCount ?? 0) === 0 && !totpUsable
+  // No usable second factor at all: the server asks for the password, or for a new login at the identity provider.
+  const noFactor = !setup && (me.data?.passkeyCount ?? 0) === 0 && !totpUsable
+  const usePassword = noFactor && me.data?.passwordStepUp !== false
+  const useSso = noFactor && !!me.data?.ssoStepUp
 
   // Session expired or revoked: the API client already told the user and
   // refreshes the session state (back to the login page). Close the dialog.
@@ -118,7 +122,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
       if (sessionGone(e)) return
       setCode("")
       setError(
-        isApiError(e) && (e.status === 401 || e.is(ProblemType.validation)) ? "Code incorrect." : errorMessage(e),
+        isApiError(e) && (e.status === 401 || e.is(ProblemType.validation)) ? t("Code incorrect.") : errorMessage(e),
       )
     } finally {
       setBusy(null)
@@ -134,7 +138,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
     } catch (e) {
       if (sessionGone(e)) return
       setPassword("")
-      setError(isApiError(e) && e.is(ProblemType.validation) ? "Mot de passe incorrect." : errorMessage(e))
+      setError(isApiError(e) && e.is(ProblemType.validation) ? t("Mot de passe incorrect.") : errorMessage(e))
     } finally {
       setBusy(null)
     }
@@ -144,14 +148,14 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
     <>
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2">
-          <ShieldCheck className="size-5" /> Confirmez votre identité
+          <ShieldCheck className="size-5" /> {t("Confirmez votre identité")}
         </DialogTitle>
         <DialogDescription>
           {setup
-            ? "Avant d'ajouter une passkey, entrez un code de l'application TOTP configurée sur votre compte."
-            : usePassword
-              ? "Cette action est sensible. Entrez votre mot de passe pour continuer."
-              : "Cette action est sensible. Vérifiez votre identité pour continuer."}
+            ? t("Avant d'ajouter une passkey, entrez un code de l'application TOTP configurée sur votre compte.")
+            : usePassword && !useSso
+              ? t("Cette action est sensible. Entrez votre mot de passe pour continuer.")
+              : t("Cette action est sensible. Vérifiez votre identité pour continuer.")}
         </DialogDescription>
       </DialogHeader>
 
@@ -163,12 +167,12 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
         <div className="space-y-3">
           <Alert variant="destructive">
             <AlertDescription>
-              Impossible de charger vos méthodes de vérification : {errorMessage(me.error)}
+              {t("Impossible de charger vos méthodes de vérification : {e}", { e: errorMessage(me.error) })}
             </AlertDescription>
           </Alert>
           <Button variant="outline" className="w-full" onClick={() => void me.refetch()} disabled={me.isFetching}>
             {me.isFetching ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-            Réessayer
+            {t("Réessayer")}
           </Button>
         </div>
       ) : (
@@ -176,12 +180,12 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
           {hasPasskey && (
             <Button className="w-full" onClick={viaPasskey} disabled={busy !== null}>
               {busy === "passkey" ? <Loader2 className="animate-spin" /> : <Fingerprint />}
-              Utiliser ma passkey
+              {t("Utiliser ma passkey")}
             </Button>
           )}
           {hasPasskey && hasTotp && (
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              <Separator className="flex-1" /> ou <Separator className="flex-1" />
+              <Separator className="flex-1" /> {t("ou")} <Separator className="flex-1" />
             </div>
           )}
           {hasTotp && (
@@ -192,7 +196,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
                 void viaTotp()
               }}
             >
-              <Label htmlFor="stepup-code">Code de l'application (6 chiffres)</Label>
+              <Label htmlFor="stepup-code">{t("Code de l'application (6 chiffres)")}</Label>
               <CodeInput
                 id="stepup-code"
                 autoFocus={!hasPasskey}
@@ -203,7 +207,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
               />
               <Button type="submit" variant="outline" className="w-full" disabled={busy !== null || code.length !== 6}>
                 {busy === "totp" && <Loader2 className="animate-spin" />}
-                Vérifier
+                {t("Vérifier")}
               </Button>
             </form>
           )}
@@ -215,7 +219,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
                 void viaPassword()
               }}
             >
-              <Label htmlFor="stepup-password">Mot de passe</Label>
+              <Label htmlFor="stepup-password">{t("Mot de passe")}</Label>
               <Input
                 id="stepup-password"
                 type="password"
@@ -227,15 +231,20 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
               />
               <Button type="submit" className="w-full" disabled={busy !== null || !password}>
                 {busy === "password" ? <Loader2 className="animate-spin" /> : <KeyRound />}
-                Vérifier
+                {t("Vérifier")}
               </Button>
             </form>
           )}
-          {!hasPasskey && !hasTotp && !usePassword && (
+          {usePassword && useSso && (
+            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+              <Separator className="flex-1" /> {t("ou")} <Separator className="flex-1" />
+            </div>
+          )}
+          {useSso && <SsoStepUp name={info.data?.sso?.name} disabled={busy !== null} onOk={succeed} onSessionGone={sessionGone} />}
+          {!hasPasskey && !hasTotp && !usePassword && !useSso && (
             <Alert>
               <AlertDescription>
-                Aucune méthode de vérification n'est disponible. Ajoutez une passkey ou une application TOTP dans
-                « Mon compte ».
+                {t("Aucune méthode de vérification n'est disponible. Ajoutez une passkey ou une application TOTP dans « Mon compte ».")}
               </AlertDescription>
             </Alert>
           )}
@@ -245,9 +254,88 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
 
       <DialogFooter>
         <Button variant="ghost" onClick={() => onDone(false)} disabled={busy !== null}>
-          Annuler
+          {t("Annuler")}
         </Button>
       </DialogFooter>
     </>
+  )
+}
+
+/**
+ * New login at the identity provider, in its own window: the action under way
+ * goes on afterwards. When the browser blocks the window, the provider opens
+ * in this page and the user does the action again.
+ */
+function SsoStepUp({
+  name,
+  disabled,
+  onOk,
+  onSessionGone,
+}: {
+  name?: string
+  disabled: boolean
+  onOk: (session: unknown) => void
+  onSessionGone: (e: unknown) => boolean
+}) {
+  const provider = name || t("le fournisseur d'identité")
+  const [state, setState] = React.useState<"idle" | "waiting" | "blocked">("idle")
+  const [error, setError] = React.useState<string | null>(null)
+  const latest = React.useRef({ onOk, onSessionGone })
+  React.useEffect(() => {
+    latest.current = { onOk, onSessionGone }
+  })
+
+  React.useEffect(() => {
+    if (state !== "waiting") return
+    return onSsoDone((code) => {
+      setState("idle")
+      if (code !== "ok") return setError(ssoMessage(code))
+      // Only the server knows: the message of the other window proves nothing.
+      api.get("/auth/session").then(
+        (s) => (s.elevatedUntil ? latest.current.onOk(s) : setError(ssoMessage(""))),
+        (e) => setError(errorMessage(e)),
+      )
+    })
+  }, [state])
+
+  const start = async (ownWindow: boolean) => {
+    setError(null)
+    // Opened during the click, else the browser blocks it; the address comes after.
+    const win = ownWindow ? window.open("", "leazone-sso", "popup,width=520,height=720") : null
+    if (ownWindow && !win) return setState("blocked")
+    setState("waiting")
+    try {
+      const next = ownWindow ? "" : window.location.pathname + window.location.search
+      const { url } = await api.post("/auth/step-up/sso", { body: { next } })
+      ;(win ?? window).location.href = url
+    } catch (e) {
+      win?.close()
+      setState("idle")
+      if (!latest.current.onSessionGone(e)) setError(errorMessage(e))
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      {state === "blocked" ? (
+        <>
+          <p className="text-sm">{t("Votre navigateur a bloqué la fenêtre. Continuez dans cette page : vous devrez ensuite refaire l'action.")}</p>
+          <Button className="w-full" onClick={() => void start(false)}>
+            <ExternalLink /> {t("Continuer dans cette page")}
+          </Button>
+        </>
+      ) : (
+        <Button className="h-auto min-h-9 w-full whitespace-normal" onClick={() => void start(true)} disabled={disabled}>
+          {state === "waiting" ? <Loader2 className="animate-spin" /> : <ExternalLink />}
+          {state === "waiting" ? t("Ouvrir à nouveau la fenêtre") : t("Se reconnecter avec {name}", { name: provider })}
+        </Button>
+      )}
+      {state === "waiting" && (
+        <p className="text-xs text-muted-foreground" role="status">
+          {t("Terminez la connexion dans la fenêtre ouverte. Cette page continue toute seule.")}
+        </p>
+      )}
+      {error && <p className="text-sm text-destructive">{error}</p>}
+    </div>
   )
 }

@@ -27,6 +27,7 @@ type Manager struct {
 	log       *slog.Logger
 
 	mu      sync.Mutex
+	want    bool // this node must hold the VIP (Up called, not Down since)
 	up      bool
 	lastErr string
 }
@@ -105,6 +106,33 @@ var ErrHostAddress = errors.New("l'IP virtuelle est déjà une adresse de l'hôt
 func (m *Manager) Up() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.want, m.lastErr = true, ""
+	return m.add()
+}
+
+// Ensure puts the VIP back when it is missing: removed from outside (network
+// service restarted, VLAN created again) or not added by Up (interface not
+// ready). It does nothing after Down, so it can be called at any time.
+func (m *Manager) Ensure() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.want {
+		return nil
+	}
+	if m.up {
+		if link, err := netlink.LinkByName(m.Interface); err == nil {
+			if cur, err := m.existing(link); err != nil || cur != nil {
+				return nil // there, or unknown: checked again next time
+			}
+		}
+		m.log.Warn("virtual IP missing from the interface, adding it again", "vip", m.Prefix, "interface", m.Interface)
+		m.up = false
+	}
+	return m.add()
+}
+
+// add adds the VIP and announces it (m.mu held).
+func (m *Manager) add() error {
 	link, err := netlink.LinkByName(m.Interface)
 	if err != nil {
 		return m.fail(fmt.Errorf("interface %s introuvable pour l'IP virtuelle", m.Interface))
@@ -139,7 +167,7 @@ func (m *Manager) Down() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	was := m.up
-	m.up = false
+	m.want, m.up = false, false
 	link, err := netlink.LinkByName(m.Interface)
 	if err != nil {
 		return nil // no interface, no address
@@ -178,9 +206,13 @@ func (m *Manager) Down() error {
 	return nil
 }
 
+// fail keeps the error for Status; the same one is logged once (Ensure
+// tries again all the time).
 func (m *Manager) fail(err error) error {
-	m.lastErr = err.Error()
-	m.log.Error("virtual IP", "err", err)
+	if msg := err.Error(); msg != m.lastErr {
+		m.lastErr = msg
+		m.log.Error("virtual IP", "err", err)
+	}
 	return err
 }
 

@@ -27,11 +27,12 @@ import { useDebounced } from "@/hooks/use-debounced"
 import { useClusterView, usePermissions } from "@/hooks/use-cluster"
 import { clientPath } from "@/lib/clients"
 import { downloadCsv, fileDate } from "@/lib/csv"
-import { ipToInt, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
+import { ipToInt, leaseMatches, leaseSearch, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
 import { formatDateTime, formatRelative, formatRelativeShort, LOCALE } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useWake } from "@/pages/clients/wake-button"
 import { t } from "@/lib/i18n"
+import { FamilyTabs, Leases6Page } from "./leases6"
 
 const leaseKey = (l: Lease) => `${l.scopeId}/${l.ip}`
 
@@ -51,16 +52,8 @@ function csvDate(v?: string | null) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-/** Same fields as the table search (IP, MAC, names, relay, node). */
-const leaseMatches = (l: Lease, q: string) =>
-  !q ||
-  [l.ip, l.mac, l.clientId, l.hostname, l.dnsName, l.scopeName, l.giaddr, l.circuitId, l.remoteId, l.servedBy]
-    .join(" ")
-    .toLowerCase()
-    .includes(q.trim().toLowerCase())
-
 function exportLeases(items: Lease[], inCluster: boolean) {
-  const header = ["IP", "MAC", t("Identifiant client"), t("Nom d'hôte"), t("Nom DNS"), t("État"), t("Étendue"), "VLAN", t("Début"), t("Fin"), t("Réservé"), t("Relais"), "Circuit-id", "Remote-id"]
+  const header = ["IP", "MAC", t("Identifiant client"), t("Nom d'hôte"), t("Nom DNS"), t("Appareil"), t("État"), t("Étendue"), "VLAN", t("Début"), t("Fin"), t("Réservé"), t("Relais"), "Circuit-id", "Remote-id"]
   if (inCluster) header.push(t("Nœud"))
   const rows = [...items]
     .sort((a, b) => (a.scopeName ?? "").localeCompare(b.scopeName ?? "") || (ipToInt(a.ip ?? "") ?? 0) - (ipToInt(b.ip ?? "") ?? 0))
@@ -71,6 +64,7 @@ function exportLeases(items: Lease[], inCluster: boolean) {
         l.clientId,
         l.hostname,
         l.dnsName?.replace(/\.$/, ""),
+        l.deviceName,
         leaseStateLabel[l.state ?? "bound"],
         l.scopeName,
         l.vlanId ?? "",
@@ -106,7 +100,13 @@ function Option82({ l }: { l: Lease }) {
   )
 }
 
+/** Leases, IPv4 or IPv6 (?v=6). */
 export default function LeasesPage() {
+  const [params] = useSearchParams()
+  return params.get("v") === "6" ? <Leases6Page /> : <Leases4Page />
+}
+
+function Leases4Page() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const perms = usePermissions()
@@ -156,10 +156,11 @@ export default function LeasesPage() {
   const wantFocus = params.get("search") === "1"
   React.useEffect(() => {
     if (!wantFocus) return
-    const id = requestAnimationFrame(() =>
-      tableRef.current?.querySelector<HTMLInputElement>('input[aria-label="Rechercher"]')?.focus(),
-    )
-    setParam("search", undefined)
+    const id = requestAnimationFrame(() => {
+      tableRef.current?.querySelector<HTMLInputElement>("[data-table-search]")?.focus()
+      // Last: dropping the parameter runs the cleanup below.
+      setParam("search", undefined)
+    })
     return () => cancelAnimationFrame(id)
   }, [wantFocus])
 
@@ -221,7 +222,7 @@ export default function LeasesPage() {
         sortFn: (a, b) => (ipToInt(a.original.ip ?? "") ?? 0) - (ipToInt(b.original.ip ?? "") ?? 0),
         cell: ({ row }) => (
           <div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-x-1.5">
               <Link to={clientPath(row.original)} className="font-mono text-sm hover:underline" title={t("Fiche du client")}>
                 {row.original.ip}
               </Link>
@@ -241,14 +242,17 @@ export default function LeasesPage() {
                 </Badge>
               )}
             </div>
-            {/* Narrow screens: the MAC column is hidden, the MAC goes here. */}
+            {/* Narrow screens: the name and MAC columns are hidden, they go here. */}
+            {(row.original.deviceName || row.original.hostname) && (
+              <span className="block max-w-44 truncate text-sm @md:hidden">{row.original.deviceName || row.original.hostname}</span>
+            )}
             {row.original.mac && <span className="block font-mono text-xs text-muted-foreground @lg:hidden">{row.original.mac}</span>}
           </div>
         ),
       },
       {
         id: "mac",
-        accessorFn: (l) => `${l.mac ?? ""} ${l.clientId ?? ""}`,
+        accessorFn: leaseSearch.mac,
         header: "MAC",
         enableSorting: false,
         meta: { className: "hidden @lg:table-cell" },
@@ -266,16 +270,18 @@ export default function LeasesPage() {
       {
         id: "hostname",
         // The DNS name is shown (and searched) under the host name: one column less.
-        accessorFn: (l) => `${l.hostname ?? ""} ${l.dnsName ?? ""}`,
+        accessorFn: leaseSearch.hostname,
         header: ({ column }) => <SortHeader column={column} title={t("Nom d'hôte")} />,
+        meta: { className: "hidden @md:table-cell" },
         cell: ({ row }) => {
-          const { hostname, dnsName } = row.original
+          // The name given by a user wins over the one sent by the device.
+          const { hostname, dnsName, deviceName } = row.original
           const dns = dnsName?.replace(/\.$/, "")
           return (
             <div className="max-w-44">
-              {hostname ? (
-                <span className="block truncate" title={hostname}>
-                  {hostname}
+              {deviceName || hostname ? (
+                <span className="block truncate" title={deviceName ? [deviceName, hostname].filter(Boolean).join(" · ") : hostname}>
+                  {deviceName || hostname}
                 </span>
               ) : (
                 <span className="text-muted-foreground">—</span>
@@ -291,13 +297,13 @@ export default function LeasesPage() {
       },
       {
         id: "state",
-        accessorFn: (l) => leaseStateLabel[l.state ?? "bound"],
+        accessorFn: leaseSearch.state,
         header: ({ column }) => <SortHeader column={column} title={t("État")} />,
         cell: ({ row }) => <LeaseStateBadge state={row.original.state} />,
       },
       {
         id: "scope",
-        accessorFn: (l) => `${l.scopeName ?? ""} ${l.vlanId ?? ""}`,
+        accessorFn: leaseSearch.scope,
         header: ({ column }) => <SortHeader column={column} title={t("Étendue")} />,
         meta: { className: "hidden @3xl:table-cell" },
         cell: ({ row }) => (
@@ -347,7 +353,7 @@ export default function LeasesPage() {
         : []),
       {
         id: "relay",
-        accessorFn: (l) => `${l.giaddr ?? ""} ${l.circuitId ?? ""} ${l.remoteId ?? ""}`,
+        accessorFn: leaseSearch.relay,
         header: t("Relais"),
         enableSorting: false,
         meta: { className: "hidden @4xl:table-cell" },
@@ -445,13 +451,14 @@ export default function LeasesPage() {
               variant="outline"
               size="sm"
               disabled={!list.data}
-              onClick={() => exportLeases((list.data?.items ?? []).filter((l) => leaseMatches(l, q)), inCluster)}
+              onClick={() => exportLeases((list.data?.items ?? []).filter((l) => leaseMatches(l, q, inCluster)), inCluster)}
             >
               <Download /> {t("Exporter CSV")}
             </Button>
           </div>
         }
       />
+      <FamilyTabs v6={false} />
       {/* Container queries: secondary columns appear when the table has room (no sideways scroll on phones). */}
       <div ref={tableRef} className="@container">
         <DataTable
@@ -529,7 +536,7 @@ export default function LeasesPage() {
           description={
             <>
               {t("{n} perd cette adresse : à son prochain renouvellement, il reçoit un refus et redemande une adresse.", {
-                n: releasing.hostname || releasing.mac || "",
+                n: releasing.deviceName || releasing.hostname || releasing.mac || "",
               })}
               {releasing.reserved && t(" La réservation reste en place.")}
             </>

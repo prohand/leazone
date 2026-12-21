@@ -40,6 +40,7 @@
   --series-3: #00b894;
   --series-4: #8b5cf6;
   --series-5: #e11d48;
+  --series-6: #64748b;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -83,6 +84,7 @@
   --series-3: #00a888;
   --series-4: #9d7af7;
   --series-5: #f43f5e;
+  --series-6: #94a3b8;
   --sidebar: oklch(0.175 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -131,6 +133,7 @@
   --color-series-3: var(--series-3);
   --color-series-4: var(--series-4);
   --color-series-5: var(--series-5);
+  --color-series-6: var(--series-6);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -200,4 +203,51 @@ body[data-scroll-locked] {
 [data-density="compact"] [data-slot="table-cell"] [data-slot="button"] {
   height: 1.5rem;
   min-height: 1.5rem;
+}
+
+/* Stacked tables on a phone: each row is a card, one line per cell. */
+@media (width < 40rem) {
+  [data-stacked] :is(thead, caption) {
+    display: none;
+  }
+  [data-stacked],
+  [data-stacked] tbody,
+  [data-stacked] tr {
+    display: block;
+    min-width: 0;
+  }
+  [data-stacked] tr {
+    padding: 0.5rem 0.25rem;
+  }
+  [data-stacked] td {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.75rem;
+    max-width: none;
+    height: auto;
+    padding: 0.2rem 0.5rem;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  [data-stacked] td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    width: 6.5rem;
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+  }
+  /* A value that is absent takes no line. */
+  [data-stacked] td[data-empty] {
+    display: none;
+  }
+}
+
+/* Setting found by the search of the settings page. */
+.setting-found {
+  border-radius: var(--radius-lg);
+  outline: 2px solid var(--ring);
+  outline-offset: 6px;
 }

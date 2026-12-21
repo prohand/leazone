@@ -22,13 +22,16 @@ type Report struct {
 type DNSReport struct {
 	Queries   uint64 `json:"queries"`
 	Cached    uint64 `json:"cached"`
+	Stale     uint64 `json:"stale"`
 	Local     uint64 `json:"local"`
 	Forwarded uint64 `json:"forwarded"`
 	Blocked   uint64 `json:"blocked"`
-	Refused   uint64 `json:"refused"`
-	Failed    uint64 `json:"failed"`
-	NXDomain  uint64 `json:"nxdomain"`
-	ServFail  uint64 `json:"servfail"`
+	// SafeSearch: search engine names answered with their filtered version.
+	SafeSearch uint64 `json:"safeSearch"`
+	Refused    uint64 `json:"refused"`
+	Failed     uint64 `json:"failed"`
+	NXDomain   uint64 `json:"nxdomain"`
+	ServFail   uint64 `json:"servfail"`
 	// PeakQPS is the average rate of the busiest hour, which starts at PeakAt.
 	PeakQPS      float64    `json:"peakQps"`
 	PeakAt       *time.Time `json:"peakAt"`
@@ -100,9 +103,11 @@ type DNSPoint struct {
 	T            time.Time `json:"t"`
 	Queries      uint64    `json:"queries"`
 	Cached       uint64    `json:"cached"`
+	Stale        uint64    `json:"stale"` // expired cache entries, the upstreams did not answer
 	Local        uint64    `json:"local"`
 	Forwarded    uint64    `json:"forwarded"`
 	Blocked      uint64    `json:"blocked"`
+	SafeSearch   uint64    `json:"safeSearch"`
 	Other        uint64    `json:"other"`
 	NXDomain     uint64    `json:"nxdomain"`
 	ServFail     uint64    `json:"servfail"`
@@ -238,9 +243,12 @@ func Aggregate(list []Hour, from, to time.Time, bucket time.Duration, n int) Rep
 		p := &d.Series[i]
 		p.Queries += h.Queries
 		p.Cached += h.Sources["cache"]
+		p.Stale += h.Sources["stale"]
 		p.Local += h.Sources["local"]
 		p.Forwarded += h.Sources["forwarder"]
 		p.Blocked += h.Sources["blocked"]
+		p.SafeSearch += h.Sources["safesearch"]
+		d.SafeSearch += h.Sources["safesearch"]
 		p.Other += h.Sources["refused"] + h.Sources["error"]
 		p.NXDomain += h.Rcodes["NXDOMAIN"]
 		p.ServFail += h.Rcodes["SERVFAIL"]
@@ -289,6 +297,7 @@ func Aggregate(list []Hour, from, to time.Time, bucket time.Duration, n int) Rep
 		p := &d.Series[i]
 		d.Queries += p.Queries
 		d.Cached += p.Cached
+		d.Stale += p.Stale
 		d.Local += p.Local
 		d.Forwarded += p.Forwarded
 		d.Blocked += p.Blocked

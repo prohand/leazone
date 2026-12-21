@@ -1,25 +1,35 @@
 import type { DhcpLogEvent, DnsLogSource } from "@/api/types"
-import { LOCALE } from "./format"
+import { LOCALE, PCT } from "./format"
+import { t, tr } from "./i18n"
 
 /* Labels and helpers for the DNS / DHCP logs and the dashboard. */
 
 export const fmtInt = new Intl.NumberFormat(LOCALE)
 export const fmtOneDecimal = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
-export const dnsSources: DnsLogSource[] = ["local", "cache", "forwarder", "blocked", "refused", "error"]
+/** Queries per second: a small but non-zero rate is "< 0,1", never "0,0". */
+export function formatRate(v: number): string {
+  return v > 0 && v < 0.05 ? `< ${fmtOneDecimal.format(0.1)}` : fmtOneDecimal.format(v)
+}
+
+export const dnsSources: DnsLogSource[] = ["local", "cache", "stale", "forwarder", "blocked", "safesearch", "refused", "error"]
 export const dnsSourceLabel: Record<DnsLogSource, string> = {
   local: "local",
   cache: "cache",
-  forwarder: "redirecteur",
-  blocked: "bloqué",
-  refused: "refusé",
-  error: "erreur",
+  stale: t("cache périmé"),
+  forwarder: t("redirecteur"),
+  blocked: t("bloqué"),
+  safesearch: t("recherche sécurisée"),
+  refused: tr("refusé", "refused"),
+  error: t("erreur"),
 }
 export const dnsSourceClass: Record<DnsLogSource, string> = {
   local: "border-brand/40 text-brand",
   cache: "border-success/40 text-success",
+  stale: "border-warning/50 text-warning",
   forwarder: "text-muted-foreground",
   blocked: "border-warning/50 text-warning",
+  safesearch: "border-brand/40 text-brand",
   refused: "border-warning/50 text-warning",
   error: "border-destructive/40 text-destructive",
 }
@@ -43,23 +53,23 @@ export const queryTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "PTR", "SRV", "NS"
 
 export const dhcpEvents: DhcpLogEvent[] = ["offer", "ack", "nak", "release", "decline", "expire", "ignored"]
 export const dhcpEventLabel: Record<DhcpLogEvent, string> = {
-  offer: "offre",
-  ack: "attribution (ack)",
-  nak: "refus (nak)",
-  release: "libération",
-  decline: "refusée par le client (decline)",
-  expire: "expirée",
-  ignored: "ignorée",
+  offer: t("offre"),
+  ack: t("attribution (ack)"),
+  nak: t("refus (nak)"),
+  release: t("libération"),
+  decline: t("refusée par le client (decline)"),
+  expire: t("expirée"),
+  ignored: tr("ignorée", "ignored"),
 }
 /** Short label for the table badge. */
 export const dhcpEventShort: Record<DhcpLogEvent, string> = {
-  offer: "offre",
-  ack: "attribution",
-  nak: "refus",
-  release: "libération",
-  decline: "refusée (client)",
-  expire: "expirée",
-  ignored: "ignorée",
+  offer: t("offre"),
+  ack: t("attribution"),
+  nak: t("refus"),
+  release: t("libération"),
+  decline: t("refusée (client)"),
+  expire: t("expirée"),
+  ignored: tr("ignorée", "ignored"),
 }
 export const dhcpEventClass: Record<DhcpLogEvent, string> = {
   offer: "border-brand/40 text-brand",
@@ -73,11 +83,11 @@ export const dhcpEventClass: Record<DhcpLogEvent, string> = {
 
 export type Period = "15m" | "1h" | "24h" | "7d" | "custom"
 export const periods: { value: Period; label: string; seconds?: number }[] = [
-  { value: "15m", label: "15 dernières min", seconds: 15 * 60 },
-  { value: "1h", label: "Dernière heure", seconds: 3600 },
-  { value: "24h", label: "Dernières 24 h", seconds: 86400 },
-  { value: "7d", label: "7 derniers jours", seconds: 7 * 86400 },
-  { value: "custom", label: "Personnalisée…" },
+  { value: "15m", label: t("15 dernières min"), seconds: 15 * 60 },
+  { value: "1h", label: t("Dernière heure"), seconds: 3600 },
+  { value: "24h", label: t("Dernières 24 h"), seconds: 86400 },
+  { value: "7d", label: t("7 derniers jours"), seconds: 7 * 86400 },
+  { value: "custom", label: t("Personnalisée…") },
 ]
 export const isPeriod = (v: string | null): v is Period => periods.some((p) => p.value === v)
 
@@ -118,21 +128,21 @@ export function logTime(value?: string): { short: string; title: string } {
 /** Bytes as "12,3 Mo" (1 Mo = 1 048 576 octets, like the size limit applied by the server). */
 export function formatMb(bytes?: number): string {
   const mb = (bytes ?? 0) / 1_048_576
-  return `${mb.toLocaleString(LOCALE, { maximumFractionDigits: mb < 10 ? 1 : 0 })} Mo`
+  return `${mb.toLocaleString(LOCALE, { maximumFractionDigits: mb < 10 ? 1 : 0 })} ${tr("Mo", "MB")}`
 }
 
 /** Short size: "812 o", "4,2 Ko", "1,3 Mo". */
 export function formatSize(bytes?: number): string {
   const b = bytes ?? 0
-  if (b < 1024) return `${b} o`
-  if (b < 1_048_576) return `${(b / 1024).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} Ko`
+  if (b < 1024) return `${b} ${tr("o", "B")}`
+  if (b < 1_048_576) return `${(b / 1024).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} ${tr("Ko", "KB")}`
   return formatMb(b)
 }
 
 /** Percent 0..100 as "72 %" ("4,5 %" under 10). */
 export function formatPct(p?: number | null): string {
   if (p === undefined || p === null || !Number.isFinite(p)) return "—"
-  return `${p.toLocaleString(LOCALE, { maximumFractionDigits: p > 0 && p < 10 ? 1 : 0 })} %`
+  return `${p.toLocaleString(LOCALE, { maximumFractionDigits: p > 0 && p < 10 ? 1 : 0 })}${PCT}`
 }
 
 /** Compact count for axis ticks: 950, 1,2 k, 12 k, 1,5 M. */

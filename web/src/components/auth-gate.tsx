@@ -5,17 +5,9 @@ import type { SessionStateName } from "@/api/types"
 import { Button } from "@/components/ui/button"
 import { useSession } from "@/hooks/use-session"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
+import { safeNext } from "@/lib/safe-next"
 import { FullScreenSpinner } from "./spinner"
-
-const AUTH_PAGES = ["/login", "/login/mfa", "/setup-mfa", "/setup"]
-
-/** Only allow internal, non-auth paths as redirect targets. */
-export function safeNext(next: string | null | undefined): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/"
-  const pathname = next.split(/[?#]/)[0]
-  if (AUTH_PAGES.includes(pathname)) return "/"
-  return next
-}
 
 function targetFor(state: SessionStateName, next: string): string {
   const q = next !== "/" ? `?next=${encodeURIComponent(next)}` : ""
@@ -91,11 +83,11 @@ export function AuthGate({
       <div className="flex min-h-svh flex-col items-center justify-center gap-4 p-6 text-center">
         <WifiOff className="size-8 text-muted-foreground" />
         <div>
-          <p className="font-medium">Impossible de joindre le serveur</p>
+          <p className="font-medium">{t("Impossible de joindre le serveur")}</p>
           <p className="text-sm text-muted-foreground">{errorMessage(session.error)}</p>
         </div>
         <Button variant="outline" onClick={() => session.refetch()}>
-          <RefreshCw /> Réessayer
+          <RefreshCw /> {t("Réessayer")}
         </Button>
       </div>
     )

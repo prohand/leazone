@@ -13,13 +13,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { LoadError } from "@/components/form-field"
 import { formatDateTime } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
-const opLabel: Record<string, string> = { upsert: "ajout / modification", delete: "suppression" }
+const opLabel: Record<string, string> = { upsert: t("ajout / modification"), delete: t("suppression") }
 const statusLabel: Record<string, { label: string; className: string }> = {
-  pending: { label: "en attente", className: "border-warning/50 text-warning" },
-  reapplied: { label: "réappliquée", className: "border-success/40 text-success" },
-  dismissed: { label: "ignorée", className: "text-muted-foreground" },
+  pending: { label: t("en attente"), className: "border-warning/50 text-warning" },
+  reapplied: { label: t("réappliquée"), className: "border-success/40 text-success" },
+  dismissed: { label: t("ignorée"), className: "text-muted-foreground" },
 }
 
 function pretty(row?: string): string {
@@ -49,14 +50,14 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
     onSuccess: (v) => {
       if (v) qc.setQueryData(qk.cluster, v)
       refresh()
-      toast.success("Modification réappliquée sur le primaire.")
+      toast.success(t("Modification réappliquée sur le primaire."))
     },
   })
   const dismiss = useMutation({
     mutationFn: (id: string) => api.delete("/cluster/conflicts/{id}", { params: { id } }),
     onSuccess: () => {
       refresh()
-      toast.success("Conflit ignoré.")
+      toast.success(t("Conflit ignoré."))
     },
   })
 
@@ -65,7 +66,7 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
     onSuccess: (v) => {
       refresh()
       const n = v?.dismissed ?? 0
-      toast.success(n > 1 ? `${n} conflits ignorés.` : n === 1 ? "1 conflit ignoré." : "Aucun conflit en attente.")
+      toast.success(n > 1 ? t("{n} conflits ignorés.", { n }) : n === 1 ? t("1 conflit ignoré.") : t("Aucun conflit en attente."))
     },
   })
 
@@ -74,7 +75,9 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
     onSuccess: (v) => {
       refresh()
       const n = v?.reapplied ?? 0
-      toast.success(n > 1 ? `${n} modifications réappliquées sur le primaire.` : n === 1 ? "1 modification réappliquée sur le primaire." : "Aucun conflit en attente.")
+      toast.success(
+        n > 1 ? t("{n} modifications réappliquées sur le primaire.", { n }) : n === 1 ? t("1 modification réappliquée sur le primaire.") : t("Aucun conflit en attente."),
+      )
     },
   })
 
@@ -86,31 +89,30 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
         <div className="space-y-1.5">
           <CardTitle className="flex items-center gap-2">
             <TriangleAlert className="size-4 text-warning" />
-            Conflits
+            {t("Conflits")}
             {pending > 0 && (
               <Badge variant="outline" className="border-warning/50 text-warning">
-                {pending} en attente
+                {t("{n} en attente", { n: pending })}
               </Badge>
             )}
           </CardTitle>
           <CardDescription>
-            Modifications faites sur ce nœud pendant qu'il était primaire mais jamais transmises avant la bascule. Elles ne sont
-            pas appliquées automatiquement.
+            {t("Modifications faites sur ce nœud pendant qu'il était primaire mais jamais transmises avant la bascule. Elles ne sont pas appliquées automatiquement.")}
           </CardDescription>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {isAdmin && pendingItems > 0 && (
             <>
               <Button size="sm" variant="outline" onClick={() => setConfirm({ kind: "reapply-all" })}>
-                <ListRestart /> Tout réappliquer
+                <ListRestart /> {t("Tout réappliquer")}
               </Button>
               <Button size="sm" variant="outline" onClick={() => setConfirm({ kind: "dismiss-all" })}>
-                <ListX /> Tout ignorer
+                <ListX /> {t("Tout ignorer")}
               </Button>
             </>
           )}
           {onClose && (
-            <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Masquer les conflits">
+            <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label={t("Masquer les conflits")}>
               <X />
             </Button>
           )}
@@ -118,24 +120,24 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
       </CardHeader>
       <CardContent>
         {!isAdmin ? (
-          <p className="text-sm text-muted-foreground">Un administrateur peut les examiner et les réappliquer.</p>
+          <p className="text-sm text-muted-foreground">{t("Un administrateur peut les examiner et les réappliquer.")}</p>
         ) : list.isPending ? (
           <BlockSpinner />
         ) : list.isError ? (
           <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucun conflit.</p>
+          <p className="text-sm text-muted-foreground">{t("Aucun conflit.")}</p>
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Table</TableHead>
-                <TableHead>Clé</TableHead>
-                <TableHead>Opération</TableHead>
-                <TableHead>Détectée</TableHead>
-                <TableHead>Statut</TableHead>
+                <TableHead>{t("Table")}</TableHead>
+                <TableHead>{t("Clé")}</TableHead>
+                <TableHead>{t("Opération")}</TableHead>
+                <TableHead>{t("Détectée")}</TableHead>
+                <TableHead>{t("Statut")}</TableHead>
                 <TableHead className="text-right">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t("Actions")}</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -172,10 +174,10 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
                         {c.status === "pending" && (
                           <div className="flex justify-end gap-1">
                             <Button size="sm" variant="outline" onClick={() => setConfirm({ kind: "reapply", c })}>
-                              <RotateCcw /> Réappliquer
+                              <RotateCcw /> {t("Réappliquer")}
                             </Button>
                             <Button size="sm" variant="ghost" onClick={() => setConfirm({ kind: "dismiss", c })}>
-                              Ignorer
+                              {t("Ignorer")}
                             </Button>
                           </div>
                         )}
@@ -185,10 +187,10 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
                       <TableRow className="hover:bg-transparent">
                         <TableCell colSpan={6} className="pt-0">
                           <div className="mb-1 text-xs text-muted-foreground">
-                            Mandat {c.epoch} · version {c.seq}
+                            {t("Mandat {n} · version {v}", { n: c.epoch ?? "", v: c.seq ?? "" })}
                           </div>
                           <pre className="max-h-64 max-w-full overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap break-all">
-                            {pretty(c.row) || "(aucune donnée)"}
+                            {pretty(c.row) || t("(aucune donnée)")}
                           </pre>
                         </TableCell>
                       </TableRow>
@@ -203,48 +205,47 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
       <ConfirmDialog
         open={confirm?.kind === "reapply"}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title="Réappliquer cette modification ?"
+        title={t("Réappliquer cette modification ?")}
         description={
           <>
-            La modification de <strong>{confirm?.kind === "reapply" && confirm.c.table}</strong> ({confirm?.kind === "reapply" && confirm.c.pk}) sera appliquée sur le primaire et copiée
-            sur tous les nœuds. Elle peut remplacer une modification plus récente : vérifiez son contenu avant.
+            {t("La modification de")} <strong>{confirm?.kind === "reapply" && confirm.c.table}</strong> ({confirm?.kind === "reapply" && confirm.c.pk}){" "}
+            {t("sera appliquée sur le primaire et copiée sur tous les nœuds. Elle peut remplacer une modification plus récente : vérifiez son contenu avant.")}
           </>
         }
-        confirmLabel="Réappliquer"
+        confirmLabel={t("Réappliquer")}
         onConfirm={() => reapply.mutateAsync(confirm?.kind === "reapply" ? (confirm.c.id ?? "") : "")}
       />
       <ConfirmDialog
         open={confirm?.kind === "dismiss"}
         onOpenChange={(o) => !o && setConfirm(null)}
         destructive
-        title="Ignorer ce conflit ?"
-        description="La modification perdue ne sera pas appliquée. Elle reste visible dans la liste comme « ignorée »."
-        confirmLabel="Ignorer"
+        title={t("Ignorer ce conflit ?")}
+        description={t("La modification perdue ne sera pas appliquée. Elle reste visible dans la liste comme « ignorée ».")}
+        confirmLabel={t("Ignorer")}
         onConfirm={() => dismiss.mutateAsync(confirm?.kind === "dismiss" ? (confirm.c.id ?? "") : "")}
       />
       <ConfirmDialog
         open={confirm?.kind === "reapply-all"}
         onOpenChange={(o) => !o && setConfirm(null)}
         destructive
-        title={`Réappliquer les ${pendingItems} modifications en attente ?`}
+        title={t("Réappliquer les {n} modifications en attente ?", { n: pendingItems })}
         description={
           <>
-            Elles seront appliquées sur le primaire dans l'ordre où elles ont été faites, puis copiées sur tous les nœuds.
-            Elles <strong>remplacent</strong> les modifications plus récentes des mêmes éléments, et une suppression perdue
-            supprime l'élément. Tout ou rien : si une seule échoue, aucune n'est appliquée. Après une restauration de
-            sauvegarde, préférez « Tout ignorer ».
+            {t("Elles seront appliquées sur le primaire dans l'ordre où elles ont été faites, puis copiées sur tous les nœuds. Elles")}{" "}
+            <strong>{t("remplacent")}</strong>{" "}
+            {t("les modifications plus récentes des mêmes éléments, et une suppression perdue supprime l'élément. Tout ou rien : si une seule échoue, aucune n'est appliquée. Après une restauration de sauvegarde, préférez « Tout ignorer ».")}
           </>
         }
-        confirmLabel="Tout réappliquer"
+        confirmLabel={t("Tout réappliquer")}
         onConfirm={() => reapplyAll.mutateAsync()}
       />
       <ConfirmDialog
         open={confirm?.kind === "dismiss-all"}
         onOpenChange={(o) => !o && setConfirm(null)}
         destructive
-        title={`Ignorer les ${pendingItems} conflits en attente ?`}
-        description="Aucune de ces modifications perdues ne sera appliquée. Elles restent visibles dans la liste comme « ignorées »."
-        confirmLabel="Tout ignorer"
+        title={t("Ignorer les {n} conflits en attente ?", { n: pendingItems })}
+        description={t("Aucune de ces modifications perdues ne sera appliquée. Elles restent visibles dans la liste comme « ignorées ».")}
+        confirmLabel={t("Tout ignorer")}
         onConfirm={() => dismissAll.mutateAsync()}
       />
     </Card>

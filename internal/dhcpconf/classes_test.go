@@ -3,8 +3,10 @@ package dhcpconf
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClassMatching(t *testing.T) {
@@ -179,5 +181,40 @@ func TestImportReservationsCSV(t *testing.T) {
 		if _, err := s.ImportReservations(ctx, f, a.ID, true); !errors.As(err, &v) || v["csv"] == "" {
 			t.Errorf("%q: %v", f, err)
 		}
+	}
+}
+
+// A stray quote in the first field is an error of the file, not a panic.
+func TestImportBadQuote(t *testing.T) {
+	var v Validation
+	_, err := newStore(t).ImportReservations(context.Background(), "ip;mac\n10.1.0.10;02:00:00:00:00:01\na\"b;c\n", "", true)
+	if !errors.As(err, &v) || !strings.Contains(v["csv"], "ligne 3 illisible") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A large file is checked quickly, also when everything is already there
+// (the reservations were read again for each line: 20 s for this one).
+func TestImportLargeFile(t *testing.T) {
+	s := newStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sc, err := s.CreateScope(ctx, ScopeInput{Name: "big", Network: "10.0.0.0/16", RangeStart: "10.0.100.1", RangeEnd: "10.0.200.1", DDNSDomain: "lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 2000
+	var b strings.Builder
+	b.WriteString("mac;ip\n")
+	for i := range n {
+		fmt.Fprintf(&b, "02:00:00:00:%02x:%02x;10.0.%d.%d\n", i>>8, i&255, 1+i/250, 1+i%250)
+	}
+	res, err := s.ImportReservations(ctx, b.String(), sc.ID, false)
+	if err != nil || !res.Applied || res.Created != n {
+		t.Fatalf("import: %v %+v", err, res)
+	}
+	res, err = s.ImportReservations(ctx, b.String(), sc.ID, false)
+	if err != nil || res.Unchanged != n || res.Errors != 0 {
+		t.Fatalf("again: %v %+v", err, res)
 	}
 }

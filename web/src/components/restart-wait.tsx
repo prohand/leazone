@@ -1,6 +1,7 @@
 import * as React from "react"
 import { ExternalLink, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { t } from "@/lib/i18n"
 
 /**
  * Shown while the node restarts to apply new settings. Polls the health
@@ -43,21 +44,21 @@ export function RestartWait({ nextUrl, message }: { nextUrl?: string; message?: 
     <div className="flex flex-col items-center gap-4 py-6 text-center" role="status" data-testid="restart-wait">
       <Loader2 className="size-8 animate-spin text-muted-foreground" />
       <div className="space-y-1">
-        <p className="font-medium">Redémarrage de Leazone…</p>
+        <p className="font-medium">{t("Redémarrage de Leazone…")}</p>
         <p className="text-sm text-muted-foreground">
-          {message ?? "Les nouveaux réglages s'appliquent. La page se recharge toute seule."}
+          {message ?? t("Les nouveaux réglages s'appliquent. La page se recharge toute seule.")}
         </p>
       </div>
       {nextUrl && (
         <Button asChild>
           <a href={nextUrl}>
-            <ExternalLink /> Ouvrir {nextUrl}
+            <ExternalLink /> {t("Ouvrir")} {nextUrl}
           </a>
         </Button>
       )}
       {slow && !nextUrl && (
         <p className="text-sm text-muted-foreground">
-          C'est long : regardez les journaux du serveur (<code>docker logs leazone</code>), puis rechargez la page.
+          {t("C'est long : regardez les journaux du serveur")} (<code>docker logs leazone</code>){t(", puis rechargez la page.")}
         </p>
       )}
     </div>

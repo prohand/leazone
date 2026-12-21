@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { LoadError } from "@/components/form-field"
 import { useClusterView } from "@/hooks/use-cluster"
+import { t } from "@/lib/i18n"
 import { modulesOf } from "@/lib/modules"
 
 type Key = keyof Required<Modules>
@@ -18,21 +19,21 @@ type Key = keyof Required<Modules>
 const items: { key: Key; title: string; help: string; note?: string; link?: { to: string; label: string } }[] = [
   {
     key: "blocking",
-    title: "Blocage des publicités et traqueurs",
-    help: "Leazone refuse de résoudre les domaines de publicité et de pistage, à partir de listes que vous choisissez.",
-    link: { to: "/blocking", label: "Ouvrir le blocage" },
+    title: t("Blocage des publicités et traqueurs"),
+    help: t("Leazone refuse de résoudre les domaines de publicité et de pistage, à partir de listes que vous choisissez."),
+    link: { to: "/blocking", label: t("Ouvrir le blocage") },
   },
   {
     key: "dnssec",
-    title: "DNSSEC : signature des zones",
-    help: "Signe vos zones pour que les résolveurs puissent vérifier que les réponses viennent bien de vous.",
-    link: { to: "/dnssec", label: "Ouvrir DNSSEC" },
+    title: t("DNSSEC : signature des zones"),
+    help: t("Signe vos zones pour que les résolveurs puissent vérifier que les réponses viennent bien de vous."),
+    link: { to: "/dnssec", label: t("Ouvrir DNSSEC") },
   },
   {
     key: "dnssecValidation",
-    title: "DNSSEC : validation des réponses des redirecteurs",
-    help: "Vérifie les signatures des réponses venues d'Internet.",
-    note: "Les réponses falsifiées sont refusées (SERVFAIL).",
+    title: t("DNSSEC : validation des réponses des redirecteurs"),
+    help: t("Vérifie les signatures des réponses venues d'Internet."),
+    note: t("Les réponses falsifiées sont refusées (SERVFAIL)."),
   },
 ]
 
@@ -70,18 +71,24 @@ export function ModulesTab() {
       {
         onSuccess: () =>
           toast.success(
-            `${on ? "Activé" : "Désactivé"} sans redémarrage${both ? ", appliqué sur les deux nœuds" : ""}.`,
+            on
+              ? both
+                ? t("Activé sans redémarrage, appliqué sur les deux nœuds.")
+                : t("Activé sans redémarrage.")
+              : both
+                ? t("Désactivé sans redémarrage, appliqué sur les deux nœuds.")
+                : t("Désactivé sans redémarrage."),
           ),
       },
     )
   }
 
   return (
-    <Card>
+    <Card data-testid="modules-card">
       <CardHeader>
-        <CardTitle>Modules</CardTitle>
+        <CardTitle>{t("Modules")}</CardTitle>
         <CardDescription>
-          Fonctions facultatives. Elles s'activent et se désactivent sans redémarrer le serveur.
+          {t("Fonctions facultatives. Elles s'activent et se désactivent sans redémarrer le serveur.")}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-1">

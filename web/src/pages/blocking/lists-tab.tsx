@@ -12,9 +12,11 @@ import { WriteGuard } from "@/components/read-only"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import { useUndoToast } from "@/components/undo-toast"
 import { safeUrl, usePermissions } from "@/hooks/use-cluster"
 import { fmtInt, formatLabel } from "@/lib/blocking"
 import { formatDateTime, formatRelative, LOCALE } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { ListDialog } from "./list-dialog"
 
 export function ListsTab() {
@@ -37,13 +39,14 @@ export function ListsTab() {
         params: { id: v.l.id ?? "" },
         body: { name: v.l.name, url: v.l.url, format: v.l.format ?? "auto", enabled: v.enabled },
       }),
-    onSuccess: (_r, v) => toast.success(v.enabled ? "Liste activée." : "Liste désactivée."),
+    onSuccess: (_r, v) => toast.success(v.enabled ? t("Liste activée.") : t("Liste désactivée.")),
     onSettled: refreshAll,
   })
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/blocking/lists/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success("Liste supprimée.")
+    mutationFn: (id: string) => api.deleteTracked("/blocking/lists/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Liste supprimée."), entry)
       refreshAll()
     },
   })
@@ -53,8 +56,8 @@ export function ListsTab() {
       if (r?.items) qc.setQueryData(qk.blockLists, r)
       void qc.invalidateQueries({ queryKey: qk.blockingStatus })
       const failed = (r?.items ?? []).filter((l) => l.enabled !== false && l.error).length
-      if (failed) toast.warning(`Listes mises à jour, ${failed} en erreur.`)
-      else toast.success("Listes mises à jour.")
+      if (failed) toast.warning(t("Listes mises à jour, {n} en erreur.", { n: failed }))
+      else toast.success(t("Listes mises à jour."))
     },
   })
 
@@ -63,13 +66,13 @@ export function ListsTab() {
       {
         id: "name",
         accessorFn: (l) => `${l.name} ${l.url}`,
-        header: ({ column }) => <SortHeader column={column} title="Nom" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Nom")} />,
         sortFn: (a, b) => a.original.name.localeCompare(b.original.name, LOCALE),
         cell: ({ row }) => (
           <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{row.original.name}</span>
-              {row.original.enabled === false && <Badge variant="outline">désactivée</Badge>}
+              {row.original.enabled === false && <Badge variant="outline">{t("désactivée")}</Badge>}
             </div>
             <a
               href={safeUrl(row.original.url) || undefined}
@@ -86,27 +89,27 @@ export function ListsTab() {
       {
         id: "format",
         accessorFn: (l) => formatLabel[l.format ?? "auto"],
-        header: ({ column }) => <SortHeader column={column} title="Format" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Format")} />,
         cell: ({ getValue }) => <Badge variant="outline">{String(getValue())}</Badge>,
       },
       {
         id: "entries",
         accessorFn: (l) => l.entries ?? 0,
         enableGlobalFilter: false,
-        header: ({ column }) => <SortHeader column={column} title="Domaines" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Domaines")} />,
         cell: ({ row }) => <span className="tabular-nums">{row.original.fetchedAt ? fmtInt.format(row.original.entries ?? 0) : "—"}</span>,
       },
       {
         id: "fetchedAt",
         accessorFn: (l) => l.fetchedAt ?? "",
         enableGlobalFilter: false,
-        header: ({ column }) => <SortHeader column={column} title="Téléchargée" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Téléchargée")} />,
         cell: ({ row }) => {
           const l = row.original
           return (
             <div className="max-w-[16rem] space-y-0.5">
               <span className="text-sm" title={l.fetchedAt ? formatDateTime(l.fetchedAt) : undefined}>
-                {l.fetchedAt ? formatRelative(l.fetchedAt) : l.error ? "jamais" : "en attente…"}
+                {l.fetchedAt ? formatRelative(l.fetchedAt) : l.error ? t("jamais") : t("en attente…")}
               </span>
               {l.error && (
                 <p className="text-xs whitespace-normal text-destructive" data-testid="list-error">
@@ -132,16 +135,16 @@ export function ListsTab() {
                 checked={l.enabled !== false}
                 disabled={toggle.isPending}
                 onCheckedChange={(v) => toggle.mutate({ l, enabled: v })}
-                aria-label={l.enabled === false ? `Activer ${l.name}` : `Désactiver ${l.name}`}
+                aria-label={l.enabled === false ? t("Activer {name}", { name: l.name }) : t("Désactiver {name}", { name: l.name })}
               />
-              <Button variant="ghost" size="icon-sm" aria-label={`Modifier ${l.name}`} onClick={() => setEditing({ list: l })}>
+              <Button variant="ghost" size="icon-sm" aria-label={t("Modifier {name}", { name: l.name })} onClick={() => setEditing({ list: l })}>
                 <Pencil />
               </Button>
               <Button
                 variant="ghost"
                 size="icon-sm"
                 className="text-muted-foreground hover:text-destructive"
-                aria-label={`Supprimer ${l.name}`}
+                aria-label={t("Supprimer {name}", { name: l.name })}
                 onClick={() => setDeleting(l)}
               >
                 <Trash2 />
@@ -157,7 +160,7 @@ export function ListsTab() {
   const addButton = perms.allowed("config.write") && (
     <WriteGuard>
       <Button onClick={() => setEditing({ list: null })} data-shortcut="new" aria-keyshortcuts="n">
-        <Plus /> Ajouter une liste
+        <Plus /> {t("Ajouter une liste")}
       </Button>
     </WriteGuard>
   )
@@ -167,8 +170,8 @@ export function ListsTab() {
       {!lists.isPending && !lists.isError && items.length === 0 ? (
         <EmptyState
           icon={ListPlus}
-          title="Aucune liste"
-          description="Abonnez-vous à une liste publique (StevenBlack, OISD, HaGeZi…) pour commencer à bloquer."
+          title={t("Aucune liste")}
+          description={t("Abonnez-vous à une liste publique (StevenBlack, OISD, HaGeZi…) pour commencer à bloquer.")}
           action={addButton}
           className="py-10"
         />
@@ -181,13 +184,13 @@ export function ListsTab() {
           onRetry={() => void lists.refetch()}
           retrying={lists.isFetching}
           getRowId={(l) => l.id ?? l.url}
-          searchPlaceholder="Rechercher une liste…"
+          searchPlaceholder={t("Rechercher une liste…")}
           initialSorting={[{ id: "name", desc: false }]}
           toolbar={
             <>
               {perms.allowed("blocking.refresh") && (
                 <Button variant="outline" onClick={() => refresh.mutate()} disabled={refresh.isPending}>
-                  {refresh.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />} Mettre à jour maintenant
+                  {refresh.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />} {t("Mettre à jour maintenant")}
                 </Button>
               )}
               {addButton}
@@ -200,9 +203,9 @@ export function ListsTab() {
         <ConfirmDialog
           open={!!deleting}
           onOpenChange={(o) => !o && setDeleting(null)}
-          title={`Supprimer la liste « ${deleting.name} » ?`}
-          description="Ses domaines ne seront plus bloqués. Vous pourrez la rajouter plus tard."
-          confirmLabel="Supprimer"
+          title={t("Supprimer la liste « {name} » ?", { name: deleting.name })}
+          description={t("Ses domaines ne seront plus bloqués. Vous pourrez la rajouter plus tard.")}
+          confirmLabel={t("Supprimer")}
           destructive
           onConfirm={() => remove.mutateAsync(deleting.id ?? "")}
         />

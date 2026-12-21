@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
+
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
@@ -24,7 +26,8 @@ type Service struct {
 	log        *slog.Logger
 	Now        func() time.Time
 	Argon      Argon2Params
-	ceremonies *ceremonyStore
+	ceremonies *ceremonyStore[webauthn.SessionData]
+	sso        *ssoState
 
 	mu  sync.RWMutex
 	sec SecuritySettings
@@ -47,7 +50,7 @@ var ErrBusy = errors.New("trop de connexions en cours, réessayez dans quelques 
 
 // NewService loads the security settings and returns the service.
 func NewService(ctx context.Context, db *store.DB, box *secrets.Box, log *slog.Logger) (*Service, error) {
-	s := &Service{db: db, box: box, log: log, Now: time.Now, Argon: DefaultArgon2, ceremonies: newCeremonyStore(),
+	s := &Service{db: db, box: box, log: log, Now: time.Now, Argon: DefaultArgon2, ceremonies: newCeremonyStore(), sso: newSSOState(),
 		argonSlots: make(chan struct{}, ArgonConcurrency), ArgonWait: 2 * time.Second}
 	sec := DefaultSecurity()
 	if _, err := db.GetSetting(ctx, SettingsKey, &sec); err != nil {
@@ -89,7 +92,9 @@ func (s *Service) SetSecurity(ctx context.Context, sec SecuritySettings) (Securi
 	s.mu.Lock()
 	s.sec = sec
 	s.mu.Unlock()
-	return sec, s.revokeUnprotectedSessions(ctx, sec)
+	// The policy is saved: the sessions it no longer accepts must end even
+	// when the client of this request is gone.
+	return sec, s.revokeUnprotectedSessions(context.WithoutCancel(ctx), sec)
 }
 
 // revokeUnprotectedSessions ends the open sessions and revokes the API
@@ -115,14 +120,19 @@ func (s *Service) revokeUnprotectedSessions(ctx context.Context, sec SecuritySet
 		if !required && !m.Enabled() {
 			continue
 		}
+		// The provider checked the second factor, and is still trusted.
+		trusted, err := s.ssoTrusted(ctx, u.ID)
+		if err != nil {
+			return err
+		}
 		// Every level: a session waiting for the second factor would end
 		// with a recovery code on an account without an accepted factor.
 		now := s.Now().UnixMilli()
-		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
-			now, u.ID); err != nil {
+		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL
+			AND NOT (? AND login_via = ?)`, now, u.ID, trusted, ViaSSOMFA); err != nil {
 			return err
 		}
-		if !required {
+		if !required || trusted {
 			continue
 		}
 		if _, err := s.db.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
@@ -154,6 +164,10 @@ type MFAStatus struct {
 	RecoveryRemaining int
 }
 
+// HasPassword reports whether the account has a password (an account created
+// by the SSO has none until an administrator resets it).
+func (u *User) HasPassword() bool { return u.PasswordHash != "" }
+
 // Enabled reports whether the user has at least one real second factor.
 func (m MFAStatus) Enabled() bool { return m.PasskeyCount > 0 || m.TOTPEnabled }
 
@@ -162,7 +176,7 @@ var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,31}$`)
 // Errors returned by user management.
 var (
 	ErrUserExists   = errors.New("ce nom d'utilisateur existe déjà")
-	ErrLastAdmin    = errors.New("impossible : c'est le dernier administrateur actif")
+	ErrLastAdmin    = errors.New("impossible : c'est le dernier administrateur actif (les comptes sans mot de passe ne comptent pas)")
 	ErrUserDisabled = errors.New("compte désactivé")
 )
 
@@ -284,10 +298,12 @@ func (s *Service) MFA(ctx context.Context, userID string) (MFAStatus, error) {
 
 // activeAdmins counts enabled admins, optionally ignoring one user. It runs
 // in the transaction that changes the user (BEGIN IMMEDIATE): two admins
-// cannot demote or delete each other at the same time.
+// cannot demote or delete each other at the same time. Admins without a
+// password (SSO only) do not count: somebody must be able to log in when the
+// provider is down.
 func activeAdmins(ctx context.Context, tx *sql.Tx, except string) (int, error) {
 	var n int
-	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0 AND id != ?`, except).Scan(&n)
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0 AND password_hash != '' AND id != ?`, except).Scan(&n)
 	return n, err
 }
 
@@ -395,16 +411,22 @@ func (s *Service) SetPassword(ctx context.Context, userID, password, exceptSessi
 		return err
 	}
 	now := s.Now().UnixMilli()
-	if _, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ?`,
-		hash, now, now, userID); err != nil {
-		return err
-	}
 	// A new password means the old one may be known: its sessions and API
-	// tokens (possibly created by an intruder) must not outlive it.
-	if err := s.RevokeUserTokens(ctx, userID); err != nil {
+	// tokens (possibly created by an intruder) must not outlive it. One
+	// transaction, so that they never do.
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ?`,
+			hash, now, now, userID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+			now, userID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND public_id != ? AND revoked_at IS NULL`,
+			now, userID, exceptSession)
 		return err
-	}
-	return s.RevokeUserSessions(ctx, userID, exceptSession)
+	})
 }
 
 // ResetMFA removes passkeys, TOTP and recovery codes and revokes the user's
@@ -479,7 +501,7 @@ func (s *Service) Authenticate(ctx context.Context, username, password, ip strin
 		return nil, err
 	}
 	hash := dummyHash
-	if u != nil {
+	if u != nil && u.HasPassword() {
 		hash = u.PasswordHash
 	}
 	var ok bool
@@ -490,7 +512,7 @@ func (s *Service) Authenticate(ctx context.Context, username, password, ip strin
 	if verr != nil {
 		s.log.Error("password hash unreadable", "user", username, "err", verr)
 	}
-	if u == nil || !ok || u.Disabled {
+	if u == nil || !u.HasPassword() || !ok || u.Disabled {
 		if err := s.GuardFail(ctx, ipKey(ip), userKey(username), userNetKey(username, ip)); err != nil {
 			return nil, err
 		}

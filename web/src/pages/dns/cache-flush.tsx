@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { countLabel } from "@/lib/dhcp"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 export function useCacheFlush() {
@@ -16,8 +18,8 @@ export function useCacheFlush() {
     mutationFn: (name: string) => api.post("/dns/cache/flush", { body: name ? { name } : {} }),
     onSuccess: (r, name) => {
       const n = r?.removed ?? 0
-      const what = n === 1 ? "1 entrée supprimée" : `${n} entrées supprimées`
-      toast.success(name ? `Cache vidé pour ${name} : ${what}.` : `Cache DNS vidé : ${what}.`)
+      const what = countLabel(n, t("entrée supprimée"), t("entrées supprimées"))
+      toast.success(name ? t("Cache vidé pour {name} : {what}.", { name, what }) : t("Cache DNS vidé : {what}.", { what }))
       void qc.invalidateQueries({ queryKey: qk.dnsStatus })
     },
   })
@@ -39,19 +41,19 @@ export function CacheFlushForm({ className, onDone }: { className?: string; onDo
   return (
     <form onSubmit={submit} className={cn("flex flex-col gap-2 sm:flex-row sm:items-end", className)}>
       <div className="flex-1 space-y-2">
-        <Label htmlFor="flush-name">Seulement ce nom (facultatif)</Label>
+        <Label htmlFor="flush-name">{t("Seulement ce nom (facultatif)")}</Label>
         <Input
           id="flush-name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="ex. : exemple.com"
+          placeholder={t("ex. : exemple.com")}
           autoCapitalize="none"
           spellCheck={false}
         />
       </div>
       <Button type="submit" variant="outline" disabled={flush.isPending}>
         {flush.isPending ? <Loader2 className="animate-spin" /> : <Eraser />}
-        Vider le cache
+        {t("Vider le cache")}
       </Button>
     </form>
   )
@@ -64,12 +66,12 @@ export function CacheFlushPopover() {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline">
-          <Eraser /> Vider le cache
+          <Eraser /> {t("Vider le cache")}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80">
         <p className="mb-3 text-sm text-muted-foreground">
-          Les réponses des redirecteurs sont gardées en cache. Videz-le après un changement chez un fournisseur DNS.
+          {t("Les réponses des redirecteurs sont gardées en cache. Videz-le après un changement chez un fournisseur DNS.")}
         </p>
         <CacheFlushForm className="sm:flex-col sm:items-stretch" onDone={() => setOpen(false)} />
       </PopoverContent>

@@ -28,6 +28,7 @@ import (
 const (
 	SourceLocal     = "local"
 	SourceCache     = "cache"
+	SourceStale     = "stale" // expired cache entry, the upstreams do not answer
 	SourceForwarder = "forwarder"
 	SourceRefused   = "refused"
 	SourceBlocked   = "blocked"
@@ -37,6 +38,11 @@ const (
 // Blocker decides whether a recursive query is blocked (ad blocking).
 type Blocker interface {
 	Filter(name string, client, local netip.Addr, count bool) (blocked, nullIP bool)
+	// Allowed reports whether name is in the manual whitelist.
+	Allowed(name string) bool
+	// Rewrite returns the host a name must be answered as an alias of (safe
+	// search), if any.
+	Rewrite(name string, client, local netip.Addr) (target string, ok bool)
 }
 
 // QueryInfo describes an answered query (logs, statistics).
@@ -60,10 +66,15 @@ type DNSSECConfig struct {
 
 // state is the immutable configuration used to answer queries.
 type state struct {
-	zones     *zoneSet
+	zones     *zoneSet // as seen by a client without view
+	views     viewSet
 	fwd       *forwarders
 	recursion []netip.Prefix
 	recursive bool // resolve from the root servers instead of the global forwarders
+
+	transfers   map[string]transferRule // who may copy a zone, by zone name
+	published   []PublishedZone
+	secondaries map[string]*Secondary // by zone name
 }
 
 // upstreamFor reports whether a name not in the local zones can be resolved:
@@ -97,6 +108,14 @@ type Engine struct {
 	blocker   Blocker
 	observer  func(*QueryInfo)
 	dnssecCfg atomic.Pointer[DNSSECConfig]
+	viewsCfg  atomic.Pointer[[]*dnsconf.View]
+	// Secondary zones, what a NOTIFY for one of them calls, and the limits
+	// of the outgoing transfers.
+	secondaryCfg atomic.Pointer[[]*Secondary]
+	onNotify     func(zoneID string)
+	xfrRate      *ratelimit.Limiter[netip.Addr]
+	xfrSlots     transferSlots
+
 	sigs      *sigCache
 	anchors   []*dns.DS
 	validator atomic.Pointer[validator]
@@ -110,6 +129,7 @@ type Engine struct {
 	inflight chan struct{}
 	clientMu sync.Mutex
 	perCli   map[netip.Addr]int
+	upstream chan struct{} // resolutions running, those no client waits for included
 	tcp      *connLimits
 
 	probing atomic.Bool // a ProbeForwarders call is running
@@ -121,7 +141,7 @@ type Engine struct {
 	tsig    tsigState
 	updater Updater
 
-	queries, local, forwarded, refused, failed, blocked, bogus, limited, updates atomic.Uint64
+	queries, local, forwarded, refused, failed, blocked, bogus, limited, updates, stale atomic.Uint64
 }
 
 // Abuse limits.
@@ -180,8 +200,9 @@ func (e *Engine) acquireRecursion(client netip.Addr) (release func(), ok bool) {
 // New creates an engine listening on the given port (53 in production).
 func New(log *slog.Logger, port int) *Engine {
 	e := &Engine{log: log, port: port, cache: newCache(), iter: newIterator(), listeners: map[string]*listener{}, sigs: newSigCache(),
-		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), inflight: make(chan struct{}, maxInflight),
-		perCli: map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
+		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), xfrRate: ratelimit.New[netip.Addr](transferRate, transferBurst, 4096), inflight: make(chan struct{}, maxInflight),
+		upstream: make(chan struct{}, maxInflight),
+		perCli:   map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
 	e.anchors, _ = ParseAnchors(RootAnchors)
 	e.st.Store(&state{zones: &zoneSet{zones: map[string]*zoneData{}}, fwd: &forwarders{}})
 	return e
@@ -224,7 +245,7 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 			nets = append(nets, p)
 		}
 	}
-	e.cache.configure(st.CacheSize, st.CacheMinTTL, st.CacheMaxTTL, st.CacheNegativeMaxTTL)
+	e.cache.configure(st.CacheSize, st.CacheMinTTL, st.CacheMaxTTL, st.CacheNegativeMaxTTL, st.StaleFor())
 	var sg *signing
 	c := e.dnssecCfg.Load()
 	if c != nil && len(c.Keys) > 0 {
@@ -237,10 +258,28 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 	} else {
 		e.signedWin.Store(0)
 	}
-	e.st.Store(&state{zones: buildZones(zones, recs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets,
-		recursive: st.Recursive})
+	zs := buildZones(zones, defaultRecords(recs), sg)
+	var secondaries map[string]*Secondary
+	if l := e.secondaryCfg.Load(); l != nil {
+		secondaries = addSecondaries(zs, *l)
+	}
+	var views []*dnsconf.View
+	if v := e.viewsCfg.Load(); v != nil {
+		views = *v
+	}
+	e.st.Store(&state{zones: zs, views: buildViews(views, zones, recs, zs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets,
+		recursive: st.Recursive, secondaries: secondaries, transfers: transferRules(zones),
+		published: publish(zones, zs, e.tsigKeys(), e.signedWin.Load())})
 	if old.recursive && !st.Recursive {
 		e.iter.flush()
+	}
+	// Answers of the previous upstreams do not outlive a change.
+	if old.recursive != st.Recursive {
+		e.cache.flush("")
+	} else {
+		for _, d := range changedDomains(old.fwd, e.st.Load().fwd) {
+			e.cache.flush(d)
+		}
 	}
 	if c != nil && c.Validate {
 		e.validator.Store(newValidator(e.anchors, func(ctx context.Context, name string, qtype uint16) (*dns.Msg, error) {
@@ -271,6 +310,20 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		e.serveUpdate(w, r, client)
 		return
 	}
+	if r.Opcode == dns.OpcodeNotify {
+		e.serveNotify(w, r, client)
+		return
+	}
+	if len(r.Question) == 1 && (r.Question[0].Qtype == dns.TypeAXFR || r.Question[0].Qtype == dns.TypeIXFR) && r.Opcode == dns.OpcodeQuery {
+		e.serveTransfer(w, r, client, udp)
+		return
+	}
+	// A signed query gets a signed answer: a secondary server signs its SOA
+	// queries too.
+	key, sign, ok := e.checkTSIG(w, r, new(dns.Msg).SetReply(r), client, false)
+	if !ok {
+		return
+	}
 	start := time.Now()
 	resp, src := e.handleFrom(context.Background(), r, client, addrOf(w.LocalAddr()))
 	if resp == nil {
@@ -299,8 +352,12 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		if o := r.IsEdns0(); o != nil {
 			size = min(int(max(o.UDPSize(), dns.MinMsgSize)), maxUDPSize)
 		}
+		if key != nil {
+			size -= tsigSize(key)
+		}
 		resp.Truncate(size)
 	}
+	sign(resp)
 	_ = w.WriteMsg(resp)
 }
 
@@ -360,18 +417,26 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		return finish(SourceError)
 	}
 	st := e.st.Load()
+	ctx = withStaleTimer(ctx)
+	zones := st.zonesFor(client)
 
 	// 1. Local zones answer everyone. A delegation inside a local zone is
 	// only a referral for clients that may not recurse (or when no forwarder
 	// serves it): the others get it resolved like any recursive query.
-	res := st.zones.answer(q.Name, q.Qtype, !e.mayRecurse(st, client))
+	res := zones.answer(q.Name, q.Qtype, !e.mayRecurse(st, client))
 	if res.authorized && !(res.referral && e.mayRecurse(st, client) && st.upstreamFor(q.Name, true)) {
+		if res.expired {
+			e.failed.Add(1)
+			m.Rcode = dns.RcodeServerFailure
+			ede = &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNotReady, ExtraText: "zone secondaire sans copie à jour"}
+			return finish(SourceError)
+		}
 		e.local.Add(1)
 		m.Authoritative = res.msg.Authoritative
 		m.Rcode = res.msg.Rcode
 		m.Answer, m.Ns, m.Extra = res.msg.Answer, res.msg.Ns, res.msg.Extra
 		if do {
-			st.zones.addDNSSEC(m, q.Name, q.Qtype)
+			zones.addDNSSEC(m, q.Name, q.Qtype)
 		}
 		if res.cnameOut == "" || !e.mayRecurse(st, client) {
 			return finish(SourceLocal)
@@ -452,15 +517,28 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 // It returns the upstream answer, without DNSSEC records when !do, and
 // whether it was validated. A nil answer with a nil error means m was
 // turned into the final answer (blocked name, bogus data) with ede.
+//
+// A whitelisted name is answered whatever its CNAME targets. The answers of
+// a conditional forwarder are not validated: its domain is usually private
+// (corp.local), so the public chain of trust would make it bogus.
 func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns.Question, clientCD, do bool,
 	client, local netip.Addr, count bool) (up *dns.Msg, secure bool, src string, ede *dns.EDNS0_EDE, err error) {
-	if e.blocker != nil {
+	allowed := e.blocker != nil && (e.blocker.Allowed(orig.Name) || e.blocker.Allowed(q.Name))
+	if e.blocker != nil && (count || !allowed) { // a whitelisted name is still counted
 		if blocked, null := e.blocker.Filter(q.Name, client, local, count); blocked {
 			e.blocked.Add(1)
 			return nil, false, SourceBlocked, blockedReply(m, orig, null), nil
 		}
 	}
+	if e.blocker != nil && !allowed && rewritable(q.Qtype) {
+		if target, ok := e.blocker.Rewrite(q.Name, client, local); ok {
+			return e.rewrite(ctx, st, m, orig, q, target, clientCD, do, client, local)
+		}
+	}
 	v := e.validator.Load()
+	if len(st.fwd.pickConditional(q.Name)) > 0 {
+		v = nil
+	}
 	cd := clientCD
 	if v != nil {
 		cd = true // get the signed data even if the forwarder finds it bogus
@@ -469,6 +547,8 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 	if err != nil {
 		return nil, false, SourceError, nil, err
 	}
+	// An expired answer goes through the same checks as any other: a name
+	// blocked since, or signatures expired since, are not served.
 	if v != nil && !clientCD {
 		status, why := v.checkCached(ctx, q, up)
 		if status == vBogus {
@@ -481,7 +561,7 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 		}
 		secure = status == vSecure
 	}
-	if e.blocker != nil {
+	if e.blocker != nil && !allowed {
 		// CNAME cloaking: a tracker hidden behind a CNAME is blocked too.
 		for _, rr := range up.Answer {
 			if c, ok := rr.(*dns.CNAME); ok {
@@ -495,7 +575,14 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 	if !do {
 		up.Answer, up.Ns = stripDNSSEC(up.Answer, q.Qtype), stripDNSSEC(up.Ns, q.Qtype)
 	}
-	return up, secure, src, nil, nil
+	if src == SourceStale {
+		e.stale.Add(1)
+		ede = &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeStaleAnswer, ExtraText: "les redirecteurs ne répondent pas"}
+		if up.Rcode == dns.RcodeNameError {
+			ede.InfoCode = dns.ExtendedErrorCodeStaleNXDOMAINAnswer
+		}
+	}
+	return up, secure, src, ede, nil
 }
 
 // blockedReply turns m into the answer for a blocked name.
@@ -528,12 +615,58 @@ func (e *Engine) mayRecurse(st *state, client netip.Addr) bool {
 	return false
 }
 
+// staleAfter is how long a client waits for the upstreams when an expired
+// answer is held (client response timer of RFC 8767 §5). The refresh goes on
+// without it.
+const staleAfter = 1800 * time.Millisecond
+
+type staleTimerKey struct{}
+
+// withStaleTimer starts the client response timer of a query. It is shared
+// by the lookups the query needs (DNSSEC keys).
+func withStaleTimer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, staleTimerKey{}, time.Now().Add(staleAfter))
+}
+
+func staleTimer(ctx context.Context) time.Duration {
+	if t, ok := ctx.Value(staleTimerKey{}).(time.Time); ok {
+		return max(time.Until(t), 0)
+	}
+	return staleAfter
+}
+
+// errBusy is returned when too many resolutions are running.
+var errBusy = errors.New("trop de résolutions en cours")
+
+// unusable reports an upstream answer that an expired one may replace: a
+// SERVFAIL, except when the upstream says that DNSSEC validation failed
+// (extended errors 5 to 12, RFC 8914): that name must fail.
+func unusable(r *dns.Msg) bool {
+	if r.Rcode != dns.RcodeServerFailure {
+		return false
+	}
+	if o := r.IsEdns0(); o != nil {
+		for _, opt := range o.Option {
+			if x, ok := opt.(*dns.EDNS0_EDE); ok && x.InfoCode >= dns.ExtendedErrorCodeDNSSECIndeterminate &&
+				x.InfoCode <= dns.ExtendedErrorCodeNSECMissing {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // forward answers from the cache or the upstreams, merging identical
-// concurrent queries.
+// concurrent queries. When the upstreams fail or are slow, an expired cache
+// entry is the answer (SourceStale).
 func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd bool) (*dns.Msg, string, error) {
 	q.Name = dns.Fqdn(q.Name)
 	if m := e.cache.get(q, do, cd); m != nil {
 		return m, SourceCache, nil
+	}
+	stale, wait := e.cache.stale(q, do, cd)
+	if stale != nil && wait {
+		return stale, SourceStale, nil
 	}
 	key := cacheKey(q, do, cd)
 	// The shared call serves every merged caller: it must not stop when
@@ -542,6 +675,14 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 	// with its own timeout). Each caller still stops waiting on its own.
 	sctx := context.WithoutCancel(ctx)
 	ch := e.sf.DoChan(key, func() (any, error) {
+		// A client served an expired answer no longer counts: the
+		// resolutions left running are bounded here.
+		select {
+		case e.upstream <- struct{}{}:
+			defer func() { <-e.upstream }()
+		default:
+			return nil, errBusy
+		}
 		qm := new(dns.Msg)
 		qm.SetQuestion(q.Name, q.Qtype)
 		qm.Question[0].Qclass = q.Qclass
@@ -557,16 +698,34 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 		}
 		if err != nil {
 			e.logResolveFailure(q, err)
+			e.cache.refreshFailed(q, do, cd)
 			return nil, err
+		}
+		if unusable(r) {
+			e.cache.refreshFailed(q, do, cd)
 		}
 		e.cache.set(q, do, cd, r)
 		return r, nil
 	})
+	var timeout <-chan time.Time // never without an expired answer
+	if stale != nil {
+		t := time.NewTimer(staleTimer(ctx))
+		defer t.Stop()
+		timeout = t.C
+	}
 	var res singleflight.Result
 	select {
 	case res = <-ch:
+	case <-timeout:
+		// The next clients do not wait either; a refresh that ends well
+		// replaces the entry.
+		e.cache.refreshFailed(q, do, cd)
+		return stale, SourceStale, nil
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
+	}
+	if stale != nil && (res.Err != nil || unusable(res.Val.(*dns.Msg))) {
+		return stale, SourceStale, nil
 	}
 	if res.Err != nil {
 		return nil, "", res.Err
@@ -601,18 +760,24 @@ const resolveLogEvery = 10 * time.Second
 type LookupResult struct {
 	Rcode     string   `json:"rcode"`
 	Source    string   `json:"source"`
+	View      string   `json:"view,omitempty"` // view of the client
 	Forwarder string   `json:"forwarder,omitempty"`
 	LatencyMs float64  `json:"latencyMs"`
 	Answers   []string `json:"answers"`
 	Authority []string `json:"authority"`
 }
 
-// Lookup resolves a name as a local client would.
-func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16) LookupResult {
+// Lookup resolves a name as client would (view, recursion rights, blocking);
+// the zero address is the host itself.
+func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16, client netip.Addr) LookupResult {
+	if !client.IsValid() {
+		client = netip.MustParseAddr("127.0.0.1")
+	}
+	client = client.Unmap()
 	q := new(dns.Msg)
 	q.SetQuestion(dns.Fqdn(name), qtype)
 	start := time.Now()
-	r, src := e.handle(ctx, q, netip.MustParseAddr("127.0.0.1"))
+	r, src := e.handle(ctx, q, client)
 	res := LookupResult{Rcode: dns.RcodeToString[r.Rcode], Source: src, Answers: []string{}, Authority: []string{},
 		LatencyMs: float64(time.Since(start).Microseconds()) / 1000}
 	for _, rr := range r.Answer {
@@ -622,6 +787,7 @@ func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16) LookupRe
 		res.Authority = append(res.Authority, rr.String())
 	}
 	st := e.st.Load()
+	res.View = st.views.of(client).name
 	if src == SourceForwarder && st.recursive && len(st.fwd.pickConditional(name)) == 0 {
 		res.Forwarder = "résolution récursive (serveurs racine)"
 	} else if src == SourceForwarder {
@@ -720,6 +886,7 @@ type Stats struct {
 	Blocked, Bogus                             uint64
 	Limited                                    uint64 // dropped or refused by the abuse limits
 	Updates                                    uint64 // dynamic updates received (RFC 2136)
+	Stale                                      uint64 // expired cache entries served
 	CacheEntries                               int
 	CacheHits, CacheMisses                     uint64
 }
@@ -729,6 +896,7 @@ func (e *Engine) Stats() Stats {
 	return Stats{Queries: e.queries.Load(), Local: e.local.Load(), Forwarded: e.forwarded.Load(),
 		Refused: e.refused.Load(), Failed: e.failed.Load(),
 		Blocked: e.blocked.Load(), Bogus: e.bogus.Load(), Limited: e.limited.Load(), Updates: e.updates.Load(), CacheEntries: e.cache.len(),
+		Stale:     e.stale.Load(),
 		CacheHits: e.cache.hits.Load(), CacheMisses: e.cache.misses.Load()}
 }
 

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useApplySession, useLogout, useSession } from "@/hooks/use-session"
 import { cn } from "@/lib/utils"
+import { t } from "@/lib/i18n"
 
 /** Forced MFA enrollment (session state mfa_setup_required). */
 export default function SetupMfaPage() {
@@ -42,10 +43,9 @@ export default function SetupMfaPage() {
           <div className="mb-2 flex size-10 items-center justify-center rounded-full border bg-muted/50">
             <ShieldCheck className="size-5" />
           </div>
-          <CardTitle className="text-xl">Protégez votre compte</CardTitle>
+          <CardTitle className="text-xl">{t("Protégez votre compte")}</CardTitle>
           <CardDescription>
-            La double vérification (MFA) est obligatoire sur ce serveur. Même si quelqu'un trouve votre mot de passe,
-            il ne pourra pas se connecter sans votre passkey ou votre téléphone. Choisissez une méthode pour continuer.
+            {t("La double vérification (MFA) est obligatoire sur ce serveur. Même si quelqu'un trouve votre mot de passe, il ne pourra pas se connecter sans votre passkey ou votre téléphone. Choisissez une méthode pour continuer.")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -55,16 +55,16 @@ export default function SetupMfaPage() {
                 active={method === "passkey"}
                 onClick={() => setMethod("passkey")}
                 icon={Fingerprint}
-                title="Passkey"
-                text="Empreinte, visage, code de l'appareil ou clé de sécurité."
-                badge={passkeyBlocker ? "Indisponible ici" : "Conseillé"}
+                title={t("Passkey")}
+                text={t("Empreinte, visage, code de l'appareil ou clé de sécurité.")}
+                badge={passkeyBlocker ? t("Indisponible ici") : t("Conseillé")}
               />
               <MethodCard
                 active={method === "totp"}
                 onClick={() => setMethod("totp")}
                 icon={Smartphone}
-                title="Application TOTP"
-                text="Un code à 6 chiffres qui change toutes les 30 secondes."
+                title={t("Application TOTP")}
+                text={t("Un code à 6 chiffres qui change toutes les 30 secondes.")}
               />
             </div>
           )}
@@ -72,8 +72,7 @@ export default function SetupMfaPage() {
           {method === "passkey" ? (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                Donnez un nom à cette passkey pour la reconnaître plus tard, puis suivez les instructions de votre
-                navigateur.
+                {t("Donnez un nom à cette passkey pour la reconnaître plus tard, puis suivez les instructions de votre navigateur.")}
               </p>
               <PasskeyRegister onEnrolled={onEnrolled} />
             </div>
@@ -81,13 +80,13 @@ export default function SetupMfaPage() {
             <TotpSetup onEnrolled={onEnrolled} onCancel={() => setTotpStarted(false)} />
           ) : (
             <Button onClick={() => setTotpStarted(true)}>
-              <Smartphone /> Configurer une application TOTP
+              <Smartphone /> {t("Configurer une application TOTP")}
             </Button>
           )}
 
           <div className="border-t pt-4 text-center">
             <Button variant="link" className="h-auto p-0 text-muted-foreground" onClick={() => void logout()}>
-              Se déconnecter
+              {t("Se déconnecter")}
             </Button>
           </div>
         </CardContent>

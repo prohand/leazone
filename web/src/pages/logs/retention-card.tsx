@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch"
 import { usePermissions } from "@/hooks/use-cluster"
 import { fieldError, formError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { fmtInt, formatMb } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 
@@ -38,7 +39,7 @@ export function RetentionCard() {
     onSuccess: (st) => {
       if (st) qc.setQueryData(qk.logStatus, st)
       void qc.invalidateQueries({ queryKey: qk.logs })
-      toast.success("Journaux DNS et DHCP de ce nœud vidés.")
+      toast.success(t("Journaux DNS et DHCP de ce nœud vidés."))
     },
   })
 
@@ -54,14 +55,16 @@ export function RetentionCard() {
     <Card className="mb-4 gap-4" data-testid="retention-card">
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
-          <CardTitle>Conservation</CardTitle>
+          <CardTitle>{t("Conservation")}</CardTitle>
           <CardDescription>
-            Journaux propres à chaque nœud (non synchronisés).{" "}
+            {t("Journaux propres à chaque nœud (non synchronisés).")}{" "}
             {cfg && (
               <span data-testid="retention-summary">
-                Gardés {cfg.retentionDays ?? 7} jour{(cfg.retentionDays ?? 7) > 1 ? "s" : ""}, {fmtInt.format(cfg.maxSizeMb ?? 500)} Mo au plus.
-                {cfg.dnsQueries === false && " Requêtes DNS non journalisées."}
-                {cfg.dhcpEvents === false && " Événements DHCP non journalisés."}
+                {(cfg.retentionDays ?? 7) > 1
+                  ? t("Gardés {n} jours, {m} Mo au plus.", { n: cfg.retentionDays ?? 7, m: fmtInt.format(cfg.maxSizeMb ?? 500) })
+                  : t("Gardés {n} jour, {m} Mo au plus.", { n: cfg.retentionDays ?? 7, m: fmtInt.format(cfg.maxSizeMb ?? 500) })}
+                {cfg.dnsQueries === false && ` ${t("Requêtes DNS non journalisées.")}`}
+                {cfg.dhcpEvents === false && ` ${t("Événements DHCP non journalisés.")}`}
               </span>
             )}
           </CardDescription>
@@ -70,13 +73,13 @@ export function RetentionCard() {
           {perms.allowed("config.write") && (
             <WriteGuard>
               <Button variant="outline" size="sm" onClick={() => setEditing(true)} disabled={!cfg}>
-                <Settings2 /> Réglages
+                <Settings2 /> {t("Réglages")}
               </Button>
             </WriteGuard>
           )}
           {perms.allowed("admin") && (
             <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={() => setPurging(true)}>
-              <Eraser /> Vider les journaux
+              <Eraser /> {t("Vider les journaux")}
             </Button>
           )}
         </div>
@@ -84,26 +87,26 @@ export function RetentionCard() {
       <CardContent>
         {!s ? (
           status.isError ? (
-            <p className="text-sm text-muted-foreground">État indisponible.</p>
+            <p className="text-sm text-muted-foreground">{t("État indisponible.")}</p>
           ) : (
             <Skeleton className="h-12 w-full" />
           )
         ) : (
           <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {fig(
-              "Entrées",
+              t("Entrées"),
               fmtInt.format((s.dnsEntries ?? 0) + (s.dhcpEntries ?? 0)),
               `${fmtInt.format(s.dnsEntries ?? 0)} DNS · ${fmtInt.format(s.dhcpEntries ?? 0)} DHCP`,
             )}
-            {fig("Taille", formatMb(s.sizeBytes), cfg ? `sur ${fmtInt.format(cfg.maxSizeMb ?? 500)} Mo au plus` : undefined)}
-            {fig("Plus ancienne", <span className="text-base">{s.oldest ? formatDateTime(s.oldest) : "—"}</span>)}
+            {fig(t("Taille"), formatMb(s.sizeBytes), cfg ? t("sur {n} Mo au plus", { n: fmtInt.format(cfg.maxSizeMb ?? 500) }) : undefined)}
+            {fig(t("Plus ancienne"), <span className="text-base">{s.oldest ? formatDateTime(s.oldest) : "—"}</span>)}
             {fig(
-              "Perdues",
+              t("Perdues"),
               <span className="inline-flex items-center gap-1.5">
                 {dropped > 0 && <TriangleAlert className="size-4" aria-hidden />}
                 {fmtInt.format(dropped)}
               </span>,
-              dropped > 0 ? "trop d'entrées d'un coup depuis le démarrage" : "aucune depuis le démarrage",
+              dropped > 0 ? t("trop d'entrées d'un coup depuis le démarrage") : t("aucune depuis le démarrage"),
               dropped > 0 ? "warning" : undefined,
             )}
           </dl>
@@ -113,9 +116,9 @@ export function RetentionCard() {
       <ConfirmDialog
         open={purging}
         onOpenChange={setPurging}
-        title="Vider les journaux de ce nœud ?"
-        description="Toutes les requêtes DNS et tous les événements DHCP enregistrés sur ce nœud sont effacés. Le journal d'audit est gardé. L'autre nœud garde ses propres journaux."
-        confirmLabel="Vider les journaux"
+        title={t("Vider les journaux de ce nœud ?")}
+        description={t("Toutes les requêtes DNS et tous les événements DHCP enregistrés sur ce nœud sont effacés. Le journal d'audit est gardé. L'autre nœud garde ses propres journaux.")}
+        confirmLabel={t("Vider les journaux")}
         destructive
         onConfirm={() => purge.mutateAsync()}
       />
@@ -140,7 +143,7 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
     meta: { silent: true },
     onSuccess: (c) => {
       qc.setQueryData(qk.logSettings, c)
-      toast.success("Réglages des journaux enregistrés.")
+      toast.success(t("Réglages des journaux enregistrés."))
       onOpenChange(false)
     },
   })
@@ -163,10 +166,11 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
     const days = Number(form.retentionDays)
     const mb = Number(form.maxSizeMb)
     const errs: Record<string, string> = {}
-    if (!/^\d+$/.test(form.retentionDays.trim()) || days < 1 || days > 365) errs.retentionDays = "Entre 1 et 365 jours."
-    if (!/^\d+$/.test(form.maxSizeMb.trim()) || mb < 10 || mb > 100000) errs.maxSizeMb = "Entre 10 et 100 000 Mo."
+    if (!/^\d+$/.test(form.retentionDays.trim()) || days < 1 || days > 365) errs.retentionDays = t("Entre 1 et 365 jours.")
+    if (!/^\d+$/.test(form.maxSizeMb.trim()) || mb < 10 || mb > 100000) errs.maxSizeMb = t("Entre 10 et 100 000 Mo.")
     if (Object.keys(errs).length) return setLocal(errs)
-    save.mutate({ dnsQueries: form.dnsQueries, dhcpEvents: form.dhcpEvents, retentionDays: days, maxSizeMb: mb })
+    // historyDays is set in Paramètres > Sauvegarde.
+    save.mutate({ ...initial, dnsQueries: form.dnsQueries, dhcpEvents: form.dhcpEvents, retentionDays: days, maxSizeMb: mb })
   }
 
   return (
@@ -174,20 +178,20 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="space-y-5" noValidate>
           <DialogHeader>
-            <DialogTitle>Réglages des journaux</DialogTitle>
-            <DialogDescription>Les mêmes réglages sur tous les nœuds ; chaque nœud garde ses propres journaux.</DialogDescription>
+            <DialogTitle>{t("Réglages des journaux")}</DialogTitle>
+            <DialogDescription>{t("Les mêmes réglages sur tous les nœuds ; chaque nœud garde ses propres journaux.")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-4">
-              <Label htmlFor="log-dns">Journaliser les requêtes DNS</Label>
+              <Label htmlFor="log-dns">{t("Journaliser les requêtes DNS")}</Label>
               <Switch id="log-dns" checked={form.dnsQueries} onCheckedChange={(v) => set({ dnsQueries: v })} />
             </div>
             <div className="flex items-center justify-between gap-4">
-              <Label htmlFor="log-dhcp">Journaliser les événements DHCP</Label>
+              <Label htmlFor="log-dhcp">{t("Journaliser les événements DHCP")}</Label>
               <Switch id="log-dhcp" checked={form.dhcpEvents} onCheckedChange={(v) => set({ dhcpEvents: v })} />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Conserver (jours)" htmlFor="log-days" help="De 1 à 365." error={err("retentionDays")}>
+              <Field label={t("Conserver (jours)")} htmlFor="log-days" help={t("De 1 à 365.")} error={err("retentionDays")}>
                 <Input
                   id="log-days"
                   type="number"
@@ -198,7 +202,7 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
                   onChange={(e) => set({ retentionDays: e.target.value })}
                 />
               </Field>
-              <Field label="Taille max (Mo)" htmlFor="log-mb" help="Les plus anciennes partent d'abord." error={err("maxSizeMb")}>
+              <Field label={t("Taille max (Mo)")} htmlFor="log-mb" help={t("Les plus anciennes partent d'abord.")} error={err("maxSizeMb")}>
                 <Input
                   id="log-mb"
                   type="number"
@@ -214,11 +218,11 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
           <FormError message={formError(save.error, ["dnsQueries", "dhcpEvents", "retentionDays", "maxSizeMb"])} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={save.isPending}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}
-              Enregistrer
+              {t("Enregistrer")}
             </Button>
           </DialogFooter>
         </form>

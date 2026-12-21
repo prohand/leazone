@@ -12,7 +12,7 @@ import { t } from "@/lib/i18n"
  * values are also in a table under the chart. A null value is a gap.
  */
 
-export type ChartColor = 1 | 2 | 3 | 4 | 5
+export type ChartColor = 1 | 2 | 3 | 4 | 5 | 6
 
 /** Literal class names (Tailwind only generates what it sees). */
 export const colorClass: Record<ChartColor, { stroke: string; fill: string; bg: string }> = {
@@ -21,6 +21,7 @@ export const colorClass: Record<ChartColor, { stroke: string; fill: string; bg: 
   3: { stroke: "stroke-series-3", fill: "fill-series-3", bg: "bg-series-3" },
   4: { stroke: "stroke-series-4", fill: "fill-series-4", bg: "bg-series-4" },
   5: { stroke: "stroke-series-5", fill: "fill-series-5", bg: "bg-series-5" },
+  6: { stroke: "stroke-series-6", fill: "fill-series-6", bg: "bg-series-6" },
 }
 
 export type ChartSeries = { key: string; label: string; color: ChartColor; dashed?: boolean }
@@ -215,7 +216,7 @@ export function TimeChart({
             height={height}
             role="img"
             tabIndex={0}
-            aria-label={`${label}. Flèches gauche et droite pour lire les valeurs.`}
+            aria-label={t("{l}. Flèches gauche et droite pour lire les valeurs.", { l: label })}
             className="block touch-pan-y rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             onPointerMove={(e) => setHover(indexAt(e.clientX, e.currentTarget.getBoundingClientRect()))}
             onPointerDown={(e) => setHover(indexAt(e.clientX, e.currentTarget.getBoundingClientRect()))}
@@ -326,7 +327,7 @@ export function TimeChart({
                       {s.label}
                     </th>
                   ))}
-                  {showTotal && <th className="px-3 py-1.5 text-right font-medium">Total</th>}
+                  {showTotal && <th className="px-3 py-1.5 text-right font-medium">{t("Total")}</th>}
                 </tr>
               </thead>
               <tbody>

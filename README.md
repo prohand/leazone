@@ -187,7 +187,8 @@ d'être joignable depuis Internet** : il suffit d'un nom dans une zone publique 
 3. *Obtenir le certificat* : l'avancement s'affiche étape par étape (1 à 5 minutes). Rechargez ensuite la page.
 
 Les secrets sont stockés chiffrés et ne sont jamais réaffichés. Le certificat est **renouvelé automatiquement**
-30 jours avant l'échéance (nouvel essai toutes les 6 h en cas d'échec, visible dans le journal d'audit). Leazone
+30 jours avant l'échéance, ou au dernier tiers de sa durée s'il est court (nouvel essai toutes les 6 h en cas d'échec,
+plus tôt s'il est court, visible dans le journal d'audit). Leazone
 vérifie lui-même la publication DNS auprès des serveurs de la zone (port 53 sortant) ; sans cet accès, il attend un
 délai fixe. En HA, seul le primaire fait la demande, et le certificat est copié sur l'autre nœud : mettez les deux
 nœuds à jour avant de l'utiliser. Un certificat déposé dans `/data/tls/` reste prioritaire.
@@ -257,6 +258,53 @@ Protections contre les abus (sans réglage) :
   *réseaux autorisés* (par défaut : réseaux privés RFC 1918, loopback, ULA IPv6, lien-local IPv6). Le CGNAT
   (`100.64.0.0/10`) n'y est plus par défaut : ajoutez-le si vos clients sont derrière un CGNAT à vous.
 
+### Réponses différentes selon le réseau (vues)
+
+Un même nom peut répondre `192.168.1.10` au LAN et `10.8.0.10` au VPN :
+
+1. *Paramètres > DNS > Vues* : **Créer une vue** (`VPN`, réseau `10.8.0.0/24`).
+2. Dans la zone, ajouter `nas A 192.168.1.10` (*Tous les réseaux*), puis `nas A 10.8.0.10` avec *Clients concernés : Vue VPN*.
+
+- Un client appartient à une seule vue : celle du réseau **le plus précis** qui contient son adresse (celle vue par Leazone :
+  derrière un NAT, c'est l'adresse du NAT). Un réseau ne peut être que dans une vue.
+- Types concernés : A, AAAA et CNAME. Dès qu'un nom a un enregistrement dans la vue du client, ses A, AAAA et CNAME normaux
+  ne lui sont plus donnés ; les autres types (MX, TXT…) restent communs.
+- Un nom qui n'existe que dans une vue est **absent** pour les autres clients (NXDOMAIN, ou le `*` de la zone).
+- Zones signées : chaque vue est signée à part, réponses et preuves d'absence restent valides.
+- Le DHCP et les mises à jour dynamiques (RFC 2136) ne touchent que les enregistrements normaux.
+- Export : les enregistrements d'une vue sont des commentaires (`;@vue "VPN" …`), ignorés par un autre serveur et relus par
+  Leazone si la vue existe. *Remplacer* garde les enregistrements des vues si le fichier n'en contient pas.
+- Test DNS : champ **Vu depuis l'IP** pour voir la réponse d'un client donné.
+
+### Zones secondaires et transferts de zone (AXFR)
+
+**Copier la zone d'un autre serveur DNS** : *DNS > Zones > Zone secondaire*, avec le nom de la zone et l'adresse du serveur
+primaire (5 au plus, essayés dans l'ordre). Leazone répond alors pour cette zone, en lecture seule.
+
+- La copie est refaite selon le SOA du primaire (refresh, retry), dès qu'il envoie un NOTIFY, ou avec le bouton **Rafraîchir**.
+  Un NOTIFY n'est écouté que s'il vient de l'adresse d'un des primaires.
+- La zone est toujours copiée en entier (AXFR, en TCP) : pas de copie des seules différences (IXFR). Limites : 32 Mio,
+  100 000 enregistrements, 2 minutes. La nouvelle copie remplace l'ancienne d'un coup, ou pas du tout.
+- Elle est gardée au redémarrage. Si aucun primaire ne répond, elle reste servie jusqu'à l'expiration du SOA ; ensuite les noms
+  de la zone répondent SERVFAIL.
+- Zone signée (DNSSEC) : elle est servie avec les signatures du primaire.
+- En HA, chaque nœud fait sa propre copie : le primaire doit autoriser **les deux adresses** et prévenir les deux nœuds.
+
+**Laisser un autre serveur copier une zone de Leazone** : dans la zone, bouton **Transferts**. Par défaut, personne ne peut
+le faire (REFUSED).
+
+- On autorise des adresses ou réseaux, des clés TSIG, ou les deux ; dans ce dernier cas, les deux sont exigés.
+- *Serveurs à prévenir* : ils reçoivent un NOTIFY quand la zone change. En HA, seul le nœud primaire l'envoie.
+- Ce qui est copié : les enregistrements normaux, **y compris ceux du DHCP**. Ceux réservés à une vue ne le sont jamais.
+  Une zone signée est copiée avec ses signatures (DNSSEC en ligne, clés publiques comprises, jamais les clés privées).
+- Une demande IXFR reçoit la zone entière. Une zone secondaire ne peut pas être recopiée à partir de Leazone.
+- Le numéro de série change au plus une fois par minute pour les changements du DHCP.
+- 8 copies en même temps au plus, 2 par client.
+
+**Clés TSIG** : dans *Paramètres > DNS > Clés TSIG*, choisir l'usage **Transferts de zone**. Une telle clé ne peut rien modifier,
+et une clé de mises à jour dynamiques ne permet jamais de copier une zone. Si la clé existe déjà sur l'autre serveur, collez
+son secret.
+
 ### Mises à jour dynamiques (RFC 2136)
 
 Pour qu'un outil gère lui-même des enregistrements (cert-manager ou acme.sh pour le défi DNS-01, external-dns) :
@@ -283,7 +331,8 @@ END
 ### 3. Redirecteurs
 
 - **Globaux** : utilisés pour tout nom qui n'est pas dans une zone locale.
-- **Conditionnels** : pour un domaine précis (ex : `corp.local` → le DNS de l'Active Directory).
+- **Conditionnels** : pour un domaine précis (ex : `corp.local` → le DNS de l'Active Directory). Leurs réponses ne
+  sont pas validées par DNSSEC (un domaine interne n'a pas de chaîne de confiance publique).
 - Protocoles : UDP, TCP, **DoT** (DNS over TLS, port 853), **DoH** (DNS over HTTPS).
 - Ordre = priorité. Si un redirecteur ne répond pas, Leazone passe au suivant et le met de côté quelques secondes.
 - Bouton **Tester** : vraie requête, avec la latence ou l'erreur en clair (certificat invalide, délai dépassé…).
@@ -311,6 +360,11 @@ les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur
 - *Vider le cache* (tout) oublie aussi les délégations apprises.
 
 ### 4. Cache
+
+**Panne d'Internet** : quand les redirecteurs ne répondent pas (panne, délai dépassé, SERVFAIL), Leazone donne la
+dernière réponse connue, même périmée, au plus tard après 1,8 s d'attente (RFC 8767, activé par défaut, 1 jour maximum).
+Ces réponses ont un TTL de 30 s et l'origine *cache périmé* dans les journaux et les statistiques. Un nom bloqué entre-temps
+le reste, et une réponse refusée par DNSSEC n'est jamais donnée.
 
 TTL minimum / maximum, TTL négatif maximum et taille dans *Paramètres > DNS*. Bouton **Vider le cache**
 (tout, ou un seul nom et ses sous-domaines).
@@ -359,20 +413,54 @@ En HA, mettez les **deux** nœuds en `helper-address`.
 - Aucune étendue trouvée → pas de réponse. Une demande d'adresse d'un autre réseau → refus (NAK).
 - Deux étendues ne peuvent pas avoir des réseaux qui se chevauchent.
 
-### IPv6 : DHCPv6 sans état
+### IPv6 : DHCPv6
 
-Les appareils IPv6 prennent leur adresse eux-mêmes (SLAAC). Leazone peut leur donner **les serveurs DNS et le
+Sans étendue IPv6, les appareils prennent leur adresse eux-mêmes (SLAAC). Leazone peut leur donner **les serveurs DNS et le
 domaine de recherche** (DHCPv6 *Information-Request*, RFC 3736), réglé en bas de la page *Étendues* :
 
 - Cochez les interfaces servies. Serveurs DNS vides : Leazone donne ses propres IPv6 globales ou ULA sur
   l'interface d'arrivée (pas les lien-local).
 - Le routeur doit annoncer le drapeau **O** (*other configuration*) dans ses RA, sinon les clients ne demandent
   rien. Les requêtes relayées (*Relay-Forward*) sont acceptées.
-- Pas d'attribution d'adresses (DHCPv6 avec état) : les *Solicit/Request* sont comptés puis ignorés, pour laisser
-  répondre un autre serveur s'il y en a un.
+- Sans étendue IPv6, les demandes d'adresse (*Solicit/Request*) sont comptées puis ignorées, pour laisser répondre
+  un autre serveur s'il y en a un.
 - Port UDP **547** (`LEAZONE_DHCP6_PORT` pour les tests), réseau de l'hôte et `CAP_NET_BIND_SERVICE` comme pour le
   DHCP IPv4. Limite : 2 réponses/s par client (20 d'affilée), 100/s par relais. En HA, réglages partagés, les deux nœuds répondent
   (même contenu).
+
+### IPv6 : donner des adresses (DHCPv6 avec état)
+
+Facultatif. Créez une **étendue IPv6** en bas de la page *Étendues* : réseau (/64 à /120), plage (65 536 adresses au
+plus), exclusions, durées, DNS et domaine. Les baux sont dans *Baux > IPv6*, les réservations (par DUID ou par MAC)
+en bas de la page *Réservations*. Le DHCPv6 doit être activé sur l'interface (réglage ci-dessus), et Leazone doit avoir
+une adresse dans ce réseau, ou recevoir les demandes d'un relais.
+
+**À régler sur le routeur** (Leazone n'envoie pas de RA) :
+
+- drapeau **M** (*managed*) dans les RA, sinon les clients ne demandent pas d'adresse ;
+- préfixe annoncé **sans le drapeau A** (*autonomous*) si vous ne voulez que des adresses données par Leazone ; avec A,
+  les appareils ont aussi une adresse SLAAC. Gardez le drapeau **L** (*on-link*) ;
+- la route par défaut vient toujours des RA : le DHCPv6 ne la donne pas.
+
+À savoir :
+
+- **Android ne sait pas demander une adresse en DHCPv6** : sans SLAAC (drapeau A), il n'a pas d'IPv6 sur ce réseau.
+- Une seule adresse par interface d'appareil (IA_NA). Pas de délégation de préfixe (IA_PD) ni d'adresses temporaires.
+- Une seule étendue active par réseau (la première dans l'ordre des adresses est utilisée).
+- Si votre fournisseur change votre préfixe, utilisez une adresse locale (ULA, `fd…`) pour l'étendue.
+- Chaque bail peut créer un **AAAA** et son **PTR** (`ip6.arpa`), comme en IPv4. Un appareil garde le même nom en IPv4
+  et en IPv6 si Leazone le reconnaît (même MAC, ou identifiant RFC 4361). Sinon le nom reste à son bail IPv4.
+- La MAC n'est pas toujours dans le DUID : Leazone la prend alors dans l'option 79 du relais ou dans la table des
+  voisins de l'hôte. Pour une réservation, le DUID est plus sûr.
+- Clients directs : seules les demandes multicast depuis une adresse lien-local sont acceptées. Relais : adresse privée,
+  ou dans un réseau de l'hôte ou d'une étendue. Limites : 2/s par client, 100/s par relais, 200/s par interface.
+- *Libérer* un bail : l'appareil peut garder l'adresse jusqu'à son prochain renouvellement.
+
+**En HA**, même principe qu'en IPv4 : chaque nœud donne la moitié des adresses et sert la moitié des clients (en
+actif/passif, seul le primaire donne des adresses) ; un client qui attend depuis 5 s est servi par les deux. Les baux
+sont copiés à l'autre nœud avant la réponse. Quand l'autre nœud ne confirme pas, un bail sur **une de ses** adresses
+n'est pas prolongé : le client garde sa fin actuelle, puis reçoit une autre adresse. Deux clients n'ont donc jamais la
+même adresse. Pendant une mise à jour, un nœud d'une version plus ancienne ignore les étendues IPv6.
 
 ### Pour chaque étendue
 
@@ -398,6 +486,24 @@ un autre client actif n'est pas volé. Le nom d'une réservation passe avant cel
 reste à elle : un autre client ne peut pas le prendre, même quand l'appareil réservé est éteint.
 Les noms `wpad`, `isatap` et `localhost` ne sont jamais enregistrés pour un client qui les envoie lui-même (un
 poste pourrait se faire passer pour le proxy du réseau) ; une réservation créée par l'admin peut les utiliser.
+
+### Appareils
+
+*Appareils* (menu *Vue d'ensemble*) liste tout ce que Leazone a vu : baux en cours et passés, réservations, et
+appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais scanné.
+
+- Donnez un **nom**, une **note** et des **étiquettes** à un appareil (ici ou depuis sa fiche). Le nom remplace le nom
+  d'hôte dans les baux, le journal DNS, les statistiques et le tableau de bord ; le DNS n'est pas modifié. Ces textes
+  sont dans la sauvegarde et partagés entre les deux nœuds.
+- Filtres par état, VLAN et étiquette, recherche, export CSV. **Oublier** retire un appareil absent : il est annoncé
+  comme nouveau s'il revient.
+- **MAC aléatoire** : adresse privée choisie par le téléphone ou l'ordinateur. Elle n'a pas de fabricant et peut
+  changer : l'appareil apparaît alors une seconde fois. Oubli automatique après 90 jours (400 jours pour les autres),
+  sauf si vous lui avez donné un nom, une note ou une étiquette.
+- La dernière activité vient des baux et des questions DNS **posées à ce nœud** : elle peut différer d'un nœud à
+  l'autre. Les questions DNS sont gardées en mémoire 24 h : un appareil à IP fixe sans nom donné disparaît ensuite.
+- **Fabricant** : listes publiques de l'IEEE (*Registration Authority*, MA-L, MA-M et MA-S), copiées dans le programme ;
+  aucune recherche sur Internet. Pour les mettre à jour : `go generate ./internal/devices/oui`.
 
 ### Pages utiles
 
@@ -457,6 +563,28 @@ est bloqué et par quelle liste. Les statistiques (% bloqué, domaines les plus 
 En HA, chaque nœud télécharge les listes lui-même (seul l'abonnement est répliqué).
 
 > Le conteneur télécharge les listes : il lui faut un accès HTTPS sortant (proxy : `HTTPS_PROXY` est respecté).
+
+### Blocage par service et recherche sécurisée
+
+*Blocage > Services* : un clic bloque YouTube, TikTok, Instagram, Discord, Roblox, Fortnite, ChatGPT… (une quarantaine
+de services) pour tout le réseau. **Ajouter une règle** limite le blocage à un VLAN, un réseau client ou une
+interface, et à certaines heures (ex : TikTok bloqué pour le VLAN des enfants de 21 h à 7 h).
+
+La **recherche sécurisée** impose la version filtrée de Google (tous ses domaines nationaux), Bing, DuckDuckGo et
+YouTube (modéré ou strict) : ces noms mènent aux serveurs filtrés prévus par chaque moteur. Seuls les noms de recherche
+sont redirigés, pas Gmail ni Google Drive.
+
+- Les règles s'ajoutent. La **liste blanche** et la **pause** gardent la priorité.
+- Une cible « Ne pas bloquer » (*Où bloquer*) échappe aussi aux services bloqués pour une cible **plus large**. Une règle
+  de services pour la même cible, ou une plus précise, s'applique quand même.
+- *Tester un domaine* dit quelle règle bloque ou redirige un nom, et lesquelles ne comptent pas pour ce client à cette
+  heure. Les journaux montrent l'origine « recherche sécurisée ».
+- Certains services partagent leurs domaines avec d'autres : la page le signale (ex : bloquer Facebook coupe le bouton
+  « Se connecter avec Facebook »).
+
+> C'est un filtre **DNS** : un VPN, le relais privé iCloud, le DNS sécurisé d'un navigateur ou une application qui
+> utilise des adresses IP y échappent. Pour un filtrage plus strict, interdisez aussi les autres DNS sur le pare-feu.
+> En HA, les deux nœuds doivent être à la même version : un nœud plus ancien ignore ces règles.
 
 ### DNSSEC : signer vos zones
 
@@ -578,6 +706,7 @@ scrape_configs:
 | `leazone_dns_rate_limited_total` | Requêtes ignorées ou refusées par les limites anti-abus |
 | `leazone_dns_forwarder_up`, `leazone_dns_forwarder_latency_seconds` | État de chaque redirecteur |
 | `leazone_dhcp_scope_addresses`, `…_used_addresses`, `…_active_leases` | Remplissage des étendues |
+| `leazone_dhcp6_scope_addresses`, `…_used_addresses`, `…_active_leases` | Remplissage des étendues IPv6 |
 | `leazone_blocking_blocked_total`, `leazone_blocking_paused` | Blocage |
 | `leazone_cluster_role{role}`, `leazone_cluster_peer_up`, `leazone_cluster_witness_reachable` | HA |
 
@@ -590,7 +719,7 @@ Exemple d'alerte : `leazone_dhcp_scope_used_addresses / leazone_dhcp_scope_addre
 ## Sauvegarde et restauration
 
 Toute la configuration (utilisateurs, passkeys, TOTP, jetons, certificat, zones, redirecteurs, étendues,
-réservations, VLAN, blocage, clés DNSSEC, réglages) tient dans **un fichier YAML**. Les secrets restent chiffrés ;
+réservations, noms des appareils, VLAN, blocage, clés DNSSEC, réglages) tient dans **un fichier YAML**. Les secrets restent chiffrés ;
 leur clé est chiffrée par **votre mot de passe** (Argon2id + AES-256-GCM). Le fichier est aussi protégé contre
 toute modification. Les baux DHCP et les journaux n'y sont pas (les clients renouvellent leurs adresses).
 
@@ -599,6 +728,51 @@ toute modification. Les baux DHCP et les journaux n'y sont pas (les clients reno
 **Sauvegarde automatique** : *Paramètres > Sauvegarde > Sauvegardes automatiques*, activez « Une sauvegarde chaque
 jour » et choisissez le mot de passe. Leazone écrit alors chaque jour `/data/backups/leazone-AAAAMMJJ.yaml` sur chaque
 nœud et garde les 7 derniers.
+
+**Copies hors du serveur** : *Paramètres > Sauvegarde > Copies hors du serveur*, jusqu'à 5 destinations. Le fichier du
+jour, **déjà chiffré**, y est envoyé tel quel.
+
+| Type | À savoir |
+|---|---|
+| Stockage S3 (AWS, MinIO, Backblaze B2, OVHcloud…) | HTTPS seulement. Autorité privée : collez son certificat PEM. La clé doit pouvoir lister, lire, écrire et supprimer |
+| Serveur SFTP | Mot de passe ou clé privée sans phrase secrète. Le premier test montre l'empreinte du serveur : vous la confirmez, puis elle est vérifiée à chaque envoi |
+| Dossier monté | Un partage SMB ou NFS monté dans le conteneur (voir ci-dessous) |
+
+- **Tester** écrit, liste, relit et supprime un petit fichier. **Envoyer maintenant** fait une nouvelle sauvegarde, qui
+  remplace celle du jour.
+- Après un échec : nouvel essai 15 min plus tard, puis de plus en plus espacé (2 h au plus), et alerte « Sauvegarde en
+  échec » (*Notifications*). La sauvegarde locale n'attend jamais ces envois.
+- Les copies s'appellent `leazone-<nœud>-<identifiant>-AAAAMMJJ.yaml`. Leazone ne supprime que celles qui portent
+  l'identifiant de **ce** nœud : plusieurs installations peuvent partager un dossier.
+- En HA, seul le primaire envoie ; chaque nœud a ses propres copies. Testez les destinations **depuis les deux nœuds**.
+- Un secret enregistré n'est jamais réaffiché. Il est à ressaisir si le serveur ou le compte change.
+- Pour restaurer sur une installation neuve : ajoutez la destination, puis *Restaurer > Depuis une destination*. Il faut
+  le mot de passe des sauvegardes.
+
+Monter un partage réseau : ajoutez un volume dans le fichier compose, sur chaque nœud, puis indiquez `/backup` comme
+dossier. Docker monte lui-même le partage : s'il est injoignable, le conteneur ne démarre pas au lieu d'écrire à côté.
+
+```yaml
+services:
+  leazone:
+    volumes:
+      - leazone-backup:/backup      # en plus des volumes existants
+
+volumes:
+  leazone-backup:
+    driver: local
+    driver_opts:
+      # SMB / CIFS (NAS, Windows). uid et gid : ceux de LEAZONE_UID / LEAZONE_GID
+      type: cifs
+      device: //192.168.1.10/sauvegardes
+      o: "addr=192.168.1.10,username=leazone,password=${NAS_PASSWORD},vers=3.0,uid=1000,gid=1000,file_mode=0600,dir_mode=0700"
+      # NFS : remplacez les trois lignes par
+      # type: nfs
+      # device: ":/export/sauvegardes"
+      # o: "addr=192.168.1.10,nfsvers=4,rw,soft,timeo=100"
+```
+
+En NFS, le dossier exporté doit appartenir à l'UID du conteneur (1000 par défaut).
 
 **En ligne de commande** (avec la sauvegarde automatique activée, son mot de passe est pris par défaut) :
 
@@ -619,13 +793,39 @@ Bon à savoir :
   sur une installation neuve, reconnectez-vous avec le compte admin **de la sauvegarde**.
 - Rien de ce qui a été retiré depuis la sauvegarde ne revient : toutes les sessions sont fermées, un compte supprimé
   depuis revient **désactivé** et sans jeton d'API, et un mot de passe changé, un compte désactivé ou un rôle abaissé
-  depuis la sauvegarde gardent leur valeur actuelle. Le résultat de la restauration liste ces comptes.
+  depuis la sauvegarde gardent leur valeur actuelle. Une clé TSIG supprimée depuis n'est pas restaurée. Le résultat de
+  la restauration liste ces comptes et ces clés.
 - Les passkeys restent valables si l'adresse de l'interface (adresse publique) est la même.
 - En HA, restaurez sur le **primaire** : le secondaire reprend tout seul la nouvelle configuration.
 - Une sauvegarde faite par une version plus récente est refusée (mettez Leazone à jour d'abord).
 - Perte du mot de passe = sauvegarde inutilisable. Gardez-le avec vos codes de secours.
 
 ---
+
+### Annuler une modification (page *Historique*)
+
+La page *Historique* (menu Système, réservée aux administrateurs) garde chaque modification de la configuration : qui,
+quand, et chaque valeur **avant et après**.
+
+- **Annuler cette modification** remet les valeurs d'avant : une zone supprimée revient avec ses enregistrements. Un
+  aperçu montre d'abord ce qui va changer. Si les mêmes éléments ont été modifiés depuis, Leazone refuse et dit lesquels.
+- **Revenir à cet état** annule d'un coup tout ce qui a été fait après une modification : tout ou rien.
+- Une annulation est elle aussi dans l'historique : annulez-la pour la refaire. Après une suppression (zone,
+  enregistrement, étendue, réservation), le message propose aussi un bouton *Annuler*.
+
+Dans l'historique : zones, zones secondaires et enregistrements manuels, redirecteurs, interfaces, VLAN, étendues, réservations, blocage, et
+les réglages DNS, DHCPv6, blocage, modules et journaux. **Jamais** : les comptes, passkeys, jetons d'API, clés (DNSSEC,
+TSIG), certificats, droits de copie des zones, règles de sécurité et mots de passe. Une annulation ne redonne donc jamais un accès retiré.
+
+Bon à savoir :
+
+- Une zone supprimée revient sans ses droits de copie (bouton *Transferts*).
+- Une zone signée puis supprimée revient **sans signature** (ses clés ont été détruites) : retirez l'enregistrement DS du
+  domaine parent ou réactivez DNSSEC. Les baux d'une étendue supprimée ne reviennent pas non plus.
+- L'historique est gardé 90 jours (*Paramètres > Sauvegarde*), 5 000 modifications au plus. Une action de plus de
+  5 000 lignes y figure sans son détail et ne s'annule pas.
+- En HA, il est copié sur les deux nœuds ; une annulation se fait sur le primaire. Il n'est pas dans les sauvegardes, et
+  une restauration empêche d'annuler ce qui a été fait avant elle.
 
 ## Haute disponibilité en 5 minutes
 
@@ -789,9 +989,48 @@ jusqu'à ce que les 3 hôtes soient à jour.
   conteneur (`audit chain head`) : gardez ces journaux, ils révèlent une suppression des dernières lignes.
 - **API** : spec OpenAPI sur `/api/v1/openapi.json` (source : [api/openapi.yaml](api/openapi.yaml)).
 
+### Connexion unique (SSO, OpenID Connect)
+
+*Paramètres > Connexion unique (SSO)* ajoute un bouton « Se connecter avec … » à la page de connexion. Il faut d'abord
+une adresse publique en `https://` (*Paramètres > Général*) : le fournisseur y renvoie les utilisateurs, et la connexion
+doit partir de cette adresse.
+
+1. Copiez l'**adresse de retour** affichée (`https://<adresse publique>/api/v1/auth/sso/callback`) dans l'application
+   créée chez le fournisseur.
+2. Saisissez l'adresse du fournisseur (*issuer*), l'identifiant client et le secret, puis **Tester** et **Enregistrer**.
+   Un fournisseur signé par une autorité interne demande le certificat de cette autorité (PEM).
+3. Chacun lie son compte dans *Mon compte > Profil*, une seule fois.
+
+| Fournisseur | Adresse (issuer) | À régler chez le fournisseur |
+| --- | --- | --- |
+| **Authentik** | `https://auth.mondomaine.lan/application/o/<slug>/` (avec le `/` final) | Fournisseur *OAuth2/OpenID*, client confidentiel, adresse de retour *strict*, et une **clé de signature** (sans elle, les jetons sont refusés). Groupes : champ `groups`, déjà dans la portée `profile`. |
+| **Keycloak** | `https://auth.mondomaine.lan/realms/<royaume>` (sans `/` final) | Client *OpenID Connect*, *Client authentication* activé, *Standard flow*. Groupes : mapper *Group Membership*, champ `groups`, *Full group path* désactivé, *Add to ID token* activé. |
+| **Entra ID** | `https://login.microsoftonline.com/<ID du locataire>/v2.0` | Inscription d'application, plateforme *Web*, un secret client (sa **valeur**). *Configuration du jeton* : champ facultatif `auth_time`, et `groups` si vous donnez les rôles par groupe (Entra envoie l'**identifiant** du groupe, pas son nom). |
+| **Google Workspace** | `https://accounts.google.com` | Client OAuth *Application Web*, écran de consentement *interne*. Google ne donne pas les groupes : pas de rôle par groupe. |
+
+- **Comptes** : un compte existant n'est jamais relié par son nom ou son e-mail. La création automatique est désactivée
+  par défaut ; activée, le rôle vient des groupes, et un nom déjà pris est refusé. Un compte créé ainsi n'a pas de mot de
+  passe (« Réinitialiser le mot de passe » lui en donne un).
+- **Retirer un accès** : désactivez le compte dans Leazone (ses sessions se ferment, ses jetons d'API ne marchent plus).
+  Le retirer seulement chez le fournisseur bloque les prochaines connexions, pas les sessions ni les jetons existants. Avec
+  la création automatique, un compte supprimé serait créé à nouveau à la connexion suivante.
+- **Double authentification** : par défaut, la passkey ou le TOTP de Leazone reste demandé. « Le fournisseur fait déjà la
+  double authentification » le supprime : la sécurité de Leazone est alors celle du fournisseur. Leazone demande quand même
+  son second facteur si le jeton montre une connexion sans second facteur (`amr`, `acr`). Avec Keycloak, qui répond
+  `acr=0` quand il réutilise une session ouverte, configurez les niveaux (*ACR to LoA mapping*) et indiquez les valeurs acceptées.
+- **Actions sensibles** : un compte sans passkey ni TOTP se reconnecte chez le fournisseur, qui doit prouver que la
+  connexion est récente (`auth_time`). Google ne le permet pas : gardez une passkey ou un TOTP dans Leazone.
+- **Fournisseur en panne** : les mots de passe et les passkeys marchent toujours, et il reste toujours au moins un
+  administrateur actif avec un mot de passe. Les commandes de secours ci-dessous aussi.
+- **Haute disponibilité** : les réglages et les liaisons sont répliqués. Une connexion commencée juste avant une bascule est
+  à recommencer. Sur le nœud secondaire, un compte déjà lié peut se connecter ; lier un compte demande le primaire.
+- Se déconnecter de Leazone ne déconnecte pas du fournisseur.
+
 ### Commandes de secours
 
-Elles passent par un socket local du conteneur : il faut un accès à l'hôte.
+Elles passent par un socket local du conteneur : il faut un accès à l'hôte. En HA, lancez-les sur le **primaire** : le
+secondaire les refuse et donne son nom. Si aucun primaire ne répond, le changement est fait sur ce nœud seulement ; une
+fois le cluster rétabli, relancez la commande sur le primaire.
 
 ```bash
 docker exec -it leazone /leazone admin reset-mfa <utilisateur>

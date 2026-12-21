@@ -32,11 +32,14 @@ type Settings struct {
 	DHCPEvents    bool `json:"dhcpEvents"`
 	RetentionDays int  `json:"retentionDays"`
 	MaxSizeMB     int  `json:"maxSizeMb"`
+	// HistoryDays: retention of the configuration history (package history).
+	HistoryDays int `json:"historyDays"`
 }
 
-// DefaultSettings: everything logged, 7 days, 500 MB.
+// DefaultSettings: everything logged, 7 days, 500 MB. The history of
+// the changes: 90 days.
 func DefaultSettings() Settings {
-	return Settings{DNSQueries: true, DHCPEvents: true, RetentionDays: 7, MaxSizeMB: 500}
+	return Settings{DNSQueries: true, DHCPEvents: true, RetentionDays: 7, MaxSizeMB: 500, HistoryDays: 90}
 }
 
 // Validate checks the settings.
@@ -47,6 +50,9 @@ func (s Settings) Validate() error {
 	}
 	if s.MaxSizeMB < 10 || s.MaxSizeMB > 100000 {
 		errs["maxSizeMb"] = "entre 10 et 100000 Mo"
+	}
+	if s.HistoryDays < 1 || s.HistoryDays > 365 {
+		errs["historyDays"] = "entre 1 et 365 jours"
 	}
 	if len(errs) > 0 {
 		return errs

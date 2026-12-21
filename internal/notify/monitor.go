@@ -69,6 +69,8 @@ type CertState struct {
 	Renewed bool
 	// File: given as a file on this node (not replicated).
 	File bool
+	// WarnBefore: how long before its end it is reported (0: tlsWarn).
+	WarnBefore time.Duration
 }
 
 // ListState is a block list of this node.
@@ -86,7 +88,8 @@ const (
 	peerHold      = time.Minute
 	witnessHold   = time.Minute
 	forwarderHold = 2 * time.Minute
-	// tlsWarn: a certificate that expires within this delay is reported.
+	// tlsWarn: a certificate that expires within this delay is reported
+	// (unless CertState.WarnBefore tells another one).
 	tlsWarn = 14 * 24 * time.Hour
 )
 
@@ -174,6 +177,9 @@ func (m *Monitor) checkDevices(ctx context.Context, list []DeviceState) {
 	if len(list) == 0 {
 		return
 	}
+	// Each device is reported once (it is known from now on): the cooldown
+	// must not swallow the next ones.
+	defer m.S.Forget(EvDevice, nil)
 	if len(list) > maxDeviceMessages {
 		var lines []string
 		for i, d := range list {
@@ -313,8 +319,12 @@ func (m *Monitor) checkTLS(ctx context.Context, c CertState) {
 	if c.File {
 		scope = ScopeLocal
 	}
+	warn := c.WarnBefore
+	if warn == 0 {
+		warn = tlsWarn
+	}
 	left := c.NotAfter.Sub(m.S.now())
-	if c.Renewed || c.NotAfter.IsZero() || left >= tlsWarn {
+	if c.Renewed || c.NotAfter.IsZero() || left >= warn {
 		m.S.Resolve(ctx, Event{Type: EvTLS, Key: "https", Scope: scope, Title: "Certificat HTTPS renouvelé",
 			Text: "Le certificat HTTPS a été remplacé : il expire le " + c.NotAfter.Format("02/01/2006") + "."})
 		return
@@ -355,6 +365,26 @@ func (s *Service) BackupResult(ctx context.Context, err error) {
 	s.Resolve(ctx, Event{Type: EvBackup, Key: "auto", Scope: ScopeLocal, Title: "Sauvegarde automatique rétablie",
 		Text: fmt.Sprintf("Le nœud %s a de nouveau écrit sa sauvegarde automatique.", s.Node)})
 }
+
+// BackupSent reports the result of a copy of the backup to a destination.
+func (s *Service) BackupSent(ctx context.Context, id, name string, err error) {
+	if err != nil {
+		s.Raise(ctx, Event{Type: EvBackup, Key: destKey(id), Scope: ScopeLocal, Title: "Copie de sauvegarde en échec : " + name,
+			Text: fmt.Sprintf("Le nœud %s n'a pas pu envoyer sa sauvegarde vers « %s » : %s. Nouvel essai automatique.", s.Node, name, err)})
+		return
+	}
+	s.Resolve(ctx, Event{Type: EvBackup, Key: destKey(id), Scope: ScopeLocal, Title: "Copie de sauvegarde rétablie : " + name,
+		Text: fmt.Sprintf("Le nœud %s a de nouveau envoyé sa sauvegarde vers « %s ».", s.Node, name)})
+}
+
+// BackupSendStopped forgets a destination that is no longer used.
+func (s *Service) BackupSendStopped(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.states, stateKey(EvBackup, destKey(id)))
+}
+
+func destKey(id string) string { return "dest:" + id }
 
 // NewVersion tells that a newer release is published. Cluster-wide: the
 // primary sends it once.

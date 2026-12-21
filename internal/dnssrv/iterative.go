@@ -127,7 +127,7 @@ func (it *iterator) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 
 // lookup resolves a question and follows the CNAME chain.
 func (it *iterator) lookup(ctx context.Context, b *run, q dns.Question, do bool, depth int) (*dns.Msg, error) {
-	var answer []dns.RR
+	var answer, proofs []dns.RR // proofs: denials of the links already followed (wildcard CNAME)
 	name := q.Name
 	for hop := 0; ; hop++ {
 		r, err := it.query(ctx, b, dns.Question{Name: name, Qtype: q.Qtype, Qclass: q.Qclass}, do, depth)
@@ -138,7 +138,19 @@ func (it *iterator) lookup(ctx context.Context, b *run, q dns.Question, do bool,
 		next := chainEnd(r.Answer, name, q.Qtype)
 		if next == "" || hop >= maxCNAMEHops || r.Rcode != dns.RcodeSuccess {
 			r.Answer = answer
+			if len(proofs) > 0 {
+				r.Ns = dns.Dedup(append(r.Ns, proofs...), nil)
+			}
 			return r, nil
+		}
+		for _, rr := range r.Ns {
+			t := rr.Header().Rrtype
+			if s, ok := rr.(*dns.RRSIG); ok {
+				t = s.TypeCovered
+			}
+			if t == dns.TypeNSEC || t == dns.TypeNSEC3 {
+				proofs = append(proofs, rr)
+			}
 		}
 		name = next
 	}
@@ -411,12 +423,36 @@ func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []neti
 			lastErr = fmt.Errorf("%s : %s", a, dns.RcodeToString[r.Rcode])
 			continue
 		}
+		if lame(r, zone, q.Name) {
+			lastErr = fmt.Errorf("%s : ce serveur ne sert pas la zone", a)
+			continue
+		}
 		return r, nil
 	}
 	if lastErr == nil {
 		lastErr = context.DeadlineExceeded
 	}
 	return nil, fmt.Errorf("serveurs %s : %w", zoneLabel(zone), lastErr)
+}
+
+// lame reports an answer of a server that does not serve zone: not
+// authoritative, and a referral that does not lead down to qname (to the
+// root, to the zone itself). It is not a NODATA.
+func lame(r *dns.Msg, zone, qname string) bool {
+	if r.Authoritative || r.Rcode != dns.RcodeSuccess || len(r.Answer) > 0 {
+		return false
+	}
+	ns := false
+	for _, rr := range r.Ns {
+		switch rr.Header().Rrtype {
+		case dns.TypeSOA:
+			return false
+		case dns.TypeNS:
+			ns = true
+		}
+	}
+	child, _, _ := referral(inZone(r.Ns, zone), zone, qname)
+	return ns && child == ""
 }
 
 // zoneLabel names a zone in messages: "racine" or "de example.com".

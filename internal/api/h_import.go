@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/prohand/leazone/internal/audit"
@@ -13,6 +15,16 @@ import (
 func (s *Server) registerImportRoutes() {
 	// Admin + step-up: the server makes requests to an address given by the user.
 	s.handle("POST /import/technitium", needStepUp(auth.PermAdmin), s.importTechnitium)
+}
+
+// auditURL keeps the scheme, host and path of a URL: the rest may hold a
+// password or a token.
+func auditURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }
 
 func (s *Server) importTechnitium(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +44,7 @@ func (s *Server) importTechnitium(w http.ResponseWriter, r *http.Request) {
 	if !rep.DryRun {
 		s.reloadDNS(r)
 		s.reloadDHCP(r)
-		s.record(r, "import.technitium", in.URL, audit.Success, map[string]any{"source": rep.Source,
+		s.record(r, "import.technitium", auditURL(in.URL), audit.Success, map[string]any{"source": rep.Source,
 			"created": rep.Created, "skipped": rep.Skipped, "errors": rep.Errors})
 	}
 	writeJSON(w, http.StatusOK, rep)

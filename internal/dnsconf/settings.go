@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/prohand/leazone/internal/config"
 )
@@ -19,6 +20,10 @@ type Settings struct {
 	// Recursive: resolve from the root servers instead of the global
 	// forwarders (conditional forwarders still apply).
 	Recursive bool `json:"recursive"`
+	// ServeStale: answer from an expired cache entry when the upstreams do
+	// not answer (RFC 8767), at most StaleMaxAge seconds after it expired.
+	ServeStale  bool   `json:"serveStale"`
+	StaleMaxAge uint32 `json:"staleMaxAge"`
 }
 
 // SettingsKey is the settings table key.
@@ -33,7 +38,16 @@ func DefaultSettings() Settings {
 		RecursionNetworks: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
 			"127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10"},
 		ExtraListenAddresses: []string{},
+		ServeStale:           true, StaleMaxAge: 86400,
 	}
+}
+
+// StaleFor is how long an expired cache entry may be served.
+func (st Settings) StaleFor() time.Duration {
+	if !st.ServeStale {
+		return 0
+	}
+	return time.Duration(st.StaleMaxAge) * time.Second
 }
 
 // Validate checks and normalizes the settings.
@@ -53,6 +67,9 @@ func (st *Settings) Validate() error {
 	}
 	if st.CacheNegativeMaxTTL > 86400 {
 		errs["cacheNegativeMaxTtl"] = "86400 secondes maximum"
+	}
+	if st.StaleMaxAge < 60 || st.StaleMaxAge > 604800 {
+		errs["staleMaxAge"] = "entre 60 et 604800 secondes"
 	}
 	nets := []string{}
 	for _, n := range st.RecursionNetworks {

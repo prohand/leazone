@@ -6,6 +6,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser"
 import type { WebAuthnBegin, WebAuthnFinish } from "@/api/types"
+import { t } from "./i18n"
 
 /*
  * The server returns WebAuthn options wrapped as { publicKey: ... }
@@ -17,7 +18,7 @@ export const webauthnSupported = () => browserSupportsWebAuthn()
 
 function unwrap<T>(begin: WebAuthnBegin): T {
   const opts = begin.options as unknown as { publicKey?: T } | undefined
-  if (!opts?.publicKey) throw new Error("Réponse WebAuthn invalide du serveur.")
+  if (!opts?.publicKey) throw new Error(t("Réponse WebAuthn invalide du serveur."))
   return opts.publicKey
 }
 
@@ -53,6 +54,6 @@ export function defaultPasskeyName(): string {
           ? "Windows"
           : /Linux/.test(ua)
             ? "Linux"
-            : "appareil"
+            : t("appareil")
   return `Passkey ${os}`
 }

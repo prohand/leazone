@@ -1,10 +1,9 @@
 import * as React from "react"
 import { Link, useNavigate, useParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeft, Download, Globe, Lock, Pencil, Plus, Settings2, ShieldCheck, Trash2, Upload } from "lucide-react"
-import { toast } from "sonner"
+import { ArrowLeft, Copy, Download, Globe, Lock, Pencil, Plus, Settings2, ShieldCheck, Trash2, Upload } from "lucide-react"
 import { api, isApiError, ProblemType } from "@/api/client"
-import { qk, recordsQuery, zoneQuery } from "@/api/queries"
+import { dnsViewsQuery, qk, recordsQuery, zoneQuery } from "@/api/queries"
 import type { DnsRecord, RecordType } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { BulkDeleteButton } from "@/components/bulk-delete"
@@ -16,13 +15,16 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { WriteGuard } from "@/components/read-only"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { humanDuration, recordTypes } from "@/lib/dns"
 import { useZoneDnssec } from "@/lib/dnssec"
 import { downloadText } from "@/lib/download"
 import { errorMessage, toastError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { RecordDialog } from "./record-dialog"
 import { ZoneDeleteDialog, ZoneImportDialog, ZoneSettingsDialog } from "./zone-dialogs"
+import { ZoneTransferDialog } from "./zone-transfer-dialog"
 import { ZoneKindBadge } from "./zones"
 import { LOCALE } from "@/lib/format"
 
@@ -34,7 +36,7 @@ const nameSort: SortingFn<DnsRecord> = (a, b) => {
   return x.localeCompare(y, LOCALE, { numeric: true })
 }
 
-type Dialog = "settings" | "import" | "delete" | null
+type Dialog = "settings" | "transfer" | "import" | "delete" | null
 
 // Records made by the DHCP are read-only: they cannot be selected for a bulk delete.
 const manualRecord = (r: DnsRecord) => r.source !== "dhcp"
@@ -59,11 +61,12 @@ export default function ZoneDetailPage() {
     void qc.invalidateQueries({ queryKey: qk.zone(id) })
     void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
   }
-  const deleteRecord = (rid: string) => api.delete("/dns/zones/{id}/records/{rid}", { params: { id, rid } })
+  const deleteRecord = (rid: string) => api.deleteTracked("/dns/zones/{id}/records/{rid}", { params: { id, rid } })
+  const undoToast = useUndoToast()
   const remove = useMutation({
     mutationFn: deleteRecord,
-    onSuccess: () => {
-      toast.success("Enregistrement supprimé.")
+    onSuccess: (entry) => {
+      undoToast(t("Enregistrement supprimé."), entry)
       refresh()
     },
   })
@@ -74,31 +77,39 @@ export default function ZoneDetailPage() {
       const text = await api.get("/dns/zones/{id}/export", { params: { id } })
       downloadText(`${(zone.data?.name ?? "zone").replace(/\.$/, "")}.zone`, typeof text === "string" ? text : "")
     } catch (e) {
-      toastError(e, "Export impossible")
+      toastError(e, t("Export impossible"))
     } finally {
       setExporting(false)
     }
   }
 
+  const views = useQuery(dnsViewsQuery).data?.items
+  const viewNames = React.useMemo(() => Object.fromEntries((views ?? []).map((v) => [v.id ?? "", v.name ?? ""])), [views])
+
   const columns = React.useMemo<ColumnDef<DnsRecord>[]>(
     () => [
       {
         id: "name",
-        accessorFn: (r) => `${r.name ?? ""} ${r.fqdn ?? ""}`,
+        accessorFn: (r) => `${r.name ?? ""} ${r.fqdn ?? ""} ${viewNames[r.viewId ?? ""] ?? ""}`,
         sortFn: nameSort,
-        header: ({ column }) => <SortHeader column={column} title="Nom" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Nom")} />,
         // Long names are cut (full name in the title); on narrow screens the value goes under the name.
         cell: ({ row }) => (
           <>
             <span
-              className="block max-w-[9rem] truncate font-medium @md:max-w-[12rem] @3xl:max-w-[16rem] @5xl:max-w-[18rem]"
+              className="block max-w-[7.25rem] truncate @sm:max-w-[9rem] font-medium @md:max-w-[12rem] @3xl:max-w-[16rem] @5xl:max-w-[18rem]"
               title={row.original.fqdn ?? row.original.name}
             >
               {row.original.name}
             </span>
-            <span className="block max-w-[9rem] truncate font-mono text-xs text-muted-foreground @md:max-w-[12rem] @xl:hidden" title={row.original.value}>
+            <span className="block max-w-[7.25rem] truncate @sm:max-w-[9rem] font-mono text-xs text-muted-foreground @md:max-w-[12rem] @xl:hidden" title={row.original.value}>
               {row.original.value}
             </span>
+            {row.original.viewId && (
+              <Badge variant="outline" className="mt-0.5 border-brand/40 text-brand" title={t("Seulement pour les clients de cette vue")}>
+                {t("Vue {name}", { name: viewNames[row.original.viewId] ?? "?" })}
+              </Badge>
+            )}
           </>
         ),
       },
@@ -113,7 +124,7 @@ export default function ZoneDetailPage() {
       },
       {
         accessorKey: "value",
-        header: ({ column }) => <SortHeader column={column} title="Valeur" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Valeur")} />,
         meta: { className: "hidden @xl:table-cell" },
         cell: ({ row }) => (
           <span className="block max-w-[10rem] truncate font-mono text-xs @3xl:max-w-[14rem] @5xl:max-w-[22rem]" title={row.original.value}>
@@ -129,7 +140,7 @@ export default function ZoneDetailPage() {
         meta: { className: "hidden @4xl:table-cell" },
         cell: ({ row }) =>
           row.original.ttl === null || row.original.ttl === undefined ? (
-            <span className="text-muted-foreground">défaut</span>
+            <span className="text-muted-foreground">{t("défaut")}</span>
           ) : (
             <span className="tabular-nums" title={humanDuration(row.original.ttl)}>
               {row.original.ttl}
@@ -138,14 +149,14 @@ export default function ZoneDetailPage() {
       },
       {
         id: "source",
-        accessorFn: (r) => (r.source === "dhcp" ? "DHCP" : "manuel"),
+        accessorFn: (r) => (r.source === "dhcp" ? "DHCP" : t("manuel")),
         header: ({ column }) => <SortHeader column={column} title="Source" />,
         meta: { className: "hidden @4xl:table-cell" },
         cell: ({ row }) =>
           row.original.source === "dhcp" ? (
             <Badge variant="secondary">DHCP</Badge>
           ) : (
-            <span className="text-xs text-muted-foreground">manuel</span>
+            <span className="text-xs text-muted-foreground">{t("manuel")}</span>
           ),
       },
       {
@@ -161,10 +172,10 @@ export default function ZoneDetailPage() {
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span className="inline-flex size-8 items-center justify-center text-muted-foreground" tabIndex={0}>
-                      <Lock className="size-3.5" aria-label="Lecture seule" />
+                      <Lock className="size-3.5" aria-label={t("Lecture seule")} />
                     </span>
                   </TooltipTrigger>
-                  <TooltipContent>Créé par le DHCP : lecture seule</TooltipContent>
+                  <TooltipContent>{t("Créé par le DHCP : lecture seule")}</TooltipContent>
                 </Tooltip>
               </div>
             )
@@ -174,7 +185,7 @@ export default function ZoneDetailPage() {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={`Modifier ${r.name} ${r.type}`}
+                aria-label={t("Modifier {name}", { name: `${r.name} ${r.type}` })}
                 onClick={() => setEditing({ record: r })}
               >
                 <Pencil />
@@ -183,7 +194,7 @@ export default function ZoneDetailPage() {
                 variant="ghost"
                 size="icon-sm"
                 className="text-muted-foreground hover:text-destructive"
-                aria-label={`Supprimer ${r.name} ${r.type}`}
+                aria-label={t("Supprimer {name}", { name: `${r.name} ${r.type}` })}
                 onClick={() => setDeleting(r)}
               >
                 <Trash2 />
@@ -193,7 +204,7 @@ export default function ZoneDetailPage() {
         },
       },
     ],
-    [canRecords],
+    [canRecords, viewNames],
   )
 
   const all = records.data?.items
@@ -213,12 +224,12 @@ export default function ZoneDetailPage() {
     return (
       <EmptyState
         icon={Globe}
-        title={notFound ? "Zone introuvable" : "Erreur"}
-        description={notFound ? "Elle a peut-être été supprimée." : errorMessage(zone.error)}
+        title={notFound ? t("Zone introuvable") : t("Erreur")}
+        description={notFound ? t("Elle a peut-être été supprimée.") : errorMessage(zone.error)}
         action={
           <Button asChild variant="outline">
             <Link to="/dns/zones">
-              <ArrowLeft /> Retour aux zones
+              <ArrowLeft /> {t("Retour aux zones")}
             </Link>
           </Button>
         }
@@ -233,7 +244,7 @@ export default function ZoneDetailPage() {
         to="/dns/zones"
         className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
-        <ArrowLeft className="size-4" /> Zones DNS
+        <ArrowLeft className="size-4" /> {t("Zones DNS")}
       </Link>
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 space-y-1.5">
@@ -243,40 +254,48 @@ export default function ZoneDetailPage() {
             {z.auto && <Badge variant="outline">auto</Badge>}
             {dnssec?.enabled && (
               <Badge asChild variant="outline" className="border-success/40 text-success">
-                <Link to={`/dnssec/${encodeURIComponent(id)}`} title="Zone signée : voir les clés et le DS" data-testid="zone-dnssec-badge">
+                <Link to={`/dnssec/${encodeURIComponent(id)}`} title={t("Zone signée : voir les clés et le DS")} data-testid="zone-dnssec-badge">
                   <ShieldCheck /> DNSSEC
                 </Link>
               </Badge>
             )}
             <span>
-              série <span className="font-mono">{z.serial ?? "—"}</span>
+              {t("série")} <span className="font-mono">{z.serial ?? "—"}</span>
             </span>
             <span aria-hidden>·</span>
-            <span>TTL par défaut {z.ttl !== undefined ? humanDuration(z.ttl) : "—"}</span>
+            <span>{t("TTL par défaut {d}", { d: z.ttl !== undefined ? humanDuration(z.ttl) : "—" })}</span>
+            {!!(z.transfer?.networks?.length || z.transfer?.keys?.length) && (
+              <Badge variant="outline" title={t("D'autres serveurs DNS peuvent copier cette zone")}>
+                {t("copie autorisée")}
+              </Badge>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={exportZone} disabled={exporting}>
-            <Download /> Exporter
+            <Download /> {t("Exporter")}
           </Button>
           {perms.allowed("records.write") && (
             <WriteGuard>
               <Button variant="outline" onClick={() => setDialog("import")}>
-                <Upload /> Importer
+                <Upload /> {t("Importer")}
               </Button>
             </WriteGuard>
           )}
           {perms.allowed("config.write") && (
-            <WriteGuard className="gap-2">
+            <WriteGuard className="flex-wrap gap-2">
               <Button variant="outline" onClick={() => setDialog("settings")}>
-                <Settings2 /> Paramètres
+                <Settings2 /> {t("Paramètres")}
+              </Button>
+              <Button variant="outline" onClick={() => setDialog("transfer")}>
+                <Copy /> {t("Transferts")}
               </Button>
               <Button
                 variant="outline"
                 className="text-destructive hover:text-destructive"
                 onClick={() => setDialog("delete")}
               >
-                <Trash2 /> Supprimer la zone
+                <Trash2 /> {t("Supprimer la zone")}
               </Button>
             </WriteGuard>
           )}
@@ -296,38 +315,38 @@ export default function ZoneDetailPage() {
           bulkActions={(selected, clear) => (
             <BulkDeleteButton
               items={selected}
-              title={(n) => `Supprimer ${n} enregistrement${n > 1 ? "s" : ""} ?`}
-              description="Les noms ne répondront plus. Les enregistrements créés par le DHCP ne sont pas concernés."
+              title={(n) => t(n > 1 ? "Supprimer {n} enregistrements ?" : "Supprimer {n} enregistrement ?", { n })}
+              description={t("Les noms ne répondront plus. Les enregistrements créés par le DHCP ne sont pas concernés.")}
               remove={(r) => deleteRecord(r.id ?? "")}
-              summary={(n) => `${n} enregistrement${n > 1 ? "s" : ""} supprimé${n > 1 ? "s" : ""}.`}
+              summary={(n) => t(n > 1 ? "{n} enregistrements supprimés." : "{n} enregistrement supprimé.", { n })}
               onSettled={refresh}
               clear={clear}
             />
           )}
           getRowId={(r) => r.id ?? `${r.name}-${r.type}-${r.value}`}
-          searchPlaceholder="Rechercher un nom, une valeur…"
+          searchPlaceholder={t("Rechercher un nom, une valeur…")}
           initialSorting={[{ id: "name", desc: false }]}
           empty={
             typeFilter !== "all"
-              ? "Aucun enregistrement ne correspond aux filtres."
+              ? t("Aucun enregistrement ne correspond aux filtres.")
               : canRecords
-                ? "Aucun enregistrement. Ajoutez-en un ou importez un fichier de zone."
-                : "Aucun enregistrement."
+                ? t("Aucun enregistrement. Ajoutez-en un ou importez un fichier de zone.")
+                : t("Aucun enregistrement.")
           }
           emptyFiltered="Aucun enregistrement ne correspond aux filtres."
           toolbar={
             <>
               <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as "all" | RecordType)}>
-                <SelectTrigger className="w-40" aria-label="Filtrer par type">
+                <SelectTrigger className="w-40" aria-label={t("Filtrer par type")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Tous les types</SelectItem>
+                  <SelectItem value="all">{t("Tous les types")}</SelectItem>
                   {recordTypes
-                    .filter((t) => presentTypes.has(t))
-                    .map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {t}
+                    .filter((x) => presentTypes.has(x))
+                    .map((x) => (
+                      <SelectItem key={x} value={x}>
+                        {x}
                       </SelectItem>
                     ))}
                 </SelectContent>
@@ -335,7 +354,7 @@ export default function ZoneDetailPage() {
               {perms.allowed("records.write") && (
                 <WriteGuard>
                   <Button onClick={() => setEditing({ record: null })} data-shortcut="new" aria-keyshortcuts="n">
-                    <Plus /> Ajouter
+                    <Plus /> {t("Ajouter")}
                   </Button>
                 </WriteGuard>
               )}
@@ -354,18 +373,19 @@ export default function ZoneDetailPage() {
         <ConfirmDialog
           open={!!deleting}
           onOpenChange={(o) => !o && setDeleting(null)}
-          title={`Supprimer ${deleting.name} ${deleting.type} ?`}
+          title={t("Supprimer {name} ?", { name: `${deleting.name} ${deleting.type}` })}
           description={
             <>
               <span className="font-mono">{deleting.fqdn}</span> → <span className="font-mono">{deleting.value}</span>
             </>
           }
-          confirmLabel="Supprimer"
+          confirmLabel={t("Supprimer")}
           destructive
           onConfirm={() => remove.mutateAsync(deleting.id ?? "")}
         />
       )}
       <ZoneSettingsDialog zone={z} open={dialog === "settings"} onOpenChange={(o) => setDialog(o ? "settings" : null)} />
+      <ZoneTransferDialog zone={z} open={dialog === "transfer"} onOpenChange={(o) => setDialog(o ? "transfer" : null)} />
       <ZoneImportDialog zone={z} open={dialog === "import"} onOpenChange={(o) => setDialog(o ? "import" : null)} />
       <ZoneDeleteDialog
         zone={z}

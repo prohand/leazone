@@ -75,6 +75,7 @@ func TestValidateBounds(t *testing.T) {
 		{"dns_port: 70000\n", "dns_port"},
 		{"dns_port: -1\n", "dns_port"},
 		{"dhcp_port: 65535\n", "dhcp_port"},
+		{"dhcp6_port: 70000\n", "dhcp6_port"},
 		{"log_level: verbose\n", "LOG_LEVEL"},
 	} {
 		dir := t.TempDir()

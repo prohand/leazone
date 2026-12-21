@@ -63,6 +63,9 @@ func (h *hashSet) get(s string) (uint16, bool) {
 type IfInfo struct {
 	Name string
 	VLAN int
+	// Prefix is the network of the address: it tells the interface of a
+	// client given by its address only ("test a domain").
+	Prefix netip.Prefix
 }
 
 type netPolicy struct {
@@ -88,6 +91,7 @@ type snapshot struct {
 	nets        []netPolicy // most specific first
 	vlans       map[int]rule
 	ifaces      map[string]rule
+	rules       []svcRule // services blocked and safe search
 	settings    Settings
 }
 
@@ -99,9 +103,9 @@ type Engine struct {
 	locals  atomic.Pointer[map[netip.Addr]IfInfo]
 	Now     func() time.Time
 
-	queries, blocked atomic.Uint64
-	topMu            sync.Mutex
-	top              map[string]uint64
+	queries, blocked, rewritten atomic.Uint64
+	topMu                       sync.Mutex
+	top                         map[string]uint64
 }
 
 // NewEngine returns a disabled engine.
@@ -135,28 +139,37 @@ func (e *Engine) setPause(t time.Time) {
 	}
 }
 
-// active tells whether blocking applies to a client reaching us on local.
-// A policy outside its hours is skipped: the next one that matches decides.
-func (e *Engine) active(s *snapshot, client, local netip.Addr) bool {
-	now := e.Now()
-	for _, n := range s.nets {
-		if n.prefix.Contains(client) && n.schedule.ActiveAt(now) {
-			return n.enabled
-		}
-	}
+// origin tells where a query of client received on local comes from.
+func (e *Engine) origin(client, local netip.Addr) origin {
+	o := origin{client: client}
 	if lp := e.locals.Load(); lp != nil {
 		if inf, ok := (*lp)[local]; ok {
-			if inf.VLAN > 0 {
-				if v, ok := s.vlans[inf.VLAN]; ok && v.schedule.ActiveAt(now) {
-					return v.enabled
-				}
-			}
-			if v, ok := s.ifaces[inf.Name]; ok && v.schedule.ActiveAt(now) {
-				return v.enabled
-			}
+			o.vlan, o.iface = inf.VLAN, inf.Name
 		}
 	}
-	return s.settings.DefaultEnabled
+	return o
+}
+
+// policy tells whether the block lists apply to a client, and how precise
+// the policy that decided is. A policy outside its hours is skipped: the
+// next one that matches decides.
+func (s *snapshot) policy(o origin, now time.Time) verdict {
+	for _, n := range s.nets {
+		if n.prefix.Contains(o.client) && n.schedule.ActiveAt(now) {
+			return verdict{n.enabled, rankNetwork + n.prefix.Bits()}
+		}
+	}
+	if o.vlan > 0 {
+		if v, ok := s.vlans[o.vlan]; ok && v.schedule.ActiveAt(now) {
+			return verdict{v.enabled, rankVLAN}
+		}
+	}
+	if o.iface != "" {
+		if v, ok := s.ifaces[o.iface]; ok && v.schedule.ActiveAt(now) {
+			return verdict{v.enabled, rankInterface}
+		}
+	}
+	return verdict{s.settings.DefaultEnabled, rankDefault}
 }
 
 // Decision explains a check.
@@ -164,6 +177,12 @@ type Decision struct {
 	Blocked bool   `json:"blocked"`
 	Reason  string `json:"reason"`
 	Matched string `json:"matched"`
+	// Rewrite: the name is not blocked but answered as an alias of this
+	// host (safe search).
+	Rewrite string `json:"rewrite"`
+	// Other lists the service and safe search rules about this name that do
+	// not apply to this client now (Explain only).
+	Other []string `json:"other"`
 }
 
 // suffixes calls f for name and each parent ("a.b.c", "b.c", "c") until f
@@ -182,10 +201,12 @@ func suffixes(name string, f func(string) bool) bool {
 	return false
 }
 
-// decide applies the rules in this order: manual whitelist (always wins),
-// manual blacklist, list exceptions (AdBlock "@@": they override the list
-// filters), list filters. Each step looks at the name and its parents.
-func (s *snapshot) decide(name string) Decision {
+// decide tells whether name is blocked for a client, in this order: manual
+// whitelist (always wins), manual blacklist, blocked services, list
+// exceptions (AdBlock "@@": they override the list filters), list filters.
+// Each step looks at the name and its parents. Where the policies turn the
+// blocking off, only the whitelist and the services are looked at.
+func (s *snapshot) decide(name string, o origin, v verdict, now time.Time) Decision {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
 	var d Decision
 	if suffixes(name, func(n string) bool {
@@ -197,13 +218,19 @@ func (s *snapshot) decide(name string) Decision {
 	}) {
 		return d
 	}
-	if suffixes(name, func(n string) bool {
+	if v.on && suffixes(name, func(n string) bool {
 		if s.manualDeny[n] {
 			d = Decision{Blocked: true, Reason: "liste noire", Matched: n}
 			return true
 		}
 		return false
 	}) {
+		return d
+	}
+	if d, ok := s.blockedService(name, o, v, now); ok {
+		return d
+	}
+	if !v.on {
 		return d
 	}
 	if suffixes(name, func(n string) bool {
@@ -225,6 +252,13 @@ func (s *snapshot) decide(name string) Decision {
 	return d
 }
 
+// Allowed reports whether name is in the manual whitelist: its CNAME
+// targets are then not filtered either.
+func (e *Engine) Allowed(name string) bool {
+	s := e.snap.Load()
+	return suffixes(strings.TrimSuffix(strings.ToLower(name), "."), func(n string) bool { return s.manualAllow[n] })
+}
+
 func (s *snapshot) listName(i uint16) string {
 	if int(i) < len(s.listNames) {
 		return s.listNames[i]
@@ -239,14 +273,16 @@ func (e *Engine) Filter(name string, client, local netip.Addr, count bool) (bloc
 	if !e.enabled.Load() || !e.PausedUntil().IsZero() {
 		return false, false
 	}
-	s := e.snap.Load()
-	if !e.active(s, client, local) {
+	s, now := e.snap.Load(), e.Now()
+	o := e.origin(client, local)
+	v := s.policy(o, now)
+	if !v.on && !slices.ContainsFunc(s.rules, func(r svcRule) bool { return r.applies(o, v, now) }) {
 		return false, false
 	}
 	if count {
 		e.queries.Add(1)
 	}
-	d := s.decide(name)
+	d := s.decide(name, o, v, now)
 	if !d.Blocked {
 		return false, false
 	}
@@ -255,14 +291,71 @@ func (e *Engine) Filter(name string, client, local netip.Addr, count bool) (bloc
 	return true, s.settings.ResponseMode == ModeNullIP
 }
 
-// Explain is the "test a domain" tool. client may be invalid (no policy).
-func (e *Engine) Explain(name string, client netip.Addr) (Decision, bool) {
-	s := e.snap.Load()
-	policy := true
-	if client.IsValid() {
-		policy = e.active(s, client, netip.Addr{})
+// Rewrite is called by the DNS server for the address queries of a name that
+// is not blocked. It returns the host the name must be answered as an alias
+// of (safe search), if any. A whitelisted name is left alone.
+func (e *Engine) Rewrite(name string, client, local netip.Addr) (target string, ok bool) {
+	if !e.enabled.Load() || !e.PausedUntil().IsZero() {
+		return "", false
 	}
-	return s.decide(name), policy
+	s := e.snap.Load()
+	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	if _, known := safeHosts[name]; !known || len(s.rules) == 0 || e.Allowed(name) {
+		return "", false
+	}
+	o, now := e.origin(client, local), e.Now()
+	target, _, _ = s.safeTarget(name, o, s.policy(o, now), now)
+	if target == "" {
+		return "", false
+	}
+	e.rewritten.Add(1)
+	return target, true
+}
+
+// Explain is the "test a domain" tool. client may be invalid: the policies
+// are then not looked at, nor the rules of a given target. The interface of a
+// client is guessed from the networks of the server. It returns the decision
+// and whether it is the one this client gets.
+func (e *Engine) Explain(name string, client netip.Addr) (Decision, bool) {
+	s, now := e.snap.Load(), e.Now()
+	o, v := origin{client: client}, verdict{true, rankDefault}
+	if client.IsValid() {
+		o = e.origin(client, e.localOf(client))
+		v = s.policy(o, now)
+	}
+	d := s.decide(name, o, v, now)
+	n := strings.TrimSuffix(strings.ToLower(name), ".")
+	if !d.Blocked && !e.Allowed(n) {
+		if target, where, p := s.safeTarget(n, o, v, now); target != "" {
+			d = Decision{Reason: "recherche sécurisée " + providerNames[p] + " (" + where + ")", Matched: n, Rewrite: target}
+		}
+	}
+	d.Other = []string{}
+	if !e.Allowed(n) {
+		d.Other = s.otherRules(n, o, v, now)
+	}
+	if !d.Blocked && d.Rewrite == "" && !v.on {
+		// What the lists would say, had the policy not turned them off.
+		other := d.Other
+		d = s.decide(name, o, verdict{true, v.rank}, now)
+		d.Other = other
+		return d, false
+	}
+	return d, true
+}
+
+// localOf returns the address of the server on the network of client.
+func (e *Engine) localOf(client netip.Addr) netip.Addr {
+	var best netip.Addr
+	bits := -1
+	if lp := e.locals.Load(); lp != nil {
+		for a, inf := range *lp {
+			if inf.Prefix.IsValid() && inf.Prefix.Contains(client) && inf.Prefix.Bits() > bits {
+				best, bits = a, inf.Prefix.Bits()
+			}
+		}
+	}
+	return best
 }
 
 const topMax = 5000
@@ -303,14 +396,16 @@ type Status struct {
 	Queries     uint64     `json:"queries"`
 	Blocked     uint64     `json:"blocked"`
 	Percent     float64    `json:"percent"`
-	Top         []TopEntry `json:"top"`
+	// Rewritten: answers forced to a safe search.
+	Rewritten uint64     `json:"rewritten"`
+	Top       []TopEntry `json:"top"`
 }
 
 // Status returns the state and statistics of this node.
 func (e *Engine) Status(n int) Status {
 	s := e.snap.Load()
 	st := Status{Enabled: e.enabled.Load(), Domains: s.domains, Lists: s.lists,
-		Queries: e.queries.Load(), Blocked: e.blocked.Load(), Top: []TopEntry{}}
+		Queries: e.queries.Load(), Blocked: e.blocked.Load(), Rewritten: e.rewritten.Load(), Top: []TopEntry{}}
 	if p := e.PausedUntil(); !p.IsZero() {
 		p = p.UTC()
 		st.Paused, st.PausedUntil = true, &p
@@ -343,6 +438,7 @@ type Config struct {
 	Lists    []NamedList
 	Rules    []*Rule
 	Policies []*Policy
+	Services ServiceConfig
 }
 
 // NamedList is a parsed list with its name.
@@ -355,7 +451,7 @@ type NamedList struct {
 func (e *Engine) Load(c Config) {
 	e.setPause(c.Pause)
 	s := &snapshot{settings: c.Settings, manualDeny: map[string]bool{}, manualAllow: map[string]bool{},
-		vlans: map[int]rule{}, ifaces: map[string]rule{}}
+		vlans: map[int]rule{}, ifaces: map[string]rule{}, rules: compileRules(c.Services)}
 	for _, r := range c.Rules {
 		if r.Kind == "allow" {
 			s.manualAllow[r.Domain] = true
