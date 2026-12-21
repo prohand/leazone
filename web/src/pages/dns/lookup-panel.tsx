@@ -19,6 +19,7 @@ type LookupType = (typeof lookupTypes)[number]
 const sourceLabel: Record<NonNullable<LookupResult["source"]>, string> = {
   local: t("Zone locale"),
   cache: "Cache",
+  stale: t("Cache périmé"),
   forwarder: t("Redirecteur"),
   blocked: t("Bloqué"),
   safesearch: t("Recherche sécurisée"),
@@ -70,6 +71,11 @@ export function LookupResultView({ result }: { result: LookupResult }) {
       {src === "safesearch" && (
         <p className="text-xs text-muted-foreground">
           {t("Le module Blocage impose la recherche sécurisée : ce nom mène au serveur filtré du moteur de recherche (Blocage › Services).")}
+        </p>
+      )}
+      {src === "stale" && (
+        <p className="text-xs text-muted-foreground">
+          {t("Les redirecteurs ne répondent pas : réponse gardée en cache, dont la durée de vie est dépassée.")}
         </p>
       )}
       {src === "refused" && (

@@ -86,6 +86,7 @@ export const settingSections: SettingSection[] = [
     group: t("Réseau"),
     entries: [
       { label: t("Taille et durée du cache"), target: "dns-cache-size", keywords: "ttl" },
+      { label: t("Réponses périmées en cas de panne"), target: "dns-stale", keywords: tr("cache internet coupure rfc 8767 stale", "cache internet outage rfc 8767 stale") },
       { label: t("Résolution récursive"), target: "dns-recursive", keywords: tr("racine", "root") },
       { label: t("Réseaux autorisés à résoudre les noms externes"), target: "dns-recursion", keywords: tr("récursion", "recursion") },
       { label: t("Adresses d'écoute en plus"), target: "dns-extra", keywords: "port 53" },

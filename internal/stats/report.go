@@ -22,6 +22,7 @@ type Report struct {
 type DNSReport struct {
 	Queries   uint64 `json:"queries"`
 	Cached    uint64 `json:"cached"`
+	Stale     uint64 `json:"stale"`
 	Local     uint64 `json:"local"`
 	Forwarded uint64 `json:"forwarded"`
 	Blocked   uint64 `json:"blocked"`
@@ -102,6 +103,7 @@ type DNSPoint struct {
 	T            time.Time `json:"t"`
 	Queries      uint64    `json:"queries"`
 	Cached       uint64    `json:"cached"`
+	Stale        uint64    `json:"stale"` // expired cache entries, the upstreams did not answer
 	Local        uint64    `json:"local"`
 	Forwarded    uint64    `json:"forwarded"`
 	Blocked      uint64    `json:"blocked"`
@@ -241,6 +243,7 @@ func Aggregate(list []Hour, from, to time.Time, bucket time.Duration, n int) Rep
 		p := &d.Series[i]
 		p.Queries += h.Queries
 		p.Cached += h.Sources["cache"]
+		p.Stale += h.Sources["stale"]
 		p.Local += h.Sources["local"]
 		p.Forwarded += h.Sources["forwarder"]
 		p.Blocked += h.Sources["blocked"]
@@ -294,6 +297,7 @@ func Aggregate(list []Hour, from, to time.Time, bucket time.Duration, n int) Rep
 		p := &d.Series[i]
 		d.Queries += p.Queries
 		d.Cached += p.Cached
+		d.Stale += p.Stale
 		d.Local += p.Local
 		d.Forwarded += p.Forwarded
 		d.Blocked += p.Blocked

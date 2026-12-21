@@ -6404,7 +6404,7 @@ export interface paths {
                     type?: string;
                     /** @description NOERROR, NXDOMAIN, SERVFAIL, REFUSED */
                     rcode?: string;
-                    source?: "local" | "cache" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
+                    source?: "local" | "cache" | "stale" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
                     /** @description Only queries whose first answer is an alias (CNAME) */
                     cname?: boolean;
                     from?: string;
@@ -7725,6 +7725,10 @@ export interface components {
             extraListenAddresses?: string[];
             /** @description Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false. */
             recursive?: boolean;
+            /** @description Answer from an expired cache entry (TTL 30 s, RFC 8767) when the upstreams do not answer. Default true. Omitted: unchanged. */
+            serveStale?: boolean;
+            /** @description Longest time (seconds) after its expiry that an entry may be served. Default 86400. Omitted: unchanged. */
+            staleMaxAge?: number;
         };
         DnsStatus: {
             port?: number;
@@ -7733,6 +7737,8 @@ export interface components {
                 entries?: number;
                 hits?: number;
                 misses?: number;
+                /** @description Answers given from an expired entry */
+                stale?: number;
             };
             forwarders?: {
                 id?: string;
@@ -7745,7 +7751,7 @@ export interface components {
             /** @example NOERROR */
             rcode?: string;
             /** @enum {string} */
-            source?: "local" | "cache" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
+            source?: "local" | "cache" | "stale" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
             forwarder?: string;
             latencyMs?: number;
             /** @description Records in presentation format */
@@ -8661,6 +8667,8 @@ export interface components {
             dns?: {
                 queries?: number;
                 cached?: number;
+                /** @description Answers from expired cache entries (the upstreams did not answer) */
+                stale?: number;
                 local?: number;
                 forwarded?: number;
                 blocked?: number;
@@ -8682,6 +8690,7 @@ export interface components {
                     t?: string;
                     queries?: number;
                     cached?: number;
+                    stale?: number;
                     local?: number;
                     forwarded?: number;
                     blocked?: number;
@@ -8841,7 +8850,7 @@ export interface components {
             type?: string;
             rcode?: string;
             /** @enum {string} */
-            source?: "local" | "cache" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
+            source?: "local" | "cache" | "stale" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
             latencyMs?: number;
             /** @description First answer (short), if any */
             answer?: string;

@@ -28,6 +28,7 @@ import (
 const (
 	SourceLocal     = "local"
 	SourceCache     = "cache"
+	SourceStale     = "stale" // expired cache entry, the upstreams do not answer
 	SourceForwarder = "forwarder"
 	SourceRefused   = "refused"
 	SourceBlocked   = "blocked"
@@ -115,6 +116,7 @@ type Engine struct {
 	inflight chan struct{}
 	clientMu sync.Mutex
 	perCli   map[netip.Addr]int
+	upstream chan struct{} // resolutions running, those no client waits for included
 	tcp      *connLimits
 
 	probing atomic.Bool // a ProbeForwarders call is running
@@ -126,7 +128,7 @@ type Engine struct {
 	tsig    tsigState
 	updater Updater
 
-	queries, local, forwarded, refused, failed, blocked, bogus, limited, updates atomic.Uint64
+	queries, local, forwarded, refused, failed, blocked, bogus, limited, updates, stale atomic.Uint64
 }
 
 // Abuse limits.
@@ -186,7 +188,8 @@ func (e *Engine) acquireRecursion(client netip.Addr) (release func(), ok bool) {
 func New(log *slog.Logger, port int) *Engine {
 	e := &Engine{log: log, port: port, cache: newCache(), iter: newIterator(), listeners: map[string]*listener{}, sigs: newSigCache(),
 		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), inflight: make(chan struct{}, maxInflight),
-		perCli: map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
+		upstream: make(chan struct{}, maxInflight),
+		perCli:   map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
 	e.anchors, _ = ParseAnchors(RootAnchors)
 	e.st.Store(&state{zones: &zoneSet{zones: map[string]*zoneData{}}, fwd: &forwarders{}})
 	return e
@@ -229,7 +232,7 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 			nets = append(nets, p)
 		}
 	}
-	e.cache.configure(st.CacheSize, st.CacheMinTTL, st.CacheMaxTTL, st.CacheNegativeMaxTTL)
+	e.cache.configure(st.CacheSize, st.CacheMinTTL, st.CacheMaxTTL, st.CacheNegativeMaxTTL, st.StaleFor())
 	var sg *signing
 	c := e.dnssecCfg.Load()
 	if c != nil && len(c.Keys) > 0 {
@@ -373,6 +376,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		return finish(SourceError)
 	}
 	st := e.st.Load()
+	ctx = withStaleTimer(ctx)
 
 	// 1. Local zones answer everyone. A delegation inside a local zone is
 	// only a referral for clients that may not recurse (or when no forwarder
@@ -495,6 +499,8 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 	if err != nil {
 		return nil, false, SourceError, nil, err
 	}
+	// An expired answer goes through the same checks as any other: a name
+	// blocked since, or signatures expired since, are not served.
 	if v != nil && !clientCD {
 		status, why := v.checkCached(ctx, q, up)
 		if status == vBogus {
@@ -521,7 +527,14 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 	if !do {
 		up.Answer, up.Ns = stripDNSSEC(up.Answer, q.Qtype), stripDNSSEC(up.Ns, q.Qtype)
 	}
-	return up, secure, src, nil, nil
+	if src == SourceStale {
+		e.stale.Add(1)
+		ede = &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeStaleAnswer, ExtraText: "les redirecteurs ne répondent pas"}
+		if up.Rcode == dns.RcodeNameError {
+			ede.InfoCode = dns.ExtendedErrorCodeStaleNXDOMAINAnswer
+		}
+	}
+	return up, secure, src, ede, nil
 }
 
 // blockedReply turns m into the answer for a blocked name.
@@ -554,12 +567,58 @@ func (e *Engine) mayRecurse(st *state, client netip.Addr) bool {
 	return false
 }
 
+// staleAfter is how long a client waits for the upstreams when an expired
+// answer is held (client response timer of RFC 8767 §5). The refresh goes on
+// without it.
+const staleAfter = 1800 * time.Millisecond
+
+type staleTimerKey struct{}
+
+// withStaleTimer starts the client response timer of a query. It is shared
+// by the lookups the query needs (DNSSEC keys).
+func withStaleTimer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, staleTimerKey{}, time.Now().Add(staleAfter))
+}
+
+func staleTimer(ctx context.Context) time.Duration {
+	if t, ok := ctx.Value(staleTimerKey{}).(time.Time); ok {
+		return max(time.Until(t), 0)
+	}
+	return staleAfter
+}
+
+// errBusy is returned when too many resolutions are running.
+var errBusy = errors.New("trop de résolutions en cours")
+
+// unusable reports an upstream answer that an expired one may replace: a
+// SERVFAIL, except when the upstream says that DNSSEC validation failed
+// (extended errors 5 to 12, RFC 8914): that name must fail.
+func unusable(r *dns.Msg) bool {
+	if r.Rcode != dns.RcodeServerFailure {
+		return false
+	}
+	if o := r.IsEdns0(); o != nil {
+		for _, opt := range o.Option {
+			if x, ok := opt.(*dns.EDNS0_EDE); ok && x.InfoCode >= dns.ExtendedErrorCodeDNSSECIndeterminate &&
+				x.InfoCode <= dns.ExtendedErrorCodeNSECMissing {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // forward answers from the cache or the upstreams, merging identical
-// concurrent queries.
+// concurrent queries. When the upstreams fail or are slow, an expired cache
+// entry is the answer (SourceStale).
 func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd bool) (*dns.Msg, string, error) {
 	q.Name = dns.Fqdn(q.Name)
 	if m := e.cache.get(q, do, cd); m != nil {
 		return m, SourceCache, nil
+	}
+	stale, wait := e.cache.stale(q, do, cd)
+	if stale != nil && wait {
+		return stale, SourceStale, nil
 	}
 	key := cacheKey(q, do, cd)
 	// The shared call serves every merged caller: it must not stop when
@@ -568,6 +627,14 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 	// with its own timeout). Each caller still stops waiting on its own.
 	sctx := context.WithoutCancel(ctx)
 	ch := e.sf.DoChan(key, func() (any, error) {
+		// A client served an expired answer no longer counts: the
+		// resolutions left running are bounded here.
+		select {
+		case e.upstream <- struct{}{}:
+			defer func() { <-e.upstream }()
+		default:
+			return nil, errBusy
+		}
 		qm := new(dns.Msg)
 		qm.SetQuestion(q.Name, q.Qtype)
 		qm.Question[0].Qclass = q.Qclass
@@ -583,16 +650,34 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 		}
 		if err != nil {
 			e.logResolveFailure(q, err)
+			e.cache.refreshFailed(q, do, cd)
 			return nil, err
+		}
+		if unusable(r) {
+			e.cache.refreshFailed(q, do, cd)
 		}
 		e.cache.set(q, do, cd, r)
 		return r, nil
 	})
+	var timeout <-chan time.Time // never without an expired answer
+	if stale != nil {
+		t := time.NewTimer(staleTimer(ctx))
+		defer t.Stop()
+		timeout = t.C
+	}
 	var res singleflight.Result
 	select {
 	case res = <-ch:
+	case <-timeout:
+		// The next clients do not wait either; a refresh that ends well
+		// replaces the entry.
+		e.cache.refreshFailed(q, do, cd)
+		return stale, SourceStale, nil
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
+	}
+	if stale != nil && (res.Err != nil || unusable(res.Val.(*dns.Msg))) {
+		return stale, SourceStale, nil
 	}
 	if res.Err != nil {
 		return nil, "", res.Err
@@ -746,6 +831,7 @@ type Stats struct {
 	Blocked, Bogus                             uint64
 	Limited                                    uint64 // dropped or refused by the abuse limits
 	Updates                                    uint64 // dynamic updates received (RFC 2136)
+	Stale                                      uint64 // expired cache entries served
 	CacheEntries                               int
 	CacheHits, CacheMisses                     uint64
 }
@@ -755,6 +841,7 @@ func (e *Engine) Stats() Stats {
 	return Stats{Queries: e.queries.Load(), Local: e.local.Load(), Forwarded: e.forwarded.Load(),
 		Refused: e.refused.Load(), Failed: e.failed.Load(),
 		Blocked: e.blocked.Load(), Bogus: e.bogus.Load(), Limited: e.limited.Load(), Updates: e.updates.Load(), CacheEntries: e.cache.len(),
+		Stale:     e.stale.Load(),
 		CacheHits: e.cache.hits.Load(), CacheMisses: e.cache.misses.Load()}
 }
 

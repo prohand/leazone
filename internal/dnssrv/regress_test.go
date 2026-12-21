@@ -94,7 +94,7 @@ func TestCacheSeparatesCD(t *testing.T) {
 func TestCacheKeyUnknownTypes(t *testing.T) {
 	// Types without a mnemonic must not share a cache entry.
 	c := newCache()
-	c.configure(10, 0, 3600, 900)
+	c.configure(10, 0, 3600, 900, 0)
 	q1 := dns.Question{Name: "x.example.", Qtype: 65280, Qclass: dns.ClassINET}
 	q2 := dns.Question{Name: "x.example.", Qtype: 65281, Qclass: dns.ClassINET}
 	m := new(dns.Msg)

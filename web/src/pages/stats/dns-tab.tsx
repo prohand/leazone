@@ -2,6 +2,7 @@ import type { Stats } from "@/api/types"
 import { Donut, TimeChart, colorClass, type ChartColor, type ChartSeries } from "@/components/time-chart"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { countLabel } from "@/lib/dhcp"
+import { t } from "@/lib/i18n"
 import { fmtInt, formatRate } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { ForwarderHealth } from "@/components/forwarder-health"
@@ -19,6 +20,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
   const hasBlocked = (d?.blocked ?? 0) > 0 || (d?.topBlocked?.length ?? 0) > 0
   const origin: ChartSeries[] = [
     { key: "cached", label: "Cache", color: 3 },
+    ...(d?.stale ? [{ key: "stale", label: t("Cache périmé"), color: 3 as const, dashed: true }] : []),
     { key: "local", label: "Zones locales", color: 1 },
     { key: "forwarded", label: "Redirecteurs", color: 4 },
     ...(hasBlocked ? [{ key: "blocked", label: "Bloquées", color: 2 as const }] : []),

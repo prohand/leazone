@@ -314,6 +314,11 @@ les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur
 
 ### 4. Cache
 
+**Panne d'Internet** : quand les redirecteurs ne répondent pas (panne, délai dépassé, SERVFAIL), Leazone donne la
+dernière réponse connue, même périmée, au plus tard après 1,8 s d'attente (RFC 8767, activé par défaut, 1 jour maximum).
+Ces réponses ont un TTL de 30 s et l'origine *cache périmé* dans les journaux et les statistiques. Un nom bloqué entre-temps
+le reste, et une réponse refusée par DNSSEC n'est jamais donnée.
+
 TTL minimum / maximum, TTL négatif maximum et taille dans *Paramètres > DNS*. Bouton **Vider le cache**
 (tout, ou un seul nom et ses sous-domaines).
 

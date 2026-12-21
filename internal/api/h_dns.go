@@ -193,12 +193,17 @@ func (s *Server) getDNSSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) putDNSSettings(w http.ResponseWriter, r *http.Request) {
-	var in dnsconf.Settings
+	before, err := s.dns.Store.Settings(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	// Fields added after 1.6: a client that does not know them keeps them.
+	in := dnsconf.Settings{ServeStale: before.ServeStale, StaleMaxAge: before.StaleMaxAge}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	before, _ := s.dns.Store.Settings(r.Context())
 	out, err := s.dns.Store.SetSettings(r.Context(), in)
 	if err != nil {
 		s.fail(w, r, err)
@@ -225,7 +230,7 @@ func (s *Server) dnsStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"port":       s.dns.Engine.Port(),
 		"listeners":  ls,
-		"cache":      map[string]any{"entries": st.CacheEntries, "hits": st.CacheHits, "misses": st.CacheMisses},
+		"cache":      map[string]any{"entries": st.CacheEntries, "hits": st.CacheHits, "misses": st.CacheMisses, "stale": st.Stale},
 		"forwarders": fw,
 	})
 }

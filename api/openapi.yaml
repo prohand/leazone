@@ -2405,7 +2405,7 @@ paths:
         - { name: client, in: query, schema: { type: string }, description: "Client IP or network (CIDR)" }
         - { name: type, in: query, schema: { type: string }, description: "A, AAAA, MX..." }
         - { name: rcode, in: query, schema: { type: string }, description: "NOERROR, NXDOMAIN, SERVFAIL, REFUSED" }
-        - { name: source, in: query, schema: { type: string, enum: [local, cache, forwarder, blocked, safesearch, refused, error] } }
+        - { name: source, in: query, schema: { type: string, enum: [local, cache, stale, forwarder, blocked, safesearch, refused, error] } }
         - { name: cname, in: query, schema: { type: boolean }, description: "Only queries whose first answer is an alias (CNAME)" }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
@@ -3287,6 +3287,8 @@ components:
         recursionNetworks: { type: array, items: { type: string }, description: "CIDR allowed to use recursion (forwarders). Local zones answer everyone." }
         extraListenAddresses: { type: array, items: { type: string }, description: "Extra IPs to listen on (e.g. 127.0.0.1). The unspecified addresses 0.0.0.0 and :: are refused." }
         recursive: { type: boolean, description: "Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false." }
+        serveStale: { type: boolean, description: "Answer from an expired cache entry (TTL 30 s, RFC 8767) when the upstreams do not answer. Default true. Omitted: unchanged." }
+        staleMaxAge: { type: integer, minimum: 60, maximum: 604800, description: "Longest time (seconds) after its expiry that an entry may be served. Default 86400. Omitted: unchanged." }
 
     DnsStatus:
       type: object
@@ -3299,6 +3301,7 @@ components:
             entries: { type: integer }
             hits: { type: integer }
             misses: { type: integer }
+            stale: { type: integer, description: "Answers given from an expired entry" }
         forwarders:
           type: array
           items:
@@ -3313,7 +3316,7 @@ components:
       type: object
       properties:
         rcode: { type: string, example: NOERROR }
-        source: { type: string, enum: [local, cache, forwarder, blocked, safesearch, refused, error] }
+        source: { type: string, enum: [local, cache, stale, forwarder, blocked, safesearch, refused, error] }
         forwarder: { type: string }
         latencyMs: { type: number }
         answers: { type: array, items: { type: string }, description: "Records in presentation format" }
@@ -4174,6 +4177,7 @@ components:
           properties:
             queries: { type: integer }
             cached: { type: integer }
+            stale: { type: integer, description: "Answers from expired cache entries (the upstreams did not answer)" }
             local: { type: integer }
             forwarded: { type: integer }
             blocked: { type: integer }
@@ -4194,6 +4198,7 @@ components:
                   t: { type: string, format: date-time }
                   queries: { type: integer }
                   cached: { type: integer }
+                  stale: { type: integer }
                   local: { type: integer }
                   forwarded: { type: integer }
                   blocked: { type: integer }
@@ -4376,7 +4381,7 @@ components:
         name: { type: string }
         type: { type: string, description: "Type asked by the client (QTYPE)" }
         rcode: { type: string }
-        source: { type: string, enum: [local, cache, forwarder, blocked, safesearch, refused, error] }
+        source: { type: string, enum: [local, cache, stale, forwarder, blocked, safesearch, refused, error] }
         latencyMs: { type: number }
         answer: { type: string, description: "First answer (short), if any" }
 

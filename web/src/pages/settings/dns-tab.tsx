@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
+import { t } from "@/lib/i18n"
 import { hitRate, humanDuration, percent } from "@/lib/dns"
 import { toastError } from "@/lib/errors"
 import { isCidr, isIP, lines } from "@/lib/net"
@@ -23,14 +24,15 @@ import { TsigKeysCard } from "./tsig-keys-card"
 import { LOCALE } from "@/lib/format"
 import { useSyncedForm } from "@/lib/synced-form"
 
-type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl"
-type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean }
+type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl" | "staleMaxAge"
+type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean; serveStale: boolean }
 
 const limits: Record<NumKey, [number, number]> = {
   cacheSize: [0, 1_000_000],
   cacheMinTtl: [0, 86_400],
   cacheMaxTtl: [1, 604_800],
   cacheNegativeMaxTtl: [0, 86_400],
+  staleMaxAge: [60, 604_800],
 }
 
 function toForm(s: DnsSettings): Form {
@@ -42,6 +44,8 @@ function toForm(s: DnsSettings): Form {
     recursionNetworks: (s.recursionNetworks ?? []).join("\n"),
     extraListenAddresses: (s.extraListenAddresses ?? []).join("\n"),
     recursive: s.recursive ?? false,
+    serveStale: s.serveStale ?? true,
+    staleMaxAge: String(s.staleMaxAge ?? 86400),
   }
 }
 
@@ -88,10 +92,11 @@ function DnsStatusCard() {
           <LoadError error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-5">
               <Stat label="Entrées en cache" value={fmt.format(s?.cache?.entries ?? 0)} />
               <Stat label="Trouvées en cache" value={fmt.format(s?.cache?.hits ?? 0)} />
               <Stat label="Absentes du cache" value={fmt.format(s?.cache?.misses ?? 0)} />
+              <Stat label={t("Réponses périmées servies")} value={fmt.format(s?.cache?.stale ?? 0)} />
               <Stat label="Taux de cache" value={rate === null ? "—" : percent(rate)} />
             </div>
             <div className="space-y-2">
@@ -194,7 +199,7 @@ function DnsSettingsForm() {
     if (badIp.length) errs.extraListenAddresses = `Adresse non valide : ${badIp.join(", ")}.`
     setErrors(errs)
     if (Object.keys(errs).length) return
-    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive })
+    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive, serveStale: form.serveStale })
   }
 
   const cacheOff = form.cacheSize.trim() === "0"
@@ -246,6 +251,38 @@ function DnsSettingsForm() {
                 onChange={(e) => set("cacheNegativeMaxTtl", e.target.value)}
               />
             </Field>
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <Switch id="dns-stale" checked={form.serveStale} onCheckedChange={(v) => set("serveStale", v)} className="mt-0.5" />
+              <div className="space-y-1">
+                <label htmlFor="dns-stale" className="text-sm font-medium">
+                  {t("Répondre avec le cache périmé si Internet est coupé")}
+                </label>
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    "Quand les redirecteurs ne répondent pas, Leazone donne la dernière réponse connue, même si sa durée de vie est dépassée. Les noms bloqués le restent.",
+                  )}
+                </p>
+              </div>
+            </div>
+            {(form.serveStale || errors.staleMaxAge) && (
+              <Field
+                label={t("Âge maximum d'une réponse périmée (secondes)")}
+                htmlFor="dns-stale-max"
+                help={secondsHint(form.staleMaxAge, t("Compté depuis la fin de sa durée de vie"))}
+                error={errors.staleMaxAge}
+                className="sm:max-w-sm"
+              >
+                <Input
+                  id="dns-stale-max"
+                  inputMode="numeric"
+                  value={form.staleMaxAge}
+                  onChange={(e) => set("staleMaxAge", e.target.value)}
+                />
+              </Field>
+            )}
           </div>
 
           <div className="flex items-start gap-3">

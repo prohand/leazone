@@ -207,7 +207,7 @@ func TestForwardingFailoverCacheACL(t *testing.T) {
 
 func TestCacheTTL(t *testing.T) {
 	c := newCache()
-	c.configure(10, 60, 100, 900)
+	c.configure(10, 60, 100, 900, 0)
 	now := time.Unix(1000, 0)
 	c.now = func() time.Time { return now }
 	q := dns.Question{Name: "a.example.", Qtype: dns.TypeA, Qclass: dns.ClassINET}
@@ -224,7 +224,7 @@ func TestCacheTTL(t *testing.T) {
 		t.Fatal("expired entry returned")
 	}
 	// LRU eviction.
-	c.configure(2, 0, 100, 900)
+	c.configure(2, 0, 100, 900, 0)
 	for i := 0; i < 3; i++ {
 		qi := dns.Question{Name: strconv.Itoa(i) + ".example.", Qtype: dns.TypeA, Qclass: dns.ClassINET}
 		mi := new(dns.Msg)

@@ -238,7 +238,7 @@ func TestForwarderChangeFlushesCache(t *testing.T) {
 // SOA, not the one of the CNAME.
 func TestNegativeTTLBehindCNAME(t *testing.T) {
 	c := newCache()
-	c.configure(10, 60, 86400, 900)
+	c.configure(10, 60, 86400, 900, 0)
 	m := new(dns.Msg)
 	cname := mustRR(t, "w.example. 43200 IN CNAME t.example.")
 	m.Answer, m.Ns = []dns.RR{cname}, []dns.RR{mustRR(t, "example. 43200 IN SOA ns. h. 1 2 3 4 30")}
@@ -258,7 +258,7 @@ func TestNegativeTTLBehindCNAME(t *testing.T) {
 // The cache is bounded in bytes too, and its accounting stays exact.
 func TestCacheBytesBounded(t *testing.T) {
 	c := newCache()
-	c.configure(10, 0, 86400, 900)
+	c.configure(10, 0, 86400, 900, 0)
 	big := func(name string) (dns.Question, *dns.Msg) {
 		q := dns.Question{Name: name, Qtype: dns.TypeTXT, Qclass: dns.ClassINET}
 		m := new(dns.Msg)

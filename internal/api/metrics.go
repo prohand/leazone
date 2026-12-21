@@ -79,7 +79,7 @@ func (c *metricsCollector) Collect(ch chan<- prometheus.Metric) {
 		st := s.dns.Engine.Stats()
 		counter(mDNSQueries, float64(st.Queries))
 		for src, v := range map[string]uint64{"local": st.Local, "forwarder": st.Forwarded, "refused": st.Refused,
-			"error": st.Failed, "blocked": st.Blocked} {
+			"error": st.Failed, "blocked": st.Blocked, "stale": st.Stale} {
 			counter(mDNSAnswers, float64(v), src)
 		}
 		if s.blocking != nil {

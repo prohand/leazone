@@ -37,6 +37,8 @@ func TestDNSRecursiveSetting(t *testing.T) {
 		Recursive         bool
 		RecursionNetworks []string
 		CacheMaxTTL       int `json:"cacheMaxTtl"`
+		ServeStale        bool
+		StaleMaxAge       int
 	}
 	if s := c.do("GET", "/api/v1/dns/settings", nil, &st); s != 200 || st.Recursive {
 		t.Fatalf("default: %d %+v", s, st)
@@ -48,5 +50,15 @@ func TestDNSRecursiveSetting(t *testing.T) {
 	st.Recursive = false
 	if c.do("GET", "/api/v1/dns/settings", nil, &st); !st.Recursive || st.CacheMaxTTL != 3600 {
 		t.Fatalf("saved: %+v", st)
+	}
+	// A client that does not know the stale settings keeps them.
+	if !st.ServeStale || st.StaleMaxAge != 86400 {
+		t.Fatalf("stale settings changed by an older client: %+v", st)
+	}
+	body["serveStale"], body["staleMaxAge"] = false, 59
+	c.expect("PUT", "/api/v1/dns/settings", body, 422, TValidation)
+	body["staleMaxAge"] = 3600
+	if s := c.do("PUT", "/api/v1/dns/settings", body, &st); s != 200 || st.ServeStale || st.StaleMaxAge != 3600 {
+		t.Fatalf("stale settings: %d %+v", s, st)
 	}
 }
