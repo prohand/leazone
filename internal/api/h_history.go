@@ -169,10 +169,10 @@ func (s *Server) applyUndone(r *http.Request, res *history.Result, before []*dhc
 	if touched("block_lists", "block_rules", "block_policies") || setting("blocking") || setting("blocking_services") || setting("modules") {
 		s.reloadBlocking(r)
 	}
-	if touched("zones", "dns_views", "records", "forwarders", "interface_settings", "dhcp_scopes") || setting("dns") || setting("modules") {
+	if touched("zones", "dns_views", "records", "forwarders", "interface_settings", "dhcp_scopes", "dhcp6_scopes") || setting("dns") || setting("modules") {
 		s.reloadDNS(r)
 	}
-	if touched("interface_settings", "vlans", "dhcp_scopes", "dhcp_reservations") {
+	if touched("interface_settings", "vlans", "dhcp_scopes", "dhcp_reservations", "dhcp6_scopes", "dhcp6_reservations") {
 		s.reloadDHCP(r)
 	}
 	if s.blocking != nil && (touched("block_lists") || setting("modules")) {

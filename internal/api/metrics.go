@@ -43,6 +43,9 @@ var (
 	mScopeSize      = desc("dhcp_scope_addresses", "Addresses in the scope range.", "scope", "network")
 	mScopeUsed      = desc("dhcp_scope_used_addresses", "Addresses in use (leases and reservations).", "scope", "network")
 	mScopeActive    = desc("dhcp_scope_active_leases", "Active leases.", "scope", "network")
+	mScope6Size     = desc("dhcp6_scope_addresses", "Addresses in the IPv6 scope range.", "scope", "network")
+	mScope6Used     = desc("dhcp6_scope_used_addresses", "IPv6 addresses in use (leases and reservations).", "scope", "network")
+	mScope6Active   = desc("dhcp6_scope_active_leases", "Active DHCPv6 leases.", "scope", "network")
 	mBlockQueries   = desc("blocking_checked_total", "Queries checked by the ad blocker.")
 	mBlockBlocked   = desc("blocking_blocked_total", "Queries blocked.")
 	mBlockDomains   = desc("blocking_domains", "Blocked domains loaded.")
@@ -57,7 +60,7 @@ var (
 
 func (c *metricsCollector) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{mBuild, mDNSQueries, mDNSAnswers, mDNSCacheHits, mDNSCacheMisses, mDNSCacheSize, mDNSBogus, mDNSLimited,
-		mFwdUp, mFwdLatency, mScopeSize, mScopeUsed, mScopeActive, mBlockQueries, mBlockBlocked, mBlockDomains, mBlockPaused,
+		mFwdUp, mFwdLatency, mScopeSize, mScopeUsed, mScopeActive, mScope6Size, mScope6Used, mScope6Active, mBlockQueries, mBlockBlocked, mBlockDomains, mBlockPaused,
 		mRole, mPeerUp, mWitness, mEpoch, mGaps, mLogsDropped} {
 		ch <- d
 	}
@@ -114,6 +117,15 @@ func (c *metricsCollector) Collect(ch chan<- prometheus.Metric) {
 				gauge(mScopeSize, float64(u.Size), sc.Name, sc.Network)
 				gauge(mScopeUsed, float64(u.Used), sc.Name, sc.Network)
 				gauge(mScopeActive, float64(u.Active), sc.Name, sc.Network)
+			}
+		}
+		if scopes, err := s.dhcp.Conf6.Scopes(ctx); err == nil {
+			usage := s.dhcp.Engine6.Usage()
+			for _, sc := range scopes {
+				u := usage[sc.ID]
+				gauge(mScope6Size, float64(u.Size), sc.Name, sc.Network)
+				gauge(mScope6Used, float64(u.Used), sc.Name, sc.Network)
+				gauge(mScope6Active, float64(u.Active), sc.Name, sc.Network)
 			}
 		}
 	}

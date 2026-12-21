@@ -1,7 +1,7 @@
-// Package ddns registers DHCP leases in DNS: an A record in the scope's DNS
-// domain and a PTR record in the reverse zone, removed when the lease ends.
-// Manual records are never replaced, and a name held by another active
-// client is not taken over.
+// Package ddns registers DHCP leases in DNS: an A or AAAA record in the
+// scope's DNS domain and a PTR record in the reverse zone, removed when the
+// lease ends. Manual records are never replaced, and a name held by another
+// active client is not taken over.
 package ddns
 
 import (
@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net/netip"
 	"strings"
+	"time"
 
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/dnsconf"
@@ -19,14 +21,90 @@ import (
 // Reloader applies DNS changes to the running server.
 type Reloader interface{ ReloadSoon() }
 
-// Updater implements dhcpsrv.Hooks.
+// Updater implements dhcpsrv.Hooks, and dhcp6.Hooks through V6.
 type Updater struct {
-	DNS    *dnsconf.Store
-	DHCP   *dhcpconf.Store
+	DNS  *dnsconf.Store
+	DHCP *dhcpconf.Store
+	// DHCP6: IPv6 scopes and reservations (nil: none).
+	DHCP6  *dhcp6.ConfStore
 	Reload Reloader
 	Log    *slog.Logger
 	// Active tells whether a lease owner still holds a bound lease.
 	Active func(owner string) bool
+	// Shares tells whether owner may use its name next to other, a lease of
+	// the other address family: they are the same device (nil: never).
+	Shares func(other, owner string) bool
+}
+
+// V6 registers the DHCPv6 leases.
+type V6 struct{ *Updater }
+
+// v6Prefix marks the owners of the DHCPv6 leases.
+const v6Prefix = "v6|"
+
+// Owner6 is the DNS owner key of a DHCPv6 lease.
+func Owner6(l dhcp6.Lease) string { return v6Prefix + l.ScopeID + "|" + l.Key() }
+
+func isV6(owner string) bool { return strings.HasPrefix(owner, v6Prefix) }
+
+// named is what the registration needs of a lease, IPv4 or IPv6.
+type named struct {
+	owner, scopeID string
+	ip             netip.Addr
+	mac, hostname  string
+	domain         string // "" when the scope registers nothing
+	// reserved: host name of the reservation of this address, "" if none.
+	reserved string
+}
+
+func (l named) typ() string {
+	if l.ip.Is4() {
+		return "A"
+	}
+	return "AAAA"
+}
+
+// Holders returns the Active and Shares functions of a node.
+func Holders(v4 func() []dhcpsrv.Lease, v6 func() []dhcp6.Lease) (active func(string) bool, shares func(string, string) bool) {
+	find4 := func(owner string) *dhcpsrv.Lease {
+		for _, l := range v4() {
+			if l.State == dhcpsrv.StateBound && l.Active(time.Now()) && Owner(l.ScopeID, l) == owner {
+				return &l
+			}
+		}
+		return nil
+	}
+	find6 := func(owner string) *dhcp6.Lease {
+		for _, l := range v6() {
+			if l.State == dhcp6.StateBound && l.Active(time.Now()) && Owner6(l) == owner {
+				return &l
+			}
+		}
+		return nil
+	}
+	active = func(owner string) bool {
+		if isV6(owner) {
+			return find6(owner) != nil
+		}
+		return find4(owner) != nil
+	}
+	shares = func(other, owner string) bool {
+		o4, o6 := owner, other
+		if isV6(owner) {
+			o4, o6 = other, owner
+		}
+		l4, l6 := find4(o4), find6(o6)
+		if l4 == nil || l6 == nil {
+			return false
+		}
+		if l6.MAC == "" && l4.ClientID != "ff:"+l6.IAID+":"+l6.DUID { // RFC 4361: the DUID in the IPv4 identifier
+			// Nothing tells whether it is the same device. The IPv4 lease is not
+			// deprived of its name for that, the IPv6 one is.
+			return owner == o4
+		}
+		return l6.MAC == "" || l6.MAC == l4.MAC
+	}
+	return active, shares
 }
 
 // recordTTL is short so clients follow address changes quickly.
@@ -49,8 +127,39 @@ func ForbiddenName(host string) bool { return forbiddenNames[strings.ToLower(hos
 // When the records of the lease are already the ones wanted (a renewal, the
 // same client re-binding), nothing is written and DNS is not reloaded.
 func (u *Updater) Bound(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease) string {
-	owner := Owner(sc.ID, l)
-	fqdn, want := u.plan(ctx, sc, l, owner)
+	x := named{owner: Owner(sc.ID, l), scopeID: sc.ID, ip: l.IP, mac: l.MAC, hostname: l.Hostname}
+	if sc.DDNSEnabled {
+		x.domain = sc.DDNSDomain
+	}
+	if res, err := u.DHCP.Reservations(ctx, sc.ID); err == nil {
+		for _, r := range res {
+			if r.IP == l.IP.String() {
+				x.reserved = r.Hostname
+			}
+		}
+	}
+	return u.bound(ctx, x)
+}
+
+// Bound registers a DHCPv6 lease.
+func (u V6) Bound(ctx context.Context, sc *dhcp6.Scope, l dhcp6.Lease) string {
+	x := named{owner: Owner6(l), scopeID: sc.ID, ip: l.IP, mac: l.MAC, hostname: l.Hostname}
+	if sc.DDNSEnabled {
+		x.domain = sc.DDNSDomain
+	}
+	if res, err := u.DHCP6.Reservations(ctx, sc.ID); err == nil {
+		for _, r := range res {
+			if r.IP == l.IP.String() {
+				x.reserved = r.Hostname
+			}
+		}
+	}
+	return u.bound(ctx, x)
+}
+
+func (u *Updater) bound(ctx context.Context, l named) string {
+	owner := l.owner
+	fqdn, want := u.plan(ctx, l)
 	if have, err := u.DNS.DHCPOwnerRecords(ctx, owner); err == nil && sameRecords(have, want) {
 		return fqdn
 	}
@@ -63,47 +172,42 @@ func (u *Updater) Bound(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease
 		if err := u.DNS.PutDHCPRecord(ctx, r.ZoneID, r.Name, r.Type, r.TTL, r.Data, owner); err != nil {
 			u.Log.Warn("DDNS "+r.Type+" record", "err", err)
 			if i == 0 {
-				return "" // no A record: nothing registered
+				return "" // no address record: nothing registered
 			}
 		}
 	}
 	if fqdn != "" {
-		u.Log.Info("DDNS registered", "name", fqdn, "ip", l.IP)
+		u.Log.Info("DDNS registered", "name", fqdn, "ip", l.ip)
 	}
 	return fqdn
 }
 
-// plan computes the records a lease should have (A first, then PTR) and
-// its FQDN; none when the lease gets no name.
-func (u *Updater) plan(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease, owner string) (string, []dnsconf.DHCPRecord) {
-	host := l.Hostname
-	reserved := false
+// plan computes the records a lease should have (address first, then PTR)
+// and its FQDN; none when the lease gets no name.
+func (u *Updater) plan(ctx context.Context, l named) (string, []dnsconf.DHCPRecord) {
 	// A reservation with a host name wins over what the client sends.
-	if res, err := u.DHCP.Reservations(ctx, sc.ID); err == nil {
-		for _, r := range res {
-			if r.IP == l.IP.String() && r.Hostname != "" {
-				host, reserved = r.Hostname, true
-			}
-		}
+	host, reserved, owner := l.hostname, l.reserved != "", l.owner
+	if reserved {
+		host = l.reserved
 	}
-	if !sc.DDNSEnabled || host == "" || sc.DDNSDomain == "" {
+	if host == "" || l.domain == "" {
 		return "", nil
 	}
 	if !reserved && ForbiddenName(host) {
-		u.Log.Warn("DDNS: reserved name refused for a client", "name", host, "ip", l.IP, "mac", l.MAC)
+		u.Log.Warn("DDNS: reserved name refused for a client", "name", host, "ip", l.ip, "mac", l.mac)
 		return "", nil
 	}
 	// The name of a reservation belongs to it, even while the reserved
 	// device is off: a client naming itself "nas" must not take it.
-	if !reserved && u.reservedName(ctx, sc.DDNSDomain, host) {
-		u.Log.Warn("DDNS: name of a reservation refused for a client", "name", host, "ip", l.IP, "mac", l.MAC)
+	if !reserved && u.reservedName(ctx, l, host) {
+		u.Log.Warn("DDNS: name of a reservation refused for a client", "name", host, "ip", l.ip, "mac", l.mac)
 		return "", nil
 	}
 	// The zone is created with the scope (on the primary): never create
 	// config from here, this also runs on secondaries.
-	zone, err := u.DNS.ZoneByName(ctx, sc.DDNSDomain)
+	zone, err := u.DNS.ZoneByName(ctx, l.domain)
 	if err != nil {
-		u.Log.Warn("DDNS zone missing", "zone", sc.DDNSDomain, "err", err)
+		u.Log.Warn("DDNS zone missing", "zone", l.domain, "err", err)
 		return "", nil
 	}
 	owners, err := u.DNS.Owners(ctx, zone.ID, host)
@@ -112,11 +216,14 @@ func (u *Updater) plan(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease,
 	}
 	for _, o := range owners {
 		if o.Source == "manual" {
-			u.Log.Info("DDNS: name kept by a manual record", "name", host+"."+zone.Name, "ip", l.IP)
+			u.Log.Info("DDNS: name kept by a manual record", "name", host+"."+zone.Name, "ip", l.ip)
 			return "", nil
 		}
 		if o.Owner == owner {
 			continue
+		}
+		if isV6(o.Owner) != isV6(owner) && (u.Shares != nil && u.Shares(o.Owner, owner) || reserved && u.reservedOwner(ctx, l.domain, host, o.Owner)) {
+			continue // the IPv4 and IPv6 addresses of one device
 		}
 		if reserved {
 			// The reservation takes its name back from a client that
@@ -127,7 +234,7 @@ func (u *Updater) plan(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease,
 			continue
 		}
 		if u.Active != nil && u.Active(o.Owner) {
-			u.Log.Info("DDNS: name already used by another client", "name", host+"."+zone.Name, "ip", l.IP)
+			u.Log.Info("DDNS: name already used by another client", "name", host+"."+zone.Name, "ip", l.ip)
 			return "", nil
 		}
 	}
@@ -136,36 +243,86 @@ func (u *Updater) plan(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease,
 		ttl = zone.TTL
 	}
 	fqdn := host + "." + zone.Name + "."
-	want := []dnsconf.DHCPRecord{{ZoneID: zone.ID, Name: host, Type: "A", TTL: ttl, Data: dnsconf.RecordData{IP: l.IP.String()}}}
+	want := []dnsconf.DHCPRecord{{ZoneID: zone.ID, Name: host, Type: l.typ(), TTL: ttl, Data: dnsconf.RecordData{IP: l.ip.String()}}}
 	// PTR in the reverse zone (created with the scope).
-	if rz, rel, ok := u.reverse(ctx, l.IP); ok {
+	if rz, rel, ok := u.reverse(ctx, l.ip); ok {
 		want = append(want, dnsconf.DHCPRecord{ZoneID: rz.ID, Name: rel, Type: "PTR", TTL: ttl, Data: dnsconf.RecordData{Target: fqdn}})
 	}
 	return fqdn, want
 }
 
 // reservedName reports whether host is the name of a reservation in a scope
-// that registers names in domain.
-func (u *Updater) reservedName(ctx context.Context, domain, host string) bool {
-	scopes, err := u.DHCP.Scopes(ctx)
+// that registers names in the domain of the lease. The device the
+// reservation is for may use it with its other address family.
+func (u *Updater) reservedName(ctx context.Context, l named, host string) bool {
+	v6 := isV6(l.owner)
+	for _, r := range u.reservationsNamed(ctx, l.domain, host) {
+		if r.v6 == v6 || l.mac == "" || r.mac != l.mac {
+			return true
+		}
+	}
+	return false
+}
+
+// reservedOwner reports whether the owner's records come from a reservation
+// that has this name too: the administrator gave it to both families.
+func (u *Updater) reservedOwner(ctx context.Context, domain, host, owner string) bool {
+	recs, err := u.DNS.DHCPOwnerRecords(ctx, owner)
 	if err != nil {
 		return false
 	}
-	for _, sc := range scopes {
-		if !strings.EqualFold(strings.TrimSuffix(sc.DDNSDomain, "."), strings.TrimSuffix(domain, ".")) {
-			continue
-		}
-		res, err := u.DHCP.Reservations(ctx, sc.ID)
-		if err != nil {
-			continue
-		}
-		for _, r := range res {
-			if strings.EqualFold(r.Hostname, host) {
+	for _, r := range u.reservationsNamed(ctx, domain, host) {
+		for _, rec := range recs {
+			if r.v6 == isV6(owner) && rec.Data.IP == r.ip {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+type namedRes struct {
+	v6      bool
+	ip, mac string
+}
+
+// reservationsNamed lists the reservations with this host name in the
+// scopes, IPv4 and IPv6, that register names in domain.
+func (u *Updater) reservationsNamed(ctx context.Context, domain, host string) []namedRes {
+	same := func(d string) bool {
+		return strings.EqualFold(strings.TrimSuffix(d, "."), strings.TrimSuffix(domain, "."))
+	}
+	var out []namedRes
+	if scopes, err := u.DHCP.Scopes(ctx); err == nil {
+		for _, sc := range scopes {
+			if !same(sc.DDNSDomain) {
+				continue
+			}
+			res, _ := u.DHCP.Reservations(ctx, sc.ID)
+			for _, r := range res {
+				if strings.EqualFold(r.Hostname, host) {
+					out = append(out, namedRes{ip: r.IP, mac: r.MAC})
+				}
+			}
+		}
+	}
+	if u.DHCP6 == nil {
+		return out
+	}
+	if scopes, err := u.DHCP6.Scopes(ctx); err == nil {
+		for _, sc := range scopes {
+			if !same(sc.DDNSDomain) {
+				continue
+			}
+			res, _ := u.DHCP6.Reservations(ctx, sc.ID)
+			for _, r := range res {
+				if strings.EqualFold(r.Hostname, host) {
+					out = append(out, namedRes{v6: true, ip: r.IP, mac: r.MAC})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // sameRecords reports whether two record lists hold the same records.
@@ -190,6 +347,23 @@ func sameRecords(a, b []dnsconf.DHCPRecord) bool {
 
 // reverse finds the reverse zone holding ip and the relative PTR name.
 func (u *Updater) reverse(ctx context.Context, ip netip.Addr) (*dnsconf.Zone, string, bool) {
+	if ip.Is6() {
+		full, err := dnsconf.ReverseZone(netip.PrefixFrom(ip, 124)) // without the last digit
+		if err != nil {
+			return nil, "", false
+		}
+		labels := strings.Split(full, ".")
+		b := ip.As16()
+		rel := []string{fmt.Sprintf("%x", b[15]&0xf)}
+		// The longest zone first, down to a /16.
+		for len(labels) >= 6 {
+			if z, err := u.DNS.ZoneByName(ctx, strings.Join(labels, ".")); err == nil {
+				return z, strings.Join(rel, "."), true
+			}
+			rel, labels = append(rel, labels[0]), labels[1:]
+		}
+		return nil, "", false
+	}
 	b := ip.As4()
 	labels := []string{fmt.Sprint(b[3]), fmt.Sprint(b[2]), fmt.Sprint(b[1]), fmt.Sprint(b[0])}
 	for n := 3; n >= 1; n-- {
@@ -204,13 +378,20 @@ func (u *Updater) reverse(ctx context.Context, ip netip.Addr) (*dnsconf.Zone, st
 // Ended removes the records of a lease that ended. Records the same client
 // registered since for another address (a newer lease) are kept.
 func (u *Updater) Ended(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease) {
-	n, err := u.DNS.DeleteDHCPOwnerAt(ctx, Owner(sc.ID, l), l.IP)
+	u.ended(ctx, Owner(sc.ID, l), l.IP)
+}
+
+// Ended removes the records of a DHCPv6 lease.
+func (u V6) Ended(ctx context.Context, _ *dhcp6.Scope, l dhcp6.Lease) { u.ended(ctx, Owner6(l), l.IP) }
+
+func (u *Updater) ended(ctx context.Context, owner string, ip netip.Addr) {
+	n, err := u.DNS.DeleteDHCPOwnerAt(ctx, owner, ip)
 	if err != nil {
 		u.Log.Warn("DDNS removal", "err", err)
 		return
 	}
 	if n > 0 {
-		u.Log.Info("DDNS removed", "ip", l.IP, "records", n)
+		u.Log.Info("DDNS removed", "ip", ip, "records", n)
 		u.Reload.ReloadSoon()
 	}
 }

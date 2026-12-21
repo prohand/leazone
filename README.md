@@ -384,20 +384,54 @@ En HA, mettez les **deux** nœuds en `helper-address`.
 - Aucune étendue trouvée → pas de réponse. Une demande d'adresse d'un autre réseau → refus (NAK).
 - Deux étendues ne peuvent pas avoir des réseaux qui se chevauchent.
 
-### IPv6 : DHCPv6 sans état
+### IPv6 : DHCPv6
 
-Les appareils IPv6 prennent leur adresse eux-mêmes (SLAAC). Leazone peut leur donner **les serveurs DNS et le
+Sans étendue IPv6, les appareils prennent leur adresse eux-mêmes (SLAAC). Leazone peut leur donner **les serveurs DNS et le
 domaine de recherche** (DHCPv6 *Information-Request*, RFC 3736), réglé en bas de la page *Étendues* :
 
 - Cochez les interfaces servies. Serveurs DNS vides : Leazone donne ses propres IPv6 globales ou ULA sur
   l'interface d'arrivée (pas les lien-local).
 - Le routeur doit annoncer le drapeau **O** (*other configuration*) dans ses RA, sinon les clients ne demandent
   rien. Les requêtes relayées (*Relay-Forward*) sont acceptées.
-- Pas d'attribution d'adresses (DHCPv6 avec état) : les *Solicit/Request* sont comptés puis ignorés, pour laisser
-  répondre un autre serveur s'il y en a un.
+- Sans étendue IPv6, les demandes d'adresse (*Solicit/Request*) sont comptées puis ignorées, pour laisser répondre
+  un autre serveur s'il y en a un.
 - Port UDP **547** (`LEAZONE_DHCP6_PORT` pour les tests), réseau de l'hôte et `CAP_NET_BIND_SERVICE` comme pour le
   DHCP IPv4. Limite : 2 réponses/s par client (20 d'affilée), 100/s par relais. En HA, réglages partagés, les deux nœuds répondent
   (même contenu).
+
+### IPv6 : donner des adresses (DHCPv6 avec état)
+
+Facultatif. Créez une **étendue IPv6** en bas de la page *Étendues* : réseau (/64 à /120), plage (65 536 adresses au
+plus), exclusions, durées, DNS et domaine. Les baux sont dans *Baux > IPv6*, les réservations (par DUID ou par MAC)
+en bas de la page *Réservations*. Le DHCPv6 doit être activé sur l'interface (réglage ci-dessus), et Leazone doit avoir
+une adresse dans ce réseau, ou recevoir les demandes d'un relais.
+
+**À régler sur le routeur** (Leazone n'envoie pas de RA) :
+
+- drapeau **M** (*managed*) dans les RA, sinon les clients ne demandent pas d'adresse ;
+- préfixe annoncé **sans le drapeau A** (*autonomous*) si vous ne voulez que des adresses données par Leazone ; avec A,
+  les appareils ont aussi une adresse SLAAC. Gardez le drapeau **L** (*on-link*) ;
+- la route par défaut vient toujours des RA : le DHCPv6 ne la donne pas.
+
+À savoir :
+
+- **Android ne sait pas demander une adresse en DHCPv6** : sans SLAAC (drapeau A), il n'a pas d'IPv6 sur ce réseau.
+- Une seule adresse par interface d'appareil (IA_NA). Pas de délégation de préfixe (IA_PD) ni d'adresses temporaires.
+- Une seule étendue active par réseau (la première dans l'ordre des adresses est utilisée).
+- Si votre fournisseur change votre préfixe, utilisez une adresse locale (ULA, `fd…`) pour l'étendue.
+- Chaque bail peut créer un **AAAA** et son **PTR** (`ip6.arpa`), comme en IPv4. Un appareil garde le même nom en IPv4
+  et en IPv6 si Leazone le reconnaît (même MAC, ou identifiant RFC 4361). Sinon le nom reste à son bail IPv4.
+- La MAC n'est pas toujours dans le DUID : Leazone la prend alors dans l'option 79 du relais ou dans la table des
+  voisins de l'hôte. Pour une réservation, le DUID est plus sûr.
+- Clients directs : seules les demandes multicast depuis une adresse lien-local sont acceptées. Relais : adresse privée,
+  ou dans un réseau de l'hôte ou d'une étendue. Limites : 2/s par client, 100/s par relais, 200/s par interface.
+- *Libérer* un bail : l'appareil peut garder l'adresse jusqu'à son prochain renouvellement.
+
+**En HA**, même principe qu'en IPv4 : chaque nœud donne la moitié des adresses et sert la moitié des clients (en
+actif/passif, seul le primaire donne des adresses) ; un client qui attend depuis 5 s est servi par les deux. Les baux
+sont copiés à l'autre nœud avant la réponse. Quand l'autre nœud ne confirme pas, un bail sur **une de ses** adresses
+n'est pas prolongé : le client garde sa fin actuelle, puis reçoit une autre adresse. Deux clients n'ont donc jamais la
+même adresse. Pendant une mise à jour, un nœud d'une version plus ancienne ignore les étendues IPv6.
 
 ### Pour chaque étendue
 
@@ -643,6 +677,7 @@ scrape_configs:
 | `leazone_dns_rate_limited_total` | Requêtes ignorées ou refusées par les limites anti-abus |
 | `leazone_dns_forwarder_up`, `leazone_dns_forwarder_latency_seconds` | État de chaque redirecteur |
 | `leazone_dhcp_scope_addresses`, `…_used_addresses`, `…_active_leases` | Remplissage des étendues |
+| `leazone_dhcp6_scope_addresses`, `…_used_addresses`, `…_active_leases` | Remplissage des étendues IPv6 |
 | `leazone_blocking_blocked_total`, `leazone_blocking_paused` | Blocage |
 | `leazone_cluster_role{role}`, `leazone_cluster_peer_up`, `leazone_cluster_witness_reachable` | HA |
 

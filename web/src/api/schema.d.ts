@@ -4503,7 +4503,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Stateless DHCPv6 (RFC 3736) settings, shared by the nodes, and state of the server on this node */
+        /** DHCPv6 service (interfaces, DNS servers and search list), shared by the nodes, and state of the server on this node */
         get: {
             parameters: {
                 query?: never;
@@ -4551,6 +4551,426 @@ export interface paths {
             };
         };
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/scopes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** IPv6 scopes (DHCPv6 address assignment, IA_NA only) with their usage */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Scope6"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create an IPv6 scope (config.write). Its ip6.arpa zone is created automatically. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Scope6Input"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Scope6"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/scopes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One IPv6 scope */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Scope6"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        /** Replace an IPv6 scope (config.write) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Scope6Input"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Scope6"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        /** Delete an IPv6 scope, its reservations and leases (config.write, step-up required) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/reservations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** IPv6 reservations */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Scope ID */
+                    scope?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Reservation6"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Reserve an IPv6 address for a device, by DUID, by MAC address, or both (leases.write) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Reservation6Input"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Reservation6"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/reservations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace an IPv6 reservation (leases.write) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Reservation6Input"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Reservation6"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        /** Delete an IPv6 reservation (leases.write) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/leases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** DHCPv6 leases (bound and declined; ended ones of the last 30 days with all=true) */
+        get: {
+            parameters: {
+                query?: {
+                    scope?: string;
+                    /** @description MAC address of the device, when known */
+                    mac?: string;
+                    state?: "bound" | "released" | "expired" | "declined";
+                    /** @description Search address, DUID, MAC, host name */
+                    q?: string;
+                    /** @description Include released/expired */
+                    all?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Lease6"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/leases/{scope}/{ip}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+                ip: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Release a DHCPv6 lease now (leases.write). The client learns it at its next renewal. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    scope: string;
+                    ip: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Released */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dhcp/v6/leases/{scope}/{ip}/reserve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+                ip: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn a DHCPv6 lease into a reservation (leases.write) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    scope: string;
+                    ip: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Reservation6"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -8469,8 +8889,10 @@ export interface components {
                 error?: string;
             }[];
             answered: number;
-            /** @description Address requests received (Solicit, Request...): not served, stateless only */
+            /** @description Address requests left unanswered (Solicit, Request...): no IPv6 scope for the network, or client of the other node */
             stateful: number;
+            /** @description Answers to the clients asking for an address */
+            assigned: number;
             ignored: number;
             /** Format: date-time */
             lastRequest: string | null;
@@ -8478,6 +8900,93 @@ export interface components {
         DHCP6View: {
             settings: components["schemas"]["DHCP6Settings"];
             status: components["schemas"]["DHCP6Status"];
+        };
+        Scope6Input: {
+            name: string;
+            /** @default true */
+            enabled?: boolean;
+            /** @description IPv6 prefix, /64 to /120, global or ULA */
+            network: string;
+            rangeStart: string;
+            /** @description 65536 addresses at most */
+            rangeEnd: string;
+            exclusions?: components["schemas"]["IpRange"][];
+            /** @description Seconds (default 43200) */
+            preferredLifetime?: number;
+            /** @description Seconds (default 86400) */
+            validLifetime?: number;
+            /** @description Empty: those of the DHCPv6 service */
+            dnsServers?: string[];
+            /** @description Search domain; empty: those of the DHCPv6 service */
+            domain?: string;
+            /** @description Accept the two-message exchange (RFC 8415, Rapid Commit) */
+            rapidCommit?: boolean;
+            /**
+             * @description Register AAAA and PTR records of the leases
+             * @default true
+             */
+            ddnsEnabled?: boolean;
+            ddnsDomain?: string;
+        };
+        Scope6: components["schemas"]["Scope6Input"] & {
+            id: string;
+            /** @description Addresses in the range minus exclusions */
+            size: number;
+            /** @description Leased, declined or reserved addresses of the range */
+            used: number;
+            activeLeases: number;
+            reverseZones: string[];
+            /** @description Interface of this node on the network, empty when none */
+            interface: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        Reservation6Input: {
+            scopeId: string;
+            ip: string;
+            /** @description Hexadecimal DUID (separators accepted) */
+            duid?: string;
+            /** @description Used when the MAC address of the client is known (DUID-LL/LLT, relay option 79, neighbor table) */
+            mac?: string;
+            hostname?: string;
+            description?: string;
+        };
+        Reservation6: components["schemas"]["Reservation6Input"] & {
+            id: string;
+            scopeName: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        Lease6: {
+            scopeId: string;
+            scopeName: string;
+            ip: string;
+            duid: string;
+            /** @description Interface of the device that asked (hexadecimal) */
+            iaid: string;
+            /** @description Empty when not known */
+            mac: string;
+            hostname: string;
+            /** @description Name given to the device by a user (page Appareils) */
+            deviceName: string;
+            /** @enum {string} */
+            state: "bound" | "released" | "expired" | "declined";
+            /** Format: date-time */
+            starts: string;
+            /**
+             * Format: date-time
+             * @description End of the valid lifetime
+             */
+            ends: string;
+            /** @description Relay address, empty when none */
+            relay: string;
+            reserved: boolean;
+            /** @description FQDN registered in DNS */
+            dnsName: string | null;
+            /** @description Cluster only: name of the node that last gave or renewed the lease */
+            servedBy?: string;
         };
         Device: {
             mac: string;

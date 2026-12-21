@@ -33,6 +33,7 @@ import (
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/ddns"
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dhcpmgr"
 	"github.com/prohand/leazone/internal/dhcpsrv"
@@ -183,7 +184,12 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	h.dhcpPort = freePort(t)
 	dconf := dhcpconf.New(db)
 	h.dhcp = dhcpmgr.New(dconf, h.dns.Store, eng, dhcpsrv.NewServer(eng, h.dhcpPort, log), h.ifaces, log)
-	eng.Hooks = &ddns.Updater{DNS: h.dns.Store, DHCP: dconf, Reload: h.dns, Log: log}
+	names := &ddns.Updater{DNS: h.dns.Store, DHCP: dconf, DHCP6: &dhcp6.ConfStore{DB: db}, Reload: h.dns, Log: log}
+	eng.Hooks = names
+	if h.dhcp.Engine6, err = dhcp6.NewEngine(ctx, db, log); err != nil {
+		t.Fatal(err)
+	}
+	h.dhcp.Conf6, h.dhcp.Engine6.Hooks = names.DHCP6, ddns.V6{Updater: names}
 	if err := h.dhcp.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}

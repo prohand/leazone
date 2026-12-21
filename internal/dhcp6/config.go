@@ -1,10 +1,11 @@
-// Package dhcp6 is a stateless DHCPv6 server (RFC 3736): it gives the IPv6
-// clients their DNS servers and domain search list. Addresses come from
-// SLAAC (router advertisements, sent by the router); the router must set the
-// "O" flag (other configuration) so that the clients ask Leazone.
+// Package dhcp6 is the DHCPv6 server. It gives the IPv6 clients their DNS
+// servers and domain search list (stateless, RFC 3736: addresses come from
+// SLAAC, the router sets the "O" flag so that the clients ask Leazone) and,
+// on the networks that have an IPv6 scope, their addresses (stateful,
+// RFC 8415: the router sets the "M" flag).
 //
-// Address assignment (stateful DHCPv6) is not done: Solicit and Request
-// messages are ignored and counted.
+// Without any enabled scope, Solicit and Request messages are ignored and
+// counted. Prefix delegation and temporary addresses are not done.
 package dhcp6
 
 import (

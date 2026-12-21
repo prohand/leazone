@@ -133,6 +133,9 @@ func TestEnsureReverseZonesUnderWiderZone(t *testing.T) {
 	}
 	ensure("192.168.30.0/24", "30.168.192.in-addr.arpa")
 	ensure("192.168.31.0/24", "168.192.in-addr.arpa")
+	// IPv6: one zone, cut at a hexadecimal digit.
+	ensure("fd00:0:0:12::/64", "2.1.0.0.0.0.0.0.0.0.0.0.0.0.d.f.ip6.arpa")
+	ensure("fd00:0:0:13:8000::/66", "3.1.0.0.0.0.0.0.0.0.0.0.0.0.d.f.ip6.arpa")
 }
 
 func TestZoneAdminEmail(t *testing.T) {

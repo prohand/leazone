@@ -34,8 +34,13 @@ func (s *Store) EnsureZone(ctx context.Context, name string) (*Zone, error) {
 
 // ReverseZonesFor lists the reverse zones covering an IPv4 network: one per
 // /24 for prefixes /17 to /32, else one per /16 (/9 to /16), else the /8.
+// An IPv6 network has one, cut at a hexadecimal digit (/64 for a /66).
 func ReverseZonesFor(p netip.Prefix) []netip.Prefix {
 	p = p.Masked()
+	if p.Addr().Is6() {
+		q, _ := p.Addr().Prefix(min(p.Bits()/4*4, 124))
+		return []netip.Prefix{q}
+	}
 	step := 24
 	switch {
 	case p.Bits() <= 8:
@@ -167,13 +172,13 @@ func (s *Store) PutDHCPRecord(ctx context.Context, zoneID, name, typ string, ttl
 }
 
 // DeleteDHCPOwnerAt removes the DHCP records of an owner only when they
-// were registered for ip: when the owner's A record points to another address
+// were registered for ip: when the owner's A or AAAA record points to another address
 // (the client moved to a new lease), the records belong to that newer lease
 // and are kept. It returns how many records were removed.
 func (s *Store) DeleteDHCPOwnerAt(ctx context.Context, owner string, ip netip.Addr) (int, error) {
 	var n int64
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT data FROM records WHERE source = 'dhcp' AND dhcp_owner = ? AND type = 'A'`, owner)
+		rows, err := tx.QueryContext(ctx, `SELECT data FROM records WHERE source = 'dhcp' AND dhcp_owner = ? AND type IN ('A', 'AAAA')`, owner)
 		if err != nil {
 			return err
 		}

@@ -282,23 +282,35 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		return fmt.Errorf("DHCP: %w", err)
 	}
 	dhcpEngine.NodeID = nodeID
-	dhcpEngine.OnEvent = func(ev dhcpsrv.Event) {
+	// DHCPv6 address assignment (nothing without an IPv6 scope).
+	dhcpEngine6, err := dhcp6.NewEngine(ctx, n.db, log)
+	if err != nil {
+		return fmt.Errorf("DHCPv6: %w", err)
+	}
+	dhcpEngine6.NodeID = nodeID
+	onEvent := func(ev dhcpsrv.Event) {
 		rec.RecordDHCP(ev.Time, ev.Kind)
 		qlog.AddDHCP(querylog.DHCPEntry{Time: ev.Time, Event: ev.Kind, MAC: ev.MAC, IP: ev.IP, Hostname: ev.Hostname,
 			ScopeID: ev.ScopeID, ScopeName: ev.ScopeName, Interface: ev.Interface, Relay: ev.Relay, Detail: ev.Detail})
 	}
-	dhcpConf := dhcpconf.New(n.db)
+	dhcpEngine.OnEvent, dhcpEngine6.OnEvent = onEvent, onEvent
+	dhcpConf, dhcpConf6 := dhcpconf.New(n.db), &dhcp6.ConfStore{DB: n.db}
 	hm := dhcpmgr.New(dhcpConf, dm.Store, dhcpEngine, dhcpsrv.NewServer(dhcpEngine, cfg.DHCPPort, log), watcher, log)
+	hm.Conf6, hm.Engine6 = dhcpConf6, dhcpEngine6
 	if p := dhcpsrv.NewPinger(log); p != nil {
 		dhcpEngine.Pinger, hm.PingAvailable = p, true
 	}
-	dhcpEngine.Hooks = &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, Reload: dm, Log: log, Active: activeOwner(dhcpEngine)}
+	names := &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, DHCP6: dhcpConf6, Reload: dm, Log: log}
+	names.Active, names.Shares = ddns.Holders(dhcpEngine.Leases, dhcpEngine6.Leases)
+	dhcpEngine.Hooks, dhcpEngine6.Hooks = names, ddns.V6{Updater: names}
 	dhcpEngine.SetHostAddresses(hostAddresses(cfg))
+	dhcpEngine6.SetHostAddresses(hostAddresses(cfg))
 	if cfg.Clustered() {
 		// The DHCP sockets open below, before the cluster node has started
 		// and set the HA policy (cluster.New derives keys, which takes a
 		// while): until then, hand out no new address.
 		holdDHCP(dhcpEngine)
+		holdDHCP(dhcpEngine6)
 	}
 	if err := hm.Reload(ctx); err != nil {
 		return fmt.Errorf("DHCP: %w", err)
@@ -356,7 +368,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		if err != nil {
 			return err
 		}
-		deps := cluster.Deps{Config: cfg, DB: n.db, Repl: n.repl, Box: n.box, NodeID: nodeID, Log: log, DHCP: dhcpEngine,
+		deps := cluster.Deps{Config: cfg, DB: n.db, Repl: n.repl, Box: n.box, NodeID: nodeID, Log: log, DHCP: dhcpEngine, DHCP6: dhcpEngine6,
 			VIP: vipM, VLANs: hostVLANs(watcher),
 			WrapDEK: n.wrapDEK,
 			Audit: func(ctx context.Context, action, target string, details map[string]any) {
@@ -414,6 +426,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 
 	known := &devices.Store{DB: n.db}
 	v6 := dhcp6.New(cfg.DHCP6Port, log)
+	v6.SetDUID(dhcp6.NodeDUID(nodeID))
+	v6.Engine, v6.Neighbor = dhcpEngine6, dhcp6.KernelNeighbor
 	checker := &update.Checker{Current: version.Version, Log: log,
 		Enabled: func() bool {
 			c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -477,7 +491,9 @@ func hostAddresses(cfg *config.Config) []netip.Addr {
 // cluster yet: no new address and no client served on its own initiative,
 // like a passive node; existing leases are still renewed. The cluster node
 // replaces it as soon as it starts.
-func holdDHCP(e *dhcpsrv.Engine) {
+func holdDHCP(e interface {
+	SetPolicy(func(string, uint32) bool, func(byte) bool)
+}) {
 	e.SetPolicy(func(string, uint32) bool { return false }, func(byte) bool { return false })
 }
 
@@ -871,17 +887,4 @@ func checkWritable(dir string) error {
 	name := f.Name()
 	f.Close()
 	return os.Remove(name)
-}
-
-// activeOwner tells DDNS whether a record owner still holds a bound lease.
-func activeOwner(e *dhcpsrv.Engine) func(string) bool {
-	return func(owner string) bool {
-		now := time.Now()
-		for _, l := range e.Leases() {
-			if l.State == dhcpsrv.StateBound && l.Active(now) && ddns.Owner(l.ScopeID, l) == owner {
-				return true
-			}
-		}
-		return false
-	}
 }

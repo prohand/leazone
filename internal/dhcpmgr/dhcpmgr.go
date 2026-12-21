@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/dnsconf"
@@ -22,6 +23,9 @@ type Manager struct {
 	Engine *dhcpsrv.Engine
 	Server *dhcpsrv.Server
 	Ifaces dnsmgr.Interfaces
+	// Conf6 and Engine6: address assignment by DHCPv6 (nil: none).
+	Conf6   *dhcp6.ConfStore
+	Engine6 *dhcp6.Engine
 	// PingAvailable is false when ICMP cannot be used (no NET_RAW).
 	PingAvailable bool
 	log           *slog.Logger
@@ -53,6 +57,17 @@ func (m *Manager) Reload(ctx context.Context) error {
 		return err
 	}
 	m.Engine.SetConfig(scopes, res)
+	if m.Engine6 != nil {
+		scopes, err := m.Conf6.Scopes(ctx)
+		if err != nil {
+			return err
+		}
+		res, err := m.Conf6.Reservations(ctx, "")
+		if err != nil {
+			return err
+		}
+		m.Engine6.SetConfig(ctx, scopes, res)
+	}
 	if err := m.applyInterfaces(ctx); err != nil {
 		return err
 	}
@@ -75,7 +90,11 @@ func (m *Manager) applyInterfaces(ctx context.Context) error {
 	for n, s := range set {
 		on[n] = s.DHCPEnabled
 	}
-	m.Engine.SetInterfaces(m.Ifaces.Interfaces(), on)
+	list := m.Ifaces.Interfaces()
+	m.Engine.SetInterfaces(list, on)
+	if m.Engine6 != nil {
+		m.Engine6.SetInterfaces(list)
+	}
 	return nil
 }
 
@@ -90,6 +109,9 @@ func (m *Manager) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			m.Engine.Sweep(ctx)
+			if m.Engine6 != nil {
+				m.Engine6.Sweep(ctx)
+			}
 			m.Server.Ensure(ctx)
 		}
 	}

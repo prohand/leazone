@@ -26,6 +26,7 @@ import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, fmtInt, scopeInputOf } from "@/lib/dhcp"
 import { Dhcp6Card } from "./dhcp6-card"
+import { Dhcp6Scopes } from "./dhcp6-scopes"
 import { ScopeDialog } from "./scope-dialog"
 
 /** "192.168.20.100 – 192.168.20.199" -> ".100 – .199" when both share the first three octets. */
@@ -303,6 +304,7 @@ export default function ScopesPage() {
         </div>
       )}
       <Dhcp6Card />
+      <Dhcp6Scopes />
 
       <ScopeDialog
         open={!!editing}

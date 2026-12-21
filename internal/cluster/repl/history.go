@@ -41,6 +41,8 @@ var historyTables = map[string]historyRule{
 	"vlans":              {},
 	"dhcp_scopes":        {},
 	"dhcp_reservations":  {},
+	"dhcp6_scopes":       {},
+	"dhcp6_reservations": {},
 	"devices":            {},
 	"block_lists":        {},
 	"block_rules":        {},

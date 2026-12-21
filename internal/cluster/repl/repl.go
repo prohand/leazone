@@ -38,7 +38,8 @@ var ConfigTables = []struct {
 }{
 	{"settings", ""}, {"users", ""}, {"webauthn_credentials", ""}, {"totp", ""}, {"recovery_codes", ""}, {"sso_links", ""},
 	{"api_tokens", ""}, {"certificates", ""}, {"zones", ""}, {"dns_views", ""}, {"records", "source = 'manual'"}, {"forwarders", ""},
-	{"interface_settings", ""}, {"vlans", ""}, {"dhcp_scopes", ""}, {"dhcp_reservations", ""}, {"devices", ""}, {"epochs", ""},
+	{"interface_settings", ""}, {"vlans", ""}, {"dhcp_scopes", ""}, {"dhcp_reservations", ""},
+	{"dhcp6_scopes", ""}, {"dhcp6_reservations", ""}, {"devices", ""}, {"epochs", ""},
 	{"block_lists", ""}, {"block_rules", ""}, {"block_policies", ""}, {"dnssec_keys", ""},
 	{"tsig_keys", ""}, // zone ids are in a JSON column: no foreign key to order by
 }
@@ -758,6 +759,8 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot, extra .
 			`DELETE FROM dhcp_leases WHERE scope_id NOT IN (SELECT id FROM dhcp_scopes)`,
 			`DELETE FROM records WHERE zone_id NOT IN (SELECT id FROM zones)`,
 			`DELETE FROM dhcp_reservations WHERE scope_id NOT IN (SELECT id FROM dhcp_scopes)`,
+			`DELETE FROM dhcp6_leases WHERE scope_id NOT IN (SELECT id FROM dhcp6_scopes)`,
+			`DELETE FROM dhcp6_reservations WHERE scope_id NOT IN (SELECT id FROM dhcp6_scopes)`,
 			`DELETE FROM changelog`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {

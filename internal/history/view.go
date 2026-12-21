@@ -85,7 +85,7 @@ const maxShown = 200
 // Kinds groups the tables for the filter of the list.
 var Kinds = map[string][]string{
 	"dns":        {"zones", "dns_views", "records", "forwarders"},
-	"dhcp":       {"dhcp_scopes", "dhcp_reservations", "devices", "vlans"},
+	"dhcp":       {"dhcp_scopes", "dhcp_reservations", "dhcp6_scopes", "dhcp6_reservations", "devices", "vlans"},
 	"blocking":   {"block_lists", "block_rules", "block_policies"},
 	"interfaces": {"interface_settings"},
 	"settings":   {"settings"},
@@ -382,7 +382,7 @@ func (n *namer) fields(tbl string, row repl.Row) map[string]any {
 		}
 		s, isText := v.(string)
 		if c == "scope_id" {
-			out[c] = n.scope(s)
+			out[c] = cmp.Or(n.scope(s), n.scope6(s))
 			continue
 		}
 		if c == "view_id" {
@@ -416,11 +416,12 @@ func (n *namer) fields(tbl string, row repl.Row) map[string]any {
 
 // namer finds the names of rows: a record is only readable with its zone.
 type namer struct {
-	ctx    context.Context
-	q      querier
-	zones  map[string]string
-	scopes map[string]string
-	views  map[string]string
+	ctx     context.Context
+	q       querier
+	zones   map[string]string
+	scopes  map[string]string
+	scopes6 map[string]string
+	views   map[string]string
 }
 
 func (n *namer) learn(list []*change) {
@@ -431,7 +432,7 @@ func (n *namer) learn(list []*change) {
 			case r == nil:
 			case c.Table == "zones":
 				n.zones[c.Key] = str(r["name"])
-			case c.Table == "dhcp_scopes":
+			case c.Table == "dhcp_scopes" || c.Table == "dhcp6_scopes":
 				n.scopes[c.Key] = str(r["name"])
 			case c.Table == "dns_views":
 				n.views[c.Key] = str(r["name"])
@@ -455,7 +456,10 @@ func (n *namer) lookup(m *map[string]string, table, id string) string {
 
 func (n *namer) zone(id string) string  { return n.lookup(&n.zones, "zones", id) }
 func (n *namer) scope(id string) string { return n.lookup(&n.scopes, "dhcp_scopes", id) }
-func (n *namer) view(id string) string  { return n.lookup(&n.views, "dns_views", id) }
+func (n *namer) scope6(id string) string {
+	return n.lookup(&n.scopes6, "dhcp6_scopes", id)
+}
+func (n *namer) view(id string) string { return n.lookup(&n.views, "dns_views", id) }
 
 func str(v any) string {
 	if v == nil {
@@ -492,19 +496,15 @@ func (n *namer) label(c *change) (string, error) {
 		return name(addr, get("domain")), nil
 	case "vlans":
 		return name(get("vlan_id"), get("name")), nil
-	case "dhcp_reservations":
-		who := get("hostname")
-		if who == "" {
-			who = get("mac")
-		}
-		return name(get("ip"), who), nil
+	case "dhcp_reservations", "dhcp6_reservations":
+		return name(get("ip"), cmp.Or(get("hostname"), get("mac"), get("duid"))), nil
 	case "devices":
 		return name(c.Key, get("name")), nil
 	case "block_rules":
 		return get("domain"), nil
 	case "block_policies":
 		return get("target_kind") + ":" + get("target"), nil
-	case "zones", "dns_views", "dhcp_scopes", "block_lists":
+	case "zones", "dns_views", "dhcp_scopes", "dhcp6_scopes", "block_lists":
 		return get("name"), nil
 	}
 	return c.Key, nil // interface name, settings key

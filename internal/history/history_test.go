@@ -17,6 +17,7 @@ import (
 
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/devices"
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/store"
@@ -871,5 +872,53 @@ func TestUndoDevice(t *testing.T) {
 	got, err := st.Labels(ctx)
 	if l := got[mac]; err != nil || l.Name != "Télé" || len(l.Tags) != 1 || !l.ForgottenAt.IsZero() {
 		t.Errorf("labels %+v %v", got, err)
+	}
+}
+
+// The IPv6 scopes and reservations follow the rules of the IPv4 ones.
+func TestUndoDHCP6(t *testing.T) {
+	e := newEnv(t, "n1")
+	ctx := context.Background()
+	st := &dhcp6.ConfStore{DB: e.db}
+	off := false
+	newScope := func(name, network, start, end string) (sc *dhcp6.Scope, id string) {
+		id = e.act("dhcp.v6.scope.create", func(ctx context.Context) (err error) {
+			sc, err = st.SaveScope(ctx, "", dhcp6.ScopeInput{Name: name, Network: network, RangeStart: start, RangeEnd: end, DDNSEnabled: &off})
+			return err
+		})
+		return sc, id
+	}
+	reserve := func(sc *dhcp6.Scope, ip, mac string) (r *dhcp6.Reservation, id string) {
+		id = e.act("dhcp.v6.reservation.create", func(ctx context.Context) (err error) {
+			r, err = st.SaveReservation(ctx, "", dhcp6.ReservationInput{ScopeID: sc.ID, IP: ip, MAC: mac, Hostname: "nas"})
+			return err
+		})
+		return r, id
+	}
+	sc, sid := newScope("Bureau", "fd00:20::/64", "fd00:20::100", "fd00:20::1ff")
+	r, rid := reserve(sc, "fd00:20::10", "02:00:00:00:00:01")
+	if _, list, err := e.h.Get(ctx, rid); err != nil || len(list) != 1 || list[0].Label != "fd00:20::10 (nas)" {
+		t.Errorf("entry %+v %v", list, err)
+	}
+	e.refused(Request{ID: sid}, "étendue Bureau", "1 réservation")
+
+	// The device got another reservation since.
+	del := e.act("dhcp.v6.reservation.delete", func(ctx context.Context) error { return st.DeleteReservation(ctx, r.ID) })
+	_, again := reserve(sc, "fd00:20::11", "02:00:00:00:00:01")
+	e.refused(Request{ID: del}, "deux réservations")
+	e.mustUndo(Request{ID: again})
+	e.mustUndo(Request{ID: del})
+
+	// Deleted with its reservation, both come back, unless its network is used.
+	gone := e.act("dhcp.v6.scope.delete", func(ctx context.Context) error { return st.DeleteScope(ctx, sc.ID) })
+	_, other := newScope("Autre", "fd00:20::/80", "fd00:20::100", "fd00:20::1ff")
+	e.refused(Request{ID: gone}, "chevaucherait")
+	if _, err := e.undo(Request{ID: other}); !errors.Is(err, ErrStepUp) {
+		t.Errorf("removing a scope without step-up: %v", err)
+	}
+	e.mustUndo(Request{ID: other})
+	e.mustUndo(Request{ID: gone})
+	if list, err := st.Reservations(ctx, sc.ID); err != nil || len(list) != 1 || list[0].IP != "fd00:20::10" {
+		t.Errorf("reservations %+v %v", list, err)
 	}
 }

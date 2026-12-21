@@ -21,6 +21,12 @@ func (c *countReload) ReloadSoon() { c.n.Add(1) }
 
 func setup(t *testing.T) (*Updater, *dhcpconf.Scope, *countReload) {
 	t.Helper()
+	u, sc, rl, _ := setupDB(t)
+	return u, sc, rl
+}
+
+func setupDB(t *testing.T) (*Updater, *dhcpconf.Scope, *countReload, *store.DB) {
+	t.Helper()
 	ctx := context.Background()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	db, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
@@ -44,7 +50,7 @@ func setup(t *testing.T) (*Updater, *dhcpconf.Scope, *countReload) {
 		t.Fatal(err)
 	}
 	rl := &countReload{}
-	return &Updater{DNS: dns, DHCP: dhcp, Reload: rl, Log: log}, sc, rl
+	return &Updater{DNS: dns, DHCP: dhcp, Reload: rl, Log: log}, sc, rl, db
 }
 
 func lease(ip, mac, host string) dhcpsrv.Lease {

@@ -32,6 +32,7 @@ import { formatDateTime, formatRelative, formatRelativeShort, LOCALE } from "@/l
 import { cn } from "@/lib/utils"
 import { useWake } from "@/pages/clients/wake-button"
 import { t } from "@/lib/i18n"
+import { FamilyTabs, Leases6Page } from "./leases6"
 
 const leaseKey = (l: Lease) => `${l.scopeId}/${l.ip}`
 
@@ -99,7 +100,13 @@ function Option82({ l }: { l: Lease }) {
   )
 }
 
+/** Leases, IPv4 or IPv6 (?v=6). */
 export default function LeasesPage() {
+  const [params] = useSearchParams()
+  return params.get("v") === "6" ? <Leases6Page /> : <Leases4Page />
+}
+
+function Leases4Page() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const perms = usePermissions()
@@ -447,6 +454,7 @@ export default function LeasesPage() {
           </div>
         }
       />
+      <FamilyTabs v6={false} />
       {/* Container queries: secondary columns appear when the table has room (no sideways scroll on phones). */}
       <div ref={tableRef} className="@container">
         <DataTable

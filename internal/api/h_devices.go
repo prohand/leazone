@@ -13,6 +13,7 @@ import (
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/devices"
 	"github.com/prohand/leazone/internal/devices/oui"
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/store"
@@ -184,6 +185,22 @@ func (s *Server) inventory(ctx context.Context) ([]*inventoryItem, error) {
 			if owner[x.IP] == "" {
 				owner[x.IP] = x.MAC
 			}
+		}
+	}
+
+	if s.dhcp != nil {
+		// DHCPv6: the devices whose MAC address is known. The others appear
+		// by their address when they use the DNS.
+		for _, l := range s.dhcp.Engine6.Leases() {
+			if l.MAC == "" || l.State != dhcp6.StateBound || !l.Active(now) {
+				continue
+			}
+			d := get(l.MAC, l.MAC, "dhcp")
+			d.seen(l.Starts)
+			d.Active = true
+			d.addIP(l.IP.String())
+			d.Hostname = cmp.Or(d.Hostname, l.Hostname)
+			owner[l.IP.String()] = l.MAC
 		}
 	}
 

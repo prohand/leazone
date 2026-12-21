@@ -8,7 +8,8 @@ import (
 	"github.com/prohand/leazone/internal/dhcp6"
 )
 
-// Stateless DHCPv6: DNS servers and search list for the IPv6 clients.
+// DHCPv6 service: interfaces, DNS servers and search list for the IPv6
+// clients. The addresses are in h_dhcp6_scopes.go.
 
 type dhcp6View struct {
 	Settings dhcp6.Config `json:"settings"`

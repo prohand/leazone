@@ -669,11 +669,17 @@ func TestDHCPClassesReplicate(t *testing.T) {
 		next_server = '10.0.0.5' WHERE id = 's1'`)
 	exec(t, adb, `INSERT INTO dhcp_reservations(id, scope_id, mac, ip, boot_file, options, created_at, updated_at)
 		VALUES ('r1', 's1', '02:00:00:00:00:01', '10.0.0.10', 'x.efi', '[{"code":150,"type":"ip","value":"10.0.0.6"}]', 1, 1)`)
+	exec(t, adb, `INSERT INTO dhcp6_scopes(id, name, network, range_start, range_end, preferred, valid, created_at, updated_at)
+		VALUES ('v6', 'LAN6', 'fd00::/64', 'fd00::100', 'fd00::1ff', 100, 200, 1, 1)`)
+	exec(t, adb, `INSERT INTO dhcp6_reservations(id, scope_id, ip, duid, created_at, updated_at) VALUES ('r6', 'v6', 'fd00::10', '00:04:01', 1, 1)`)
 	ch, _ := a.ChangesAfter(ctx, 0, 1000)
 	if err := b.Apply(ctx, ch); err != nil {
 		t.Fatal(err)
 	}
 	sameConfig(t, a, b)
+	if count(bdb, `SELECT COUNT(*) FROM dhcp6_reservations r JOIN dhcp6_scopes s ON s.id = r.scope_id WHERE r.duid = '00:04:01'`) != 1 {
+		t.Fatal("DHCPv6 configuration not replicated")
+	}
 	if count(bdb, `SELECT COUNT(*) FROM dhcp_scopes WHERE known_clients_only = 1 AND classes LIKE '%UEFI%' AND next_server = '10.0.0.5'`) != 1 ||
 		count(bdb, `SELECT COUNT(*) FROM dhcp_reservations WHERE boot_file = 'x.efi' AND options LIKE '%150%'`) != 1 {
 		t.Fatal("new DHCP columns not replicated")

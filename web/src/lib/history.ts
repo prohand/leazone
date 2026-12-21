@@ -60,6 +60,8 @@ const tableLabel: Record<string, string> = {
   vlans: "VLAN",
   dhcp_scopes: t("Étendue"),
   dhcp_reservations: t("Réservation"),
+  dhcp6_scopes: t("Étendue IPv6"),
+  dhcp6_reservations: t("Réservation IPv6"),
   devices: t("Appareil"),
   block_lists: t("Liste de blocage"),
   block_rules: t("Domaine (blocage)"),
@@ -153,6 +155,11 @@ const fieldLabel: Record<string, string> = {
   mac: t("Adresse MAC"),
   client_id: t("Identifiant client"),
   hostname: t("Nom d'hôte"),
+  // IPv6 scopes, reservations
+  preferred: t("Durée préférée"),
+  valid: t("Durée de validité"),
+  rapid_commit: t("Attribution rapide"),
+  duid: "DUID",
   // devices
   note: t("Note"),
   tags: t("Étiquettes"),
@@ -203,7 +210,7 @@ export const sortFields = (c: HistoryChange) => [...c.fields].sort((a, b) => ran
 export const fieldName = (table: string, name: string) => fieldLabel[`${table}.${name}`] ?? fieldLabel[name] ?? name
 
 /** Columns that hold 0 or 1. */
-const flags = new Set(["enabled", "dnssec_enabled", "tls_verify", "dns_enabled", "dhcp_enabled", "relay", "ddns_enabled", "ping_check", "known_clients_only", "forgotten_at"])
+const flags = new Set(["enabled", "dnssec_enabled", "tls_verify", "dns_enabled", "dhcp_enabled", "relay", "ddns_enabled", "ping_check", "known_clients_only", "rapid_commit", "forgotten_at"])
 
 const words: Record<string, string> = {
   "zones.kind.primary": t("directe"),
@@ -239,7 +246,7 @@ export function formatValue(table: string, name: string, v: unknown): string {
   if (v === null || v === undefined) return table === "settings" ? t("valeur par défaut") : t("vide")
   if (typeof v === "boolean" || (flags.has(name) && typeof v === "number")) return v ? t("oui") : t("non")
   if (typeof v === "number") {
-    if (name === "lease_time") return duration(v)
+    if (name === "lease_time" || name === "preferred" || name === "valid") return duration(v)
     if (name === "alert_threshold") return `${v}${PCT}`
     return String(v)
   }

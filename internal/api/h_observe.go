@@ -271,11 +271,19 @@ func (s *Server) hostNames(ctx context.Context, want map[string]bool) map[string
 		return out
 	}
 	now := time.Now()
+	lease := func(ip, mac, hostname string) {
+		if n := cmp.Or(names[mac], out[ip], hostname); want[ip] && n != "" {
+			out[ip] = n
+		}
+	}
 	for _, l := range s.dhcp.Engine.Leases() {
-		if ip := l.IP.String(); want[ip] && l.Active(now) {
-			if n := cmp.Or(names[l.MAC], out[ip], l.Hostname); n != "" {
-				out[ip] = n
-			}
+		if l.Active(now) {
+			lease(l.IP.String(), l.MAC, l.Hostname)
+		}
+	}
+	for _, l := range s.dhcp.Engine6.Leases() {
+		if l.Active(now) {
+			lease(l.IP.String(), l.MAC, l.Hostname)
 		}
 	}
 	return out

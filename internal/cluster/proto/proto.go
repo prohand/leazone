@@ -147,6 +147,22 @@ type LeaseUpdate struct {
 	HLC       int64     `json:"hlc"`
 }
 
+// LeaseUpdate6 is a replicated DHCPv6 lease.
+type LeaseUpdate6 struct {
+	ScopeID  string    `json:"scopeId"`
+	IP       string    `json:"ip"`
+	DUID     string    `json:"duid"`
+	IAID     string    `json:"iaid"`
+	MAC      string    `json:"mac"`
+	Hostname string    `json:"hostname"`
+	State    string    `json:"state"`
+	Starts   time.Time `json:"starts"`
+	Ends     time.Time `json:"ends"`
+	Relay    string    `json:"relay"`
+	Owner    string    `json:"owner"`
+	HLC      int64     `json:"hlc"`
+}
+
 // Handoff asks a node to become primary (planned switchover).
 type Handoff struct {
 	FromID string `json:"fromId"`

@@ -15,7 +15,8 @@ import { Switch } from "@/components/ui/switch"
 import { usePermissions } from "@/hooks/use-cluster"
 import { fieldError, formError } from "@/lib/errors"
 import { formatRelative } from "@/lib/format"
-import { countLabel } from "@/lib/dhcp"
+import { countLabel, fmtInt } from "@/lib/dhcp"
+import { t } from "@/lib/i18n"
 import { useSyncedForm } from "@/lib/synced-form"
 
 /** "a, b c" -> ["a", "b", "c"] */
@@ -38,8 +39,8 @@ const toForm = (s: Dhcp6Settings): Form => ({
 })
 
 /**
- * Stateless DHCPv6 (RFC 3736): no IPv6 addresses are given (SLAAC does that),
- * only the DNS servers and the search list, to clients that ask for them.
+ * DHCPv6 service: interfaces served, DNS servers and search list. Without an
+ * IPv6 scope (see Dhcp6Scopes) no address is given: SLAAC does that.
  */
 export function Dhcp6Card() {
   const qc = useQueryClient()
@@ -86,10 +87,11 @@ export function Dhcp6Card() {
   return (
     <Card className="mt-6" data-testid="dhcp6-card">
       <CardHeader>
-        <CardTitle>IPv6 (DHCPv6 sans état)</CardTitle>
+        <CardTitle>IPv6 (DHCPv6)</CardTitle>
         <CardDescription>
-          Les appareils prennent leur adresse IPv6 eux-mêmes (SLAAC) ; Leazone leur donne seulement les serveurs DNS et le domaine de recherche. Le
-          routeur doit mettre le drapeau « O » (other config) dans ses annonces (RA). Le DHCPv6 avec attribution d'adresses n'est pas géré.
+          {t(
+            "Leazone donne aux appareils les serveurs DNS et le domaine de recherche en IPv6. Le routeur doit mettre le drapeau « O » (other config) dans ses annonces (RA). Sans étendue IPv6 ci-dessous, les appareils choisissent leur adresse eux-mêmes (SLAAC).",
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -101,8 +103,12 @@ export function Dhcp6Card() {
                 {st.listening ? `Écoute sur le port UDP ${st.port}` : "N'écoute pas"}
               </span>
               <span>{countLabel(st.answered, "réponse", "réponses")}</span>
+              {st.assigned > 0 && <span>{t("Réponses avec adresse : {n}", { n: fmtInt.format(st.assigned) })}</span>}
               {st.stateful > 0 && (
-                <span className="text-muted-foreground" title="Solicit, Request… : demandes d'adresse, non servies">
+                <span
+                  className="text-muted-foreground"
+                  title={t("Solicit, Request… : aucune étendue IPv6 pour ce réseau, ou client servi par l'autre nœud")}
+                >
                   {countLabel(st.stateful, "demande d'adresse ignorée", "demandes d'adresse ignorées")}
                 </span>
               )}

@@ -40,7 +40,10 @@ export const qk = {
   vlans: ["vlans"] as const,
   dhcp: ["dhcp"] as const,
   dhcpStatus: ["dhcp", "status"] as const,
-  dhcp6: ["dhcp", "v6"] as const,
+  dhcp6: ["dhcp", "v6", "service"] as const,
+  scopes6: ["dhcp", "v6", "scopes"] as const,
+  reservations6: ["dhcp", "v6", "reservations"] as const,
+  leases6: (f: LeaseFilters) => ["dhcp", "v6", "leases", f] as const,
   scopes: ["dhcp", "scopes"] as const,
   reservations: (scope?: string) => ["dhcp", "reservations", scope ?? ""] as const,
   leasesAll: ["dhcp", "leases"] as const,
@@ -133,6 +136,27 @@ export const dhcp6Query = queryOptions({
   queryFn: () => api.get("/dhcp/v6"),
   refetchInterval: 30_000,
 })
+
+export const scopes6Query = queryOptions({
+  queryKey: qk.scopes6,
+  queryFn: () => api.get("/dhcp/v6/scopes"),
+  refetchInterval: 10_000,
+})
+
+export const reservations6Query = queryOptions({
+  queryKey: qk.reservations6,
+  queryFn: () => api.get("/dhcp/v6/reservations"),
+})
+
+export const leases6Query = (f: Omit<LeaseFilters, "vlan">) =>
+  queryOptions({
+    queryKey: qk.leases6(f),
+    queryFn: () =>
+      api.get("/dhcp/v6/leases", {
+        query: { scope: f.scope, state: f.state === "offered" ? undefined : f.state, all: f.all ? true : undefined },
+      }),
+    refetchInterval: 5000,
+  })
 
 export const clusterSetupQuery = queryOptions({
   queryKey: qk.clusterSetup,

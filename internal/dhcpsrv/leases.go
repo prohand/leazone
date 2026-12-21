@@ -1,7 +1,7 @@
 // Package dhcpsrv is the DHCPv4 server: scope selection (direct per
 // interface, or by relay giaddr), address allocation, lease life cycle and
-// persistence. DHCPv6 can be added later as a sibling package sharing the
-// lease store design.
+// persistence. DHCPv6 is the sibling package dhcp6, with the same lease
+// store design.
 package dhcpsrv
 
 import (
@@ -101,12 +101,12 @@ func (d *leaseDB) load(ctx context.Context) (map[string]map[uint32]*Lease, error
 	return out, rows.Err()
 }
 
-// execer is a database or a transaction.
-type execer interface {
+// Execer is a database or a transaction.
+type Execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func putLease(ctx context.Context, x execer, l *Lease) error {
+func putLease(ctx context.Context, x Execer, l *Lease) error {
 	_, err := x.ExecContext(ctx, `INSERT INTO dhcp_leases(scope_id, ip, mac, client_id, hostname, state, starts, ends,
 		circuit_id, remote_id, giaddr, dns_name, owner_node, hlc, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(scope_id, ip) DO UPDATE SET mac = excluded.mac, client_id = excluded.client_id, hostname = excluded.hostname,
@@ -118,7 +118,7 @@ func putLease(ctx context.Context, x execer, l *Lease) error {
 	return err
 }
 
-func deleteLease(ctx context.Context, x execer, scopeID string, ip netip.Addr) error {
+func deleteLease(ctx context.Context, x Execer, scopeID string, ip netip.Addr) error {
 	_, err := x.ExecContext(ctx, `DELETE FROM dhcp_leases WHERE scope_id = ? AND ip = ?`, scopeID, ip.String())
 	return err
 }

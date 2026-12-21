@@ -111,7 +111,8 @@ func localRoute(method, path string) bool {
 		path == "/settings/notifications/test", path == "/settings/sso/test", path == "/backup/destinations/test",
 		path == "/dhcp/wake", path == "/system/update/check":
 		return true
-	case method == http.MethodDelete && (path == "/me/sessions/{id}" || path == "/dhcp/leases/{scope}/{ip}"):
+	case method == http.MethodDelete && (path == "/me/sessions/{id}" || path == "/dhcp/leases/{scope}/{ip}" ||
+		path == "/dhcp/v6/leases/{scope}/{ip}"):
 		return true
 	case strings.HasPrefix(path, "/cluster/") && path != "/cluster/settings":
 		return true

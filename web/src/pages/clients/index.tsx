@@ -15,7 +15,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { api, ApiError } from "@/api/client"
-import { inventoryDeviceQuery, leasesQuery, logSettingsQuery, qk, reservationsQuery } from "@/api/queries"
+import { inventoryDeviceQuery, leases6Query, leasesQuery, logSettingsQuery, qk, reservationsQuery } from "@/api/queries"
 import type { DhcpLogEntry, DnsLogEntry, Lease } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CopyButton } from "@/components/copy-button"
@@ -55,17 +55,25 @@ export default function ClientPage() {
 
   const mine = React.useMemo(() => clientLeases(leases.data?.items ?? [], key), [leases.data, JSON.stringify(key)])
   const lease: Lease | undefined = mine[0]
-  const mac = key.kind === "mac" ? key.mac : lease?.mac
+  // DHCPv6 leases: by MAC when it is known, else those of the device that has this address.
+  const leases6 = useQuery({ ...leases6Query({ all: true }), enabled: key.kind !== "invalid" })
+  const all6 = leases6.data?.items ?? []
+  const byIp6 = key.kind === "ip" ? all6.find((l) => l.ip === key.ip) : undefined
+  const mac = key.kind === "mac" ? key.mac : lease?.mac || byIp6?.mac || undefined
+  const mine6 = all6
+    .filter((l) => (mac && l.mac === mac) || (byIp6 && l.duid === byIp6.duid))
+    .sort((a, b) => Number(b.state === "bound") - Number(a.state === "bound") || b.ends.localeCompare(a.ends))
+  const lease6 = mine6[0]
   const reservation = clientReservation(reservations.data?.items ?? [], { mac, ip: key.kind === "ip" ? key.ip : lease?.ip, scopeId: lease?.scopeId })
-  const ip = key.kind === "ip" ? key.ip : (lease?.ip ?? reservation?.ip)
+  const ip = key.kind === "ip" ? key.ip : (lease?.ip ?? reservation?.ip ?? lease6?.ip)
   // Name, note and tags given by the users.
   const deviceId = mac ?? ip ?? ""
-  const infoQuery = useQuery({ ...inventoryDeviceQuery(deviceId), enabled: !!deviceId && !leases.isPending })
+  const infoQuery = useQuery({ ...inventoryDeviceQuery(deviceId), enabled: !!deviceId && !leases.isPending && !leases6.isPending })
   const info = infoQuery.data
   // Not editable while the saved values are unknown: they would be overwritten.
   const infoKnown = !!info || (infoQuery.error instanceof ApiError && infoQuery.error.status === 404)
   const [editing, setEditing] = React.useState(false)
-  const name = info?.name || lease?.hostname || reservation?.hostname || lease?.dnsName?.replace(/\.$/, "")
+  const name = info?.name || lease?.hostname || reservation?.hostname || lease?.dnsName?.replace(/\.$/, "") || lease6?.hostname
 
   useCustomTitle(name || mac || ip)
 
@@ -90,10 +98,11 @@ export default function ClientPage() {
     retry: false,
     staleTime: 5 * 60_000,
   })
+  const logKey = mac ?? lease6?.ip
   const dhcpLog = useQuery({
-    queryKey: [...qk.logs, "client", mac, "dhcp"],
-    queryFn: () => api.get("/logs/dhcp", { query: { q: mac, limit: 30 } }),
-    enabled: !!mac,
+    queryKey: [...qk.logs, "client", logKey, "dhcp"],
+    queryFn: () => api.get("/logs/dhcp", { query: { q: logKey, limit: 30 } }),
+    enabled: !!logKey,
     refetchInterval: 15_000,
   })
 
@@ -131,7 +140,7 @@ export default function ClientPage() {
       />
     )
   }
-  if (leases.isPending || reservations.isPending) return <BlockSpinner />
+  if (leases.isPending || leases6.isPending || reservations.isPending) return <BlockSpinner />
 
   const live = lease && (lease.state === "bound" || lease.state === "offered")
   const dnsItems = dns.data?.items ?? []
@@ -150,7 +159,7 @@ export default function ClientPage() {
         title={name || mac || ip || "Client"}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            {lease ? <LeaseStateBadge state={lease.state} /> : <Badge variant="outline">sans bail</Badge>}
+            {(lease ?? lease6) ? <LeaseStateBadge state={(lease ?? lease6).state} /> : <Badge variant="outline">sans bail</Badge>}
             {reservation && (
               <Badge variant="outline" className="border-brand/40 text-brand">
                 réservé
@@ -205,7 +214,7 @@ export default function ClientPage() {
               <Field label="MAC" value={mac} mono copy />
               {info?.manufacturer && <Field label={t("Fabricant")} value={info.manufacturer} />}
               {lease?.clientId && <Field label="Id. client" value={lease.clientId} mono />}
-              <Field label="Nom d'hôte" value={lease?.hostname || reservation?.hostname} />
+              <Field label="Nom d'hôte" value={lease?.hostname || reservation?.hostname || lease6?.hostname} />
               {lease?.dnsName && <Field label="Nom DNS" value={lease.dnsName.replace(/\.$/, "")} mono copy />}
               {lease && (
                 <>
@@ -228,7 +237,7 @@ export default function ClientPage() {
                 {info.note}
               </p>
             )}
-            {!lease && !reservation && (
+            {!lease && !reservation && !lease6 && (
               <p className="mt-4 text-sm text-muted-foreground">
                 Aucun bail ni réservation pour ce client. Il a peut-être une IP fixe, ou son bail a expiré il y a plus de 24 h.
               </p>
@@ -274,16 +283,16 @@ export default function ClientPage() {
         <Card className="min-w-0">
           <CardHeader className="flex flex-row items-start justify-between gap-2">
             <CardTitle className="text-base">Historique DHCP</CardTitle>
-            {mac && (
+            {logKey && (
               <Button asChild variant="ghost" size="sm">
-                <Link to={`/logs?tab=dhcp&q=${encodeURIComponent(mac)}`}>
+                <Link to={`/logs?tab=dhcp&q=${encodeURIComponent(logKey)}`}>
                   <History /> Tout voir
                 </Link>
               </Button>
             )}
           </CardHeader>
           <CardContent>
-            <DhcpMini items={(dhcpLog.data?.items ?? []).slice(0, 15)} loading={!!mac && dhcpLog.isPending} />
+            <DhcpMini items={(dhcpLog.data?.items ?? []).slice(0, 15)} loading={!!logKey && dhcpLog.isPending} />
           </CardContent>
         </Card>
         {modules.blocking && ip && (
@@ -296,6 +305,32 @@ export default function ClientPage() {
             </CardHeader>
             <CardContent>
               <BarList items={topBlocked} loading={blocked.isPending} empty="Rien de bloqué récemment." tone="warning" />
+            </CardContent>
+          </Card>
+        )}
+        {mine6.length > 0 && (
+          <Card className="min-w-0" data-testid="client-leases6">
+            <CardHeader className="flex flex-row items-start justify-between gap-2">
+              <CardTitle className="text-base">{t("Adresses IPv6 (DHCPv6)")}</CardTitle>
+              <Button asChild variant="ghost" size="sm">
+                <Link to="/dhcp/leases?v=6">{t("Voir les baux IPv6")}</Link>
+              </Button>
+            </CardHeader>
+            <CardContent>
+              <ul className="divide-y text-sm">
+                {mine6.map((l) => (
+                  <li key={`${l.scopeId}/${l.ip}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 first:pt-0 last:pb-0">
+                    <span className="min-w-0">
+                      <span className="block font-mono break-all">{l.ip}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {l.scopeName} · {formatRelativeShort(l.ends)}
+                      </span>
+                    </span>
+                    <LeaseStateBadge state={l.state} />
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-3 font-mono text-xs break-all text-muted-foreground">DUID {lease6.duid}</p>
             </CardContent>
           </Card>
         )}

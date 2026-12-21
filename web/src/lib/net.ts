@@ -38,6 +38,9 @@ function ipv6Groups(v: string): number[] | null {
   return [...head, ...Array<number>(8 - head.length - tail.length).fill(0), ...tail]
 }
 
+/** Text that sorts IPv6 addresses in numerical order ("" when not one). */
+export const ipv6Key = (v: string): string => (ipv6Groups(v) ?? []).map((g) => g.toString(16).padStart(4, "0")).join("")
+
 export const isIPv6 = (v: string): boolean => ipv6Groups(v) !== null
 
 export const isIP = (v: string) => isIPv4(v) || isIPv6(v)

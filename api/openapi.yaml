@@ -1741,7 +1741,7 @@ paths:
               schema: { $ref: "#/components/schemas/Reservation" }
   /dhcp/v6:
     get:
-      summary: Stateless DHCPv6 (RFC 3736) settings, shared by the nodes, and state of the server on this node
+      summary: DHCPv6 service (interfaces, DNS servers and search list), shared by the nodes, and state of the server on this node
       responses:
         "200":
           description: OK
@@ -1762,6 +1762,161 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DHCP6View" }
         "422": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/scopes:
+    get:
+      summary: IPv6 scopes (DHCPv6 address assignment, IA_NA only) with their usage
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Scope6" } }
+    post:
+      summary: Create an IPv6 scope (config.write). Its ip6.arpa zone is created automatically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Scope6Input" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scope6" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/scopes/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: One IPv6 scope
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scope6" }
+        "404": { $ref: "#/components/responses/Problem" }
+    put:
+      summary: Replace an IPv6 scope (config.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Scope6Input" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scope6" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Delete an IPv6 scope, its reservations and leases (config.write, step-up required)
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/reservations:
+    get:
+      summary: IPv6 reservations
+      parameters:
+        - { name: scope, in: query, schema: { type: string }, description: "Scope ID" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Reservation6" } }
+    post:
+      summary: Reserve an IPv6 address for a device, by DUID, by MAC address, or both (leases.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reservation6Input" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reservation6" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/reservations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Replace an IPv6 reservation (leases.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reservation6Input" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reservation6" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Delete an IPv6 reservation (leases.write)
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/leases:
+    get:
+      summary: DHCPv6 leases (bound and declined; ended ones of the last 30 days with all=true)
+      parameters:
+        - { name: scope, in: query, schema: { type: string } }
+        - { name: mac, in: query, schema: { type: string }, description: "MAC address of the device, when known" }
+        - { name: state, in: query, schema: { type: string, enum: [bound, released, expired, declined] } }
+        - { name: q, in: query, schema: { type: string }, description: "Search address, DUID, MAC, host name" }
+        - { name: all, in: query, schema: { type: boolean }, description: "Include released/expired" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Lease6" } }
+  /dhcp/v6/leases/{scope}/{ip}:
+    parameters:
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: ip, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Release a DHCPv6 lease now (leases.write). The client learns it at its next renewal.
+      responses:
+        "204": { description: Released }
+        "404": { $ref: "#/components/responses/Problem" }
+  /dhcp/v6/leases/{scope}/{ip}/reserve:
+    parameters:
+      - { name: scope, in: path, required: true, schema: { type: string } }
+      - { name: ip, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Turn a DHCPv6 lease into a reservation (leases.write)
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reservation6" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dhcp/devices:
     get:
       summary: Devices seen on the network (MAC of an active lease), the newest first. Learned on each node every 30 s; devices present at the first check are dated from that check.
@@ -3822,7 +3977,7 @@ components:
 
     DHCP6Status:
       type: object
-      required: [enabled, listening, port, interfaces, answered, stateful, ignored, lastRequest]
+      required: [enabled, listening, port, interfaces, answered, stateful, assigned, ignored, lastRequest]
       properties:
         enabled: { type: boolean }
         listening: { type: boolean }
@@ -3838,7 +3993,8 @@ components:
               joined: { type: boolean, description: "Multicast group ff02::1:2 joined on this node" }
               error: { type: string }
         answered: { type: integer }
-        stateful: { type: integer, description: "Address requests received (Solicit, Request...): not served, stateless only" }
+        stateful: { type: integer, description: "Address requests left unanswered (Solicit, Request...): no IPv6 scope for the network, or client of the other node" }
+        assigned: { type: integer, description: "Answers to the clients asking for an address" }
         ignored: { type: integer }
         lastRequest: { type: string, format: date-time, nullable: true }
 
@@ -3848,6 +4004,76 @@ components:
       properties:
         settings: { $ref: "#/components/schemas/DHCP6Settings" }
         status: { $ref: "#/components/schemas/DHCP6Status" }
+
+    Scope6Input:
+      type: object
+      required: [name, network, rangeStart, rangeEnd]
+      properties:
+        name: { type: string }
+        enabled: { type: boolean, default: true }
+        network: { type: string, description: "IPv6 prefix, /64 to /120, global or ULA" }
+        rangeStart: { type: string }
+        rangeEnd: { type: string, description: "65536 addresses at most" }
+        exclusions: { type: array, items: { $ref: "#/components/schemas/IpRange" } }
+        preferredLifetime: { type: integer, description: "Seconds (default 43200)" }
+        validLifetime: { type: integer, description: "Seconds (default 86400)" }
+        dnsServers: { type: array, items: { type: string }, description: "Empty: those of the DHCPv6 service" }
+        domain: { type: string, description: "Search domain; empty: those of the DHCPv6 service" }
+        rapidCommit: { type: boolean, description: "Accept the two-message exchange (RFC 8415, Rapid Commit)" }
+        ddnsEnabled: { type: boolean, default: true, description: "Register AAAA and PTR records of the leases" }
+        ddnsDomain: { type: string }
+    Scope6:
+      allOf:
+        - $ref: "#/components/schemas/Scope6Input"
+        - type: object
+          required: [id, enabled, exclusions, preferredLifetime, validLifetime, dnsServers, domain, rapidCommit, ddnsEnabled, ddnsDomain, size, used, activeLeases, reverseZones, interface]
+          properties:
+            id: { type: string }
+            size: { type: integer, description: "Addresses in the range minus exclusions" }
+            used: { type: integer, description: "Leased, declined or reserved addresses of the range" }
+            activeLeases: { type: integer }
+            reverseZones: { type: array, items: { type: string } }
+            interface: { type: string, description: "Interface of this node on the network, empty when none" }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    Reservation6Input:
+      type: object
+      required: [scopeId, ip]
+      properties:
+        scopeId: { type: string }
+        ip: { type: string }
+        duid: { type: string, description: "Hexadecimal DUID (separators accepted)" }
+        mac: { type: string, description: "Used when the MAC address of the client is known (DUID-LL/LLT, relay option 79, neighbor table)" }
+        hostname: { type: string }
+        description: { type: string }
+    Reservation6:
+      allOf:
+        - $ref: "#/components/schemas/Reservation6Input"
+        - type: object
+          required: [id, scopeName, duid, mac, hostname, description]
+          properties:
+            id: { type: string }
+            scopeName: { type: string }
+            createdAt: { type: string, format: date-time }
+    Lease6:
+      type: object
+      required: [scopeId, scopeName, ip, duid, iaid, mac, hostname, deviceName, state, starts, ends, relay, reserved, dnsName]
+      properties:
+        scopeId: { type: string }
+        scopeName: { type: string }
+        ip: { type: string }
+        duid: { type: string }
+        iaid: { type: string, description: "Interface of the device that asked (hexadecimal)" }
+        mac: { type: string, description: "Empty when not known" }
+        hostname: { type: string }
+        deviceName: { type: string, description: "Name given to the device by a user (page Appareils)" }
+        state: { type: string, enum: [bound, released, expired, declined] }
+        starts: { type: string, format: date-time }
+        ends: { type: string, format: date-time, description: "End of the valid lifetime" }
+        relay: { type: string, description: "Relay address, empty when none" }
+        reserved: { type: boolean }
+        dnsName: { type: [string, "null"], description: "FQDN registered in DNS" }
+        servedBy: { type: string, description: "Cluster only: name of the node that last gave or renewed the lease" }
 
     Device:
       type: object

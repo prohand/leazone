@@ -20,6 +20,7 @@ import { clientPath } from "@/lib/clients"
 import { downloadCsv, fileDate } from "@/lib/csv"
 import { ipToInt } from "@/lib/dhcp"
 import { formatDateTime, formatRelative } from "@/lib/format"
+import { Reservations6 } from "./dhcp6-reservations"
 import { ReservationDialog } from "./reservation-dialog"
 import { ReservationImportDialog } from "./reservation-import-dialog"
 
@@ -306,6 +307,8 @@ export default function ReservationsPage() {
           />
         </div>
       )}
+
+      <Reservations6 />
 
       <ReservationImportDialog
         open={importing}

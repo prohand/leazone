@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/netip"
@@ -44,12 +45,11 @@ func (s *Server) registerDHCPRoutes() {
 	s.handle("GET /devices/{id}", need(auth.PermRead), s.getInventoryItem)
 	s.handle("PUT /devices/{id}", need(lw), s.putDevice)
 	s.handle("DELETE /devices/{id}", need(lw), s.forgetDevice)
-	s.handle("GET /dhcp/v6", need(auth.PermRead), s.getDHCP6)
-	s.handle("PUT /dhcp/v6", need(cfg), s.putDHCP6)
 	s.handle("GET /dhcp/devices/{mac}", need(auth.PermRead), s.getDevice)
 	s.handle("DELETE /dhcp/leases/{scope}/{ip}", need(lw), s.releaseLease)
 	s.handle("POST /dhcp/leases/{scope}/{ip}/reserve", need(lw), s.reserveLease)
 	s.handle("POST /dhcp/wake", need(lw), s.wake)
+	s.registerDHCP6Routes()
 }
 
 func (s *Server) reloadDHCP(r *http.Request) {
@@ -284,16 +284,25 @@ func (s *Server) getScope(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.scopeResp(sc, s.dhcp.Engine.Usage()))
 }
 
-// afterScopeChange creates the reverse zones and applies the change.
 func (s *Server) afterScopeChange(r *http.Request, sc *dhcpconf.Scope) {
-	if p, err := netip.ParsePrefix(sc.Network); err == nil {
+	domain := ""
+	if sc.DDNSEnabled {
+		domain = sc.DDNSDomain
+	}
+	s.scopeChanged(r, sc.Network, domain)
+}
+
+// scopeChanged creates the reverse zones of a scope and the zone its leases
+// are registered in ("" for none), then applies the change.
+func (s *Server) scopeChanged(r *http.Request, network, domain string) {
+	if p, err := netip.ParsePrefix(network); err == nil {
 		if _, err := s.dns.Store.EnsureReverseZones(r.Context(), p); err != nil {
-			s.log.Warn("reverse zones", "network", sc.Network, "err", err)
+			s.log.Warn("reverse zones", "network", network, "err", err)
 		}
 	}
-	if sc.DDNSEnabled && sc.DDNSDomain != "" {
-		if _, err := s.dns.Store.EnsureZone(r.Context(), sc.DDNSDomain); err != nil {
-			s.log.Warn("DDNS zone", "zone", sc.DDNSDomain, "err", err)
+	if domain != "" {
+		if _, err := s.dns.Store.EnsureZone(r.Context(), domain); err != nil {
+			s.log.Warn("DDNS zone", "zone", domain, "err", err)
 		}
 	}
 	s.reloadDNS(r)
@@ -542,6 +551,19 @@ type leaseResp struct {
 	ServedBy string `json:"servedBy,omitempty"`
 }
 
+// servedBy returns the function naming the node that gave a lease ("" on a
+// single node).
+func (s *Server) servedBy() func(owner string) string {
+	if s.cluster == nil {
+		return func(string) string { return "" }
+	}
+	names := s.cluster.NodeNames()
+	return func(owner string) string {
+		// Node gone from the cluster (reinstalled): short ID.
+		return cmp.Or(names[owner], owner[:min(8, len(owner))])
+	}
+}
+
 func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	scopes, err := s.dhcp.Conf.Scopes(r.Context())
@@ -566,10 +588,7 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 	all := q.Get("all") == "true"
 	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	now := time.Now()
-	var nodeNames map[string]string
-	if s.cluster != nil {
-		nodeNames = s.cluster.NodeNames()
-	}
+	served := s.servedBy()
 	names := s.deviceNames(r.Context())
 	out := []leaseResp{}
 	for _, l := range s.dhcp.Engine.Leases() {
@@ -593,16 +612,10 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 		}
 		lr := leaseResp{ScopeID: l.ScopeID, ScopeName: sc.Name, VLANID: sc.VLANID, IP: l.IP.String(), MAC: l.MAC,
 			ClientID: l.ClientID, Hostname: l.Hostname, DeviceName: names[l.MAC], State: l.State, Starts: l.Starts, Ends: l.Ends, CircuitID: l.CircuitID,
-			RemoteID: l.RemoteID, GIAddr: l.GIAddr, Reserved: reserved[l.ScopeID+"|"+l.IP.String()]}
+			RemoteID: l.RemoteID, GIAddr: l.GIAddr, Reserved: reserved[l.ScopeID+"|"+l.IP.String()], ServedBy: served(l.Owner)}
 		if l.DNSName != "" {
 			n := l.DNSName
 			lr.DNSName = &n
-		}
-		if nodeNames != nil && l.Owner != "" {
-			lr.ServedBy = nodeNames[l.Owner]
-			if lr.ServedBy == "" { // node gone from the cluster (reinstalled): short ID
-				lr.ServedBy = l.Owner[:min(8, len(l.Owner))]
-			}
 		}
 		if search != "" && !strings.Contains(strings.ToLower(lr.IP+" "+lr.MAC+" "+lr.Hostname+" "+lr.DeviceName+" "+lr.CircuitID+" "+lr.RemoteID+" "+lr.ServedBy), search) {
 			continue

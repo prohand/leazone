@@ -22,6 +22,7 @@ import (
 	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/config"
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/stats"
@@ -94,6 +95,7 @@ type Deps struct {
 	// (local master key).
 	WrapDEK func(dek []byte) string
 	DHCP    *dhcpsrv.Engine
+	DHCP6   *dhcp6.Engine // nil: no DHCPv6 leases here
 	VIP     *vip.Manager
 	VLANs   func() []string
 	Audit   func(ctx context.Context, action, target string, details map[string]any)
@@ -182,6 +184,7 @@ type Node struct {
 	// shipSem serializes lease shipping (one slot); acquired with a
 	// deadline so the DHCPACK path never waits for a slow shipment.
 	shipSem      chan struct{}
+	shipSem6     chan struct{} // the same for the DHCPv6 leases
 	appliedNotif chan struct{}
 	// recordingOn: turning journaling off failed when the node lost the
 	// primary role (retried by asFollower).
@@ -224,7 +227,7 @@ func New(d Deps) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{d: d, ca: ca, cert: cert, kek: keys.KEK(), started: time.Now(), role: proto.RoleJoining, peers: map[string]*peer{},
-		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1)}
+		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1), shipSem6: make(chan struct{}, 1)}
 	def := DefaultSettings()
 	n.settings.Store(&def)
 	n.client = &http.Client{Transport: &http.Transport{TLSClientConfig: ca.ClientConfig(cert, pki.AnyNode), Proxy: nil,
@@ -348,6 +351,9 @@ func (n *Node) Start(ctx context.Context) error {
 	go n.follow(ctx)
 	go n.shipLoop(ctx)
 	n.d.DHCP.Sync = n.syncLeasesNow
+	if n.d.DHCP6 != nil {
+		n.d.DHCP6.Sync = n.syncLeases6Now
+	}
 	n.log().Info("cluster node started", "node", n.d.Config.NodeName, "addr", n.d.Config.ClusterAddr,
 		"peers", n.d.Config.Peers, "witness", n.witnessM, "preferred", n.d.Config.PreferredRole)
 	return nil
@@ -1130,6 +1136,9 @@ func (n *Node) applyDHCPPolicy() {
 		return
 	}
 	n.d.DHCP.SetPolicy(n.dhcpPolicy())
+	if n.d.DHCP6 != nil {
+		n.d.DHCP6.SetPolicy(n.dhcpPolicy())
+	}
 }
 
 // dhcpPolicy computes the allocation (owns) and answering (serves) rules of

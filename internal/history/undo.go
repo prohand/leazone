@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/store"
@@ -376,7 +377,13 @@ func (w *undoing) finish() error {
 			return err
 		}
 	}
-	scopes := map[string]bool{}
+	scopes, scopes6 := map[string]bool{}, map[string]bool{}
+	checked := func(table string) map[string]bool {
+		if table == "dhcp6_scopes" {
+			return scopes6
+		}
+		return scopes
+	}
 	for _, c := range w.order {
 		key := c.Key
 		gone := c.new == nil
@@ -421,36 +428,38 @@ func (w *undoing) finish() error {
 			if err := dnsconf.CheckViews(ctx, tx.Tx); err != nil {
 				return named(c, err)
 			}
-		case c.Table == "dhcp_scopes":
+		case c.Table == "dhcp_scopes" || c.Table == "dhcp6_scopes":
+			dhcp := strings.TrimSuffix(c.Table, "_scopes")
 			if !gone {
-				scopes[key] = true
+				checked(c.Table)[key] = true
 				if c.old == nil {
 					w.warnings = append(w.warnings, fmt.Sprintf("Les baux de l'étendue %s ne sont pas dans l'historique : ses clients obtiendront un nouveau bail.", c.Label))
 				}
 				break
 			}
-			n, err := count(`SELECT COUNT(*) FROM dhcp_reservations WHERE scope_id = ?`, key)
+			n, err := count(`SELECT COUNT(*) FROM `+dhcp+`_reservations WHERE scope_id = ?`, key)
 			if err != nil {
 				return err
 			}
 			if n > 0 {
 				return conflict("Impossible : cela supprimerait l'étendue %s, où %d réservation(s) ont été ajoutées depuis.", c.Label, n)
 			}
-			if n, err = count(`SELECT COUNT(*) FROM dhcp_leases WHERE scope_id = ? AND state = 'bound' AND ends > ?`, key, w.now); err != nil {
+			if n, err = count(`SELECT COUNT(*) FROM `+dhcp+`_leases WHERE scope_id = ? AND state = 'bound' AND ends > ?`, key, w.now); err != nil {
 				return err
 			}
 			if n > 0 {
 				w.warnings = append(w.warnings, fmt.Sprintf("L'étendue %s a %d bail/baux en cours : ils seront supprimés avec elle.", c.Label, n))
 			}
-		case c.Table == "dhcp_reservations" && !gone:
-			n, err := count(`SELECT COUNT(*) FROM dhcp_scopes WHERE id = ?`, str(c.new["scope_id"]))
+		case (c.Table == "dhcp_reservations" || c.Table == "dhcp6_reservations") && !gone:
+			parent := strings.TrimSuffix(c.Table, "_reservations") + "_scopes"
+			n, err := count(`SELECT COUNT(*) FROM `+parent+` WHERE id = ?`, str(c.new["scope_id"]))
 			if err != nil {
 				return err
 			}
 			if n == 0 {
 				return conflict("Impossible de remettre %s : son étendue n'existe plus.", c.Label)
 			}
-			scopes[str(c.new["scope_id"])] = true
+			checked(parent)[str(c.new["scope_id"])] = true
 		case c.Table == "vlans" && c.old != nil:
 			// A label in use cannot be deleted, as by hand.
 			n, err := count(`SELECT COUNT(*) FROM dhcp_scopes WHERE vlan_id = ? AND vlan_id NOT IN (SELECT vlan_id FROM vlans)`, str(c.old["vlan_id"]))
@@ -463,6 +472,9 @@ func (w *undoing) finish() error {
 		}
 	}
 	if err := dhcpconf.CheckScopes(ctx, tx.Tx, scopes); err != nil {
+		return named(nil, err)
+	}
+	if err := dhcp6.CheckScopes(ctx, tx.Tx, scopes6); err != nil {
 		return named(nil, err)
 	}
 	for z := range w.zones {
@@ -499,7 +511,7 @@ func (w *undoing) result() (*Result, error) {
 		}
 		res.Tables[c.Table][c.Key] = c.new != nil
 		switch {
-		case c.new == nil && (c.Table == "zones" || c.Table == "dhcp_scopes"),
+		case c.new == nil && (c.Table == "zones" || c.Table == "dhcp_scopes" || c.Table == "dhcp6_scopes"),
 			c.Table == "settings" && (c.Key == "modules" || c.Key == "logs"):
 			res.StepUp = true // as by hand
 		}

@@ -244,7 +244,7 @@ func (e *Engine) store(_ context.Context, l *Lease) {
 
 // persisted returns once the lease changes made so far are written to the
 // database (or ctx ends). Call it without e.mu.
-func (e *Engine) persisted(ctx context.Context) { e.w.wait(ctx) }
+func (e *Engine) persisted(ctx context.Context) { e.w.Wait(ctx) }
 
 // TakeOutbox returns and clears the lease changes not yet sent to the peer.
 func (e *Engine) TakeOutbox() []Lease {

@@ -64,13 +64,21 @@ func (n *Node) doWith(ctx context.Context, c *http.Client, method, url string, i
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s : HTTP %d %s", url, resp.StatusCode, bytes.TrimSpace(raw))
+		return &statusError{code: resp.StatusCode, msg: fmt.Sprintf("%s : HTTP %d %s", url, resp.StatusCode, bytes.TrimSpace(raw))}
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)
 	}
 	return nil
 }
+
+// statusError is an answer other than 200.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
 
 func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseRequest) (proto.LeaseResponse, error) {
 	var resp proto.LeaseResponse
@@ -107,6 +115,8 @@ func (n *Node) serve(ctx context.Context) error {
 	j("GET /cluster/v1/state", n.hFullState)
 	j("POST /cluster/v1/leases", n.hLeases)
 	j("GET /cluster/v1/leases", n.hAllLeases)
+	j("POST /cluster/v1/leases6", n.hLeases6)
+	j("GET /cluster/v1/leases6", n.hAllLeases6)
 	j("POST /cluster/v1/handoff", n.hHandoff)
 	j("POST /cluster/v1/reapply", n.hReapply)
 	j("POST /cluster/v1/reapply-batch", n.hReapplyBatch)
@@ -635,6 +645,7 @@ func (n *Node) shipLoop(ctx context.Context) {
 		case <-t.C:
 			sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			n.shipLeases(sctx)
+			n.shipLeases6(sctx)
 			n.shipState(sctx)
 			cancel()
 		}
@@ -658,6 +669,11 @@ func (n *Node) fullExchange(ctx context.Context, p *peer) error {
 	}
 	list, unknown := n.knownScopes(list)
 	n.d.DHCP.ApplyRemote(cctx, list)
+	unknown6, err := n.pullLeases6(cctx, p)
+	if err != nil {
+		return fmt.Errorf("baux IPv6 : %w", err)
+	}
+	unknown = append(unknown, unknown6...)
 	var rows []proto.StateRow
 	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/state", nil, &rows); err != nil {
 		return fmt.Errorf("état : %w", err)
