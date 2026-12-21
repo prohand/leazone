@@ -2906,6 +2906,14 @@ components:
                 lastLatencyMs: { type: number }
                 lastCheckAt: { type: [string, "null"], format: date-time }
 
+    ForwarderConfig:
+      description: "A forwarder as configured, without its health"
+      allOf:
+        - $ref: "#/components/schemas/ForwarderInput"
+        - type: object
+          properties:
+            id: { type: string }
+
     ForwarderTest:
       type: object
       properties:
@@ -3440,7 +3448,7 @@ components:
             failed24h: { type: integer }
             series:
               type: array
-              description: "Last hour, one point per minute (oldest first)"
+              description: "Last hour, 60 points of 60 s (oldest first), the last one ending where the current 10 s bucket starts: every point is a full minute, and the series moves every 10 s"
               items:
                 type: object
                 properties:
@@ -3501,11 +3509,12 @@ components:
             type: object
             properties:
               id: { type: string }
+              config: { $ref: "#/components/schemas/ForwarderConfig" }
               healthy: { type: boolean }
               latencyMs: { type: number }
               error: { type: string }
               lastCheckAt: { type: [string, "null"], format: date-time }
-              upPct24h: { type: [number, "null"] }
+              upPct24h: { type: [number, "null"], description: "Stored samples (one per minute) and the state now" }
               avgMs24h: { type: [number, "null"] }
               series:
                 type: array
@@ -3516,6 +3525,12 @@ components:
                     t: { type: string, format: date-time }
                     upPct: { type: [number, "null"] }
                     avgMs: { type: [number, "null"] }
+        setup:
+          type: object
+          description: "State for the first steps checklist and the listener alert"
+          properties:
+            selfSignedCertificate: { type: boolean, description: "The browser sees the self-signed certificate (false behind a trusted proxy)" }
+            dnsListeners: { type: array, items: { $ref: "#/components/schemas/DnsListener" } }
         blocking:
           type: [object, "null"]
           description: "null when the module is off"
