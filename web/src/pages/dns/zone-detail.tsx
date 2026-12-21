@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Download, Globe, Lock, Pencil, Plus, Settings2, ShieldCheck, Trash2, Upload } from "lucide-react"
 import { api, isApiError, ProblemType } from "@/api/client"
-import { qk, recordsQuery, zoneQuery } from "@/api/queries"
+import { dnsViewsQuery, qk, recordsQuery, zoneQuery } from "@/api/queries"
 import type { DnsRecord, RecordType } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { BulkDeleteButton } from "@/components/bulk-delete"
@@ -21,6 +21,7 @@ import { humanDuration, recordTypes } from "@/lib/dns"
 import { useZoneDnssec } from "@/lib/dnssec"
 import { downloadText } from "@/lib/download"
 import { errorMessage, toastError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { RecordDialog } from "./record-dialog"
 import { ZoneDeleteDialog, ZoneImportDialog, ZoneSettingsDialog } from "./zone-dialogs"
 import { ZoneKindBadge } from "./zones"
@@ -81,11 +82,14 @@ export default function ZoneDetailPage() {
     }
   }
 
+  const views = useQuery(dnsViewsQuery).data?.items
+  const viewNames = React.useMemo(() => Object.fromEntries((views ?? []).map((v) => [v.id ?? "", v.name ?? ""])), [views])
+
   const columns = React.useMemo<ColumnDef<DnsRecord>[]>(
     () => [
       {
         id: "name",
-        accessorFn: (r) => `${r.name ?? ""} ${r.fqdn ?? ""}`,
+        accessorFn: (r) => `${r.name ?? ""} ${r.fqdn ?? ""} ${viewNames[r.viewId ?? ""] ?? ""}`,
         sortFn: nameSort,
         header: ({ column }) => <SortHeader column={column} title="Nom" />,
         // Long names are cut (full name in the title); on narrow screens the value goes under the name.
@@ -100,6 +104,11 @@ export default function ZoneDetailPage() {
             <span className="block max-w-[9rem] truncate font-mono text-xs text-muted-foreground @md:max-w-[12rem] @xl:hidden" title={row.original.value}>
               {row.original.value}
             </span>
+            {row.original.viewId && (
+              <Badge variant="outline" className="mt-0.5 border-brand/40 text-brand" title={t("Seulement pour les clients de cette vue")}>
+                {t("Vue {name}", { name: viewNames[row.original.viewId] ?? "?" })}
+              </Badge>
+            )}
           </>
         ),
       },
@@ -194,7 +203,7 @@ export default function ZoneDetailPage() {
         },
       },
     ],
-    [canRecords],
+    [canRecords, viewNames],
   )
 
   const all = records.data?.items

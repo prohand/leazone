@@ -1,6 +1,7 @@
 package history
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -83,7 +84,7 @@ const maxShown = 200
 
 // Kinds groups the tables for the filter of the list.
 var Kinds = map[string][]string{
-	"dns":        {"zones", "records", "forwarders"},
+	"dns":        {"zones", "dns_views", "records", "forwarders"},
 	"dhcp":       {"dhcp_scopes", "dhcp_reservations", "vlans"},
 	"blocking":   {"block_lists", "block_rules", "block_policies"},
 	"interfaces": {"interface_settings"},
@@ -384,6 +385,13 @@ func (n *namer) fields(tbl string, row repl.Row) map[string]any {
 			out[c] = n.scope(s)
 			continue
 		}
+		if c == "view_id" {
+			if s != "" {
+				s = cmp.Or(n.view(s), s)
+			}
+			out[c] = s
+			continue
+		}
 		if !isText || (!strings.HasPrefix(s, "[") && !strings.HasPrefix(s, "{")) {
 			out[c] = v
 			continue
@@ -412,10 +420,11 @@ type namer struct {
 	q      querier
 	zones  map[string]string
 	scopes map[string]string
+	views  map[string]string
 }
 
 func (n *namer) learn(list []*change) {
-	n.zones, n.scopes = map[string]string{}, map[string]string{}
+	n.zones, n.scopes, n.views = map[string]string{}, map[string]string{}, map[string]string{}
 	for _, c := range list {
 		for _, r := range []repl.Row{c.old, c.new} {
 			switch {
@@ -424,6 +433,8 @@ func (n *namer) learn(list []*change) {
 				n.zones[c.Key] = str(r["name"])
 			case c.Table == "dhcp_scopes":
 				n.scopes[c.Key] = str(r["name"])
+			case c.Table == "dns_views":
+				n.views[c.Key] = str(r["name"])
 			}
 		}
 	}
@@ -444,6 +455,7 @@ func (n *namer) lookup(m *map[string]string, table, id string) string {
 
 func (n *namer) zone(id string) string  { return n.lookup(&n.zones, "zones", id) }
 func (n *namer) scope(id string) string { return n.lookup(&n.scopes, "dhcp_scopes", id) }
+func (n *namer) view(id string) string  { return n.lookup(&n.views, "dns_views", id) }
 
 func str(v any) string {
 	if v == nil {
@@ -471,7 +483,7 @@ func (n *namer) label(c *change) (string, error) {
 		if z := n.zone(get("zone_id")); z != "" {
 			fqdn = strings.TrimSuffix(dnsconf.FQDN(fqdn, z), ".")
 		}
-		return fqdn + " " + get("type"), nil
+		return name(fqdn+" "+get("type"), n.view(get("view_id"))), nil
 	case "forwarders":
 		addr := get("protocol") + "://" + get("address")
 		if get("doh_url") != "" {
@@ -490,7 +502,7 @@ func (n *namer) label(c *change) (string, error) {
 		return get("domain"), nil
 	case "block_policies":
 		return get("target_kind") + ":" + get("target"), nil
-	case "zones", "dhcp_scopes", "block_lists":
+	case "zones", "dns_views", "dhcp_scopes", "block_lists":
 		return get("name"), nil
 	}
 	return c.Key, nil // interface name, settings key

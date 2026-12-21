@@ -76,7 +76,8 @@ func metaType(t uint16) bool {
 
 // ApplyUpdate applies the prerequisite and update sections of a dynamic
 // update to zone zoneID. Only manual records change: touching a record
-// that DHCP manages is refused. The serial is bumped when something
+// that DHCP manages is refused, and those limited to a view are out of reach.
+// The serial is bumped when something
 // changed. err is an internal failure (SERVFAIL).
 func (s *Store) ApplyUpdate(ctx context.Context, zoneID string, prereq, update []dns.RR, allowed UpdateAllowed) (*UpdateResult, error) {
 	z, err := s.Zone(ctx, zoneID)
@@ -93,11 +94,18 @@ func (s *Store) ApplyUpdate(ctx context.Context, zoneID string, prereq, update [
 		if err := checkPrereq(prereq, recs, apex, z); err != nil {
 			return err
 		}
+		viewCNAME, err := viewCNAMEs(ctx, tx, zoneID)
+		if err != nil {
+			return err
+		}
 		ops, err := prescan(update, apex, z, allowed)
 		if err != nil {
 			return err
 		}
 		for _, op := range ops {
+			if op.kind == opAdd && viewCNAME[op.name] && !slices.Contains(ViewTypes, op.typ) {
+				continue // conflicts with the CNAME of a view: ignored, as below
+			}
 			added, err := applyOp(op, &recs, allowed)
 			if err != nil {
 				return err
@@ -159,7 +167,7 @@ func describe(r *upRec, z *Zone) string {
 }
 
 func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) ([]*upRec, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, name, type, ttl, data, source FROM records WHERE zone_id = ?`, zoneID)
+	rows, err := tx.QueryContext(ctx, `SELECT id, name, type, ttl, data, source FROM records WHERE zone_id = ? AND view_id = ''`, zoneID)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +191,24 @@ func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) ([]*upRec, error
 		b, _ := json.Marshal(r.data)
 		r.key = string(b)
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// viewCNAMEs returns the names that have a CNAME in some view.
+func viewCNAMEs(ctx context.Context, tx *sql.Tx, zoneID string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM records WHERE zone_id = ? AND view_id != '' AND type = 'CNAME'`, zoneID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out[n] = true
 	}
 	return out, rows.Err()
 }

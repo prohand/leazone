@@ -1187,12 +1187,58 @@ paths:
               properties:
                 name: { type: string }
                 type: { type: string, example: A }
+                client: { type: string, description: "Answer as this client address would get it (view, recursion rights, blocking). Default: the server itself." }
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LookupResult" }
+  /dns/views:
+    get:
+      summary: Views of the DNS (split-horizon), networks whose clients get their own records
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/DnsView" } }
+    post:
+      summary: Create a view (config.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DnsViewInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnsView" }
+  /dns/views/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Change the name and networks of a view (config.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DnsViewInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnsView" }
+    delete:
+      summary: Delete a view (config.write). Refused (409) while records are limited to it.
+      responses:
+        "204": { description: Deleted }
 
   /dns/zones:
     get:
@@ -3318,6 +3364,7 @@ components:
         rcode: { type: string, example: NOERROR }
         source: { type: string, enum: [local, cache, stale, forwarder, blocked, safesearch, refused, error] }
         forwarder: { type: string }
+        view: { type: string, description: "Name of the view of the client, absent when it is in none" }
         latencyMs: { type: number }
         answers: { type: array, items: { type: string }, description: "Records in presentation format" }
         authority: { type: array, items: { type: string } }
@@ -3369,6 +3416,7 @@ components:
         data: { $ref: "#/components/schemas/RecordData" }
         value: { type: string, description: "Data in presentation format, e.g. '10 mail.maison.lan.'" }
         source: { type: string, enum: [manual, dhcp] }
+        viewId: { type: string, description: "View the record is limited to, empty = every client" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
@@ -3380,6 +3428,33 @@ components:
         type: { $ref: "#/components/schemas/RecordType" }
         ttl: { type: [integer, "null"] }
         data: { $ref: "#/components/schemas/RecordData" }
+        viewId:
+          type: [string, "null"]
+          description: >-
+            Limits an A, AAAA or CNAME record to the clients of a view (empty = every client; absent on an update: unchanged).
+            For a name with records of its view, a client gets none of the default A, AAAA and CNAME records of that name.
+
+    DnsView:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string, example: VPN }
+        networks: { type: array, items: { type: string }, example: ["10.8.0.0/24"] }
+        records: { type: integer, description: "Records limited to this view" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    DnsViewInput:
+      type: object
+      required: [name, networks]
+      properties:
+        name: { type: string, maxLength: 50 }
+        networks:
+          type: array
+          items: { type: string }
+          minItems: 1
+          maxItems: 100
+          description: CIDRs. A network can only be in one view; the most specific one that contains a client gives its view.
 
     RecordData:
       type: object

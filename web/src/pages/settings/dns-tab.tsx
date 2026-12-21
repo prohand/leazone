@@ -20,6 +20,7 @@ import { toastError } from "@/lib/errors"
 import { isCidr, isIP, lines } from "@/lib/net"
 import { WriteGuard } from "@/components/read-only"
 import { CacheFlushForm } from "@/pages/dns/cache-flush"
+import { DnsViewsCard } from "./dns-views-card"
 import { TsigKeysCard } from "./tsig-keys-card"
 import { LOCALE } from "@/lib/format"
 import { useSyncedForm } from "@/lib/synced-form"
@@ -64,6 +65,9 @@ export function DnsTab() {
       {/* The cache flush above is local to the node; the settings are replicated config. */}
       <WriteGuard block>
         <DnsSettingsForm />
+      </WriteGuard>
+      <WriteGuard block>
+        <DnsViewsCard />
       </WriteGuard>
       <WriteGuard block>
         <TsigKeysCard />

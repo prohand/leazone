@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,7 @@ type Record struct {
 	Data      RecordData `json:"data"`
 	Value     string     `json:"value"`
 	Source    string     `json:"source"`
+	ViewID    string     `json:"viewId"` // "" = every client
 	CreatedAt time.Time  `json:"createdAt"`
 	UpdatedAt time.Time  `json:"updatedAt"`
 }
@@ -61,6 +63,9 @@ type RecordInput struct {
 	Type string     `json:"type"`
 	TTL  *uint32    `json:"ttl"`
 	Data RecordData `json:"data"`
+	// ViewID limits the record to the clients of a view ("" = every
+	// client; nil: unchanged, every client for a new record).
+	ViewID *string `json:"viewId"`
 }
 
 // normalize validates in for zone z and returns the stored name and data.
@@ -277,7 +282,7 @@ func (s *Store) Records(ctx context.Context, zoneID string) ([]*Record, error) {
 }
 
 func (s *Store) queryRecords(ctx context.Context, z *Zone, where string, args ...any) ([]*Record, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, zone_id, name, type, ttl, data, source, created_at, updated_at FROM records `+where, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, zone_id, name, type, ttl, data, source, view_id, created_at, updated_at FROM records `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +293,7 @@ func (s *Store) queryRecords(ctx context.Context, z *Zone, where string, args ..
 		var ttl sql.NullInt64
 		var data string
 		var c, u int64
-		if err := rows.Scan(&r.ID, &r.ZoneID, &r.Name, &r.Type, &ttl, &data, &r.Source, &c, &u); err != nil {
+		if err := rows.Scan(&r.ID, &r.ZoneID, &r.Name, &r.Type, &ttl, &data, &r.Source, &r.ViewID, &c, &u); err != nil {
 			return nil, err
 		}
 		if ttl.Valid {
@@ -305,18 +310,23 @@ func (s *Store) queryRecords(ctx context.Context, z *Zone, where string, args ..
 	return out, rows.Err()
 }
 
-// checkConsistency enforces CNAME exclusivity and refuses exact duplicates.
-func checkConsistency(ctx context.Context, tx *sql.Tx, zoneID, name, typ string, data RecordData, exceptID string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id, type, data FROM records WHERE zone_id = ? AND name = ? AND id != ?`, zoneID, name, exceptID)
+// checkConsistency enforces CNAME exclusivity and refuses exact duplicates,
+// among the records a same client gets: those of the view (or the default
+// ones), and the default records of the types a view does not replace.
+func checkConsistency(ctx context.Context, tx *sql.Tx, zoneID, name, typ string, data RecordData, view, exceptID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, type, data, view_id FROM records WHERE zone_id = ? AND name = ? AND id != ?`, zoneID, name, exceptID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	want, _ := json.Marshal(data)
 	for rows.Next() {
-		var id, t, d string
-		if err := rows.Scan(&id, &t, &d); err != nil {
+		var id, t, d, v string
+		if err := rows.Scan(&id, &t, &d, &v); err != nil {
 			return err
+		}
+		if v != view && (v == "" && slices.Contains(ViewTypes, t) || view == "" && slices.Contains(ViewTypes, typ) || v != "" && view != "") {
+			continue // never given together
 		}
 		if t == "CNAME" && typ != "CNAME" || typ == "CNAME" && t != "CNAME" {
 			return ErrConflict{"un CNAME ne peut pas coexister avec un autre enregistrement du même nom"}
@@ -324,7 +334,7 @@ func checkConsistency(ctx context.Context, tx *sql.Tx, zoneID, name, typ string,
 		if t == "CNAME" && typ == "CNAME" {
 			return ErrConflict{"il ne peut y avoir qu'un seul CNAME pour un nom"}
 		}
-		if t == typ && d == string(want) {
+		if v == view && t == typ && d == string(want) {
 			return ErrConflict{"cet enregistrement existe déjà"}
 		}
 	}
@@ -362,14 +372,21 @@ func (s *Store) insertRecord(ctx context.Context, tx *sql.Tx, z *Zone, in Record
 		return "", errs
 	}
 	typ := strings.ToUpper(strings.TrimSpace(in.Type))
-	if err := checkConsistency(ctx, tx, z.ID, name, typ, data, ""); err != nil {
+	view := ""
+	if in.ViewID != nil {
+		view = *in.ViewID
+	}
+	if err := checkRecordView(ctx, tx, view, typ); err != nil {
+		return "", err
+	}
+	if err := checkConsistency(ctx, tx, z.ID, name, typ, data, view, ""); err != nil {
 		return "", err
 	}
 	id := ids.New()
 	raw, _ := json.Marshal(data)
 	now := s.Now().UnixMilli()
-	_, err := tx.ExecContext(ctx, `INSERT INTO records(id, zone_id, name, type, ttl, data, source, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, z.ID, name, typ, ttlArg(in.TTL), string(raw), source, now, now)
+	_, err := tx.ExecContext(ctx, `INSERT INTO records(id, zone_id, name, type, ttl, data, source, view_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, z.ID, name, typ, ttlArg(in.TTL), string(raw), source, view, now, now)
 	return id, err
 }
 
@@ -415,12 +432,19 @@ func (s *Store) UpdateRecord(ctx context.Context, zoneID, id string, in RecordIn
 	}
 	typ := strings.ToUpper(strings.TrimSpace(in.Type))
 	raw, _ := json.Marshal(data)
+	view := old.ViewID
+	if in.ViewID != nil {
+		view = *in.ViewID
+	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		if err := checkConsistency(ctx, tx, zoneID, name, typ, data, id); err != nil {
+		if err := checkRecordView(ctx, tx, view, typ); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE records SET name = ?, type = ?, ttl = ?, data = ?, updated_at = ? WHERE id = ?`,
-			name, typ, ttlArg(in.TTL), string(raw), s.Now().UnixMilli(), id); err != nil {
+		if err := checkConsistency(ctx, tx, zoneID, name, typ, data, view, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE records SET name = ?, type = ?, ttl = ?, data = ?, view_id = ?, updated_at = ? WHERE id = ?`,
+			name, typ, ttlArg(in.TTL), string(raw), view, s.Now().UnixMilli(), id); err != nil {
 			return err
 		}
 		return s.touchZone(ctx, tx, zoneID)
@@ -456,17 +480,20 @@ type ImportResult struct {
 }
 
 // Import reads a BIND zone file. SOA and unsupported types are skipped,
-// invalid or duplicate lines are reported but do not stop the import.
+// invalid or duplicate lines are reported but do not stop the import. The
+// records of views (see Export) are read when the view exists here. replace
+// keeps the records of views when the file has none.
 func (s *Store) Import(ctx context.Context, zoneID, content string, replace bool) (*ImportResult, error) {
 	z, err := s.Zone(ctx, zoneID)
 	if err != nil {
 		return nil, err
 	}
 	res := &ImportResult{Errors: []string{}}
+	content, viewLines, viewNames := splitViewLines(content)
 	rrs, skipped, perrs := ParseZoneLenient(content, z.Name, z.TTL)
 	res.Skipped += skipped
 	res.Errors = append(res.Errors, perrs...)
-	if len(rrs) == 0 && len(perrs) > 0 {
+	if len(rrs) == 0 && len(perrs) > 0 && len(viewLines) == 0 {
 		return nil, Validation{"content": "fichier de zone illisible : " + perrs[0]}
 	}
 	var inputs []RecordInput
@@ -478,11 +505,41 @@ func (s *Store) Import(ctx context.Context, zoneID, content string, replace bool
 		}
 		inputs = append(inputs, in)
 	}
+	views, err := s.Views(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range viewNames {
+		i := slices.IndexFunc(views, func(v *View) bool { return strings.EqualFold(v.Name, name) })
+		if i < 0 {
+			res.Skipped += len(viewLines[name])
+			res.Errors = append(res.Errors, fmt.Sprintf("%d enregistrement(s) ignoré(s) : la vue « %s » n'existe pas ici", len(viewLines[name]), name))
+			continue
+		}
+		for _, line := range viewLines[name] {
+			var in RecordInput
+			rr, err := parseOneRR(line, dns.Fqdn(z.Name), z.TTL)
+			ok := err == nil && rr != nil && len(inputs) < MaxImportRecords
+			if ok {
+				in, ok = fromRR(rr, z)
+			}
+			if !ok {
+				res.Skipped++
+				if len(res.Errors) < 50 {
+					res.Errors = append(res.Errors, "ligne ignorée (vue "+name+") : "+line)
+				}
+				continue
+			}
+			in.ViewID = &views[i].ID
+			inputs = append(inputs, in)
+		}
+	}
 	// One transaction: a failure (or a file without any usable record)
 	// never leaves the zone emptied or half replaced.
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
 		if replace {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM records WHERE zone_id = ? AND source = 'manual'`, zoneID); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM records WHERE zone_id = ? AND source = 'manual'
+				AND (view_id = '' OR ?)`, zoneID, len(viewLines) > 0); err != nil {
 				return err
 			}
 		}
@@ -754,7 +811,8 @@ func fromRR(rr dns.RR, z *Zone) (RecordInput, bool) {
 	return in, true
 }
 
-// Export renders a zone in BIND format.
+// Export renders a zone in BIND format. The records of views are comments
+// (";@vue "VPN" nas...."), that Import reads: another DNS server ignores them.
 func (s *Store) Export(ctx context.Context, zoneID string) (string, error) {
 	z, err := s.Zone(ctx, zoneID)
 	if err != nil {
@@ -763,6 +821,14 @@ func (s *Store) Export(ctx context.Context, zoneID string) (string, error) {
 	recs, err := s.Records(ctx, zoneID)
 	if err != nil {
 		return "", err
+	}
+	views, err := s.Views(ctx)
+	if err != nil {
+		return "", err
+	}
+	viewName := map[string]string{}
+	for _, v := range views {
+		viewName[v.ID] = v.Name
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "; Zone %s exportée par Leazone le %s\n$ORIGIN %s\n$TTL %d\n", z.Name,
@@ -776,6 +842,9 @@ func (s *Store) Export(ctx context.Context, zoneID string) (string, error) {
 		rr, err := ToRR(r.Name, z.Name, r.Type, ttl, r.Data)
 		if err != nil {
 			continue
+		}
+		if r.ViewID != "" {
+			b.WriteString(viewLine + `"` + viewName[r.ViewID] + `" `)
 		}
 		b.WriteString(rr.String() + "\n")
 	}

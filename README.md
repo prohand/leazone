@@ -258,6 +258,24 @@ Protections contre les abus (sans réglage) :
   *réseaux autorisés* (par défaut : réseaux privés RFC 1918, loopback, ULA IPv6, lien-local IPv6). Le CGNAT
   (`100.64.0.0/10`) n'y est plus par défaut : ajoutez-le si vos clients sont derrière un CGNAT à vous.
 
+### Réponses différentes selon le réseau (vues)
+
+Un même nom peut répondre `192.168.1.10` au LAN et `10.8.0.10` au VPN :
+
+1. *Paramètres > DNS > Vues* : **Créer une vue** (`VPN`, réseau `10.8.0.0/24`).
+2. Dans la zone, ajouter `nas A 192.168.1.10` (*Tous les réseaux*), puis `nas A 10.8.0.10` avec *Clients concernés : Vue VPN*.
+
+- Un client appartient à une seule vue : celle du réseau **le plus précis** qui contient son adresse (celle vue par Leazone :
+  derrière un NAT, c'est l'adresse du NAT). Un réseau ne peut être que dans une vue.
+- Types concernés : A, AAAA et CNAME. Dès qu'un nom a un enregistrement dans la vue du client, ses A, AAAA et CNAME normaux
+  ne lui sont plus donnés ; les autres types (MX, TXT…) restent communs.
+- Un nom qui n'existe que dans une vue est **absent** pour les autres clients (NXDOMAIN, ou le `*` de la zone).
+- Zones signées : chaque vue est signée à part, réponses et preuves d'absence restent valides.
+- Le DHCP et les mises à jour dynamiques (RFC 2136) ne touchent que les enregistrements normaux.
+- Export : les enregistrements d'une vue sont des commentaires (`;@vue "VPN" …`), ignorés par un autre serveur et relus par
+  Leazone si la vue existe. *Remplacer* garde les enregistrements des vues si le fichier n'en contient pas.
+- Test DNS : champ **Vu depuis l'IP** pour voir la réponse d'un client donné.
+
 ### Mises à jour dynamiques (RFC 2136)
 
 Pour qu'un outil gère lui-même des enregistrements (cert-manager ou acme.sh pour le défi DNS-01, external-dns) :

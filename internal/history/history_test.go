@@ -803,3 +803,45 @@ func TestListFilters(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A view and its records depend on each other without a foreign key.
+func TestUndoViews(t *testing.T) {
+	e := newEnv(t, "n1")
+	ctx := context.Background()
+	z, _ := e.addZone("lan.test")
+	newView := func(name, network string) (v *dnsconf.View, id string) {
+		id = e.act("dns.view.create", func(ctx context.Context) (err error) {
+			v, err = e.dns.CreateView(ctx, dnsconf.ViewInput{Name: name, Networks: []string{network}})
+			return err
+		})
+		return v, id
+	}
+	v, vid := newView("VPN", "10.8.0.0/24")
+	var r *dnsconf.Record
+	rid := e.act("dns.record.create", func(ctx context.Context) (err error) {
+		in := a("nas", "10.8.0.1")
+		in.ViewID = &v.ID
+		r, err = e.dns.CreateRecord(ctx, z.ID, in)
+		return err
+	})
+	if _, list, err := e.h.Get(ctx, rid); err != nil || len(list) != 1 || list[0].Label != "nas.lan.test A (VPN)" {
+		t.Errorf("entry %+v %v", list, err)
+	}
+	e.refused(Request{ID: vid}, "vue VPN", "1 enregistrement")
+
+	del := e.act("dns.record.delete", func(ctx context.Context) error { return e.dns.DeleteRecord(ctx, z.ID, r.ID) })
+	gone := e.act("dns.view.delete", func(ctx context.Context) error { return e.dns.DeleteView(ctx, v.ID) })
+	e.refused(Request{ID: del}, "nas.lan.test", "sa vue n'existe plus")
+
+	// Its network went to another view.
+	_, other := newView("Bureau", "10.8.0.0/24")
+	e.refused(Request{ID: gone}, "10.8.0.0/24")
+	e.mustUndo(Request{ID: other})
+	if res := e.mustUndo(Request{ID: gone}); !res.Tables["dns_views"][v.ID] {
+		t.Errorf("tables %v", res.Tables)
+	}
+	e.mustUndo(Request{ID: del})
+	if list, err := e.dns.Records(ctx, z.ID); err != nil || len(list) != 1 || list[0].ViewID != v.ID {
+		t.Errorf("records %+v %v", list, err)
+	}
+}

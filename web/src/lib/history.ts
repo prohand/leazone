@@ -52,6 +52,7 @@ export const reasonHelp: Record<NonNullable<HistoryEntry["reason"]>, string> = {
 
 const tableLabel: Record<string, string> = {
   zones: t("Zone"),
+  dns_views: t("Vue DNS"),
   records: t("Enregistrement"),
   forwarders: t("Redirecteur"),
   interface_settings: t("Interface"),
@@ -111,6 +112,9 @@ const fieldLabel: Record<string, string> = {
   tag: t("Étiquette"),
   value: t("Valeur"),
   params: t("Paramètres (SvcParams)"),
+  view_id: t("Vue"),
+  // views
+  networks: t("Réseaux"),
   // forwarders
   position: t("Position"),
   protocol: t("Protocole"),
@@ -161,6 +165,8 @@ const fieldLabel: Record<string, string> = {
   recursionNetworks: t("Réseaux autorisés pour la récursion"),
   extraListenAddresses: t("Adresses d'écoute supplémentaires"),
   recursive: t("Résolution récursive"),
+  serveStale: t("Réponses périmées en cas de panne"),
+  staleMaxAge: t("Âge maximum d'une réponse périmée (secondes)"),
   interfaces: t("Interfaces"),
   dnsServers: t("Serveurs DNS"),
   domains: t("Domaines de recherche"),

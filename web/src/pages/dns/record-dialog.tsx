@@ -1,9 +1,9 @@
 import * as React from "react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
-import { qk } from "@/api/queries"
+import { dnsViewsQuery, qk } from "@/api/queries"
 import type { DnsRecord, RecordData, RecordInput, RecordType, Zone } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
@@ -21,10 +21,11 @@ import { Textarea } from "@/components/ui/textarea"
 import { useDiscardGuard } from "@/components/unsaved-changes"
 import { caaTags, humanDuration, recordTypeHelp, recordTypes, svcParamKeys } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { isIPv4, isIPv6 } from "@/lib/net"
 
 type DataKey = keyof RecordData
-type Form = { name: string; type: RecordType; ttl: string } & Record<DataKey, string>
+type Form = { name: string; type: RecordType; ttl: string; viewId: string } & Record<DataKey, string>
 
 // Data fields of each type, in display order.
 const fieldsByType: Record<RecordType, DataKey[]> = {
@@ -40,6 +41,9 @@ const fieldsByType: Record<RecordType, DataKey[]> = {
   HTTPS: ["priority", "target", "params"],
   SVCB: ["priority", "target", "params"],
 }
+// Types that can be limited to a view (dnsconf.ViewTypes).
+const viewTypes: RecordType[] = ["A", "AAAA", "CNAME"]
+const everyone = "all"
 const numeric: DataKey[] = ["preference", "priority", "weight", "port", "flags"]
 // Fields that may stay empty.
 const optional: DataKey[] = ["params"]
@@ -100,7 +104,7 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
 
 function emptyForm(type: RecordType): Form {
   return {
-    name: "", type, ttl: "", ip: "", target: "", host: "", preference: "", exchange: "", text: "", priority: "", weight: "",
+    name: "", type, ttl: "", viewId: "", ip: "", target: "", host: "", preference: "", exchange: "", text: "", priority: "", weight: "",
     port: "", flags: "0", tag: "issue", value: "", params: "",
   }
 }
@@ -108,6 +112,7 @@ function emptyForm(type: RecordType): Form {
 function recordToForm(r: DnsRecord): Form {
   const f = emptyForm(r.type ?? "A")
   f.name = r.name ?? ""
+  f.viewId = r.viewId ?? ""
   f.ttl = r.ttl === null || r.ttl === undefined ? "" : String(r.ttl)
   const required = fieldsByType[f.type] ?? []
   for (const k of allDataKeys) {
@@ -142,6 +147,7 @@ export function RecordDialog({
   onOpenChange: (o: boolean) => void
 }) {
   const qc = useQueryClient()
+  const views = useQuery({ ...dnsViewsQuery, enabled: open }).data?.items ?? []
   const zoneId = zone.id ?? ""
   const defaultType: RecordType = zone.kind === "reverse" ? "PTR" : "A"
   const [form, setForm] = React.useState<Form>(() => emptyForm(defaultType))
@@ -175,7 +181,7 @@ export function RecordDialog({
   const set = <K extends keyof Form>(k: K, v: Form[K]) => {
     setForm((f) => ({ ...f, [k]: v }))
     // Local errors: the edited field's one goes away; a new type means other fields, so all of them.
-    const key = k === "name" || k === "type" || k === "ttl" ? k : `data.${k}`
+    const key = k === "name" || k === "type" || k === "ttl" || k === "viewId" ? k : `data.${k}`
     setLocal((l) => {
       if (k === "type") return Object.keys(l).length ? {} : l
       if (!(key in l)) return l
@@ -188,7 +194,7 @@ export function RecordDialog({
   }
   const err = (k: string) => local[k] ?? fieldError(save.error, k)
   const fields = fieldsByType[form.type]
-  const known = ["name", "type", "ttl", ...fields.map((k) => `data.${k}`)]
+  const known = ["name", "type", "ttl", "viewId", ...fields.map((k) => `data.${k}`)]
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -222,7 +228,7 @@ export function RecordDialog({
     }
     setLocal(errors)
     if (Object.keys(errors).length) return
-    save.mutate({ name: form.name.trim() || "@", type: form.type, ttl, data })
+    save.mutate({ name: form.name.trim() || "@", type: form.type, ttl, data, viewId: viewTypes.includes(form.type) ? form.viewId : "" })
   }
 
   const zoneName = zone.name ?? ""
@@ -349,6 +355,32 @@ export function RecordDialog({
             })}
           </div>
 
+          {viewTypes.includes(form.type) && (views.length > 0 || form.viewId) && (
+            <Field
+              label={t("Clients concernés")}
+              htmlFor="rec-view"
+              help={
+                form.viewId
+                  ? t("Ces clients reçoivent les adresses de leur vue, jamais celles de tous les réseaux. Les autres clients ne voient pas cet enregistrement.")
+                  : t("Un enregistrement réservé à une vue remplace celui-ci pour ses clients.")
+              }
+              error={err("viewId")}
+            >
+              <Select value={form.viewId || everyone} onValueChange={(v) => set("viewId", v === everyone ? "" : v)}>
+                <SelectTrigger id="rec-view" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={everyone}>{t("Tous les réseaux")}</SelectItem>
+                  {views.map((v) => (
+                    <SelectItem key={v.id} value={v.id ?? ""}>
+                      {t("Vue {name}", { name: v.name ?? "" })}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <Field
             label="TTL (secondes, facultatif)"
             htmlFor="rec-ttl"

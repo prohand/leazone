@@ -128,9 +128,11 @@ type RecordOwner struct {
 	Owner  string
 }
 
-// Owners returns the sources/owners of the records at name in a zone.
+// Owners returns the sources/owners of the records at name in a zone. The
+// records limited to a view do not take the name: a machine may have its DHCP
+// address and another one for a view.
 func (s *Store) Owners(ctx context.Context, zoneID, name string) ([]RecordOwner, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT source, dhcp_owner FROM records WHERE zone_id = ? AND name = ?`, zoneID, name)
+	rows, err := s.db.QueryContext(ctx, `SELECT source, dhcp_owner FROM records WHERE zone_id = ? AND name = ? AND view_id = ''`, zoneID, name)
 	if err != nil {
 		return nil, err
 	}

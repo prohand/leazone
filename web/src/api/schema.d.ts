@@ -2964,6 +2964,8 @@ export interface paths {
                         name: string;
                         /** @example A */
                         type: string;
+                        /** @description Answer as this client address would get it (view, recursion rights, blocking). Default: the server itself. */
+                        client?: string;
                     };
                 };
             };
@@ -2980,6 +2982,132 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Views of the DNS (split-horizon), networks whose clients get their own records */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["DnsView"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a view (config.write) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DnsViewInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnsView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/views/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the name and networks of a view (config.write) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DnsViewInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnsView"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Delete a view (config.write). Refused (409) while records are limited to it. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -7753,6 +7881,8 @@ export interface components {
             /** @enum {string} */
             source?: "local" | "cache" | "stale" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
             forwarder?: string;
+            /** @description Name of the view of the client, absent when it is in none */
+            view?: string;
             latencyMs?: number;
             /** @description Records in presentation format */
             answers?: string[];
@@ -7819,6 +7949,8 @@ export interface components {
             value?: string;
             /** @enum {string} */
             source?: "manual" | "dhcp";
+            /** @description View the record is limited to, empty = every client */
+            viewId?: string;
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -7830,6 +7962,30 @@ export interface components {
             type: components["schemas"]["RecordType"];
             ttl?: number | null;
             data: components["schemas"]["RecordData"];
+            /** @description Limits an A, AAAA or CNAME record to the clients of a view (empty = every client; absent on an update: unchanged). For a name with records of its view, a client gets none of the default A, AAAA and CNAME records of that name. */
+            viewId?: string | null;
+        };
+        DnsView: {
+            id?: string;
+            /** @example VPN */
+            name?: string;
+            /**
+             * @example [
+             *       "10.8.0.0/24"
+             *     ]
+             */
+            networks?: string[];
+            /** @description Records limited to this view */
+            records?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        DnsViewInput: {
+            name: string;
+            /** @description CIDRs. A network can only be in one view; the most specific one that contains a client gives its view. */
+            networks: string[];
         };
         /**
          * @description Fields depend on the type:

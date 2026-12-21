@@ -35,6 +35,7 @@ export const qk = {
   zone: (id: string) => ["dns", "zones", id] as const,
   records: (id: string) => ["dns", "zones", id, "records"] as const,
   forwarders: ["dns", "forwarders"] as const,
+  dnsViews: ["dns", "views"] as const,
   tsigKeys: ["dns", "tsig-keys"] as const,
   vlans: ["vlans"] as const,
   dhcp: ["dhcp"] as const,
@@ -146,6 +147,11 @@ export const dnsStatusQuery = queryOptions({
 export const dnsSettingsQuery = queryOptions({
   queryKey: qk.dnsSettings,
   queryFn: () => api.get("/dns/settings"),
+})
+
+export const dnsViewsQuery = queryOptions({
+  queryKey: qk.dnsViews,
+  queryFn: () => api.get("/dns/views"),
 })
 
 export const zonesQuery = queryOptions({

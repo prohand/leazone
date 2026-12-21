@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,11 @@ func (s *Server) registerDNSRoutes() {
 	s.handle("GET /dns/status", need(auth.PermRead), s.dnsStatus)
 	s.handle("POST /dns/cache/flush", need(rec), s.flushCache)
 	s.handle("POST /dns/lookup", need(auth.PermRead), s.lookup)
+
+	s.handle("GET /dns/views", need(auth.PermRead), s.listViews)
+	s.handle("POST /dns/views", need(cfg), s.createView)
+	s.handle("PUT /dns/views/{id}", need(cfg), s.updateView)
+	s.handle("DELETE /dns/views/{id}", need(cfg), s.deleteView)
 
 	// A token limited to some zones lists them and manages their records,
 	// nothing else (inZone).
@@ -252,8 +258,9 @@ func (s *Server) flushCache(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name string `json:"name"`
-		Type string `json:"type"`
+		Name   string `json:"name"`
+		Type   string `json:"type"`
+		Client string `json:"client"` // "seen from" this address
 	}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
@@ -268,9 +275,81 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, auth.ErrValidation{"name": "nom invalide"})
 		return
 	}
+	var client netip.Addr
+	if c := strings.TrimSpace(in.Client); c != "" {
+		var err error
+		if client, err = netip.ParseAddr(c); err != nil || client.Zone() != "" {
+			s.fail(w, r, auth.ErrValidation{"client": "adresse IP invalide"})
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, s.dns.Engine.Lookup(ctx, strings.TrimSpace(in.Name), qtype))
+	writeJSON(w, http.StatusOK, s.dns.Engine.Lookup(ctx, strings.TrimSpace(in.Name), qtype, client))
+}
+
+// ---- views ----
+
+func (s *Server) listViews(w http.ResponseWriter, r *http.Request) {
+	list, err := s.dns.Store.Views(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": list})
+}
+
+func (s *Server) createView(w http.ResponseWriter, r *http.Request) {
+	var in dnsconf.ViewInput
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	v, err := s.dns.Store.CreateView(r.Context(), in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.reloadDNS(r)
+	s.record(r, "dns.view.create", v.Name, audit.Success, map[string]any{"networks": v.Networks})
+	writeJSON(w, http.StatusCreated, v)
+}
+
+func (s *Server) updateView(w http.ResponseWriter, r *http.Request) {
+	var in dnsconf.ViewInput
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	old, err := s.dns.Store.View(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	v, err := s.dns.Store.UpdateView(r.Context(), old.ID, in)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.reloadDNS(r)
+	s.record(r, "dns.view.update", v.Name, audit.Success, map[string]any{"networks": v.Networks,
+		"before": map[string]any{"name": old.Name, "networks": old.Networks}})
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) deleteView(w http.ResponseWriter, r *http.Request) {
+	v, err := s.dns.Store.View(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.dns.Store.DeleteView(r.Context(), v.ID); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.reloadDNS(r)
+	s.record(r, "dns.view.delete", v.Name, audit.Success, map[string]any{"networks": v.Networks})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ---- zones ----
@@ -411,8 +490,20 @@ func (s *Server) createRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reloadDNS(r)
-	s.record(r, "dns.record.create", rec.FQDN, audit.Success, map[string]any{"type": rec.Type, "value": rec.Value})
+	s.record(r, "dns.record.create", rec.FQDN, audit.Success, s.recordDetails(r, rec))
 	writeJSON(w, http.StatusCreated, rec)
+}
+
+// recordDetails are the audit details of a record change.
+func (s *Server) recordDetails(r *http.Request, rec *dnsconf.Record) map[string]any {
+	d := map[string]any{"type": rec.Type, "value": rec.Value}
+	if rec.ViewID != "" {
+		d["view"] = rec.ViewID
+		if v, err := s.dns.Store.View(r.Context(), rec.ViewID); err == nil {
+			d["view"] = v.Name
+		}
+	}
+	return d
 }
 
 func (s *Server) updateRecord(w http.ResponseWriter, r *http.Request) {
@@ -428,7 +519,7 @@ func (s *Server) updateRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reloadDNS(r)
-	details := map[string]any{"type": rec.Type, "value": rec.Value}
+	details := s.recordDetails(r, rec)
 	if old != nil {
 		details["before"] = old.FQDN + " " + old.Type + " " + old.Value
 	}
@@ -447,7 +538,7 @@ func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reloadDNS(r)
-	s.record(r, "dns.record.delete", old.FQDN, audit.Success, map[string]any{"type": old.Type, "value": old.Value})
+	s.record(r, "dns.record.delete", old.FQDN, audit.Success, s.recordDetails(r, old))
 	w.WriteHeader(http.StatusNoContent)
 }
 

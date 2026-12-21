@@ -34,6 +34,7 @@ var historyTables = map[string]historyRule{
 	// The serial only goes forward, and the DNSSEC state goes with the keys,
 	// which are not in the history.
 	"zones":              {derived: []string{"serial", "dnssec_enabled", "dnssec_algorithm", "nsec_mode"}},
+	"dns_views":          {},
 	"records":            {},
 	"forwarders":         {loose: []string{"position"}}, // renumbered with its neighbours
 	"interface_settings": {},

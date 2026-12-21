@@ -136,6 +136,11 @@ func (m *Manager) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	views, err := m.Store.Views(ctx)
+	if err != nil {
+		return err
+	}
+	m.Engine.SetViews(views)
 	if m.DB != nil {
 		mods, err := modules.Get(ctx, m.DB)
 		if err != nil {

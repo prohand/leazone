@@ -66,7 +66,8 @@ type DNSSECConfig struct {
 
 // state is the immutable configuration used to answer queries.
 type state struct {
-	zones     *zoneSet
+	zones     *zoneSet // as seen by a client without view
+	views     viewSet
 	fwd       *forwarders
 	recursion []netip.Prefix
 	recursive bool // resolve from the root servers instead of the global forwarders
@@ -103,6 +104,7 @@ type Engine struct {
 	blocker   Blocker
 	observer  func(*QueryInfo)
 	dnssecCfg atomic.Pointer[DNSSECConfig]
+	viewsCfg  atomic.Pointer[[]*dnsconf.View]
 	sigs      *sigCache
 	anchors   []*dns.DS
 	validator atomic.Pointer[validator]
@@ -245,7 +247,12 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 	} else {
 		e.signedWin.Store(0)
 	}
-	e.st.Store(&state{zones: buildZones(zones, recs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets,
+	zs := buildZones(zones, defaultRecords(recs), sg)
+	var views []*dnsconf.View
+	if v := e.viewsCfg.Load(); v != nil {
+		views = *v
+	}
+	e.st.Store(&state{zones: zs, views: buildViews(views, zones, recs, zs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets,
 		recursive: st.Recursive})
 	if old.recursive && !st.Recursive {
 		e.iter.flush()
@@ -377,18 +384,19 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	}
 	st := e.st.Load()
 	ctx = withStaleTimer(ctx)
+	zones := st.zonesFor(client)
 
 	// 1. Local zones answer everyone. A delegation inside a local zone is
 	// only a referral for clients that may not recurse (or when no forwarder
 	// serves it): the others get it resolved like any recursive query.
-	res := st.zones.answer(q.Name, q.Qtype, !e.mayRecurse(st, client))
+	res := zones.answer(q.Name, q.Qtype, !e.mayRecurse(st, client))
 	if res.authorized && !(res.referral && e.mayRecurse(st, client) && st.upstreamFor(q.Name, true)) {
 		e.local.Add(1)
 		m.Authoritative = res.msg.Authoritative
 		m.Rcode = res.msg.Rcode
 		m.Answer, m.Ns, m.Extra = res.msg.Answer, res.msg.Ns, res.msg.Extra
 		if do {
-			st.zones.addDNSSEC(m, q.Name, q.Qtype)
+			zones.addDNSSEC(m, q.Name, q.Qtype)
 		}
 		if res.cnameOut == "" || !e.mayRecurse(st, client) {
 			return finish(SourceLocal)
@@ -712,18 +720,24 @@ const resolveLogEvery = 10 * time.Second
 type LookupResult struct {
 	Rcode     string   `json:"rcode"`
 	Source    string   `json:"source"`
+	View      string   `json:"view,omitempty"` // view of the client
 	Forwarder string   `json:"forwarder,omitempty"`
 	LatencyMs float64  `json:"latencyMs"`
 	Answers   []string `json:"answers"`
 	Authority []string `json:"authority"`
 }
 
-// Lookup resolves a name as a local client would.
-func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16) LookupResult {
+// Lookup resolves a name as client would (view, recursion rights, blocking);
+// the zero address is the host itself.
+func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16, client netip.Addr) LookupResult {
+	if !client.IsValid() {
+		client = netip.MustParseAddr("127.0.0.1")
+	}
+	client = client.Unmap()
 	q := new(dns.Msg)
 	q.SetQuestion(dns.Fqdn(name), qtype)
 	start := time.Now()
-	r, src := e.handle(ctx, q, netip.MustParseAddr("127.0.0.1"))
+	r, src := e.handle(ctx, q, client)
 	res := LookupResult{Rcode: dns.RcodeToString[r.Rcode], Source: src, Answers: []string{}, Authority: []string{},
 		LatencyMs: float64(time.Since(start).Microseconds()) / 1000}
 	for _, rr := range r.Answer {
@@ -733,6 +747,7 @@ func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16) LookupRe
 		res.Authority = append(res.Authority, rr.String())
 	}
 	st := e.st.Load()
+	res.View = st.views.of(client).name
 	if src == SourceForwarder && st.recursive && len(st.fwd.pickConditional(name)) == 0 {
 		res.Forwarder = "résolution récursive (serveurs racine)"
 	} else if src == SourceForwarder {

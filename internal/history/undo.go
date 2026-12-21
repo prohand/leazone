@@ -409,6 +409,18 @@ func (w *undoing) finish() error {
 			if err := dnsconf.CheckRecord(ctx, tx.Tx, key); err != nil {
 				return named(c, err)
 			}
+		case c.Table == "dns_views" && gone:
+			n, err := count(`SELECT COUNT(*) FROM records WHERE view_id = ?`, key)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				return conflict("Impossible : cela supprimerait la vue %s, utilisée par %d enregistrement(s).", c.Label, n)
+			}
+		case c.Table == "dns_views":
+			if err := dnsconf.CheckViews(ctx, tx.Tx); err != nil {
+				return named(c, err)
+			}
 		case c.Table == "dhcp_scopes":
 			if !gone {
 				scopes[key] = true

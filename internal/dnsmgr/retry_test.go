@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/netip"
 	"path/filepath"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ func TestReloadSoonRetriesAfterFailure(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if r := m.Engine.Lookup(ctx, "maison.lan", dns.TypeSOA); r.Source == dnssrv.SourceLocal {
+		if r := m.Engine.Lookup(ctx, "maison.lan", dns.TypeSOA, netip.Addr{}); r.Source == dnssrv.SourceLocal {
 			return
 		}
 		if time.Now().After(deadline) {

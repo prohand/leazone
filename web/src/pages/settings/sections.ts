@@ -91,6 +91,7 @@ export const settingSections: SettingSection[] = [
       { label: t("Réseaux autorisés à résoudre les noms externes"), target: "dns-recursion", keywords: tr("récursion", "recursion") },
       { label: t("Adresses d'écoute en plus"), target: "dns-extra", keywords: "port 53" },
       { label: t("Vider le cache DNS"), target: "dns-status", keywords: "flush" },
+      { label: t("Vues : réponses selon le réseau"), target: "dns-views-card", keywords: "split horizon vpn vlan réseau" },
       { label: t("Clés TSIG (mises à jour dynamiques)"), target: "tsig-card", keywords: "rfc 2136 nsupdate" },
     ],
   },
