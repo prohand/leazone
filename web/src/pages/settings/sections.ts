@@ -1,4 +1,4 @@
-import { Archive, Bell, Boxes, FileDown, Globe, type LucideIcon, Lock, Settings, ShieldCheck } from "lucide-react"
+import { Archive, Bell, Boxes, FileDown, Globe, KeyRound, type LucideIcon, Lock, Settings, ShieldCheck } from "lucide-react"
 import { t } from "@/lib/i18n"
 import { matchesSearch } from "@/lib/search"
 
@@ -53,6 +53,19 @@ export const settingSections: SettingSection[] = [
       { label: t("Réseaux autorisés à ouvrir l'interface"), target: "networks", keywords: "ip liste pare-feu" },
       { label: t("Domaine des passkeys"), target: "rpid", keywords: "webauthn rp id origine" },
       { label: t("Durée du journal d'audit"), target: "audit-days", keywords: "rétention" },
+    ],
+  },
+  {
+    id: "sso",
+    label: t("Connexion unique (SSO)"),
+    icon: KeyRound,
+    group: t("Accès"),
+    entries: [
+      { label: t("Fournisseur d'identité (OpenID Connect)"), target: "sso-issuer", keywords: "oidc authentik keycloak entra azure google sso émetteur" },
+      { label: t("Adresse de retour (redirect URI)"), target: "sso-redirect", keywords: "callback" },
+      { label: t("Création automatique des comptes"), target: "sso-create", keywords: "provisionnement" },
+      { label: t("Rôles selon les groupes"), target: "sso-sync", keywords: "claim droits groupe" },
+      { label: t("Second facteur chez le fournisseur"), target: "sso-mfa", keywords: "mfa 2fa acr amr" },
     ],
   },
   {

@@ -90,15 +90,31 @@ type systemInfo struct {
 	PasskeysAvailable         bool   `json:"passkeysAvailable"`
 	PasskeysUnavailableReason string `json:"passkeysUnavailableReason,omitempty"`
 	SelfSignedCertificate     bool   `json:"selfSignedCertificate"`
+	// SSO: login at an identity provider (nil when off).
+	SSO *ssoInfo `json:"sso,omitempty"`
+}
+
+type ssoInfo struct {
+	Name              string `json:"name"`
+	Available         bool   `json:"available"`
+	UnavailableReason string `json:"unavailableReason,omitempty"`
 }
 
 func (s *Server) systemInfo(w http.ResponseWriter, r *http.Request) {
 	rp, reason := s.rp(r)
+	var sso *ssoInfo
+	if st, err := s.auth.SSO(r.Context()); err != nil {
+		s.log.Error("sso: settings unreadable", "err", err) // the password login must stay possible
+	} else if st.Enabled {
+		why := s.ssoReason(r)
+		sso = &ssoInfo{Name: st.Name, Available: why == "", UnavailableReason: why}
+	}
 	writeJSON(w, http.StatusOK, systemInfo{
 		Product: "Leazone", Version: version.Version, RPID: rp.ID, PasskeysAvailable: reason == "",
 		PasskeysUnavailableReason: reason,
 		// Behind a trusted proxy the browser sees the proxy certificate.
 		SelfSignedCertificate: s.tls.SelfSigned() && !client(r).ViaProxy,
+		SSO:                   sso,
 	})
 }
 
@@ -471,7 +487,11 @@ func (s *Server) loggedIn(w http.ResponseWriter, r *http.Request, p *principal, 
 	p.Session = se
 	_ = s.auth.GuardReset(r.Context(), auth.MFAKey(p.User.Username))
 	_ = s.auth.TouchLogin(r.Context(), p.User.ID)
-	s.record(r, "auth.login.success", p.User.Username, audit.Success, map[string]any{"method": "password+" + method})
+	first := "password"
+	if se.Via != "" {
+		first = "sso"
+	}
+	s.record(r, "auth.login.success", p.User.Username, audit.Success, map[string]any{"method": first + "+" + method})
 }
 
 // codeCheck runs a code verification with brute-force protection: the per-IP
@@ -628,6 +648,13 @@ func (s *Server) stepUpPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.Enabled() {
 		problem(w, http.StatusForbidden, TForbidden, "Confirmez votre identité avec un code de votre application TOTP.")
+		return
+	}
+	if password, _, err := s.auth.StepUpMethods(r.Context(), p.User, m); err != nil {
+		s.fail(w, r, err)
+		return
+	} else if !password {
+		problem(w, http.StatusForbidden, TForbidden, "Confirmez votre identité en vous reconnectant chez votre fournisseur d'identité.")
 		return
 	}
 	if _, err := s.auth.Authenticate(r.Context(), p.User.Username, in.Password, client(r).IP.String()); err != nil {

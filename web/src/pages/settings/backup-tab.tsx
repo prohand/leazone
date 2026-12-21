@@ -178,6 +178,7 @@ const tableLabels: [string, string][] = [
   ["webauthn_credentials", "passkeys"],
   ["totp", "TOTP"],
   ["recovery_codes", "codes de secours"],
+  ["sso_links", "liaisons SSO"],
   ["api_tokens", "jetons d'API"],
   ["zones", "zones"],
   ["records", "enregistrements"],

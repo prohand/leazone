@@ -23,6 +23,19 @@ type meResp struct {
 	// (step-up, enrollment). A TOTP enabled under an older policy may be
 	// refused.
 	TOTPAllowed bool `json:"totpAllowed"`
+	// HasPassword is false for an account created by the SSO.
+	HasPassword bool `json:"hasPassword"`
+	// PasswordStepUp and SSOStepUp: how to confirm the identity without a
+	// usable passkey or TOTP.
+	PasswordStepUp bool `json:"passwordStepUp"`
+	SSOStepUp      bool `json:"ssoStepUp"`
+	// SSO is the linked account of the provider (nil: none).
+	SSO *ssoLinkResp `json:"sso"`
+}
+
+type ssoLinkResp struct {
+	Label    string    `json:"label"`
+	LinkedAt time.Time `json:"linkedAt"`
 }
 
 func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
@@ -32,8 +45,22 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	password, sso, err := s.auth.StepUpMethods(r.Context(), u, m)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	l, err := s.auth.SSOLink(r.Context(), u.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var link *ssoLinkResp
+	if l != nil {
+		link = &ssoLinkResp{Label: l.Label, LinkedAt: l.CreatedAt}
+	}
 	writeJSON(w, http.StatusOK, meResp{u.ID, u.Username, u.Role, u.CreatedAt, m.TOTPEnabled, m.PasskeyCount, m.RecoveryRemaining,
-		s.auth.Security().TOTPAllowed()})
+		s.auth.Security().TOTPAllowed(), u.HasPassword(), password, sso, link})
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +73,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := current(r)
+	if !p.User.HasPassword() {
+		problem(w, http.StatusConflict, TConflict, "Ce compte n'a pas de mot de passe : demandez à un administrateur de le réinitialiser.")
+		return
+	}
 	if _, err := s.auth.Authenticate(r.Context(), p.User.Username, in.CurrentPassword, client(r).IP.String()); err != nil {
 		// Attempts refused by the lockout are not password failures: they are
 		// audited once per window, not one by one.

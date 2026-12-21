@@ -276,3 +276,53 @@ func TestBackupWithoutUsedRecoveryCodes(t *testing.T) {
 		t.Fatalf("codes: %q %v", got, err)
 	}
 }
+
+// A single sign-on link removed since the backup (or removed and made again)
+// does not come back, nor with a deleted account.
+func TestRestoreKeepsRemovedSSOLinksRemoved(t *testing.T) {
+	ctx := context.Background()
+	s := newService(t)
+	mustExec := func(q string) {
+		t.Helper()
+		if _, err := s.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, u := range []string{"admin", "unlinked", "relinked", "gone"} {
+		addUser(t, s, u, "admin", "h", 100, 0)
+		mustExec(`INSERT INTO sso_links(id, user_id, issuer, subject, created_at) VALUES ('l-` + u + `', '` + u + `', 'https://idp', '` + u + `', 1)`)
+	}
+	file, err := s.Create(ctx, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(`DELETE FROM sso_links WHERE user_id IN ('unlinked', 'relinked')`)
+	mustExec(`INSERT INTO sso_links(id, user_id, issuer, subject, created_at) VALUES ('l-new', 'relinked', 'https://idp', 'another', 2)`)
+	mustExec(`DELETE FROM users WHERE id = 'gone'`)
+	if _, err := s.Restore(ctx, file, testPassword, false); err != nil {
+		t.Fatal(err)
+	}
+	var links string
+	if err := s.DB.QueryRow(`SELECT COALESCE(group_concat(id), '') FROM sso_links`).Scan(&links); err != nil || links != "l-admin" {
+		t.Fatalf("links after the restore: %q %v", links, err)
+	}
+
+	// On a new installation the links of the backup work.
+	dst := newService(t)
+	addUser(t, dst, "fresh", "admin", "h", 500, 0)
+	if _, err := dst.Restore(ctx, file, testPassword, false); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if dst.DB.QueryRow(`SELECT COUNT(*) FROM sso_links`).Scan(&n); n != 4 {
+		t.Fatalf("%d links on a new installation", n)
+	}
+	// An administrator without a password does not count.
+	mustExec(`UPDATE users SET password_hash = ''`)
+	if file, err = s.Create(ctx, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newService(t).Restore(ctx, file, testPassword, true); err != ErrNoAdmin {
+		t.Fatalf("no administrator can log in: %v", err)
+	}
+}

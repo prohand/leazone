@@ -11,6 +11,6 @@ describe("page demandée après la connexion", () => {
       expect(safeNext(v), String(v)).toBe("/")
   })
   it("refuse les pages de connexion", () => {
-    for (const v of ["/login", "/login?next=/x", "/login/mfa", "/setup", "/a/../login"]) expect(safeNext(v), v).toBe("/")
+    for (const v of ["/login", "/login?next=/x", "/login/mfa", "/setup", "/a/../login", "/sso-done?sso=ok"]) expect(safeNext(v), v).toBe("/")
   })
 })

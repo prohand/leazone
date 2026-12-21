@@ -663,7 +663,7 @@ export interface paths {
         put?: never;
         /**
          * Password step-up, only for accounts without a usable passkey or TOTP
-         * @description Before adding a first factor or an API token from a session older than 5 minutes. Accounts that have a factor accepted by the policy get 403 and must use it. A wrong password answers 422 (errors.password), not 401: the session stays valid.
+         * @description Before adding a first factor or an API token from a session older than 5 minutes. Accounts that have a factor accepted by the policy get 403 and must use it, like accounts whose required second factor is checked by the identity provider (POST /auth/step-up/sso). A wrong password answers 422 (errors.password), not 401: the session stays valid.
          */
         post: {
             parameters: {
@@ -689,6 +689,144 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a login at the identity provider (OpenID Connect)
+         * @description Answers the address to open and sets a short-lived cookie that binds the login to this browser (10 minutes, one use). `next` is the internal page to open afterwards. 409 when single sign-on is off or when the interface is not open at its public address, 502 when the provider does not answer.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        next?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoBegin"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+                502: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Answer of the identity provider (opened by the browser, not by API clients)
+         * @description Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`, `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason of the refusal.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    state?: string;
+                    code?: string;
+                    iss?: string;
+                    error?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Redirect to the interface */
+                303: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: components["responses"]["Problem"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/step-up/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step-up by a new login at the identity provider
+         * @description Only for accounts linked to the provider without a usable passkey or TOTP (`ssoStepUp` of GET /me). The provider must prove that the login is new (`auth_time`) and, when the policy requires MFA, that it checked a second factor. `next` is the page to open afterwards ("" = opened in its own window).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        next?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoBegin"];
+                    };
+                };
+                403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                502: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -769,6 +907,66 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link the own account to an account of the identity provider (step-up required)
+         * @description Answers the address to open. An identity is linked to one account, by issuer and subject.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoBegin"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+                502: components["responses"]["Problem"];
+            };
+        };
+        /** Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Unlinked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -1539,6 +1737,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users/{id}/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Unlinked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/{id}/reset-password": {
         parameters: {
             query?: never;
@@ -1842,6 +2079,121 @@ export interface paths {
             };
         };
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Single sign-on settings (admin). The client secret is never returned. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoSettings"];
+                    };
+                };
+            };
+        };
+        /**
+         * Save the single sign-on settings (admin, step-up required)
+         * @description An empty clientSecret keeps the saved one, except when the issuer changes: it must be typed again. Turning single sign-on on needs a public https:// address. Turning it off or changing the issuer ends the sessions opened by the provider.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SsoInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SsoSettings"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/sso/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the discovery document and the signing keys of a provider (admin, step-up required)
+         * @description Works on every node of a cluster. No secret is sent, only a real login verifies it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        issuer: string;
+                        caPem?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Result of the check */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            error?: string;
+                            warnings: string[];
+                        };
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -6092,6 +6444,13 @@ export interface components {
             passkeysUnavailableReason?: string;
             /** @description Show the warning banner */
             selfSignedCertificate?: boolean;
+            /** @description Login at an identity provider; absent when it is off */
+            sso?: {
+                name: string;
+                /** @description false when the interface is not open at its public address */
+                available: boolean;
+                unavailableReason?: string;
+            };
         };
         GeneralSettings: {
             publicUrl: string;
@@ -6224,6 +6583,18 @@ export interface components {
             recoveryCodesRemaining?: number;
             /** @description The security policy accepts TOTP as a second factor (step-up, enrollment). */
             totpAllowed?: boolean;
+            /** @description false for an account created by single sign-on */
+            hasPassword?: boolean;
+            /** @description Step-up with the password (no usable passkey or TOTP) */
+            passwordStepUp?: boolean;
+            /** @description Step-up by a new login at the identity provider */
+            ssoStepUp?: boolean;
+            /** @description Linked account of the identity provider (null when none) */
+            sso?: {
+                label: string;
+                /** Format: date-time */
+                linkedAt: string;
+            } | null;
         };
         Passkey: {
             id?: string;
@@ -6274,6 +6645,58 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             lastLoginAt?: string | null;
+            /** @description false for an account created by single sign-on */
+            hasPassword?: boolean;
+            /** @description Linked account of the identity provider */
+            ssoLabel?: string | null;
+        };
+        SsoBegin: {
+            /** @description Address of the identity provider to open */
+            url: string;
+        };
+        SsoGroupRole: {
+            group: string;
+            role: components["schemas"]["Role"];
+        };
+        SsoCommon: {
+            enabled: boolean;
+            /** @description Shown on the login button */
+            name: string;
+            /** @description https:// address, exactly as announced by the provider */
+            issuer: string;
+            clientId: string;
+            /** @description No client secret */
+            publicClient: boolean;
+            /** @description openid is always asked */
+            scopes: string[];
+            /** @description Certificates of an internal authority (PEM) */
+            caPem: string;
+            /** @description Create an account at the first login of an unknown identity */
+            autoCreate: boolean;
+            /** @description Claim of the ID token with the groups; a.b reads b inside a */
+            groupsClaim: string;
+            groups: components["schemas"]["SsoGroupRole"][];
+            /**
+             * @description Without a matching group; empty = no access
+             * @enum {string}
+             */
+            defaultRole: "" | "readonly";
+            /** @description Apply the groups at each login. The last admin with a password keeps the role. */
+            syncRole: boolean;
+            /** @description The provider checks the second factor: the local one is not asked */
+            trustMfa: boolean;
+            /** @description With trustMfa, accepted acr values */
+            acrValues: string[];
+        };
+        SsoInput: components["schemas"]["SsoCommon"] & {
+            /** @description Write-only; empty keeps the saved one */
+            clientSecret?: string;
+        };
+        SsoSettings: components["schemas"]["SsoCommon"] & {
+            secretSaved: boolean;
+            /** @description To register at the provider; empty without a public https:// address */
+            redirectUri: string;
+            linkedUsers: number;
         };
         SecuritySettings: {
             /** @enum {string} */

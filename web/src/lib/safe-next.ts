@@ -1,4 +1,5 @@
-const AUTH_PAGES = ["/login", "/login/mfa", "/setup-mfa", "/setup"]
+// Same rules on the server for a login at the identity provider: safeNext in internal/api/h_sso.go.
+const AUTH_PAGES = ["/login", "/login/mfa", "/setup-mfa", "/setup", "/sso-done"]
 
 // Any host does: only used to see whether a path leaves it.
 const BASE = "http://leazone.invalid"

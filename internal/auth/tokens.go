@@ -125,7 +125,13 @@ func (s *Service) AuthenticateToken(ctx context.Context, plain string) (*User, *
 			return nil, nil, err
 		}
 		if !sec.FactorUsable(m) {
-			return nil, nil, ErrBadToken
+			trusted, err := s.ssoTrusted(ctx, u.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !trusted {
+				return nil, nil, ErrBadToken
+			}
 		}
 	}
 	if !used.Valid || now.Sub(time.UnixMilli(used.Int64)) > time.Minute {

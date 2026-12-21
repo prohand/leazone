@@ -41,12 +41,13 @@ import { useWritable } from "@/hooks/use-cluster"
 import { useCurrentUser } from "@/hooks/use-session"
 import { fieldError, formError } from "@/lib/errors"
 import { formatDateTime, formatRelative } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { roleLabel } from "@/lib/permissions"
 
 const roles: Role[] = ["admin", "operator", "readonly"]
 
 type Pending =
-  | { kind: "delete" | "reset-mfa" | "reset-password" | "toggle"; user: User }
+  | { kind: "delete" | "reset-mfa" | "reset-password" | "unlink-sso" | "toggle"; user: User }
   | null
 
 export default function UsersPage() {
@@ -84,6 +85,13 @@ export default function UsersPage() {
       refresh()
     },
   })
+  const unlinkSso = useMutation({
+    mutationFn: (id: string) => api.delete("/users/{id}/sso", { params: { id } }),
+    onSuccess: () => {
+      toast.success(t("Compte dissocié."))
+      refresh()
+    },
+  })
   const resetPassword = useMutation({
     mutationFn: (u: User) => api.post("/users/{id}/reset-password", { params: { id: u.id ?? "" } }),
     onSuccess: (r, u) => {
@@ -99,8 +107,13 @@ export default function UsersPage() {
         accessorKey: "username",
         header: ({ column }) => <SortHeader column={column} title="Identifiant" />,
         cell: ({ row }) => (
-          <div className="flex items-center gap-2 font-medium">
+          <div className="flex flex-wrap items-center gap-2 font-medium">
             {row.original.username}
+            {row.original.ssoLabel != null && (
+              <Badge variant="secondary" title={t("Lié à {label}", { label: row.original.ssoLabel })}>
+                SSO
+              </Badge>
+            )}
             {row.original.id === me?.id && <Badge variant="outline">Vous</Badge>}
             {row.original.disabled && (
               <Badge variant="destructive" className="sm:hidden">
@@ -204,6 +217,11 @@ export default function UsersPage() {
                   <DropdownMenuItem disabled={!u.mfaEnabled} onSelect={() => setPending({ kind: "reset-mfa", user: u })}>
                     Réinitialiser le MFA
                   </DropdownMenuItem>
+                  {u.ssoLabel != null && (
+                    <DropdownMenuItem onSelect={() => setPending({ kind: "unlink-sso", user: u })}>
+                      {t("Dissocier du fournisseur d'identité")}
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
@@ -247,6 +265,16 @@ export default function UsersPage() {
           confirmLabel: "Réinitialiser",
           destructive: true,
           onConfirm: () => resetMfa.mutateAsync(id),
+        }
+      case "unlink-sso":
+        return {
+          title: t("Dissocier {user} ?", { user: u.username ?? "" }),
+          description: u.hasPassword
+            ? t("Il ne pourra plus se connecter avec {label}. Ses sessions ouvertes de cette façon seront fermées.", { label: u.ssoLabel ?? "" })
+            : t("Ce compte n'a pas de mot de passe : il ne pourra plus se connecter tant que vous ne lui en donnez pas un (« Réinitialiser le mot de passe »), sauf avec une passkey."),
+          confirmLabel: t("Dissocier"),
+          destructive: true,
+          onConfirm: () => unlinkSso.mutateAsync(id),
         }
       case "reset-password":
         return {

@@ -436,7 +436,8 @@ func (s *Service) Open(ctx context.Context, data []byte, password string) (*File
 //     only exist in the backup (restore on a new install) keep working;
 //   - for users that exist on this node, second factors that this node no
 //     longer has (deleted passkey, disabled or replaced TOTP, recovery codes
-//     regenerated or reset, whose usage records are gone) are dropped. Users
+//     regenerated or reset, whose usage records are gone) and SSO links that
+//     were removed here are dropped. Users
 //     that only exist in the backup (restore on a new install) keep theirs.
 func (s *Service) Restore(ctx context.Context, data []byte, password string, dryRun bool) (*Result, error) {
 	f, dek, err := s.Open(ctx, data, password)
@@ -462,6 +463,7 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 	// account was deleted and recreated since (it must not bring them back).
 	same := sameInstall(f.Tables["users"], local.accounts, hmac.Equal(dek, s.Box.Key()))
 	res.Users = mergeUsers(f.Tables, local.accounts, s.now(), same)
+	res.Tables["sso_links"] = len(f.Tables["sso_links"])
 	res.TSIGKeys = []string{}
 	if same {
 		f.Tables["tsig_keys"] = slices.DeleteFunc(f.Tables["tsig_keys"], func(r map[string]any) bool {
@@ -520,10 +522,11 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 	return res, nil
 }
 
-// hasActiveAdmin reports whether the backup has an enabled admin account.
+// hasActiveAdmin reports whether the backup has an enabled admin account that
+// can log in without the SSO provider.
 func hasActiveAdmin(users []map[string]any) bool {
 	for _, u := range users {
-		if fmt.Sprint(u["role"]) == "admin" && fmt.Sprint(u["disabled"]) == "0" {
+		if fmt.Sprint(u["role"]) == "admin" && fmt.Sprint(u["disabled"]) == "0" && fmt.Sprint(u["password_hash"]) != "" {
 			return true
 		}
 	}
@@ -582,7 +585,7 @@ func sameInstall(users []map[string]any, local map[string]account, sameKey bool)
 // is new) is restored as is.
 // Otherwise:
 //   - an account of the backup unknown here was deleted since: restored
-//     disabled, its API tokens revoked;
+//     disabled, its API tokens revoked, its SSO link removed;
 //   - for an account known here, the local password (hash and date) is kept
 //     when it is more recent, the local disabled flag when it is set, and
 //     the local role when it is lower.
@@ -621,6 +624,10 @@ func mergeUsers(tables map[string][]map[string]any, local map[string]account, no
 		}
 	}
 	ms := now.UnixMilli()
+	// The identity of a deleted account does not come back with it.
+	if len(deleted) > 0 {
+		tables["sso_links"] = slices.DeleteFunc(tables["sso_links"], func(l map[string]any) bool { return deleted[fmt.Sprint(l["user_id"])] })
+	}
 	for _, t := range tables["api_tokens"] {
 		if deleted[fmt.Sprint(t["user_id"])] && t["revoked_at"] == nil {
 			t["revoked_at"] = ms
@@ -638,6 +645,7 @@ type factors struct {
 	passkeys map[string]bool // webauthn_credentials.id
 	totp     map[string]bool // user_id + secret
 	recovery map[string]bool // recovery_codes.id, unused only
+	sso      map[string]bool // sso_links.id (a new link gets a new id)
 	tsig     map[string]bool // tsig_keys.id
 }
 
@@ -687,6 +695,7 @@ func localFactors(ctx context.Context, db *store.DB) (*factors, error) {
 		{`SELECT id FROM webauthn_credentials`, &f.passkeys},
 		{`SELECT user_id || ' ' || secret_enc FROM totp`, &f.totp},
 		{`SELECT id FROM recovery_codes c WHERE NOT EXISTS (SELECT 1 FROM recovery_usage u WHERE u.code_id = c.id)`, &f.recovery},
+		{`SELECT id FROM sso_links`, &f.sso},
 		{`SELECT id FROM tsig_keys`, &f.tsig},
 	} {
 		if *q.set, err = idSet(ctx, db, q.sql); err != nil {
@@ -733,6 +742,7 @@ func dropRevokedAccess(ctx context.Context, tx *sql.Tx, local *factors, now time
 		{"webauthn_credentials", "id", local.passkeys},
 		{"totp", "user_id || ' ' || secret_enc", local.totp},
 		{"recovery_codes", "id", local.recovery},
+		{"sso_links", "id", local.sso},
 	} {
 		rows, err := tx.QueryContext(ctx, `SELECT user_id, `+t.key+` FROM `+t.table)
 		if err != nil {

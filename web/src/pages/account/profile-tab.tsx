@@ -13,6 +13,8 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage, fieldError } from "@/lib/errors"
 import { formatDate } from "@/lib/format"
+import { t } from "@/lib/i18n"
+import { SsoLinkCard } from "./sso-link-card"
 
 export function ProfileTab() {
   const me = useQuery(meQuery)
@@ -36,11 +38,18 @@ export function ProfileTab() {
               <dd>{me.data?.role && <RoleBadge role={me.data.role} />}</dd>
               <dt className="text-muted-foreground">Créé le</dt>
               <dd>{formatDate(me.data?.createdAt)}</dd>
+              {me.data?.hasPassword === false && (
+                <>
+                  <dt className="text-muted-foreground">{t("Mot de passe")}</dt>
+                  <dd>{t("Aucun : vous vous connectez avec le fournisseur d'identité.")}</dd>
+                </>
+              )}
             </dl>
           )}
         </CardContent>
       </Card>
-      <PasswordCard />
+      <SsoLinkCard />
+      {me.data?.hasPassword !== false && <PasswordCard />}
     </div>
   )
 }

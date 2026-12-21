@@ -15,12 +15,14 @@ import { ImportTab } from "./import-tab"
 import { ModulesTab } from "./modules-tab"
 import { NotificationsTab } from "./notifications-tab"
 import { SecurityTab } from "./security-tab"
+import { SsoCard } from "./sso-card"
 import { type SettingHit, searchSettings, settingSections } from "./sections"
 
 const content: Record<string, React.ReactNode> = {
   // Not guarded as a whole: the settings of this node work on every node.
   general: <GeneralTab />,
   security: <WriteGuard block><SecurityTab /></WriteGuard>,
+  sso: <WriteGuard block><SsoCard /></WriteGuard>,
   https: <WriteGuard block><HttpsTab /></WriteGuard>,
   dns: <DnsTab />,
   modules: <WriteGuard block><ModulesTab /></WriteGuard>,

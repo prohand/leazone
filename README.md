@@ -792,6 +792,43 @@ jusqu'à ce que les 3 hôtes soient à jour.
   conteneur (`audit chain head`) : gardez ces journaux, ils révèlent une suppression des dernières lignes.
 - **API** : spec OpenAPI sur `/api/v1/openapi.json` (source : [api/openapi.yaml](api/openapi.yaml)).
 
+### Connexion unique (SSO, OpenID Connect)
+
+*Paramètres > Connexion unique (SSO)* ajoute un bouton « Se connecter avec … » à la page de connexion. Il faut d'abord
+une adresse publique en `https://` (*Paramètres > Général*) : le fournisseur y renvoie les utilisateurs, et la connexion
+doit partir de cette adresse.
+
+1. Copiez l'**adresse de retour** affichée (`https://<adresse publique>/api/v1/auth/sso/callback`) dans l'application
+   créée chez le fournisseur.
+2. Saisissez l'adresse du fournisseur (*issuer*), l'identifiant client et le secret, puis **Tester** et **Enregistrer**.
+   Un fournisseur signé par une autorité interne demande le certificat de cette autorité (PEM).
+3. Chacun lie son compte dans *Mon compte > Profil*, une seule fois.
+
+| Fournisseur | Adresse (issuer) | À régler chez le fournisseur |
+| --- | --- | --- |
+| **Authentik** | `https://auth.mondomaine.lan/application/o/<slug>/` (avec le `/` final) | Fournisseur *OAuth2/OpenID*, client confidentiel, adresse de retour *strict*, et une **clé de signature** (sans elle, les jetons sont refusés). Groupes : champ `groups`, déjà dans la portée `profile`. |
+| **Keycloak** | `https://auth.mondomaine.lan/realms/<royaume>` (sans `/` final) | Client *OpenID Connect*, *Client authentication* activé, *Standard flow*. Groupes : mapper *Group Membership*, champ `groups`, *Full group path* désactivé, *Add to ID token* activé. |
+| **Entra ID** | `https://login.microsoftonline.com/<ID du locataire>/v2.0` | Inscription d'application, plateforme *Web*, un secret client (sa **valeur**). *Configuration du jeton* : champ facultatif `auth_time`, et `groups` si vous donnez les rôles par groupe (Entra envoie l'**identifiant** du groupe, pas son nom). |
+| **Google Workspace** | `https://accounts.google.com` | Client OAuth *Application Web*, écran de consentement *interne*. Google ne donne pas les groupes : pas de rôle par groupe. |
+
+- **Comptes** : un compte existant n'est jamais relié par son nom ou son e-mail. La création automatique est désactivée
+  par défaut ; activée, le rôle vient des groupes, et un nom déjà pris est refusé. Un compte créé ainsi n'a pas de mot de
+  passe (« Réinitialiser le mot de passe » lui en donne un).
+- **Retirer un accès** : désactivez le compte dans Leazone (ses sessions se ferment, ses jetons d'API ne marchent plus).
+  Le retirer seulement chez le fournisseur bloque les prochaines connexions, pas les sessions ni les jetons existants. Avec
+  la création automatique, un compte supprimé serait créé à nouveau à la connexion suivante.
+- **Double authentification** : par défaut, la passkey ou le TOTP de Leazone reste demandé. « Le fournisseur fait déjà la
+  double authentification » le supprime : la sécurité de Leazone est alors celle du fournisseur. Leazone demande quand même
+  son second facteur si le jeton montre une connexion sans second facteur (`amr`, `acr`). Avec Keycloak, qui répond
+  `acr=0` quand il réutilise une session ouverte, configurez les niveaux (*ACR to LoA mapping*) et indiquez les valeurs acceptées.
+- **Actions sensibles** : un compte sans passkey ni TOTP se reconnecte chez le fournisseur, qui doit prouver que la
+  connexion est récente (`auth_time`). Google ne le permet pas : gardez une passkey ou un TOTP dans Leazone.
+- **Fournisseur en panne** : les mots de passe et les passkeys marchent toujours, et il reste toujours au moins un
+  administrateur actif avec un mot de passe. Les commandes de secours ci-dessous aussi.
+- **Haute disponibilité** : les réglages et les liaisons sont répliqués. Une connexion commencée juste avant une bascule est
+  à recommencer. Sur le nœud secondaire, un compte déjà lié peut se connecter ; lier un compte demande le primaire.
+- Se déconnecter de Leazone ne déconnecte pas du fournisseur.
+
 ### Commandes de secours
 
 Elles passent par un socket local du conteneur : il faut un accès à l'hôte. En HA, lancez-les sur le **primaire** : le

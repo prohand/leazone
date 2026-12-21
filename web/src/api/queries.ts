@@ -15,6 +15,7 @@ export const qk = {
   tokens: ["me", "tokens"] as const,
   users: ["users"] as const,
   securitySettings: ["settings", "security"] as const,
+  ssoSettings: ["settings", "sso"] as const,
   generalSettings: ["settings", "general"] as const,
   update: ["system", "update"] as const,
   clusterSetup: ["cluster", "setup"] as const,

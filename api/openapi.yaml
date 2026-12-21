@@ -289,7 +289,8 @@ paths:
       summary: Password step-up, only for accounts without a usable passkey or TOTP
       description: >
         Before adding a first factor or an API token from a session older than 5 minutes. Accounts that
-        have a factor accepted by the policy get 403 and must use it. A wrong password answers 422
+        have a factor accepted by the policy get 403 and must use it, like accounts whose required second
+        factor is checked by the identity provider (POST /auth/step-up/sso). A wrong password answers 422
         (errors.password), not 401: the session stays valid.
       requestBody:
         required: true
@@ -306,6 +307,71 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+
+  /auth/sso/begin:
+    post:
+      summary: Start a login at the identity provider (OpenID Connect)
+      description: >
+        Answers the address to open and sets a short-lived cookie that binds the login to this browser
+        (10 minutes, one use). `next` is the internal page to open afterwards. 409 when single sign-on is
+        off or when the interface is not open at its public address, 502 when the provider does not answer.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                next: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoBegin" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+  /auth/sso/callback:
+    get:
+      summary: Answer of the identity provider (opened by the browser, not by API clients)
+      description: >
+        Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`,
+        `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason
+        of the refusal.
+      security: []
+      parameters:
+        - { name: state, in: query, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: iss, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "303": { description: Redirect to the interface }
+        "403": { $ref: "#/components/responses/Problem" }
+  /auth/step-up/sso:
+    post:
+      summary: Step-up by a new login at the identity provider
+      description: >
+        Only for accounts linked to the provider without a usable passkey or TOTP (`ssoStepUp` of GET /me).
+        The provider must prove that the login is new (`auth_time`) and, when the policy requires MFA, that
+        it checked a second factor. `next` is the page to open afterwards ("" = opened in its own window).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                next: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoBegin" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
 
   /me:
     get:
@@ -331,6 +397,24 @@ paths:
                 newPassword: { type: string, minLength: 12 }
       responses:
         "204": { description: Changed }
+
+  /me/sso:
+    post:
+      summary: Link the own account to an account of the identity provider (step-up required)
+      description: Answers the address to open. An identity is linked to one account, by issuer and subject.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoBegin" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it.
+      responses:
+        "204": { description: Unlinked }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /me/passkeys:
     get:
@@ -615,6 +699,14 @@ paths:
       summary: Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens; the user must set up MFA again.
       responses:
         "204": { description: Done }
+  /users/{id}/sso:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it.
+      responses:
+        "204": { description: Unlinked }
+        "409": { $ref: "#/components/responses/Problem" }
   /users/{id}/reset-password:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -726,6 +818,61 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SecuritySettings" }
+
+  /settings/sso:
+    get:
+      summary: Single sign-on settings (admin). The client secret is never returned.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoSettings" }
+    put:
+      summary: Save the single sign-on settings (admin, step-up required)
+      description: >
+        An empty clientSecret keeps the saved one, except when the issuer changes: it must be typed again.
+        Turning single sign-on on needs a public https:// address. Turning it off or changing the issuer
+        ends the sessions opened by the provider.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SsoInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsoSettings" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /settings/sso/test:
+    post:
+      summary: Check the discovery document and the signing keys of a provider (admin, step-up required)
+      description: Works on every node of a cluster. No secret is sent, only a real login verifies it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [issuer]
+              properties:
+                issuer: { type: string }
+                caPem: { type: string }
+      responses:
+        "200":
+          description: Result of the check
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, warnings]
+                properties:
+                  ok: { type: boolean }
+                  error: { type: string }
+                  warnings: { type: array, items: { type: string } }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /settings/tls:
     get:
@@ -2308,6 +2455,14 @@ components:
         passkeysAvailable: { type: boolean }
         passkeysUnavailableReason: { type: string }
         selfSignedCertificate: { type: boolean, description: "Show the warning banner" }
+        sso:
+          type: object
+          description: Login at an identity provider; absent when it is off
+          required: [name, available]
+          properties:
+            name: { type: string }
+            available: { type: boolean, description: "false when the interface is not open at its public address" }
+            unavailableReason: { type: string }
 
     GeneralSettings:
       type: object
@@ -2464,6 +2619,18 @@ components:
         totpAllowed:
           type: boolean
           description: "The security policy accepts TOTP as a second factor (step-up, enrollment)."
+        hasPassword: { type: boolean, description: "false for an account created by single sign-on" }
+        passwordStepUp: { type: boolean, description: "Step-up with the password (no usable passkey or TOTP)" }
+        ssoStepUp: { type: boolean, description: "Step-up by a new login at the identity provider" }
+        sso:
+          description: Linked account of the identity provider (null when none)
+          oneOf:
+            - type: object
+              required: [label, linkedAt]
+              properties:
+                label: { type: string }
+                linkedAt: { type: string, format: date-time }
+            - type: "null"
 
     Passkey:
       type: object
@@ -2509,6 +2676,57 @@ components:
         totpEnabled: { type: boolean }
         createdAt: { type: string, format: date-time }
         lastLoginAt: { type: [string, "null"], format: date-time }
+        hasPassword: { type: boolean, description: "false for an account created by single sign-on" }
+        ssoLabel: { type: [string, "null"], description: "Linked account of the identity provider" }
+
+    SsoBegin:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, description: "Address of the identity provider to open" }
+
+    SsoGroupRole:
+      type: object
+      required: [group, role]
+      properties:
+        group: { type: string, maxLength: 256 }
+        role: { $ref: "#/components/schemas/Role" }
+
+    SsoCommon:
+      type: object
+      required: [enabled, name, issuer, clientId, publicClient, scopes, caPem, autoCreate, groupsClaim, groups, defaultRole, syncRole, trustMfa, acrValues]
+      properties:
+        enabled: { type: boolean }
+        name: { type: string, maxLength: 40, description: "Shown on the login button" }
+        issuer: { type: string, description: "https:// address, exactly as announced by the provider" }
+        clientId: { type: string }
+        publicClient: { type: boolean, description: "No client secret" }
+        scopes: { type: array, items: { type: string }, description: "openid is always asked" }
+        caPem: { type: string, description: "Certificates of an internal authority (PEM)" }
+        autoCreate: { type: boolean, description: "Create an account at the first login of an unknown identity" }
+        groupsClaim: { type: string, description: "Claim of the ID token with the groups; a.b reads b inside a" }
+        groups: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/SsoGroupRole" } }
+        defaultRole: { type: string, enum: ["", readonly], description: "Without a matching group; empty = no access" }
+        syncRole: { type: boolean, description: "Apply the groups at each login. The last admin with a password keeps the role." }
+        trustMfa: { type: boolean, description: "The provider checks the second factor: the local one is not asked" }
+        acrValues: { type: array, maxItems: 10, items: { type: string }, description: "With trustMfa, accepted acr values" }
+
+    SsoInput:
+      allOf:
+        - $ref: "#/components/schemas/SsoCommon"
+        - type: object
+          properties:
+            clientSecret: { type: string, description: "Write-only; empty keeps the saved one" }
+
+    SsoSettings:
+      allOf:
+        - $ref: "#/components/schemas/SsoCommon"
+        - type: object
+          required: [secretSaved, redirectUri, linkedUsers]
+          properties:
+            secretSaved: { type: boolean }
+            redirectUri: { type: string, description: "To register at the provider; empty without a public https:// address" }
+            linkedUsers: { type: integer }
 
     SecuritySettings:
       type: object

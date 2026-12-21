@@ -310,14 +310,16 @@ func (s *Service) DeletePasskey(ctx context.Context, userID, id string) error {
 	})
 }
 
-// ceremonyStore keeps WebAuthn challenges in memory for 5 minutes. Each
-// challenge is single use and bound to a kind and (when known) a user.
+// ceremonyStore keeps challenges in memory for a few minutes: WebAuthn, and
+// the logins under way at the SSO provider (oidc.go). Each challenge is
+// single use and bound to a kind and (when known) a user.
 // Anonymous callers can fill it (passwordless login), so it is bounded per
 // owner (client network or user) and globally; when full, the oldest
 // challenges go first. Anonymous challenges and the challenges of a known
 // user have separate quotas: a flood of anonymous requests never evicts
 // the challenge of a user who is logging in or enrolling.
-type ceremonyStore struct {
+type ceremonyStore[T any] struct {
+	ttl     time.Duration
 	mu      sync.Mutex
 	items   map[string]*list.Element // id -> element of anon or user
 	anon    *list.List               // *ceremony without a user, oldest first
@@ -325,12 +327,12 @@ type ceremonyStore struct {
 	byOwner map[string][]string      // owner -> ids, oldest first
 }
 
-type ceremony struct {
+type ceremony[T any] struct {
 	id      string
 	owner   string
 	kind    string
 	userID  string
-	data    webauthn.SessionData
+	data    T
 	expires time.Time
 }
 
@@ -341,11 +343,15 @@ const (
 	ceremonyPerOwner = 20
 )
 
-func newCeremonyStore() *ceremonyStore {
-	return &ceremonyStore{items: map[string]*list.Element{}, anon: list.New(), user: list.New(), byOwner: map[string][]string{}}
+func newCeremonyStore() *ceremonyStore[webauthn.SessionData] {
+	return newChallengeStore[webauthn.SessionData](ceremonyTTL)
 }
 
-func (c *ceremonyStore) listOf(userID string) (*list.List, int) {
+func newChallengeStore[T any](ttl time.Duration) *ceremonyStore[T] {
+	return &ceremonyStore[T]{ttl: ttl, items: map[string]*list.Element{}, anon: list.New(), user: list.New(), byOwner: map[string][]string{}}
+}
+
+func (c *ceremonyStore[T]) listOf(userID string) (*list.List, int) {
 	if userID == "" {
 		return c.anon, ceremonyMaxAnon
 	}
@@ -354,14 +360,14 @@ func (c *ceremonyStore) listOf(userID string) (*list.List, int) {
 
 // put stores a challenge for owner ("ip:..." for anonymous callers, else
 // the user id) and returns its id.
-func (c *ceremonyStore) put(owner, kind, userID string, sd webauthn.SessionData) string {
+func (c *ceremonyStore[T]) put(owner, kind, userID string, data T) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
 	// Same TTL for all: the oldest are the expired ones.
 	for _, l := range []*list.List{c.anon, c.user} {
-		for e := l.Front(); e != nil && now.After(e.Value.(*ceremony).expires); e = l.Front() {
-			c.remove(e.Value.(*ceremony).id)
+		for e := l.Front(); e != nil && now.After(e.Value.(*ceremony[T]).expires); e = l.Front() {
+			c.remove(e.Value.(*ceremony[T]).id)
 		}
 	}
 	if pending := c.byOwner[owner]; len(pending) >= ceremonyPerOwner {
@@ -369,23 +375,23 @@ func (c *ceremonyStore) put(owner, kind, userID string, sd webauthn.SessionData)
 	}
 	l, limit := c.listOf(userID)
 	if l.Len() >= limit {
-		c.remove(l.Front().Value.(*ceremony).id)
+		c.remove(l.Front().Value.(*ceremony[T]).id)
 	}
 	id := ids.New()
-	c.items[id] = l.PushBack(&ceremony{id: id, owner: owner, kind: kind, userID: userID, data: sd, expires: now.Add(ceremonyTTL)})
+	c.items[id] = l.PushBack(&ceremony[T]{id: id, owner: owner, kind: kind, userID: userID, data: data, expires: now.Add(c.ttl)})
 	c.byOwner[owner] = append(c.byOwner[owner], id)
 	return id
 }
 
 // remove deletes one challenge (c.mu held).
-func (c *ceremonyStore) remove(id string) *ceremony {
+func (c *ceremonyStore[T]) remove(id string) *ceremony[T] {
 	e, ok := c.items[id]
 	if !ok {
 		return nil
 	}
 	delete(c.items, id)
-	l, _ := c.listOf(e.Value.(*ceremony).userID)
-	v := l.Remove(e).(*ceremony)
+	l, _ := c.listOf(e.Value.(*ceremony[T]).userID)
+	v := l.Remove(e).(*ceremony[T])
 	owned := c.byOwner[v.owner]
 	for i, x := range owned {
 		if x == id {
@@ -401,12 +407,19 @@ func (c *ceremonyStore) remove(id string) *ceremony {
 	return v
 }
 
-func (c *ceremonyStore) take(id, kind, userID string) (webauthn.SessionData, bool) {
+func (c *ceremonyStore[T]) take(id, kind, userID string) (T, bool) {
+	var none T
+	v, ok := c.pop(id)
+	if !ok || v.kind != kind || v.userID != userID {
+		return none, false
+	}
+	return v.data, true
+}
+
+// pop removes a challenge and returns it, unless it is unknown or expired.
+func (c *ceremonyStore[T]) pop(id string) (*ceremony[T], bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v := c.remove(id)
-	if v == nil || v.kind != kind || v.userID != userID || time.Now().After(v.expires) {
-		return webauthn.SessionData{}, false
-	}
-	return v.data, true
+	return v, v != nil && !time.Now().After(v.expires)
 }

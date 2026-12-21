@@ -1,6 +1,7 @@
 import * as React from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Fingerprint, Loader2 } from "lucide-react"
+import { Fingerprint, Loader2, LogIn } from "lucide-react"
+import { useSearchParams } from "react-router"
 import { api, isApiError, ProblemType } from "@/api/client"
 import { systemInfoQuery } from "@/api/queries"
 import { AuthShell } from "@/components/auth-shell"
@@ -13,6 +14,8 @@ import { Separator } from "@/components/ui/separator"
 import { useCooldown } from "@/hooks/use-cooldown"
 import { useApplySession } from "@/hooks/use-session"
 import { errorMessage } from "@/lib/errors"
+import { safeNext } from "@/lib/safe-next"
+import { ssoMessage } from "@/lib/sso"
 import { authenticate, webauthnSupported } from "@/lib/webauthn"
 import { t } from "@/lib/i18n"
 
@@ -22,8 +25,11 @@ export default function LoginPage() {
   const cooldown = useCooldown()
   const [username, setUsername] = React.useState("")
   const [password, setPassword] = React.useState("")
-  const [busy, setBusy] = React.useState<"password" | "passkey" | null>(null)
+  const [params] = useSearchParams()
+  const [busy, setBusy] = React.useState<"password" | "passkey" | "sso" | null>(null)
   const [error, setError] = React.useState<string | null>(null)
+  // Refused by the identity provider or after it (?sso=<code>), until another try.
+  const [ssoError, setSsoError] = React.useState(() => (params.get("sso") ? ssoMessage(params.get("sso")!) : null))
 
   const handleError = (e: unknown, badCredentials: string) => {
     if (isApiError(e, ProblemType.rateLimited)) {
@@ -40,6 +46,7 @@ export default function LoginPage() {
     e.preventDefault()
     setBusy("password")
     setError(null)
+    setSsoError(null)
     try {
       applySession(await api.post("/auth/login", { body: { username: username.trim(), password } }))
     } catch (err) {
@@ -53,6 +60,7 @@ export default function LoginPage() {
   const loginPasskey = async () => {
     setBusy("passkey")
     setError(null)
+    setSsoError(null)
     try {
       const begin = await api.post("/auth/passkey/begin")
       const body = await authenticate(begin)
@@ -63,6 +71,26 @@ export default function LoginPage() {
       setBusy(null)
     }
   }
+
+  const loginSso = async () => {
+    setBusy("sso")
+    setError(null)
+    setSsoError(null)
+    try {
+      const { url } = await api.post("/auth/sso/begin", { body: { next: safeNext(params.get("next")) } })
+      // The button stays busy: the page of the provider opens.
+      window.location.assign(url)
+    } catch (err) {
+      handleError(err, errorMessage(err))
+      setBusy(null)
+    }
+  }
+  // Back to this page with the "back" button of the browser: ready again.
+  React.useEffect(() => {
+    const ready = (e: PageTransitionEvent) => e.persisted && setBusy(null)
+    window.addEventListener("pageshow", ready)
+    return () => window.removeEventListener("pageshow", ready)
+  }, [])
 
   const passkeyBlocker = !webauthnSupported()
     ? t("Ce navigateur ne gère pas les passkeys.")
@@ -83,6 +111,11 @@ export default function LoginPage() {
           {locked && (
             <Alert variant="destructive">
               <AlertDescription>{t("Trop de tentatives, réessayez dans {n} s.", { n: cooldown.remaining })}</AlertDescription>
+            </Alert>
+          )}
+          {ssoError && (
+            <Alert variant="destructive">
+              <AlertDescription>{ssoError}</AlertDescription>
             </Alert>
           )}
           <form onSubmit={loginPassword} className="space-y-4">
@@ -133,6 +166,24 @@ export default function LoginPage() {
               {t("Se connecter avec une passkey")}
             </Button>
             {passkeyBlocker && <p className="text-center text-xs text-muted-foreground">{passkeyBlocker}</p>}
+            {info.data?.sso && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-auto min-h-9 w-full whitespace-normal"
+                  onClick={loginSso}
+                  disabled={busy !== null || locked || !info.data.sso.available}
+                  data-testid="login-sso"
+                >
+                  {busy === "sso" ? <Loader2 className="animate-spin" /> : <LogIn />}
+                  {t("Se connecter avec {name}", { name: info.data.sso.name })}
+                </Button>
+                {!info.data.sso.available && (
+                  <p className="text-center text-xs break-words text-muted-foreground">{info.data.sso.unavailableReason}</p>
+                )}
+              </>
+            )}
           </div>
         </CardContent>
       </Card>

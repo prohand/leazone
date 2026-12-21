@@ -11,6 +11,7 @@ import { RequireAdmin } from "@/pages/forbidden"
 const LoginPage = React.lazy(() => import("@/pages/login"))
 const LoginMfaPage = React.lazy(() => import("@/pages/login-mfa"))
 const SetupMfaPage = React.lazy(() => import("@/pages/setup-mfa"))
+const SsoDonePage = React.lazy(() => import("@/pages/sso-done"))
 const SetupPage = React.lazy(() => import("@/pages/setup"))
 const DashboardPage = React.lazy(() => import("@/pages/dashboard"))
 const StatsPage = React.lazy(() => import("@/pages/stats"))
@@ -51,6 +52,8 @@ export const router = createBrowserRouter([
       { path: "/setup", element: <AuthGate allow={["setup_required", "cluster_syncing"]}><SetupPage /></AuthGate> },
       { path: "/login", element: <AuthGate allow="anonymous"><LoginPage /></AuthGate> },
       { path: "/login/mfa", element: <AuthGate allow="mfa_required"><LoginMfaPage /></AuthGate> },
+      // Any session state: also shown in a window of its own.
+      { path: "/sso-done", element: <SsoDonePage /> },
       { path: "/setup-mfa", element: <AuthGate allow="mfa_setup_required"><SetupMfaPage /></AuthGate> },
       {
         element: (
