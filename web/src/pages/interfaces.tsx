@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { usePermissions } from "@/hooks/use-cluster"
 import { interfaceTypeLabel } from "@/lib/dns"
+import { t } from "@/lib/i18n"
 
 /** IPv4 first, then IPv6; keep the server order inside a family. */
 function sortedAddresses(i: NetInterface) {
@@ -29,9 +30,9 @@ function Listener({ l }: { l: DnsListener }) {
         <StatusDot tone={ok ? "ok" : "error"} />
         <span className="font-mono">{l.address}</span>
         <span className="text-muted-foreground uppercase">{l.protocol}</span>
-        {ok && <span className="text-success">écoute</span>}
+        {ok && <span className="text-success">{t("écoute")}</span>}
       </div>
-      {!ok && <p className="max-w-64 pl-4 whitespace-normal text-destructive">{l.error || "erreur"}</p>}
+      {!ok && <p className="max-w-64 pl-4 whitespace-normal text-destructive">{l.error || t("erreur")}</p>}
     </div>
   )
 }
@@ -56,7 +57,7 @@ export default function InterfacesPage() {
   const perms = usePermissions()
   const canEdit = perms.can("config.write")
   // Why the switches are disabled: role first, then a read-only cluster node.
-  const lockHint = !perms.allowed("config.write") ? "Réservé aux administrateurs" : canEdit ? undefined : perms.hint
+  const lockHint = !perms.allowed("config.write") ? t("Réservé aux administrateurs") : canEdit ? undefined : perms.hint
   const list = useQuery(interfacesQuery)
   const [typeFilter, setTypeFilter] = React.useState<"all" | InterfaceType>("all")
   // Names whose DNS / DHCP switch has a request in flight (several can run at once).
@@ -81,19 +82,19 @@ export default function InterfacesPage() {
       )
       void qc.invalidateQueries({ queryKey: qk.interfaces })
       void qc.invalidateQueries({ queryKey: qk.dnsStatus })
-      if (!v.enabled) return void toast.success(`DNS désactivé sur ${v.name}.`)
+      if (!v.enabled) return void toast.success(t("DNS désactivé sur {name}.", { name: v.name }))
       const listeners = iface.dnsListeners ?? []
       const failed = listeners.filter((l) => l.state !== "listening")
       if (listeners.length === 0) {
-        toast.warning(`DNS activé sur ${v.name}, mais rien n'écoute encore`, {
-          description: "L'interface n'a pas d'adresse IP. Leazone écoutera dès qu'elle en aura une.",
+        toast.warning(t("DNS activé sur {name}, mais rien n'écoute encore", { name: v.name }), {
+          description: t("L'interface n'a pas d'adresse IP. Leazone écoutera dès qu'elle en aura une."),
         })
       } else if (failed.length > 0) {
-        toast.warning(`DNS activé sur ${v.name}, avec des erreurs`, {
-          description: failed.map((l) => `${l.address} ${l.protocol?.toUpperCase()} : ${l.error || "erreur"}`).join("\n"),
+        toast.warning(t("DNS activé sur {name}, avec des erreurs", { name: v.name }), {
+          description: failed.map((l) => t("{a} : {e}", { a: `${l.address} ${l.protocol?.toUpperCase()}`, e: l.error || t("erreur") })).join("\n"),
         })
       } else {
-        toast.success(`DNS activé sur ${v.name}.`)
+        toast.success(t("DNS activé sur {name}.", { name: v.name }))
       }
     },
   })
@@ -110,13 +111,13 @@ export default function InterfacesPage() {
       void qc.invalidateQueries({ queryKey: qk.interfaces })
       void qc.invalidateQueries({ queryKey: qk.dhcpStatus })
       void qc.invalidateQueries({ queryKey: qk.vlans })
-      if (!v.enabled) return void toast.success(`DHCP désactivé sur ${v.name}.`)
+      if (!v.enabled) return void toast.success(t("DHCP désactivé sur {name}.", { name: v.name }))
       const hasV4 = (iface.addresses ?? []).some((a) => a.family !== "ipv6")
       if (!hasV4)
-        toast.warning(`DHCP activé sur ${v.name}, sans adresse IPv4`, {
-          description: "Leazone ne peut répondre en direct que sur une interface qui a une IP dans le réseau de l'étendue.",
+        toast.warning(t("DHCP activé sur {name}, sans adresse IPv4", { name: v.name }), {
+          description: t("Leazone ne peut répondre en direct que sur une interface qui a une IP dans le réseau de l'étendue."),
         })
-      else toast.success(`DHCP activé sur ${v.name}.`, { description: "Les étendues en mode direct sur cette interface répondent aux clients." })
+      else toast.success(t("DHCP activé sur {name}.", { name: v.name }), { description: t("Les étendues en mode direct sur cette interface répondent aux clients.") })
     },
   })
 
@@ -127,7 +128,7 @@ export default function InterfacesPage() {
     () => [
       {
         accessorKey: "name",
-        header: ({ column }) => <SortHeader column={column} title="Nom" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Nom")} />,
         cell: ({ row }) => {
           const i = row.original
           return (
@@ -138,10 +139,10 @@ export default function InterfacesPage() {
               </div>
               {(i.parent || i.present === false) && (
                 <div className="flex items-center gap-2">
-                  {i.parent && <span className="text-xs text-muted-foreground">sur {i.parent}</span>}
+                  {i.parent && <span className="text-xs text-muted-foreground">{t("sur {name}", { name: i.parent })}</span>}
                   {i.present === false && (
                     <Badge variant="outline" className="border-warning/50 text-warning">
-                      absente de l'hôte
+                      {t("absente de l'hôte")}
                     </Badge>
                   )}
                 </div>
@@ -153,18 +154,18 @@ export default function InterfacesPage() {
       {
         id: "type",
         accessorFn: (i) => interfaceTypeLabel[i.type ?? "other"],
-        header: ({ column }) => <SortHeader column={column} title="Type" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Type")} />,
         cell: ({ getValue }) => <Badge variant="outline">{getValue() as string}</Badge>,
       },
       {
         id: "up",
-        accessorFn: (i) => (i.up ? "active" : "inactive"),
-        header: ({ column }) => <SortHeader column={column} title="État" />,
+        accessorFn: (i) => (i.up ? t("active") : t("inactive")),
+        header: ({ column }) => <SortHeader column={column} title={t("État")} />,
         enableGlobalFilter: false,
         cell: ({ row }) => (
           <StatusDot
             tone={row.original.up ? "ok" : "off"}
-            label={<span className="text-sm">{row.original.up ? "Active" : "Inactive"}</span>}
+            label={<span className="text-sm">{row.original.up ? t("Active") : t("Inactive")}</span>}
           />
         ),
       },
@@ -176,11 +177,11 @@ export default function InterfacesPage() {
       {
         id: "addresses",
         accessorFn: (i) => sortedAddresses(i).map((a) => `${a.address} ${a.network}`).join(" "),
-        header: "Adresses",
+        header: t("Adresses"),
         enableSorting: false,
         cell: ({ row }) => {
           const addrs = sortedAddresses(row.original)
-          if (addrs.length === 0) return <span className="text-sm text-muted-foreground">aucune IP</span>
+          if (addrs.length === 0) return <span className="text-sm text-muted-foreground">{t("aucune IP")}</span>
           return (
             <div className="space-y-0.5">
               {addrs.map((a) => (
@@ -206,7 +207,7 @@ export default function InterfacesPage() {
                 checked={!!i.dnsEnabled}
                 disabled={!canEdit || (!!i.name && pendingDns.has(i.name))}
                 onCheckedChange={(v) => i.name && mutate({ name: i.name, enabled: v })}
-                aria-label={`DNS sur ${i.name}`}
+                aria-label={t("DNS sur {name}", { name: i.name ?? "" })}
               />
             </WithTooltip>
           )
@@ -225,7 +226,7 @@ export default function InterfacesPage() {
                 checked={!!i.dhcpEnabled}
                 disabled={!canEdit || (!!i.name && pendingDhcp.has(i.name)) || i.type === "loopback"}
                 onCheckedChange={(v) => i.name && mutateDhcp({ name: i.name, enabled: v })}
-                aria-label={`DHCP sur ${i.name}`}
+                aria-label={t("DHCP sur {name}", { name: i.name ?? "" })}
               />
             </WithTooltip>
           )
@@ -233,16 +234,16 @@ export default function InterfacesPage() {
       },
       {
         id: "listeners",
-        header: "Écoute DNS",
+        header: t("Écoute DNS"),
         enableSorting: false,
         enableGlobalFilter: false,
         cell: ({ row }) => {
           const i = row.original
           if (!i.dnsEnabled) return <span className="text-sm text-muted-foreground">—</span>
-          if (i.present === false) return <span className="text-xs text-muted-foreground">interface absente</span>
+          if (i.present === false) return <span className="text-xs text-muted-foreground">{t("interface absente")}</span>
           const ls = i.dnsListeners ?? []
           if (ls.length === 0)
-            return <span className="text-xs text-warning">aucune écoute (pas d'adresse IP)</span>
+            return <span className="text-xs text-warning">{t("aucune écoute (pas d'adresse IP)")}</span>
           return (
             <div className="space-y-1">
               {ls.map((l) => (
@@ -271,8 +272,8 @@ export default function InterfacesPage() {
   return (
     <>
       <PageHeader
-        title="Interfaces"
-        description="Les VLAN se créent sur l'hôte (netplan ou systemd-networkd) ; Leazone ne fait que les détecter, en quelques secondes."
+        title={t("Interfaces")}
+        description={t("Les VLAN se créent sur l'hôte (netplan ou systemd-networkd) ; Leazone ne fait que les détecter, en quelques secondes.")}
       />
       <DhcpStatusBanner />
       <DataTable
@@ -283,16 +284,16 @@ export default function InterfacesPage() {
         onRetry={() => void list.refetch()}
         retrying={list.isFetching}
         getRowId={(i) => i.name ?? String(i.index)}
-        searchPlaceholder="Rechercher une interface, une IP…"
+        searchPlaceholder={t("Rechercher une interface, une IP…")}
         initialSorting={[{ id: "name", desc: false }]}
-        empty="Aucune interface détectée."
+        empty={t("Aucune interface détectée.")}
         toolbar={
           <Select value={filter} onValueChange={(v) => setTypeFilter(v as "all" | InterfaceType)}>
-            <SelectTrigger className="w-44" aria-label="Filtrer par type">
+            <SelectTrigger className="w-44" aria-label={t("Filtrer par type")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Tous les types</SelectItem>
+              <SelectItem value="all">{t("Tous les types")}</SelectItem>
               {types.map((t) => (
                 <SelectItem key={t} value={t}>
                   {interfaceTypeLabel[t]}

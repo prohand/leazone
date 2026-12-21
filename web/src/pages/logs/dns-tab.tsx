@@ -31,6 +31,7 @@ import { isIPOrCidr } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import { LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
 import { LOCALE } from "@/lib/format"
+import { t, tr } from "@/lib/i18n"
 
 type Page = ApiResponse<"/logs/dns", "get">
 const COLS = 9
@@ -101,46 +102,46 @@ export function DnsTab() {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder="Nom (ex. : google)" label="Filtrer par nom" className="col-span-2 sm:w-56" mono />
+        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("Nom (ex. : google)")} label={t("Filtrer par nom")} className="col-span-2 sm:w-56" mono />
         <UrlTextFilter
           name="client"
           params={params}
           setParam={setParam}
-          placeholder="Client (IP ou réseau)"
-          label="Filtrer par client"
+          placeholder={t("Client (IP ou réseau)")}
+          label={t("Filtrer par client")}
           className="col-span-2 sm:w-60"
           mono
           validate={validClient}
         />
-        <UrlSelect name="type" params={params} setParam={setParam} label="Type demandé" allLabel="Tous types demandés" options={queryTypes.map((t) => ({ value: t, label: t }))} />
+        <UrlSelect name="type" params={params} setParam={setParam} label={t("Type demandé")} allLabel={t("Tous types demandés")} options={queryTypes.map((t) => ({ value: t, label: t }))} />
         <UrlSelect
           name="rcode"
           params={params}
           setParam={setParam}
-          label="Réponse"
-          allLabel="Toutes réponses"
+          label={t("Réponse")}
+          allLabel={t("Toutes réponses")}
           options={rcodes.map((r) => ({ value: r, label: r }))}
         />
         <UrlSelect
           name="source"
           params={params}
           setParam={setParam}
-          label="Source"
-          allLabel="Toutes sources"
+          label={t("Source")}
+          allLabel={t("Toutes sources")}
           options={dnsSources.map((s) => ({ value: s, label: dnsSourceLabel[s] }))}
         />
         <PeriodFilter params={params} setParam={setParam} />
         <div className="col-span-2 flex items-center gap-2">
           <Switch id="dns-cname" checked={filters.cname} onCheckedChange={(v) => setParam({ cname: v ? "1" : undefined })} />
           <Label htmlFor="dns-cname" className="font-normal whitespace-nowrap">
-            Alias (CNAME)
+            {t("Alias (CNAME)")}
           </Label>
-          <HelpTip label="Aide : filtre Alias (CNAME)">{cnameHelp}</HelpTip>
+          <HelpTip label={t("Aide : filtre Alias (CNAME)")}>{cnameHelp}</HelpTip>
         </div>
         <div className="flex items-center gap-2 sm:ml-auto">
           <Switch id="dns-live" checked={live} onCheckedChange={(v) => setParam({ live: v ? "1" : undefined })} />
           <Label htmlFor="dns-live" className="font-normal whitespace-nowrap">
-            Suivre en direct
+            {t("Suivre en direct")}
           </Label>
           {live && <Radio className="size-4 animate-pulse text-success motion-reduce:animate-none" aria-hidden />}
         </div>
@@ -148,7 +149,7 @@ export function DnsTab() {
 
       {settings.data && settings.data.dnsQueries === false && (
         <p className="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-sm" data-testid="dns-log-off">
-          Le journal des requêtes DNS est désactivé : rien de nouveau n'est enregistré (voir « Conservation »).
+          {t("Le journal des requêtes DNS est désactivé : rien de nouveau n'est enregistré (voir « Conservation »).")}
         </p>
       )}
 
@@ -156,24 +157,24 @@ export function DnsTab() {
         <Table stacked>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead>Heure</TableHead>
-              <TableHead>Client</TableHead>
-              <TableHead>Nom</TableHead>
+              <TableHead>{tr("Heure", "Time")}</TableHead>
+              <TableHead>{t("Client")}</TableHead>
+              <TableHead>{t("Nom")}</TableHead>
               <TableHead>
                 <span className="inline-flex items-center gap-1">
-                  Type demandé <HelpTip label="Aide : type demandé">{typeHelp}</HelpTip>
+                  {t("Type demandé")} <HelpTip label={t("Aide : type demandé")}>{typeHelp}</HelpTip>
                 </span>
               </TableHead>
-              <TableHead>Réponse</TableHead>
-              <TableHead>Source</TableHead>
-              <TableHead className="text-right">Latence</TableHead>
+              <TableHead>{t("Réponse")}</TableHead>
+              <TableHead>{t("Source")}</TableHead>
+              <TableHead className="text-right">{t("Latence")}</TableHead>
               <TableHead>
                 <span className="inline-flex items-center gap-1">
-                  Première réponse <HelpTip label="Aide : première réponse">{answerHelp}</HelpTip>
+                  {t("Première réponse")} <HelpTip label={t("Aide : première réponse")}>{answerHelp}</HelpTip>
                 </span>
               </TableHead>
               <TableHead>
-                <span className="sr-only">Actions</span>
+                <span className="sr-only">{t("Actions")}</span>
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -181,7 +182,7 @@ export function DnsTab() {
             {!clientOk ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={COLS} className="h-24 text-center text-muted-foreground">
-                  Filtre client non valide : corrigez-le ou effacez-le.
+                  {t("Filtre client non valide : corrigez-le ou effacez-le.")}
                 </TableCell>
               </TableRow>
             ) : logs.isPending ? (
@@ -203,7 +204,7 @@ export function DnsTab() {
             ) : rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={COLS} className="h-24 text-center text-muted-foreground">
-                  {filtered ? "Aucune requête pour ces filtres." : "Aucune requête pour l'instant."}
+                  {filtered ? t("Aucune requête pour ces filtres.") : t("Aucune requête pour l'instant.")}
                 </TableCell>
               </TableRow>
             ) : (
@@ -220,25 +221,22 @@ export function DnsTab() {
 
 const typeHelp = (
   <>
-    Le type que le client a demandé (A, AAAA, HTTPS…), pas celui de la réponse. Un navigateur demande souvent A, AAAA et
-    HTTPS pour chaque site.
+    {t("Le type que le client a demandé (A, AAAA, HTTPS…), pas celui de la réponse. Un navigateur demande souvent A, AAAA et HTTPS pour chaque site.")}
   </>
 )
 const answerHelp = (
   <>
-    Le premier enregistrement renvoyé. Son type est écrit devant quand il diffère du type demandé : « CNAME … » veut dire
-    que le nom est un alias vers un autre nom.
+    {t("Le premier enregistrement renvoyé. Son type est écrit devant quand il diffère du type demandé : « CNAME … » veut dire que le nom est un alias vers un autre nom.")}
   </>
 )
 const cnameHelp = (
   <>
-    Montre les requêtes dont la réponse commence par un alias (CNAME), quel que soit le type demandé. Les clients demandent
-    rarement un CNAME eux-mêmes : le filtre « Type demandé » sur CNAME est donc presque toujours vide.
+    {t("Montre les requêtes dont la réponse commence par un alias (CNAME), quel que soit le type demandé. Les clients demandent rarement un CNAME eux-mêmes : le filtre « Type demandé » sur CNAME est donc presque toujours vide.")}
   </>
 )
 
 const validClient = (v: string) =>
-  isIPOrCidr(v) ? null : "Adresse IP ou réseau non valide (ex. : 192.168.1.10 ou 192.168.1.0/24)."
+  isIPOrCidr(v) ? null : t("Adresse IP ou réseau non valide (ex. : 192.168.1.10 ou 192.168.1.0/24).")
 
 function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, string | undefined>) => void }) {
   const perms = usePermissions()
@@ -252,12 +250,12 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
   const canAllow = canRule && e.source === "blocked"
   return (
     <TableRow data-testid="dns-row">
-      <TableCell label="Heure" className="text-xs">
+      <TableCell label={tr("Heure", "Time")} className="text-xs">
         <TimeCell value={e.time} />
       </TableCell>
-      <TableCell label="Client" className="text-xs whitespace-nowrap">
+      <TableCell label={t("Client")} className="text-xs whitespace-nowrap">
         {e.client ? (
-          <Link to={clientPath({ ip: e.client })} className="font-mono hover:underline" title="Fiche du client">
+          <Link to={clientPath({ ip: e.client })} className="font-mono hover:underline" title={t("Fiche du client")}>
             {e.client}
           </Link>
         ) : (
@@ -269,34 +267,34 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
           </span>
         )}
       </TableCell>
-      <TableCell label="Nom" className="max-w-72 truncate font-mono text-xs" title={e.name}>
+      <TableCell label={t("Nom")} className="max-w-72 truncate font-mono text-xs" title={e.name}>
         {e.name}
       </TableCell>
-      <TableCell label="Type" className="text-xs">{e.type}</TableCell>
-      <TableCell label="Réponse">
+      <TableCell label={t("Type")} className="text-xs">{e.type}</TableCell>
+      <TableCell label={t("Réponse")}>
         {e.rcode && (
           <Badge variant="outline" className={cn("font-mono text-[11px]", rcodeClass(e.rcode))}>
             {e.rcode}
           </Badge>
         )}
       </TableCell>
-      <TableCell label="Source">
+      <TableCell label={t("Source")}>
         {e.source && (
           <Badge variant="outline" className={dnsSourceClass[e.source]}>
             {dnsSourceLabel[e.source] ?? e.source}
           </Badge>
         )}
       </TableCell>
-      <TableCell label="Latence" className="text-right text-xs whitespace-nowrap tabular-nums">
+      <TableCell label={t("Latence")} className="text-right text-xs whitespace-nowrap tabular-nums">
         {typeof e.latencyMs === "number" ? `${e.latencyMs.toLocaleString(LOCALE, { maximumFractionDigits: e.latencyMs < 10 ? 1 : 0 })} ms` : "—"}
       </TableCell>
-      <TableCell label="1re réponse" data-empty={e.answer ? undefined : ""} className="max-w-56 truncate font-mono text-xs text-muted-foreground" title={e.answer}>
+      <TableCell label={t("1re réponse")} data-empty={e.answer ? undefined : ""} className="max-w-56 truncate font-mono text-xs text-muted-foreground" title={e.answer}>
         {e.answer || "—"}
       </TableCell>
-      <TableCell label="Actions" className="text-right">
+      <TableCell label={t("Actions")} className="text-right">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={`Actions pour ${e.name}`}>
+            <Button variant="ghost" size="icon-sm" aria-label={t("Actions pour {ip}", { ip: e.name ?? "" })}>
               <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
@@ -304,23 +302,23 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
             <DropdownMenuLabel className="truncate font-mono text-xs">{e.name}</DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => onFilter({ client: e.client })} disabled={!e.client}>
-              <Filter /> Filtrer sur ce client
+              <Filter /> {t("Filtrer sur ce client")}
             </DropdownMenuItem>
             {e.client && (
               <DropdownMenuItem asChild>
                 <Link to={clientPath({ ip: e.client })}>
-                  <MonitorSmartphone /> Fiche du client
+                  <MonitorSmartphone /> {t("Fiche du client")}
                 </Link>
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={() => onFilter({ q: (e.name ?? "").replace(/\.$/, "") })}>
-              <TextSearch /> Filtrer sur ce nom
+              <TextSearch /> {t("Filtrer sur ce nom")}
             </DropdownMenuItem>
             {canBlock && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={() => setConfirm("deny")}>
-                  <Ban /> Bloquer ce domaine…
+                  <Ban /> {t("Bloquer ce domaine…")}
                 </DropdownMenuItem>
               </>
             )}
@@ -328,7 +326,7 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setConfirm("allow")}>
-                  <CircleCheck /> Autoriser ce domaine…
+                  <CircleCheck /> {t("Autoriser ce domaine…")}
                 </DropdownMenuItem>
               </>
             )}
@@ -338,15 +336,22 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
           <ConfirmDialog
             open
             onOpenChange={(o) => !o && setConfirm(null)}
-            title={`Autoriser ${domain} ?`}
+            title={t("Autoriser {name} ?", { name: domain ?? "" })}
             description={
-              <>
-                Le domaine <span className="font-mono break-all">{domain}</span> et tous ses sous-domaines (
-                <span className="font-mono break-all">*.{domain}</span>) seront ajoutés à la liste blanche : ils ne seront plus jamais
-                bloqués, même s'ils sont dans une liste. Vous pourrez le retirer dans Blocage › Liste blanche.
-              </>
+              tr(
+                <>
+                  Le domaine <span className="font-mono break-all">{domain}</span> et tous ses sous-domaines (
+                  <span className="font-mono break-all">*.{domain}</span>) seront ajoutés à la liste blanche : ils ne seront plus jamais
+                  bloqués, même s'ils sont dans une liste. Vous pourrez le retirer dans Blocage › Liste blanche.
+                </>,
+                <>
+                  The domain <span className="font-mono break-all">{domain}</span> and all its subdomains (
+                  <span className="font-mono break-all">*.{domain}</span>) will be added to the allow list: they will never be blocked
+                  again, even if they are in a blocklist. You can remove it in Blocking › Allow list.
+                </>,
+              )
             }
-            confirmLabel="Autoriser"
+            confirmLabel={t("Autoriser")}
             onConfirm={() => addRule.mutateAsync({ domain: domain!, kind: "allow" })}
           />
         )}
@@ -354,15 +359,22 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
           <ConfirmDialog
             open
             onOpenChange={(o) => !o && setConfirm(null)}
-            title={`Bloquer ${domain} ?`}
+            title={t("Bloquer {name} ?", { name: domain ?? "" })}
             description={
-              <>
-                Le domaine <span className="font-mono break-all">{domain}</span> et tous ses sous-domaines (
-                <span className="font-mono break-all">*.{domain}</span>) seront ajoutés à la liste noire : ils ne seront plus résolus pour
-                tous les clients concernés par le blocage. Vous pourrez le retirer dans Blocage › Liste noire.
-              </>
+              tr(
+                <>
+                  Le domaine <span className="font-mono break-all">{domain}</span> et tous ses sous-domaines (
+                  <span className="font-mono break-all">*.{domain}</span>) seront ajoutés à la liste noire : ils ne seront plus résolus pour
+                  tous les clients concernés par le blocage. Vous pourrez le retirer dans Blocage › Liste noire.
+                </>,
+                <>
+                  The domain <span className="font-mono break-all">{domain}</span> and all its subdomains (
+                  <span className="font-mono break-all">*.{domain}</span>) will be added to the deny list: they will no longer be resolved
+                  for any client that blocking applies to. You can remove it in Blocking › Deny list.
+                </>,
+              )
             }
-            confirmLabel="Bloquer"
+            confirmLabel={t("Bloquer")}
             destructive
             onConfirm={() => addRule.mutateAsync({ domain: domain!, kind: "deny" })}
           />

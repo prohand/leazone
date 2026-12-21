@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { formatDate, formatRelative } from "@/lib/format"
+import { t } from "@/lib/i18n"
 
 export function PasskeysTab() {
   const qc = useQueryClient()
@@ -39,7 +40,7 @@ export function PasskeysTab() {
   }
 
   const onEnrolled = (r: MfaEnrollResult) => {
-    toast.success("Passkey ajoutée.")
+    toast.success(t("Passkey ajoutée."))
     refresh()
     if (r.recoveryCodes?.length) setCodes(r.recoveryCodes)
   }
@@ -47,7 +48,7 @@ export function PasskeysTab() {
   const remove = useMutation({
     mutationFn: (id: string) => api.delete("/me/passkeys/{id}", { params: { id } }),
     onSuccess: () => {
-      toast.success("Passkey supprimée.")
+      toast.success(t("Passkey supprimée."))
       refresh()
     },
   })
@@ -58,19 +59,19 @@ export function PasskeysTab() {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Ajouter une passkey</CardTitle>
+          <CardTitle>{t("Ajouter une passkey")}</CardTitle>
           <CardDescription>
-            Une passkey remplace le mot de passe : empreinte, visage, code de l'appareil ou clé de sécurité.
+            {t("Une passkey remplace le mot de passe : empreinte, visage, code de l'appareil ou clé de sécurité.")}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <PasskeyRegister onEnrolled={onEnrolled} submitLabel="Ajouter" />
+          <PasskeyRegister onEnrolled={onEnrolled} submitLabel={t("Ajouter")} />
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Mes passkeys</CardTitle>
+          <CardTitle>{t("Mes passkeys")}</CardTitle>
         </CardHeader>
         <CardContent>
           {list.isPending ? (
@@ -78,7 +79,7 @@ export function PasskeysTab() {
           ) : list.isError ? (
             <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
           ) : items.length === 0 ? (
-            <EmptyState icon={Fingerprint} title="Aucune passkey" description="Ajoutez-en une ci-dessus." />
+            <EmptyState icon={Fingerprint} title={t("Aucune passkey")} description={t("Ajoutez-en une ci-dessus.")} />
           ) : (
             <ul className="divide-y rounded-lg border">
               {items.map((p) => (
@@ -91,23 +92,23 @@ export function PasskeysTab() {
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Badge variant="secondary">
-                              <Cloud /> Synchronisée
+                              <Cloud /> {t("Synchronisée")}
                             </Badge>
                           </TooltipTrigger>
-                          <TooltipContent>Copiée dans un gestionnaire de mots de passe ou un compte cloud.</TooltipContent>
+                          <TooltipContent>{t("Copiée dans un gestionnaire de mots de passe ou un compte cloud.")}</TooltipContent>
                         </Tooltip>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Créée le {formatDate(p.createdAt)} · Dernière utilisation : {formatRelative(p.lastUsedAt)}
+                      {t("Créée le {d} · Dernière utilisation : {r}", { d: formatDate(p.createdAt), r: formatRelative(p.lastUsedAt) })}
                     </p>
                   </div>
                   <div className="flex gap-2">
                     <Button variant="outline" size="sm" onClick={() => setRenaming(p)}>
-                      <Pencil /> Renommer
+                      <Pencil /> {t("Renommer")}
                     </Button>
                     <Button variant="outline" size="sm" onClick={() => setDeleting(p)}>
-                      <Trash2 /> Supprimer
+                      <Trash2 /> {t("Supprimer")}
                     </Button>
                   </div>
                 </li>
@@ -121,9 +122,9 @@ export function PasskeysTab() {
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
-        title="Supprimer cette passkey ?"
-        description={`« ${deleting?.name ?? ""} » ne pourra plus servir à vous connecter.`}
-        confirmLabel="Supprimer"
+        title={t("Supprimer cette passkey ?")}
+        description={t("« {name} » ne pourra plus servir à vous connecter.", { name: deleting?.name ?? "" })}
+        confirmLabel={t("Supprimer")}
         destructive
         onConfirm={() => deleting?.id && remove.mutateAsync(deleting.id)}
       />
@@ -138,7 +139,7 @@ function RenameDialog({ passkey, onClose, onDone }: { passkey: Passkey | null; o
   const rename = useMutation({
     mutationFn: () => api.patch("/me/passkeys/{id}", { params: { id: passkey?.id ?? "" }, body: { name: name.trim() } }),
     onSuccess: () => {
-      toast.success("Passkey renommée.")
+      toast.success(t("Passkey renommée."))
       onDone()
       onClose()
     },
@@ -154,19 +155,19 @@ function RenameDialog({ passkey, onClose, onDone }: { passkey: Passkey | null; o
           className="space-y-4"
         >
           <DialogHeader>
-            <DialogTitle>Renommer la passkey</DialogTitle>
+            <DialogTitle>{t("Renommer la passkey")}</DialogTitle>
           </DialogHeader>
           <div className="space-y-2">
-            <Label htmlFor="rename-passkey">Nom</Label>
+            <Label htmlFor="rename-passkey">{t("Nom")}</Label>
             <Input id="rename-passkey" value={name} maxLength={64} autoFocus onChange={(e) => setName(e.target.value)} />
           </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={!name.trim() || rename.isPending}>
               {rename.isPending && <Loader2 className="animate-spin" />}
-              Enregistrer
+              {t("Enregistrer")}
             </Button>
           </DialogFooter>
         </form>

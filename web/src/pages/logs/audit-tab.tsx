@@ -16,37 +16,37 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useDebounced } from "@/hooks/use-debounced"
 import { useCurrentUser } from "@/hooks/use-session"
 import { formatDateTime } from "@/lib/format"
-import { t } from "@/lib/i18n"
+import { t, tr } from "@/lib/i18n"
 import { can } from "@/lib/permissions"
 
 /* Action prefixes written by the server (grep of the audit calls in internal/). */
 const actionFilters = [
-  { value: "all", label: "Toutes les actions" },
-  { value: "auth.", label: "Connexions (auth.)" },
-  { value: "session.", label: "Sessions (session.)" },
-  { value: "user.", label: "Utilisateurs (user.)" },
-  { value: "passkey.", label: "Passkeys (passkey.)" },
-  { value: "totp.", label: "Codes à usage unique (totp.)" },
-  { value: "recovery_codes.", label: "Codes de secours (recovery_codes.)" },
-  { value: "sso.", label: "Connexion unique (sso.)" },
-  { value: "token.", label: "Jetons d'API (token.)" },
-  { value: "settings.", label: "Paramètres (settings.)" },
-  { value: "tls.", label: "Certificat HTTPS (tls.)" },
-  { value: "modules.", label: "Modules (modules.)" },
-  { value: "interface.", label: "Interfaces (interface.)" },
-  { value: "vlan.", label: "VLAN (vlan.)" },
-  { value: "dns.", label: "DNS (dns.)" },
-  { value: "dnssec.", label: "DNSSEC (dnssec.)" },
-  { value: "dhcp.", label: "DHCP (dhcp.)" },
-  { value: "blocking.", label: "Blocage (blocking.)" },
-  { value: "logs.", label: "Journaux (logs.)" },
-  { value: "backup.", label: "Sauvegardes (backup.)" },
-  { value: "history.", label: "Historique (history.)" },
-  { value: "import.", label: "Import (import.)" },
-  { value: "notify.", label: "Notifications (notify.)" },
-  { value: "setup.", label: "Premier démarrage (setup.)" },
-  { value: "system.", label: "Système (system.)" },
-  { value: "cluster.", label: "Haute disponibilité (cluster.)" },
+  { value: "all", label: t("Toutes les actions") },
+  { value: "auth.", label: t("Connexions (auth.)") },
+  { value: "session.", label: t("Sessions (session.)") },
+  { value: "user.", label: t("Utilisateurs (user.)") },
+  { value: "passkey.", label: t("Passkeys (passkey.)") },
+  { value: "totp.", label: t("Codes à usage unique (totp.)") },
+  { value: "recovery_codes.", label: t("Codes de secours (recovery_codes.)") },
+  { value: "sso.", label: t("Connexion unique (sso.)") },
+  { value: "token.", label: t("Jetons d'API (token.)") },
+  { value: "settings.", label: t("Paramètres (settings.)") },
+  { value: "tls.", label: t("Certificat HTTPS (tls.)") },
+  { value: "modules.", label: t("Modules (modules.)") },
+  { value: "interface.", label: t("Interfaces (interface.)") },
+  { value: "vlan.", label: t("VLAN (vlan.)") },
+  { value: "dns.", label: t("DNS (dns.)") },
+  { value: "dnssec.", label: t("DNSSEC (dnssec.)") },
+  { value: "dhcp.", label: t("DHCP (dhcp.)") },
+  { value: "blocking.", label: t("Blocage (blocking.)") },
+  { value: "logs.", label: t("Journaux (logs.)") },
+  { value: "backup.", label: t("Sauvegardes (backup.)") },
+  { value: "history.", label: t("Historique (history.)") },
+  { value: "import.", label: t("Import (import.)") },
+  { value: "notify.", label: t("Notifications (notify.)") },
+  { value: "setup.", label: t("Premier démarrage (setup.)") },
+  { value: "system.", label: t("Système (system.)") },
+  { value: "cluster.", label: t("Haute disponibilité (cluster.)") },
 ]
 
 /** Readable label of the most common actions; the raw code stays visible next to it. */
@@ -189,7 +189,7 @@ export function AuditTab() {
   })
 
   if (!isAdmin) {
-    return <EmptyState icon={Lock} title="Réservé aux administrateurs" description="Le journal d'audit n'est visible que par les administrateurs." />
+    return <EmptyState icon={Lock} title={t("Réservé aux administrateurs")} description={t("Le journal d'audit n'est visible que par les administrateurs.")} />
   }
 
   const rows = audit.data?.pages.flatMap((p) => p.items ?? []) ?? []
@@ -202,14 +202,14 @@ export function AuditTab() {
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Acteur, action, cible…"
+            placeholder={t("Acteur, action, cible…")}
             className="pl-8"
-            aria-label="Rechercher dans le journal"
+            aria-label={t("Rechercher dans le journal")}
             data-table-search=""
           />
         </div>
         <Select value={action} onValueChange={setAction}>
-          <SelectTrigger className="w-full sm:w-auto sm:min-w-56" aria-label="Filtrer par action">
+          <SelectTrigger className="w-full sm:w-auto sm:min-w-56" aria-label={t("Filtrer par action")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="max-h-80">
@@ -226,12 +226,12 @@ export function AuditTab() {
         <Table stacked>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead>Date</TableHead>
-              <TableHead>Acteur</TableHead>
-              <TableHead>Action</TableHead>
-              <TableHead>Cible</TableHead>
-              <TableHead>Adresse IP</TableHead>
-              <TableHead>Résultat</TableHead>
+              <TableHead>{t("Date")}</TableHead>
+              <TableHead>{t("Acteur")}</TableHead>
+              <TableHead>{t("Action")}</TableHead>
+              <TableHead>{t("Cible")}</TableHead>
+              <TableHead>{t("Adresse IP")}</TableHead>
+              <TableHead>{t("Résultat")}</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
@@ -255,7 +255,7 @@ export function AuditTab() {
             ) : rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
-                  Aucune entrée.
+                  {t("Aucune entrée.")}
                 </TableCell>
               </TableRow>
             ) : (
@@ -267,12 +267,12 @@ export function AuditTab() {
 
       <div className="flex items-center justify-between">
         <p className="text-xs text-muted-foreground">
-          {rows.length} entrée{rows.length > 1 ? "s" : ""}
+          {tr(`${rows.length} entrée${rows.length > 1 ? "s" : ""}`, `${rows.length} ${rows.length === 1 ? "entry" : "entries"}`)}
         </p>
         {audit.hasNextPage && (
           <Button variant="outline" onClick={() => audit.fetchNextPage()} disabled={audit.isFetchingNextPage}>
             {audit.isFetchingNextPage && <Loader2 className="animate-spin" />}
-            Charger plus
+            {t("Charger plus")}
           </Button>
         )}
       </div>
@@ -284,34 +284,34 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
   const hasDetails = e.details && Object.keys(e.details).length > 0
   return (
     <TableRow>
-      <TableCell label="Date" className="whitespace-nowrap">{formatDateTime(e.ts)}</TableCell>
-      <TableCell label="Acteur" className="font-medium">{e.actor || "—"}</TableCell>
-      <TableCell label="Action">
+      <TableCell label={t("Date")} className="whitespace-nowrap">{formatDateTime(e.ts)}</TableCell>
+      <TableCell label={t("Acteur")} className="font-medium">{e.actor || "—"}</TableCell>
+      <TableCell label={t("Action")}>
         {e.action && actionLabel[e.action] ? (
           <div className="min-w-0">
-            <span className="block">{actionLabel[e.action]}</span>
+            <span className="block">{t(actionLabel[e.action])}</span>
             <span className="block font-mono text-[11px] text-muted-foreground">{e.action}</span>
           </div>
         ) : (
           <span className="font-mono text-xs">{e.action || "—"}</span>
         )}
       </TableCell>
-      <TableCell label="Cible" data-empty={e.target ? undefined : ""} className="max-w-48 truncate" title={e.target}>
+      <TableCell label={t("Cible")} data-empty={e.target ? undefined : ""} className="max-w-48 truncate" title={e.target}>
         {e.target || "—"}
       </TableCell>
-      <TableCell label="Adresse IP" data-empty={e.ip ? undefined : ""} className="font-mono text-xs">{e.ip || "—"}</TableCell>
-      <TableCell label="Résultat">
+      <TableCell label={t("Adresse IP")} data-empty={e.ip ? undefined : ""} className="font-mono text-xs">{e.ip || "—"}</TableCell>
+      <TableCell label={t("Résultat")}>
         {e.result === "failure" ? (
-          <Badge variant="destructive">Échec</Badge>
+          <Badge variant="destructive">{t("Échec")}</Badge>
         ) : (
-          <Badge variant="secondary">Succès</Badge>
+          <Badge variant="secondary">{t("Succès")}</Badge>
         )}
       </TableCell>
-      <TableCell data-empty={hasDetails ? undefined : ""} label="Détails" className="text-right">
+      <TableCell data-empty={hasDetails ? undefined : ""} label={t("Détails")} className="text-right">
         {hasDetails && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Détails">
+              <Button variant="ghost" size="icon-sm" aria-label={t("Détails")}>
                 <Info />
               </Button>
             </PopoverTrigger>

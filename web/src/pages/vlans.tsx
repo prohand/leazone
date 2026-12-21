@@ -28,6 +28,7 @@ import { WriteGuard } from "@/components/read-only"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, countLabel, vlanLabel } from "@/lib/dhcp"
 import { fieldError, formError } from "@/lib/errors"
+import { t, tr } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 type Editing = { id: string | null; vlanId?: number; name?: string; lockId?: boolean }
@@ -52,7 +53,7 @@ export default function VlansPage() {
   const remove = useMutation({
     mutationFn: (id: string) => api.delete("/vlans/{id}", { params: { id } }),
     onSuccess: () => {
-      toast.success("Nom du VLAN supprimé.")
+      toast.success(t("Nom du VLAN supprimé."))
       void qc.invalidateQueries({ queryKey: qk.vlans })
     },
   })
@@ -67,18 +68,18 @@ export default function VlansPage() {
   return (
     <>
       <PageHeader
-        title="VLAN"
-        description="Remplissage des étendues DHCP, VLAN par VLAN. Actualisé toutes les 10 secondes."
+        title={tr("VLAN", "VLANs")}
+        description={t("Remplissage des étendues DHCP, VLAN par VLAN. Actualisé toutes les 10 secondes.")}
         actions={
           perms.allowed("config.write") && (
             <WriteGuard className="gap-2">
               <Button variant="outline" asChild>
                 <Link to="/dhcp/scopes?new=1">
-                  <Plus /> Nouvelle étendue
+                  <Plus /> {t("Nouvelle étendue")}
                 </Link>
               </Button>
               <Button onClick={() => setEditing({ id: null })}>
-                <Tag /> Nommer un VLAN
+                <Tag /> {t("Nommer un VLAN")}
               </Button>
             </WriteGuard>
           )
@@ -92,12 +93,12 @@ export default function VlansPage() {
       ) : empty ? (
         <EmptyState
           icon={Layers}
-          title="Aucun VLAN"
-          description="Les VLAN de l'hôte (ex. : eno1.20) apparaissent ici tout seuls. Vous pouvez aussi nommer un VLAN servi par un relais."
+          title={t("Aucun VLAN")}
+          description={t("Les VLAN de l'hôte (ex. : eno1.20) apparaissent ici tout seuls. Vous pouvez aussi nommer un VLAN servi par un relais.")}
           action={
             canConfig && (
               <Button onClick={() => setEditing({ id: null })}>
-                <Tag /> Nommer un VLAN
+                <Tag /> {t("Nommer un VLAN")}
               </Button>
             )
           }
@@ -117,8 +118,8 @@ export default function VlansPage() {
           {untagged.length > 0 && (
             <Card className="gap-4">
               <CardHeader>
-                <CardTitle className="text-base">Sans VLAN</CardTitle>
-                <CardDescription>Étendues qui ne sont liées à aucun VLAN.</CardDescription>
+                <CardTitle className="text-base">{t("Sans VLAN")}</CardTitle>
+                <CardDescription>{t("Étendues qui ne sont liées à aucun VLAN.")}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 {untagged.map((s) => (
@@ -135,13 +136,13 @@ export default function VlansPage() {
         <ConfirmDialog
           open={!!deleting}
           onOpenChange={(o) => !o && setDeleting(null)}
-          title={`Supprimer le nom du VLAN ${deleting.vlanId} ?`}
+          title={t("Supprimer le nom du VLAN {n} ?", { n: deleting.vlanId ?? "" })}
           description={
             (deleting.scopes ?? []).length > 0
-              ? "Des étendues utilisent ce VLAN : le serveur refusera tant qu'elles existent."
-              : "Le VLAN reste visible s'il existe sur l'hôte, mais sans nom."
+              ? t("Des étendues utilisent ce VLAN : le serveur refusera tant qu'elles existent.")
+              : t("Le VLAN reste visible s'il existe sur l'hôte, mais sans nom.")
           }
-          confirmLabel="Supprimer"
+          confirmLabel={t("Supprimer")}
           destructive
           onConfirm={() => remove.mutateAsync(deleting.id ?? "")}
         />
@@ -169,32 +170,32 @@ function VlanCard({
     <Card className={cn("gap-4", alert && "border-destructive/50")} data-testid={`vlan-${v.vlanId}`}>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          {alert && <TriangleAlert className="size-4 text-destructive" aria-label="Alerte de remplissage" />}
+          {alert && <TriangleAlert className="size-4 text-destructive" aria-label={t("Alerte de remplissage")} />}
           {v.name ? (
             <span>{vlanLabel(v.vlanId, v.name)}</span>
           ) : (
             <span>
-              VLAN {v.vlanId} <span className="font-normal text-muted-foreground">(sans nom)</span>
+              VLAN {v.vlanId} <span className="font-normal text-muted-foreground">{t("(sans nom)")}</span>
             </span>
           )}
         </CardTitle>
         <CardDescription>
           {scopes.length === 0
-            ? "Aucune étendue"
-            : `${countLabel(scopes.length, "étendue", "étendues")} · ${activeLeasesLabel(active)}`}
+            ? t("Aucune étendue")
+            : `${countLabel(scopes.length, t("étendue"), t("étendues"))} · ${activeLeasesLabel(active)}`}
         </CardDescription>
         {canConfig && (
           <CardAction className="flex items-center gap-1">
             {v.name ? (
               <>
-                <Button variant="ghost" size="icon-sm" aria-label={`Renommer le VLAN ${v.vlanId}`} onClick={onName}>
+                <Button variant="ghost" size="icon-sm" aria-label={t("Renommer le VLAN {n}", { n: v.vlanId ?? "" })} onClick={onName}>
                   <Pencil />
                 </Button>
                 {v.id && (
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`Supprimer le nom du VLAN ${v.vlanId}`}
+                    aria-label={t("Supprimer le nom du VLAN {n}", { n: v.vlanId ?? "" })}
                     className="text-muted-foreground hover:text-destructive"
                     onClick={onDelete}
                   >
@@ -204,7 +205,7 @@ function VlanCard({
               </>
             ) : (
               <Button variant="outline" size="sm" onClick={onName}>
-                <Tag /> Nommer
+                <Tag /> {t("Nommer")}
               </Button>
             )}
           </CardAction>
@@ -215,21 +216,21 @@ function VlanCard({
           {ifaces.length === 0 ? (
             <p className="flex items-start gap-1.5 text-xs text-warning">
               <TriangleAlert className="mt-px size-3.5 shrink-0" />
-              <span>Absent de l'hôte : seul un relais peut servir ce VLAN.</span>
+              <span>{t("Absent de l'hôte : seul un relais peut servir ce VLAN.")}</span>
             </p>
           ) : (
             ifaces.map((i) => (
               <div key={i.name} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                 <span className="font-medium">{i.name}</span>
-                {i.parent && <span className="text-xs text-muted-foreground">sur {i.parent}</span>}
+                {i.parent && <span className="text-xs text-muted-foreground">{t("sur {name}", { name: i.parent })}</span>}
                 <Badge
                   variant="outline"
                   className={cn(i.dhcpEnabled ? "border-success/40 text-success" : "text-muted-foreground")}
                 >
-                  DHCP {i.dhcpEnabled ? "activé" : "désactivé"}
+                  DHCP {i.dhcpEnabled ? t("activé") : t("désactivé")}
                 </Badge>
                 <span className="w-full font-mono text-xs text-muted-foreground">
-                  {(i.addresses ?? []).length > 0 ? (i.addresses ?? []).join(", ") : "aucune IP"}
+                  {(i.addresses ?? []).length > 0 ? (i.addresses ?? []).join(", ") : t("aucune IP")}
                 </span>
               </div>
             ))
@@ -245,7 +246,7 @@ function VlanCard({
           canConfig && (
             <Button variant="outline" size="sm" asChild>
               <Link to={`/dhcp/scopes?new=1&vlan=${v.vlanId}`}>
-                <Plus /> Créer une étendue
+                <Plus /> {t("Créer une étendue")}
               </Link>
             </Button>
           )
@@ -260,7 +261,7 @@ function ScopeTile({ scope: s }: { scope: ScopeUsage }) {
   return (
     <Link
       to={`/dhcp/leases?scope=${encodeURIComponent(s.id ?? "")}`}
-      aria-label={`Baux de ${s.name}`}
+      aria-label={t("Baux de {name}", { name: s.name ?? "" })}
       className={cn(
         "block space-y-2 rounded-lg border p-3 transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
         s.alert && "border-destructive/50 bg-destructive/5 hover:bg-destructive/10",
@@ -268,7 +269,7 @@ function ScopeTile({ scope: s }: { scope: ScopeUsage }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{s.name}</span>
-        {s.enabled === false && <Badge variant="outline">désactivée</Badge>}
+        {s.enabled === false && <Badge variant="outline">{t("désactivée")}</Badge>}
         <ModeBadge mode={s.mode} />
       </div>
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -279,7 +280,7 @@ function ScopeTile({ scope: s }: { scope: ScopeUsage }) {
       </div>
       <ScopeUsageLine usage={s} />
       {s.alert && (
-        <p className="text-xs font-medium text-destructive">Au-dessus de {s.alertThreshold ?? 80} % : pensez à agrandir la plage.</p>
+        <p className="text-xs font-medium text-destructive">{t("Au-dessus de {n} % : pensez à agrandir la plage.", { n: s.alertThreshold ?? 80 })}</p>
       )}
     </Link>
   )
@@ -299,7 +300,7 @@ function VlanDialog({ editing, onOpenChange }: { editing: Editing | null; onOpen
     onSuccess: (_, body) => {
       void qc.invalidateQueries({ queryKey: qk.vlans })
       void qc.invalidateQueries({ queryKey: qk.scopes })
-      toast.success(`VLAN ${body.vlanId} nommé « ${body.name} ».`)
+      toast.success(t("VLAN {n} nommé « {name} ».", { n: body.vlanId ?? "", name: body.name ?? "" }))
       onOpenChange(false)
     },
   })
@@ -320,9 +321,9 @@ function VlanDialog({ editing, onOpenChange }: { editing: Editing | null; onOpen
     e.preventDefault()
     const e2: Record<string, string> = {}
     const n = Number(vlanId)
-    if (!/^\d+$/.test(vlanId.trim()) || n < 1 || n > 4094) e2.vlanId = "Numéro entre 1 et 4094."
-    if (!name.trim()) e2.name = "Obligatoire."
-    else if (name.trim().length > 64) e2.name = "64 caractères au plus."
+    if (!/^\d+$/.test(vlanId.trim()) || n < 1 || n > 4094) e2.vlanId = t("Numéro entre 1 et 4094.")
+    if (!name.trim()) e2.name = t("Obligatoire.")
+    else if (name.trim().length > 64) e2.name = t("64 caractères au plus.")
     setLocal(e2)
     if (Object.keys(e2).length === 0) save.mutate({ vlanId: n, name: name.trim() })
   }
@@ -332,13 +333,13 @@ function VlanDialog({ editing, onOpenChange }: { editing: Editing | null; onOpen
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>{editing?.id ? "Renommer le VLAN" : "Nommer un VLAN"}</DialogTitle>
+            <DialogTitle>{editing?.id ? t("Renommer le VLAN") : t("Nommer un VLAN")}</DialogTitle>
             <DialogDescription>
-              Un nom lisible pour un numéro de VLAN, ex. : VLAN 20 · Invités. Le VLAN lui-même se crée sur l'hôte ou le routeur.
+              {t("Un nom lisible pour un numéro de VLAN, ex. : VLAN 20 · Invités. Le VLAN lui-même se crée sur l'hôte ou le routeur.")}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 sm:grid-cols-[7rem_1fr]">
-            <Field label="Numéro" htmlFor="vlan-id" error={err("vlanId")}>
+            <Field label={t("Numéro")} htmlFor="vlan-id" error={err("vlanId")}>
               <Input
                 id="vlan-id"
                 inputMode="numeric"
@@ -348,13 +349,13 @@ function VlanDialog({ editing, onOpenChange }: { editing: Editing | null; onOpen
                 placeholder="20"
               />
             </Field>
-            <Field label="Nom" htmlFor="vlan-name" error={err("name")}>
+            <Field label={t("Nom")} htmlFor="vlan-name" error={err("name")}>
               <Input
                 id="vlan-name"
                 value={name}
                 autoFocus={!!editing?.lockId}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Invités"
+                placeholder={t("Invités")}
                 maxLength={64}
               />
             </Field>
@@ -362,11 +363,11 @@ function VlanDialog({ editing, onOpenChange }: { editing: Editing | null; onOpen
           <FormError message={formError(save.error, ["vlanId", "name"])} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}
-              Enregistrer
+              {t("Enregistrer")}
             </Button>
           </DialogFooter>
         </form>
