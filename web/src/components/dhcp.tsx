@@ -96,7 +96,7 @@ export function UsageBar({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(p)}
-      aria-label={label ?? "Remplissage"}
+      aria-label={label ?? t("Remplissage")}
       className={cn("h-2 w-full overflow-hidden rounded-full bg-muted", className)}
     >
       <div className={cn("h-full rounded-full transition-[width]", usageToneClass[tone].bg)} style={{ width: `${p}%` }} />

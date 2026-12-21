@@ -21,7 +21,7 @@ type Packet struct {
 	Dst     netip.Addr // destination address (broadcast or one of ours)
 	Src     netip.Addr // UDP source address (invalid when unknown)
 
-	renewing bool // unicast renewal of a relayed client: scope chosen by ciaddr
+	renewing bool // unicast renewal or release of a relayed client: scope chosen by ciaddr
 }
 
 // Reply is what to send back.
@@ -127,16 +127,18 @@ func (e *Engine) selectScope(p Packet) (*scopeRT, netip.Addr) {
 }
 
 // renewScope returns the relayed scope of a unicast renewal (RFC 2131
-// §4.3.2 RENEWING: giaddr 0, ciaddr set, sent to one of our addresses), or
-// nil. Such a client is on a relayed network: the receiving interface says
-// nothing about it, its address (ciaddr) does. Only relayed scopes: a
-// client of a direct network renews on its own interface, and one that
-// moved to another network must get a NAK there. To keep a client from
-// claiming an address of another network, the packet must come from ciaddr,
-// and request only renews a lease the client already holds.
+// §4.3.2 RENEWING: giaddr 0, ciaddr set, sent to one of our addresses) or
+// release (§4.4.6, sent the same way), or nil. Such a client is on a relayed
+// network: the receiving interface says nothing about it, its address
+// (ciaddr) does. Only relayed scopes: a client of a direct network renews on
+// its own interface, and one that moved to another network must get a NAK
+// there. To keep a client from claiming an address of another network, the
+// packet must come from ciaddr, and request and release only touch a lease
+// the client already holds.
 func (e *Engine) renewScope(p Packet) *scopeRT {
 	m := p.Msg
-	if m.MessageType() != dhcpv4.MessageTypeRequest {
+	mt := m.MessageType()
+	if mt != dhcpv4.MessageTypeRequest && mt != dhcpv4.MessageTypeRelease {
 		return nil
 	}
 	if gi := ipOf(m.GatewayIPAddr); gi.IsValid() && !gi.IsUnspecified() {
@@ -146,8 +148,8 @@ func (e *Engine) renewScope(p Packet) *scopeRT {
 	if !ci.IsValid() || ci.IsUnspecified() || (p.Src.IsValid() && p.Src != ci) {
 		return nil
 	}
-	if sid := ipOf(m.ServerIdentifier()); sid.IsValid() && !sid.IsUnspecified() {
-		return nil // SELECTING
+	if sid := ipOf(m.ServerIdentifier()); mt == dhcpv4.MessageTypeRequest && sid.IsValid() && !sid.IsUnspecified() {
+		return nil // SELECTING (a release always names its server)
 	}
 	if req := ipOf(m.RequestedIPAddress()); req.IsValid() && !req.IsUnspecified() && req != ci {
 		return nil // INIT-REBOOT
@@ -617,7 +619,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		return e.nak(p, s, src)
 	case r != nil:
 		// Reserved for this client (maybe no lease yet, e.g. after a restart).
-		if cur != nil && cur.Active(now) && !cur.sameClient(mac, cid) {
+		if cur != nil && cur.Active(now) && !cur.sameClient(mac, cid) && !reservationMatches(r, cur.MAC, cur.ClientID) {
 			st := cur.State
 			e.mu.Unlock()
 			e.log.Info("DHCP NAK: reserved address unavailable", "mac", mac, "ip", want, "scope", s.Name, "state", st)

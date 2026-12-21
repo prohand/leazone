@@ -89,7 +89,9 @@ func (s *Service) SetSecurity(ctx context.Context, sec SecuritySettings) (Securi
 	s.mu.Lock()
 	s.sec = sec
 	s.mu.Unlock()
-	return sec, s.revokeUnprotectedSessions(ctx, sec)
+	// The policy is saved: the sessions it no longer accepts must end even
+	// when the client of this request is gone.
+	return sec, s.revokeUnprotectedSessions(context.WithoutCancel(ctx), sec)
 }
 
 // revokeUnprotectedSessions ends the open sessions and revokes the API
@@ -395,16 +397,22 @@ func (s *Service) SetPassword(ctx context.Context, userID, password, exceptSessi
 		return err
 	}
 	now := s.Now().UnixMilli()
-	if _, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ?`,
-		hash, now, now, userID); err != nil {
-		return err
-	}
 	// A new password means the old one may be known: its sessions and API
-	// tokens (possibly created by an intruder) must not outlive it.
-	if err := s.RevokeUserTokens(ctx, userID); err != nil {
+	// tokens (possibly created by an intruder) must not outlive it. One
+	// transaction, so that they never do.
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ?`,
+			hash, now, now, userID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+			now, userID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND public_id != ? AND revoked_at IS NULL`,
+			now, userID, exceptSession)
 		return err
-	}
-	return s.RevokeUserSessions(ctx, userID, exceptSession)
+	})
 }
 
 // ResetMFA removes passkeys, TOTP and recovery codes and revokes the user's

@@ -121,3 +121,19 @@ func TestReservationNameNotSquatted(t *testing.T) {
 		t.Fatalf("client took the name of a reservation: %q", name)
 	}
 }
+
+// The scope of a network inside a wider reverse zone registers there.
+func TestReverseInWiderZone(t *testing.T) {
+	u, _, _ := setup(t)
+	ctx := context.Background()
+	if _, err := u.DNS.CreateZone(ctx, dnsconf.ZoneInput{Name: "192.168.0.0/16"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.DNS.EnsureReverseZones(ctx, netip.MustParsePrefix("192.168.20.0/24")); err != nil {
+		t.Fatal(err)
+	}
+	z, rel, ok := u.reverse(ctx, netip.MustParseAddr("192.168.20.5"))
+	if !ok || z.Name != "168.192.in-addr.arpa" || rel != "5.20" {
+		t.Fatalf("%v %q %v", z, rel, ok)
+	}
+}

@@ -187,7 +187,8 @@ d'être joignable depuis Internet** : il suffit d'un nom dans une zone publique 
 3. *Obtenir le certificat* : l'avancement s'affiche étape par étape (1 à 5 minutes). Rechargez ensuite la page.
 
 Les secrets sont stockés chiffrés et ne sont jamais réaffichés. Le certificat est **renouvelé automatiquement**
-30 jours avant l'échéance (nouvel essai toutes les 6 h en cas d'échec, visible dans le journal d'audit). Leazone
+30 jours avant l'échéance, ou au dernier tiers de sa durée s'il est court (nouvel essai toutes les 6 h en cas d'échec,
+plus tôt s'il est court, visible dans le journal d'audit). Leazone
 vérifie lui-même la publication DNS auprès des serveurs de la zone (port 53 sortant) ; sans cet accès, il attend un
 délai fixe. En HA, seul le primaire fait la demande, et le certificat est copié sur l'autre nœud : mettez les deux
 nœuds à jour avant de l'utiliser. Un certificat déposé dans `/data/tls/` reste prioritaire.
@@ -283,7 +284,8 @@ END
 ### 3. Redirecteurs
 
 - **Globaux** : utilisés pour tout nom qui n'est pas dans une zone locale.
-- **Conditionnels** : pour un domaine précis (ex : `corp.local` → le DNS de l'Active Directory).
+- **Conditionnels** : pour un domaine précis (ex : `corp.local` → le DNS de l'Active Directory). Leurs réponses ne
+  sont pas validées par DNSSEC (un domaine interne n'a pas de chaîne de confiance publique).
 - Protocoles : UDP, TCP, **DoT** (DNS over TLS, port 853), **DoH** (DNS over HTTPS).
 - Ordre = priorité. Si un redirecteur ne répond pas, Leazone passe au suivant et le met de côté quelques secondes.
 - Bouton **Tester** : vraie requête, avec la latence ou l'erreur en clair (certificat invalide, délai dépassé…).
@@ -619,7 +621,8 @@ Bon à savoir :
   sur une installation neuve, reconnectez-vous avec le compte admin **de la sauvegarde**.
 - Rien de ce qui a été retiré depuis la sauvegarde ne revient : toutes les sessions sont fermées, un compte supprimé
   depuis revient **désactivé** et sans jeton d'API, et un mot de passe changé, un compte désactivé ou un rôle abaissé
-  depuis la sauvegarde gardent leur valeur actuelle. Le résultat de la restauration liste ces comptes.
+  depuis la sauvegarde gardent leur valeur actuelle. Une clé TSIG supprimée depuis n'est pas restaurée. Le résultat de
+  la restauration liste ces comptes et ces clés.
 - Les passkeys restent valables si l'adresse de l'interface (adresse publique) est la même.
 - En HA, restaurez sur le **primaire** : le secondaire reprend tout seul la nouvelle configuration.
 - Une sauvegarde faite par une version plus récente est refusée (mettez Leazone à jour d'abord).
@@ -791,7 +794,9 @@ jusqu'à ce que les 3 hôtes soient à jour.
 
 ### Commandes de secours
 
-Elles passent par un socket local du conteneur : il faut un accès à l'hôte.
+Elles passent par un socket local du conteneur : il faut un accès à l'hôte. En HA, lancez-les sur le **primaire** : le
+secondaire les refuse et donne son nom. Si aucun primaire ne répond, le changement est fait sur ce nœud seulement ; une
+fois le cluster rétabli, relancez la commande sur le primaire.
 
 ```bash
 docker exec -it leazone /leazone admin reset-mfa <utilisateur>

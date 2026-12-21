@@ -248,3 +248,31 @@ func TestRestoreSameKeyNoSharedAccount(t *testing.T) {
 		t.Fatalf("old accounts restored enabled: %+v", res)
 	}
 }
+
+// A recovery code already used is not in the backup: on a new install, where
+// its use is unknown, it would work again.
+func TestBackupWithoutUsedRecoveryCodes(t *testing.T) {
+	ctx := context.Background()
+	src := newService(t)
+	addUser(t, src, "admin", "admin", "hash", 100, 0)
+	for _, q := range []string{
+		`INSERT INTO recovery_codes(id, user_id, code_hash, created_at) VALUES ('used', 'admin', 'h1', 1), ('free', 'admin', 'h2', 1)`,
+		`INSERT INTO recovery_usage(code_id, used_at) VALUES ('used', 1)`,
+	} {
+		if _, err := src.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := src.Create(ctx, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := newService(t)
+	if _, err := dst.Restore(ctx, file, testPassword, false); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := dst.DB.QueryRow(`SELECT group_concat(id) FROM recovery_codes`).Scan(&got); err != nil || got != "free" {
+		t.Fatalf("codes: %q %v", got, err)
+	}
+}

@@ -40,6 +40,9 @@ const actionFilters = [
   { value: "logs.", label: "Journaux (logs.)" },
   { value: "backup.", label: "Sauvegardes (backup.)" },
   { value: "import.", label: "Import (import.)" },
+  { value: "notify.", label: "Notifications (notify.)" },
+  { value: "setup.", label: "Premier démarrage (setup.)" },
+  { value: "system.", label: "Système (system.)" },
   { value: "cluster.", label: "Haute disponibilité (cluster.)" },
 ]
 
@@ -70,6 +73,12 @@ const actionLabel: Record<string, string> = {
   "token.revoke": "Jeton d'API révoqué",
   "settings.update": "Paramètres modifiés",
   "tls.import": "Certificat importé",
+  "tls.acme.settings": "Réglages Let's Encrypt modifiés",
+  "tls.acme.request": "Certificat Let's Encrypt demandé",
+  "tls.acme.issue": "Obtention du certificat Let's Encrypt",
+  "notify.test": "Notification d'essai envoyée",
+  "setup.code.failure": "Code d'installation refusé",
+  "system.restart": "Redémarrage de Leazone",
   "modules.update": "Modules modifiés",
   "interface.update": "Interface modifiée",
   "vlan.create": "VLAN créé",
@@ -101,7 +110,10 @@ const actionLabel: Record<string, string> = {
   "dhcp.reservation.create": "Réservation créée",
   "dhcp.reservation.update": "Réservation modifiée",
   "dhcp.reservation.delete": "Réservation supprimée",
+  "dhcp.reservation.import": "Réservations importées (CSV)",
   "dhcp.lease.release": "Bail libéré",
+  "dhcp.v6.update": "Réglages DHCPv6 modifiés",
+  "dhcp.wake": "Appareil réveillé (Wake-on-LAN)",
   "blocking.pause": "Blocage mis en pause",
   "blocking.resume": "Blocage repris",
   "blocking.refresh": "Listes de blocage actualisées",
@@ -129,6 +141,13 @@ const actionLabel: Record<string, string> = {
   "cluster.conflicts": "Conflits de réplication détectés",
   "cluster.conflict.dismiss": "Conflit ignoré",
   "cluster.conflict.reapply": "Conflit réappliqué",
+  "cluster.conflict.dismiss_all": "Tous les conflits ignorés",
+  "cluster.conflict.reapply_all": "Tous les conflits réappliqués",
+  "cluster.create": "Cluster créé",
+  "cluster.join": "Cluster rejoint",
+  "cluster.leave": "Cluster quitté",
+  "cluster.setup.update": "Configuration du cluster modifiée",
+  "cluster.credentials.show": "Code d'adhésion affiché",
 }
 
 export function AuditTab() {

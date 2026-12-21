@@ -73,6 +73,7 @@ type Node struct {
 	notify       *notify.Service
 	afterRestore func(context.Context)
 	writable     func() (done func(), err error) // nil on a single node
+	otherPrimary func() string                   // name of the live primary, "" when none (set with writable)
 
 	sys *sysconf.Manager
 	// setupCode is asked by the first start page while no account exists.
@@ -145,11 +146,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	if n.repl, err = repl.Open(ctx, n.db); err != nil {
 		return err
 	}
-	replEpoch, _, err := n.repl.Position(ctx)
-	if err != nil {
-		return err
-	}
-	if err := n.repl.SetRecording(ctx, !cfg.Clustered(), replEpoch); err != nil {
+	if err := startJournal(ctx, n.repl, cfg.Clustered(), nodeID, cfg.NodeName); err != nil {
 		return err
 	}
 	if err := n.sys.AdoptEnvironment(ctx); err != nil {
@@ -243,8 +240,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	}
 	loadLogSettings(ctx)
 	// On the way out (stop or start failure), the log writes what is
-	// queued before Run returns.
-	logCtx, stopLog := context.WithCancel(ctx)
+	// queued before Run returns. Not stopped by ctx itself: the last events
+	// and the last save of the statistics come after it is cancelled.
+	logCtx, stopLog := context.WithCancel(context.WithoutCancel(ctx))
 	qlog.Start(logCtx)
 	defer func() {
 		stopLog()
@@ -307,7 +305,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 			rec.SampleHA(now, haSample(ctx, cn, dhcpEngine, nodeID, now))
 		}
 	}
-	stopStats := saveStatsEvery(logCtx, time.Minute, rec, qlog, dhcpEngine, sample, log)
+	stopStats := saveStatsEvery(ctx, time.Minute, rec, qlog, dhcpEngine, sample, log)
 	defer stopStats()
 
 	// reloadAll applies a configuration changed from outside the API
@@ -348,7 +346,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		}
 		deps := cluster.Deps{Config: cfg, DB: n.db, Repl: n.repl, Box: n.box, NodeID: nodeID, Log: log, DHCP: dhcpEngine,
 			VIP: vipM, VLANs: hostVLANs(watcher),
-			SetDEK: n.setDEK,
+			WrapDEK: n.wrapDEK,
 			Audit: func(ctx context.Context, action, target string, details map[string]any) {
 				n.audit.Record(ctx, audit.Entry{Actor: "cluster", Action: action, Target: target, Details: details})
 				n.notify.ClusterEvent(ctx, action, details) // role changes
@@ -377,10 +375,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	// Backup/restore must be ready before the API and the control socket
 	// can call them.
 	n.backup = &backup.Service{DB: n.db, Repl: n.repl, Box: n.box, Node: cfg.NodeName,
-		WrapDEK: func(dek []byte) string { return n.master.Seal(dek, "dek") }}
+		WrapDEK: n.wrapDEK}
 	n.afterRestore = reloadAll
 	if node != nil {
-		n.writable = node.BeginWrite
+		n.writable, n.otherPrimary = node.BeginWrite, node.ReachablePrimary
 	}
 	// Renew the self-signed or Let's Encrypt HTTPS certificate while running
 	// (primary only).
@@ -500,13 +498,26 @@ func (n *Node) openStore(ctx context.Context) error {
 	return err
 }
 
-// setDEK adopts the cluster's data key (stored wrapped by the local master key).
-func (n *Node) setDEK(ctx context.Context, dek []byte) error {
-	if err := n.db.SetMeta(ctx, "dek", n.master.Seal(dek, "dek")); err != nil {
+// wrapDEK seals a data key with the local master key, as stored in meta.
+func (n *Node) wrapDEK(dek []byte) string { return n.master.Seal(dek, "dek") }
+
+// startJournal sets the replication journal at start: off on a cluster node
+// (until it is elected), on for a node alone. A node taken out of a cluster
+// opens its own epoch: its changes would else carry the numbers (epoch, seq)
+// of the former primary's, and pass for them if it joins again.
+func startJournal(ctx context.Context, s *repl.Store, clustered bool, nodeID, name string) error {
+	epoch, _, err := s.Position(ctx)
+	if err != nil {
 		return err
 	}
-	n.log.Info("data encryption key adopted from the cluster primary")
-	return n.box.Replace(dek)
+	if !clustered && epoch > 0 && s.EpochNode(ctx, epoch) != nodeID {
+		last, err := s.MaxEpoch(ctx)
+		if err != nil {
+			return err
+		}
+		return s.BeginEpoch(ctx, last+1, nodeID, name, "nœud seul (hors cluster)")
+	}
+	return s.SetRecording(ctx, !clustered, epoch)
 }
 
 // hostVLANs describes the host VLANs for the cluster gap check.
@@ -597,6 +608,9 @@ func (n *Node) housekeeping(ctx context.Context) {
 			if err := n.auth.PurgeSessions(ctx); err != nil {
 				n.log.Warn("session purge", "err", err)
 			}
+			if err := n.auth.PurgeGuard(ctx); err != nil {
+				n.log.Warn("login counters purge", "err", err)
+			}
 			// Audit retention, chain heads in the application log, daily check.
 			n.audit.Maintain(ctx, n.auth.Security().AuditRetentionDays)
 			// Keep the journal bounded; a single node has nobody to ship state to.
@@ -637,6 +651,32 @@ func (n *Node) autoBackups(ctx context.Context) {
 	}
 }
 
+// localOnly is added to the answer of a rescue command run without a primary.
+const localOnly = "\nAttention : aucun primaire n'est joignable. Ce changement n'existe que sur ce nœud et peut être perdu à la prochaine " +
+	"synchronisation : une fois le cluster rétabli, relancez cette commande sur le primaire."
+
+// rescueWrite prepares a config change asked from the CLI: call done once it
+// is written. When another node is primary it refuses and names it; without a
+// primary the change stays possible (locked out administrator), with a warning
+// to add to the answer.
+func (n *Node) rescueWrite() (done func(), warning string, err error) {
+	if n.writable == nil {
+		return func() {}, "", nil
+	}
+	done, err = n.writable()
+	if err == nil {
+		return done, "", nil
+	}
+	var notPrimary cluster.NotPrimaryError
+	if !errors.As(err, &notPrimary) {
+		return nil, "", err // this node is primary but changes are paused
+	}
+	if name := n.otherPrimary(); name != "" {
+		return nil, "", fmt.Errorf("ce nœud n'est pas le primaire : lancez cette commande sur le primaire (%s)", name)
+	}
+	return func() {}, localOnly, nil
+}
+
 // control answers CLI sub-commands on the local socket.
 func (n *Node) control(ctx context.Context, req control.Request) control.Response {
 	switch req.Cmd {
@@ -651,6 +691,11 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		}
 		return control.Response{OK: true, Message: "ok"}
 	case "reset-mfa":
+		done, warning, err := n.rescueWrite()
+		if err != nil {
+			return control.Response{Message: err.Error()}
+		}
+		defer done()
 		u, err := n.auth.GetUserByName(ctx, req.Args["user"])
 		if err != nil {
 			return control.Response{Message: "utilisateur introuvable : " + req.Args["user"]}
@@ -660,8 +705,13 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		}
 		_ = n.auth.RevokeUserSessions(ctx, u.ID, "")
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "user.mfa_reset", Target: u.Username})
-		return control.Response{OK: true, Message: "MFA réinitialisé pour " + u.Username + ". Il devra le reconfigurer à la prochaine connexion."}
+		return control.Response{OK: true, Message: "MFA réinitialisé pour " + u.Username + ". Il devra le reconfigurer à la prochaine connexion." + warning}
 	case "reset-password":
+		done, warning, err := n.rescueWrite()
+		if err != nil {
+			return control.Response{Message: err.Error()}
+		}
+		defer done()
 		u, err := n.auth.GetUserByName(ctx, req.Args["user"])
 		if err != nil {
 			return control.Response{Message: "utilisateur introuvable : " + req.Args["user"]}
@@ -673,7 +723,7 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		// Unlock the account in case it was locked by failed attempts.
 		_ = n.auth.UnlockUser(ctx, u.Username)
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "user.password_reset", Target: u.Username})
-		return control.Response{OK: true, Message: "Nouveau mot de passe pour " + u.Username + " : " + pw}
+		return control.Response{OK: true, Message: "Nouveau mot de passe pour " + u.Username + " : " + pw + warning}
 	case "backup":
 		pw := req.Args["password"]
 		if pw == "" {
@@ -714,10 +764,10 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		}
 		n.afterRestore(ctx)
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "backup.restore", Target: res.Node,
-			Details: map[string]any{"createdAt": res.CreatedAt, "tables": res.Tables, "users": res.Users}})
+			Details: map[string]any{"createdAt": res.CreatedAt, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys}})
 		msg := fmt.Sprintf("Configuration restaurée (sauvegarde du %s, nœud %s).", res.CreatedAt.Format("2006-01-02 15:04 UTC"), res.Node)
 		if sum := res.Summary(); sum != "" {
-			msg += "\nComptes : " + sum + "."
+			msg += "\nÀ noter : " + sum + "."
 		}
 		return control.Response{OK: true, Message: msg}
 	case "setup-code":
@@ -729,6 +779,11 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		}
 		return control.Response{OK: true, Message: "Code d'installation : " + n.setupCode}
 	case "reset-ui-allowlist":
+		done, warning, err := n.rescueWrite()
+		if err != nil {
+			return control.Response{Message: err.Error()}
+		}
+		defer done()
 		sec := n.auth.Security()
 		sec.UIAllowedNetworks = nil
 		if _, err := n.auth.SetSecurity(ctx, sec); err != nil {
@@ -736,7 +791,7 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		}
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "settings.update", Target: "security",
 			Details: map[string]any{"uiAllowedNetworks": "cleared"}})
-		return control.Response{OK: true, Message: "Liste d'IP autorisées vidée : l'interface est de nouveau accessible depuis tous les réseaux."}
+		return control.Response{OK: true, Message: "Liste d'IP autorisées vidée : l'interface est de nouveau accessible depuis tous les réseaux." + warning}
 	}
 	return control.Response{Message: "commande inconnue : " + req.Cmd}
 }

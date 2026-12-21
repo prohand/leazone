@@ -173,6 +173,16 @@ func (s *Service) GuardReset(ctx context.Context, keys ...string) error {
 	return nil
 }
 
+// PurgeGuard deletes the counters forgotten by now (guardMemory without
+// failure): names and addresses are chosen by strangers, the table must not
+// grow with every one ever tried.
+func (s *Service) PurgeGuard(ctx context.Context) error {
+	now := s.Now()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM login_guard WHERE updated_at < ? AND locked_until < ?`,
+		now.Add(-guardMemory).UnixMilli(), now.UnixMilli())
+	return err
+}
+
 // UnlockUser clears the password counters of an account (all networks).
 func (s *Service) UnlockUser(ctx context.Context, name string) error {
 	k := userKey(name)

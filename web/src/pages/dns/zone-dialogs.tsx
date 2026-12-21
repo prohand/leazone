@@ -21,6 +21,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { countLabel } from "@/lib/dhcp"
 import { humanDuration } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { isCidr } from "@/lib/net"
@@ -330,12 +331,13 @@ export function ZoneSettingsDialog({
     e.preventDefault()
     const errors: Record<string, string> = {}
     const t = parseTtl(ttl)
-    if (t === null) errors.ttl = ttlError
+    if (!t) errors.ttl = ttlError
     const s = checkSoa(soa)
     Object.assign(errors, s.errors)
     setLocal(errors)
-    if (Object.keys(errors).length) return
-    save.mutate({ ...(t ? { ttl: t } : {}), ...(s.soa ? { soa: s.soa } : {}) })
+    if (!t || Object.keys(errors).length) return
+    // An empty SOA field goes back to its default value: always sent.
+    save.mutate({ ttl: t, soa: s.soa ?? {} })
   }
 
   return (
@@ -425,7 +427,7 @@ export function ZoneImportDialog({
       void qc.invalidateQueries({ queryKey: qk.zone(id) })
       void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
       const n = r?.imported ?? 0
-      toast.success(n === 1 ? "1 enregistrement importé." : `${n} enregistrements importés.`)
+      toast.success(`${countLabel(n, "enregistrement importé", "enregistrements importés")}.`)
     },
   })
 
@@ -598,7 +600,10 @@ export function ZoneDeleteDialog({
           <DialogHeader>
             <DialogTitle>Supprimer la zone {zone.name} ?</DialogTitle>
             <DialogDescription>
-              La zone et ses {zone.recordCount ?? 0} enregistrements seront supprimés. Les appareils ne pourront plus
+              {(zone.recordCount ?? 0) === 0
+                ? "La zone sera supprimée."
+                : `La zone et ${countLabel(zone.recordCount ?? 0, "enregistrement seront supprimés", "enregistrements seront supprimés")}.`}{" "}
+              Les appareils ne pourront plus
               résoudre ces noms. Cette action est définitive.
             </DialogDescription>
           </DialogHeader>

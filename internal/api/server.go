@@ -228,7 +228,8 @@ const (
 type clientInfo struct {
 	IP       netip.Addr
 	ViaProxy bool   // request came through a trusted proxy
-	Origin   string // https://host[:port] as seen by the browser
+	Origin   string // https://host[:port] as seen by the browser (the public URL when the name is its own)
+	Direct   string // https://host[:port] of this very request
 	Host     string // host name without port, as seen by the browser
 }
 
@@ -243,6 +244,7 @@ func (s *Server) clientInfo(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer := remoteAddr(r)
 		ci := clientInfo{IP: peer, Origin: "https://" + r.Host, Host: hostOnly(r.Host)}
+		ci.Direct = ci.Origin
 		if inPrefixes(peer, s.cfg.Proxies()) {
 			ci.ViaProxy = true
 			if ip, ok := forwardedFor(r.Header.Values("X-Forwarded-For"), s.cfg.Proxies()); ok {
@@ -253,6 +255,7 @@ func (s *Server) clientInfo(next http.Handler) http.Handler {
 				host = r.Host
 			}
 			ci.Origin = "https://" + host
+			ci.Direct = ci.Origin
 			ci.Host = hostOnly(host)
 		}
 		if publicURL := s.cfg.Public(); publicURL != "" {
@@ -275,9 +278,10 @@ func remoteAddr(r *http.Request) netip.Addr {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		a, _ := netip.ParseAddr(r.RemoteAddr)
-		return a.Unmap()
+		return a.Unmap().WithZone("")
 	}
-	return ap.Addr().Unmap()
+	// Without the zone (fe80::1%eth0): prefixes never match a zoned address.
+	return ap.Addr().Unmap().WithZone("")
 }
 
 // forwardedFor returns the right-most address that is not a trusted proxy.

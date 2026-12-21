@@ -1,6 +1,7 @@
 import * as React from "react"
 import { isRouteErrorResponse, useRouteError } from "react-router"
-import { RefreshCw, TriangleAlert } from "lucide-react"
+import { RefreshCw, TriangleAlert, WifiOff } from "lucide-react"
+import { probe, reportUnreachable } from "@/api/connectivity"
 import { Button } from "@/components/ui/button"
 import { FullScreenSpinner } from "@/components/spinner"
 import { t } from "@/lib/i18n"
@@ -23,8 +24,11 @@ export function isChunkLoadError(err: unknown): boolean {
   )
 }
 
+let reloading = false
+
 /** Reloads the page once per minute at most; false when it already did. */
-export function reloadForNewVersion(): boolean {
+function reloadForNewVersion(): boolean {
+  if (reloading) return true
   let last = 0
   try {
     last = Number(sessionStorage.getItem(RELOAD_KEY) ?? 0)
@@ -37,16 +41,61 @@ export function reloadForNewVersion(): boolean {
   } catch {
     // ignore
   }
+  reloading = true
   window.location.reload()
   return true
+}
+
+/**
+ * A page code file could not be loaded: reloads for the new version, but only
+ * when the server answers (reloading while it is down would replace the page
+ * by the error page of the browser).
+ */
+export async function chunkFailed(): Promise<"reloading" | "down" | "failed"> {
+  if (await probe()) return reloadForNewVersion() ? "reloading" : "failed"
+  reportUnreachable()
+  return "down"
 }
 
 export function RouteError() {
   const error = useRouteError()
   const chunk = isChunkLoadError(error)
-  const [reloading] = React.useState(() => chunk && reloadForNewVersion())
+  const [state, setState] = React.useState<"reloading" | "down" | "failed">(chunk ? "reloading" : "failed")
+  React.useEffect(() => {
+    if (!chunk) return
+    let timer: number | undefined
+    let gone = false
+    void chunkFailed().then((s) => {
+      if (gone) return
+      setState(s)
+      // Server down: load the page as soon as it is back.
+      const wait = () => {
+        timer = window.setTimeout(async () => {
+          const ok = await probe()
+          if (gone) return
+          if (ok) window.location.reload()
+          else wait()
+        }, 5000)
+      }
+      if (s === "down") wait()
+    })
+    return () => {
+      gone = true
+      window.clearTimeout(timer)
+    }
+  }, [chunk])
 
-  if (reloading) return <FullScreenSpinner />
+  if (state === "reloading") return <FullScreenSpinner />
+  if (state === "down")
+    return (
+      <div role="alert" className="flex min-h-svh items-center justify-center p-6" data-testid="server-down">
+        <div className="max-w-md space-y-4 text-center">
+          <WifiOff className="mx-auto size-10 text-muted-foreground" />
+          <h1 className="text-lg font-semibold">{t("Impossible de joindre le serveur")}</h1>
+          <p className="text-sm text-muted-foreground">{t("La page s'ouvrira dès que Leazone répondra de nouveau.")}</p>
+        </div>
+      </div>
+    )
 
   let detail = ""
   if (isRouteErrorResponse(error)) detail = `${error.status} ${error.statusText}`

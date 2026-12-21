@@ -358,7 +358,7 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
             description={
               <>
                 Le domaine <span className="font-mono break-all">{domain}</span> et tous ses sous-domaines (
-                <span className="font-mono break-all">*.{domain}</span>) seront ajoutés à la liste noire : ils recevront une réponse vide pour
+                <span className="font-mono break-all">*.{domain}</span>) seront ajoutés à la liste noire : ils ne seront plus résolus pour
                 tous les clients concernés par le blocage. Vous pourrez le retirer dans Blocage › Liste noire.
               </>
             }

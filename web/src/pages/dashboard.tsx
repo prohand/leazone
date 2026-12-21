@@ -31,7 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useDashboard } from "@/hooks/use-dashboard"
 import { useCurrentUser } from "@/hooks/use-session"
 import { humanDuration } from "@/lib/dns"
-import { fmtInt, fmtOneDecimal, formatPct, hhmm } from "@/lib/logs"
+import { fmtInt, formatRate, formatPct, hhmm } from "@/lib/logs"
 import { can } from "@/lib/permissions"
 import { clientPath } from "@/lib/clients"
 import { useDashboardLayout, type BlockId } from "@/lib/dashboard-layout"
@@ -57,7 +57,7 @@ export default function DashboardPage() {
     kpis: (
       <>
         <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
-          <Kpi title={t("Requêtes/s")} icon={Gauge} value={d ? fmtOneDecimal.format(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} />
+          <Kpi title={t("Requêtes/s")} icon={Gauge} value={d ? formatRate(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} />
           <Kpi
             title={t("Requêtes 24 h")}
             icon={Activity}
@@ -359,7 +359,7 @@ function TopCard({
                   <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-baseline gap-2">
-                      <span className={cn(sub?.(t) ? "shrink-0" : "truncate", mono && "font-mono text-xs")} title={t.name}>
+                      <span className={cn("truncate", sub?.(t) && "max-w-[70%] shrink-0", mono && "font-mono text-xs")} title={t.name}>
                         {t.name}
                       </span>
                       {sub?.(t) && <span className="truncate text-xs text-muted-foreground">{sub(t)}</span>}
@@ -597,7 +597,7 @@ function BlockingCard({ b }: { b: DashboardBlocking }) {
         <CardContent>
           <div className="text-3xl font-semibold tracking-tight">{formatPct(b.percent)}</div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {t("{b} bloquées sur {q} requêtes", { b: fmtInt.format(b.blocked ?? 0), q: fmtInt.format(b.queries ?? 0) })}
+            {t("Requêtes bloquées : {b} sur {q}", { b: fmtInt.format(b.blocked ?? 0), q: fmtInt.format(b.queries ?? 0) })}
           </p>
         </CardContent>
       </Card>
@@ -639,7 +639,7 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
   // Certificate, listeners and forwarders come with the live dashboard: a step done elsewhere is ticked at once.
   const setup = dashboard.setup
   const listening = (setup?.dnsListeners ?? []).some((l) => l.state === "listening")
-  const forwarders = (dashboard.forwarders?.length ?? 0) > 0
+  const forwarders = !!setup?.recursive || (dashboard.forwarders?.length ?? 0) > 0
   const scopes = (dashboard.dhcp?.scopes?.length ?? 0) > 0
   const adminStep = (label: string, done: boolean, to: string): Step => ({
     label,

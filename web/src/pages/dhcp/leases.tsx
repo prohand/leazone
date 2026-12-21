@@ -27,7 +27,7 @@ import { useDebounced } from "@/hooks/use-debounced"
 import { useClusterView, usePermissions } from "@/hooks/use-cluster"
 import { clientPath } from "@/lib/clients"
 import { downloadCsv, fileDate } from "@/lib/csv"
-import { ipToInt, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
+import { ipToInt, leaseMatches, leaseSearch, leaseStateLabel, leaseStates, vlanLabel } from "@/lib/dhcp"
 import { formatDateTime, formatRelative, formatRelativeShort, LOCALE } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useWake } from "@/pages/clients/wake-button"
@@ -50,14 +50,6 @@ function csvDate(v?: string | null) {
   const p = (n: number) => String(n).padStart(2, "0")
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
-
-/** Same fields as the table search (IP, MAC, names, relay, node). */
-const leaseMatches = (l: Lease, q: string) =>
-  !q ||
-  [l.ip, l.mac, l.clientId, l.hostname, l.dnsName, l.scopeName, l.giaddr, l.circuitId, l.remoteId, l.servedBy]
-    .join(" ")
-    .toLowerCase()
-    .includes(q.trim().toLowerCase())
 
 function exportLeases(items: Lease[], inCluster: boolean) {
   const header = ["IP", "MAC", t("Identifiant client"), t("Nom d'hôte"), t("Nom DNS"), t("État"), t("Étendue"), "VLAN", t("Début"), t("Fin"), t("Réservé"), t("Relais"), "Circuit-id", "Remote-id"]
@@ -156,10 +148,11 @@ export default function LeasesPage() {
   const wantFocus = params.get("search") === "1"
   React.useEffect(() => {
     if (!wantFocus) return
-    const id = requestAnimationFrame(() =>
-      tableRef.current?.querySelector<HTMLInputElement>('input[aria-label="Rechercher"]')?.focus(),
-    )
-    setParam("search", undefined)
+    const id = requestAnimationFrame(() => {
+      tableRef.current?.querySelector<HTMLInputElement>("[data-table-search]")?.focus()
+      // Last: dropping the parameter runs the cleanup below.
+      setParam("search", undefined)
+    })
     return () => cancelAnimationFrame(id)
   }, [wantFocus])
 
@@ -248,7 +241,7 @@ export default function LeasesPage() {
       },
       {
         id: "mac",
-        accessorFn: (l) => `${l.mac ?? ""} ${l.clientId ?? ""}`,
+        accessorFn: leaseSearch.mac,
         header: "MAC",
         enableSorting: false,
         meta: { className: "hidden @lg:table-cell" },
@@ -266,7 +259,7 @@ export default function LeasesPage() {
       {
         id: "hostname",
         // The DNS name is shown (and searched) under the host name: one column less.
-        accessorFn: (l) => `${l.hostname ?? ""} ${l.dnsName ?? ""}`,
+        accessorFn: leaseSearch.hostname,
         header: ({ column }) => <SortHeader column={column} title={t("Nom d'hôte")} />,
         cell: ({ row }) => {
           const { hostname, dnsName } = row.original
@@ -291,13 +284,13 @@ export default function LeasesPage() {
       },
       {
         id: "state",
-        accessorFn: (l) => leaseStateLabel[l.state ?? "bound"],
+        accessorFn: leaseSearch.state,
         header: ({ column }) => <SortHeader column={column} title={t("État")} />,
         cell: ({ row }) => <LeaseStateBadge state={row.original.state} />,
       },
       {
         id: "scope",
-        accessorFn: (l) => `${l.scopeName ?? ""} ${l.vlanId ?? ""}`,
+        accessorFn: leaseSearch.scope,
         header: ({ column }) => <SortHeader column={column} title={t("Étendue")} />,
         meta: { className: "hidden @3xl:table-cell" },
         cell: ({ row }) => (
@@ -347,7 +340,7 @@ export default function LeasesPage() {
         : []),
       {
         id: "relay",
-        accessorFn: (l) => `${l.giaddr ?? ""} ${l.circuitId ?? ""} ${l.remoteId ?? ""}`,
+        accessorFn: leaseSearch.relay,
         header: t("Relais"),
         enableSorting: false,
         meta: { className: "hidden @4xl:table-cell" },
@@ -445,7 +438,7 @@ export default function LeasesPage() {
               variant="outline"
               size="sm"
               disabled={!list.data}
-              onClick={() => exportLeases((list.data?.items ?? []).filter((l) => leaseMatches(l, q)), inCluster)}
+              onClick={() => exportLeases((list.data?.items ?? []).filter((l) => leaseMatches(l, q, inCluster)), inCluster)}
             >
               <Download /> {t("Exporter CSV")}
             </Button>

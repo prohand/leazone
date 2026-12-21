@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -371,4 +372,140 @@ func TestPromoteSerializedWithElection(t *testing.T) {
 	if eps, _ := n.d.Repl.Epochs(context.Background()); len(eps) != 0 {
 		t.Fatalf("extra epoch: %+v", eps)
 	}
+}
+
+// The data key received with a snapshot is stored with the rows it encrypts:
+// a snapshot that cannot be applied leaves the old key in use and in meta.
+func TestFailedSnapshotKeepsDataKey(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	src, dst := h.add("node1", "primary"), h.add("node2", "secondary")
+	from, err := repl.Open(ctx, src.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, err := repl.Open(ctx, dst.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, _ := secrets.NewBox(dst.dek)
+	n := &Node{d: Deps{DB: dst.db, Repl: to, Box: box, Log: quiet, WrapDEK: func([]byte) string { return "new" }}}
+	if err := dst.db.SetMeta(ctx, "dek", "old"); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := from.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The end of the transaction fails, after the key was written.
+	if _, err := dst.db.Exec(`CREATE TRIGGER fail BEFORE UPDATE OF applying ON repl_state WHEN NEW.applying = 0 BEGIN SELECT RAISE(ABORT, 'disk'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.applySnapshot(ctx, snap, src.dek); err == nil {
+		t.Fatal("snapshot applied")
+	}
+	if v, _ := dst.db.Meta(ctx, "dek"); v != "old" || !bytes.Equal(box.Key(), dst.dek) {
+		t.Fatalf("key changed by a failed snapshot (meta %q)", v)
+	}
+	dst.db.Exec(`DROP TRIGGER fail`)
+	if err := n.applySnapshot(ctx, snap, src.dek); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := dst.db.Meta(ctx, "dek"); v != "new" || !bytes.Equal(box.Key(), src.dek) {
+		t.Fatalf("key not adopted (meta %q)", v)
+	}
+}
+
+// A forced resynchronization of a former primary keeps its unreplicated
+// changes as conflicts, like the automatic one.
+func TestForcedResyncKeepsConflicts(t *testing.T) {
+	h := newHarness(t)
+	n1, n2 := h.addWith("node1", 4000), h.addWith("node2", 4000)
+	h.start(n1, "primary")
+	h.start(n2, "secondary")
+	h.waitRole(n1, proto.RolePrimary, 3*time.Second)
+	h.waitRole(n2, proto.RoleSecondary, 3*time.Second)
+	h.waitSame(n1, n2, 3*time.Second)
+	cut(n1, n2.addr, true)
+	cut(n2, n1.addr, true)
+	cut(n1, h.witnessHost(), true)
+	time.Sleep(1200 * time.Millisecond) // end of the long poll in flight
+	if _, err := n1.db.Exec(`INSERT INTO vlans(id, vlan_id, name, created_at, updated_at) VALUES ('lost', 3999, 'lost', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	h.waitRole(n2, proto.RolePrimary, 15*time.Second)
+	write(t, n2, "new")
+	n1.node.Resync(context.Background())
+	cut(n1, n2.addr, false)
+	cut(n2, n1.addr, false)
+	cut(n1, h.witnessHost(), false)
+	h.waitRole(n1, proto.RolePrimary, 8*time.Second)
+	h.waitSame(n1, n2, 3*time.Second)
+	if cs, _ := n1.node.Conflicts(context.Background()); len(cs) != 1 || cs[0].PK != "lost" {
+		t.Fatalf("conflicts: %+v", cs)
+	}
+}
+
+// A resynchronization asked before the node became primary is forgotten.
+func TestPromotionForgetsResync(t *testing.T) {
+	h := newHarness(t)
+	n1 := h.add("node1", "primary")
+	h.start(n1, "primary")
+	n1.node.mu.Lock()
+	n1.node.forceResync = true
+	n1.node.mu.Unlock()
+	h.waitRole(n1, proto.RolePrimary, 3*time.Second)
+	n1.node.mu.Lock()
+	defer n1.node.mu.Unlock()
+	if n1.node.forceResync {
+		t.Fatal("still asked on the primary")
+	}
+}
+
+// node2, used alone for a while (its own, newer epoch), misses a change
+// committed on node1: the witness refuses it. node1 must not wait for it
+// forever, and node2's change becomes a conflict.
+func TestRejoinAfterStandalone(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	n1, n2 := h.add("node1", "primary"), h.add("node2", "secondary")
+	h.start(n1, "primary")
+	h.start(n2, "secondary")
+	h.waitRole(n1, proto.RolePrimary, 3*time.Second)
+	h.waitRole(n2, proto.RoleSecondary, 3*time.Second)
+	h.waitSame(n1, n2, 3*time.Second)
+	h.stop(n2)
+	for _, id := range []string{"c1", "c2x", "c3xx", "c4xxx"} {
+		write(t, n1, id)
+	}
+	time.Sleep(500 * time.Millisecond) // renewal: the witness knows them
+	h.stop(n1)
+
+	alone := n2.node.d.Repl
+	last, err := alone.MaxEpoch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := alone.BeginEpoch(ctx, last+1, "id-node2", "node2", "alone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n2.db.Exec(`INSERT INTO vlans(id, vlan_id, name, created_at, updated_at) VALUES ('alone', 3998, 'alone', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	h.start(n1, "primary")
+	h.start(n2, "secondary")
+	h.waitRole(n1, proto.RolePrimary, 12*time.Second)
+	h.waitRole(n2, proto.RoleSecondary, 3*time.Second)
+	h.waitSame(n1, n2, 5*time.Second)
+	if hasVLAN(n2, "alone") || !hasVLAN(n2, "c4xxx") {
+		t.Fatal("standalone change kept or committed change missing")
+	}
+	if cs, _ := n2.node.Conflicts(ctx); len(cs) != 1 || cs[0].PK != "alone" {
+		t.Fatalf("conflicts: %+v", cs)
+	}
+	if n2.node.ReachablePrimary() != "node1" || n1.node.ReachablePrimary() != "" {
+		t.Fatalf("primary seen: %q %q", n2.node.ReachablePrimary(), n1.node.ReachablePrimary())
+	}
+	h.stop(n1)
+	h.waitRole(n2, proto.RolePrimary, 5*time.Second)
 }

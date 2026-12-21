@@ -27,6 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { useZoneNames, ZonePicker } from "@/components/zone-picker"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { localDay } from "@/lib/csv"
 import { fieldError, formError } from "@/lib/errors"
 import { formatDate, formatRelative } from "@/lib/format"
 
@@ -205,7 +206,8 @@ function CreateTokenDialog({
     }
   }, [open, resetCreate])
 
-  const tomorrow = new Date(Date.now() + 86400_000).toISOString().slice(0, 10)
+  const now = new Date()
+  const tomorrow = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -140,3 +140,36 @@ func TestNormalizeWitness(t *testing.T) {
 		}
 	}
 }
+
+// On the primary the virtual IP is on the interface: the cluster settings
+// stay editable there, and it is never taken for an address of the server.
+func TestUpdateClusterHoldingVIP(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t, nil, "192.168.1.2/24")
+	in := ClusterRequest{NodeName: "dns1", Address: "192.168.1.2", Peer: "192.168.1.3", Witness: "ping:192.168.1.1", VIP: "192.168.1.10"}
+	if _, err := m.CreateCluster(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyNode(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m.Ifaces = func() []netif.Interface {
+		return []netif.Interface{{Name: "eth0", Addresses: []netif.Address{
+			{Prefix: netip.MustParsePrefix("192.168.1.10/24")}, {Prefix: netip.MustParsePrefix("192.168.1.2/24")}}}}
+	}
+	in.Witness = "ping:192.168.1.254"
+	if err := m.UpdateCluster(ctx, in); err != nil {
+		t.Fatalf("witness change refused on the primary: %v", err)
+	}
+	if a := m.addresses(); len(a) != 1 || a[0].IP != "192.168.1.2" {
+		t.Fatalf("addresses: %+v", a)
+	}
+	in.Address = "192.168.1.10"
+	if err := m.UpdateCluster(ctx, in); err == nil {
+		t.Fatal("virtual IP accepted as the address of the node")
+	}
+	in.Address, in.VIP = "192.168.1.2", "192.168.1.2"
+	if err := m.UpdateCluster(ctx, in); err == nil {
+		t.Fatal("address of the node accepted as the virtual IP")
+	}
+}

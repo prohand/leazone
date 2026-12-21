@@ -1,5 +1,6 @@
 import * as React from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { t } from "@/lib/i18n"
 import { BlockSpinner } from "./spinner"
 
 // The panel (form + result) is a separate chunk, prefetched shortly after start
@@ -21,8 +22,8 @@ export function DnsLookupProvider({ children }: { children: React.ReactNode }) {
   }, [])
   const value = React.useMemo(() => ({ openLookup }), [openLookup])
   React.useEffect(() => {
-    const t = window.setTimeout(() => void loadPanel(), 1500)
-    return () => window.clearTimeout(t)
+    const timer = window.setTimeout(() => void loadPanel(), 1500)
+    return () => window.clearTimeout(timer)
   }, [])
   return (
     <DnsLookupContext.Provider value={value}>
@@ -34,8 +35,8 @@ export function DnsLookupProvider({ children }: { children: React.ReactNode }) {
           onOpenAutoFocus={(e) => e.preventDefault()}
         >
           <DialogHeader>
-            <DialogTitle>Tester une résolution DNS</DialogTitle>
-            <DialogDescription>Leazone répond comme il le ferait pour un appareil du réseau.</DialogDescription>
+            <DialogTitle>{t("Tester une résolution DNS")}</DialogTitle>
+            <DialogDescription>{t("Leazone répond comme il le ferait pour un appareil du réseau.")}</DialogDescription>
           </DialogHeader>
           {open && (
             <React.Suspense fallback={<BlockSpinner />}>

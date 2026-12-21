@@ -698,8 +698,10 @@ func (s *Store) Snapshot(ctx context.Context) (*proto.Snapshot, error) {
 // ApplySnapshot replaces the local configuration with the snapshot. Local
 // journal entries are dropped (call SaveConflicts first if needed). State
 // tables are untouched; foreign keys are not checked during the swap so
-// leases of unchanged scopes survive.
-func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot) error {
+// leases of unchanged scopes survive. UNIQUE values that moved between rows
+// are freed first, as in Restore. extra runs last, in the same transaction
+// (to store the data key).
+func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot, extra ...func(*sql.Tx) error) error {
 	return s.withApplying(ctx, true, func(tx *sql.Tx) error {
 		// Children first for deletes.
 		for i := len(s.config) - 1; i >= 0; i-- {
@@ -735,10 +737,15 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot) error {
 			}
 		}
 		for _, t := range s.config {
+			done := map[string]bool{}
 			for _, r := range snap.Tables[t.name] {
+				if err := s.freeUnique(ctx, tx, t, r, done); err != nil {
+					return fmt.Errorf("snapshot %s: %w", t.name, err)
+				}
 				if err := s.upsert(ctx, tx, t, r); err != nil {
 					return fmt.Errorf("snapshot %s: %w", t.name, err)
 				}
+				done[fmt.Sprint(r[t.pk])] = true
 			}
 		}
 		// Leases and DHCP records of deleted scopes/zones go away too.
@@ -761,8 +768,18 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name = 'changelog'`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name, seq) VALUES ('changelog', ?)`, snap.Seq)
-		return err
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name, seq) VALUES ('changelog', ?)`, snap.Seq); err != nil {
+			return err
+		}
+		if err := s.cleanOrphans(ctx, tx); err != nil {
+			return err
+		}
+		for _, fn := range extra {
+			if err := fn(tx); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -1621,7 +1638,7 @@ func (s *Store) restore(ctx context.Context, tables map[string][]map[string]any,
 
 // freeUnique deletes the rows of t, other than r, that hold one of r's
 // UNIQUE values. A deleted row that the backup also has is re-created when
-// its turn comes; one already restored means the backup itself has a
+// its turn comes; one already restored means the backup (or snapshot) has a
 // duplicate.
 func (s *Store) freeUnique(ctx context.Context, tx *sql.Tx, t *table, r map[string]any, done map[string]bool) error {
 	pk := fmt.Sprint(r[t.pk])
@@ -1665,7 +1682,7 @@ func (s *Store) freeUnique(ctx context.Context, tx *sql.Tx, t *table, r map[stri
 		}
 		for _, k := range other {
 			if done[k] {
-				return fmt.Errorf("UNIQUE constraint failed: %s.%s (rows %s and %s of the backup)", t.name, strings.Join(cols, ", "), k, pk)
+				return fmt.Errorf("UNIQUE constraint failed: %s.%s (rows %s and %s of the received data)", t.name, strings.Join(cols, ", "), k, pk)
 			}
 			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE CAST(%s AS TEXT) = ?`, t.name, t.pk), k); err != nil {
 				return err

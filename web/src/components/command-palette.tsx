@@ -43,22 +43,10 @@ import { useCurrentUser, useLogout } from "@/hooks/use-session"
 import { usePauseBlocking } from "@/lib/blocking"
 import { useModules } from "@/lib/modules"
 import { visibleGroups } from "@/lib/nav"
+import { paletteFilter } from "@/lib/search"
 import { useTheme } from "@/lib/theme"
 import { useDnsLookup } from "./dns-lookup"
 import { t } from "@/lib/i18n"
-
-// Predictable matching: every typed word must start a word of the item
-// (case and accent insensitive). Title matches rank above keyword matches.
-const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
-function paletteFilter(value: string, search: string, keywords?: string[]) {
-  const terms = norm(search).split(/\s+/).filter(Boolean)
-  if (terms.length === 0) return 1
-  const words = (text: string) => norm(text).split(/[\s'’.-]+/)
-  const title = words(value)
-  const all = title.concat(words((keywords ?? []).join(" ")))
-  if (!terms.every((t) => all.some((w) => w.startsWith(t)))) return 0
-  return terms.every((t) => title.some((w) => w.startsWith(t))) ? 1 : 0.5
-}
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -259,7 +247,7 @@ function CommandPalette({ open, setOpen }: Ctx) {
           <>
             <CommandSeparator />
             <CommandGroup heading={t("Blocage")}>
-              {can("records.write") && (
+              {can("config.write") && (
                 <CommandItem
                   value={t("Mettre en pause le blocage 5 min")}
                   keywords={["pause", "publicité", "désactiver", "suspendre"]}

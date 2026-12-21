@@ -21,6 +21,7 @@ import { WriteGuard } from "@/components/read-only"
 import { CacheFlushForm } from "@/pages/dns/cache-flush"
 import { TsigKeysCard } from "./tsig-keys-card"
 import { LOCALE } from "@/lib/format"
+import { useSyncedForm } from "@/lib/synced-form"
 
 type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl"
 type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean }
@@ -138,18 +139,15 @@ function Stat({ label, value }: { label: string; value: string }) {
 function DnsSettingsForm() {
   const qc = useQueryClient()
   const settings = useQuery(dnsSettingsQuery)
-  const [form, setForm] = React.useState<Form | null>(null)
+  const [form, setForm] = useSyncedForm<Form>(settings.data && toForm(settings.data))
   const [errors, setErrors] = React.useState<Record<string, string>>({})
-
-  React.useEffect(() => {
-    if (settings.data) setForm(toForm(settings.data))
-  }, [settings.data])
 
   const save = useMutation({
     mutationFn: (body: DnsSettings) => api.put("/dns/settings", { body }),
     meta: { silent: true },
     onSuccess: (s) => {
       qc.setQueryData(qk.dnsSettings, s)
+      setForm(toForm(s))
       void qc.invalidateQueries({ queryKey: qk.dnsStatus })
       setErrors({})
       toast.success("Paramètres DNS enregistrés.")

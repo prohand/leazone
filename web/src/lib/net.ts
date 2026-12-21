@@ -56,6 +56,14 @@ export function isCidr(v: string): boolean {
 /** A single address or a network, as the server's ParsePrefixOrAddr accepts. */
 export const isIPOrCidr = (v: string) => isIP(v) || isCidr(v)
 
+/** Port typed in a form: 0 when empty (default port), null when it is not a port. */
+export function parsePort(v: string): number | null {
+  const s = v.trim()
+  if (!s) return 0
+  const n = Number(s)
+  return /^\d+$/.test(s) && n >= 1 && n <= 65535 ? n : null
+}
+
 /** Split a textarea into trimmed non-empty lines. */
 export const lines = (text: string) =>
   text

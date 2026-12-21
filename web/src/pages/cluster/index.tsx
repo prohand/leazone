@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { LoadError } from "@/components/form-field"
 import { usePermissions } from "@/hooks/use-cluster"
+import { formatLatency } from "@/lib/dns"
 import { formatAgo, formatDateTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { ConflictsCard } from "./conflicts-card"
@@ -344,7 +345,7 @@ function NodeCard({ node: n, selfSeq }: { node: ClusterNode; selfSeq?: number })
           <Row label="État">
             <StatusDot tone={n.online ? "ok" : "off"} label={n.online ? "en ligne" : "hors ligne"} className="justify-end" />
           </Row>
-          {!n.self && <Row label="Latence">{n.online && n.latencyMs !== undefined ? `${n.latencyMs.toFixed(1)} ms` : "—"}</Row>}
+          {!n.self && <Row label="Latence">{n.online && n.latencyMs !== undefined ? formatLatency(n.latencyMs) : "—"}</Row>}
           {!n.self && <Row label="Dernier contact">{formatAgo(n.lastSeen)}</Row>}
           <Row label="Dernière synchro">{formatAgo(n.lastSync)}</Row>
           <Row label="Mandat">{n.epoch ?? 0}</Row>

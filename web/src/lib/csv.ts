@@ -15,5 +15,11 @@ export function downloadCsv(filename: string, header: string[], rows: (string | 
   downloadBlob(filename, new Blob(["﻿", text], { type: "text/csv;charset=utf-8" }))
 }
 
-/** "2026-12-11": date part of file names. */
-export const fileDate = () => new Date().toISOString().slice(0, 10)
+/** "2026-12-11": day of a date in local time. */
+export function localDay(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/** Today: date part of file names. */
+export const fileDate = () => localDay(new Date())

@@ -1,4 +1,3 @@
-import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
 import { toast } from "sonner"
@@ -16,7 +15,8 @@ import { Switch } from "@/components/ui/switch"
 import { usePermissions } from "@/hooks/use-cluster"
 import { fieldError, formError } from "@/lib/errors"
 import { formatRelative } from "@/lib/format"
-import { fmtInt } from "@/lib/dhcp"
+import { countLabel } from "@/lib/dhcp"
+import { useSyncedForm } from "@/lib/synced-form"
 
 /** "a, b c" -> ["a", "b", "c"] */
 const splitList = (v: string) => v.split(/[\s,;]+/).filter(Boolean)
@@ -47,11 +47,7 @@ export function Dhcp6Card() {
   const canEdit = perms.can("config.write")
   const view = useQuery(dhcp6Query)
   const ifaces = useQuery(interfacesQuery)
-  const [form, setForm] = React.useState<Form | null>(null)
-  const saved = view.data?.settings
-  React.useEffect(() => {
-    if (saved && !form) setForm(toForm(saved))
-  }, [saved, form])
+  const [form, setForm] = useSyncedForm<Form>(view.data && toForm(view.data.settings))
 
   const save = useMutation({
     mutationFn: (f: Form) =>
@@ -104,10 +100,10 @@ export function Dhcp6Card() {
                 <StatusDot tone={st.listening ? "ok" : "error"} />
                 {st.listening ? `Écoute sur le port UDP ${st.port}` : "N'écoute pas"}
               </span>
-              <span>{fmtInt.format(st.answered)} réponses</span>
+              <span>{countLabel(st.answered, "réponse", "réponses")}</span>
               {st.stateful > 0 && (
                 <span className="text-muted-foreground" title="Solicit, Request… : demandes d'adresse, non servies">
-                  {fmtInt.format(st.stateful)} demandes d'adresse ignorées
+                  {countLabel(st.stateful, "demande d'adresse ignorée", "demandes d'adresse ignorées")}
                 </span>
               )}
               <span className="text-muted-foreground">Dernière demande : {st.lastRequest ? formatRelative(st.lastRequest) : "aucune"}</span>

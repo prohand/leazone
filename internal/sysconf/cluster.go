@@ -183,19 +183,30 @@ func (m *Manager) addresses() []LocalAddress {
 	if m.Ifaces == nil {
 		return out
 	}
+	vip := m.activeVIP()
 	for _, it := range m.Ifaces() {
 		if virtualIface(it.Name) {
 			continue
 		}
 		for _, a := range it.Addresses {
 			ip := a.Prefix.Addr()
-			if !ip.Is4() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+			if !ip.Is4() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip == vip {
 				continue
 			}
 			out = append(out, LocalAddress{IP: ip.String(), Interface: it.Name, Prefix: a.Prefix.Masked().String()})
 		}
 	}
 	return out
+}
+
+// activeVIP is the virtual IP in effect (zero when none): on the primary it is
+// on the interface, but it is not an address of this server.
+func (m *Manager) activeVIP() netip.Addr {
+	p, err := netip.ParsePrefix(m.Cfg.VIP)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return p.Addr()
 }
 
 // virtualIface tells the bridges of Docker and libvirt apart: never the
@@ -233,6 +244,8 @@ func (m *Manager) checkRequest(in ClusterRequest, role string) (*Cluster, error)
 	switch {
 	case err != nil:
 		errs["address"] = "adresse IP invalide"
+	case self.Unmap() == m.activeVIP():
+		errs["address"] = self.String() + " est l'IP virtuelle, pas une adresse de ce serveur"
 	case !m.localAddr(self):
 		errs["address"] = self.String() + " n'est pas une adresse de ce serveur"
 	default:
@@ -289,7 +302,7 @@ func (m *Manager) checkVIP(v string) (netip.Prefix, string, string) {
 	if !addr.Is4() {
 		return netip.Prefix{}, "", "l'IP virtuelle doit être une adresse IPv4"
 	}
-	if m.localAddr(addr) {
+	if addr != m.activeVIP() && m.localAddr(addr) {
 		return netip.Prefix{}, "", addr.String() + " est déjà une adresse de ce serveur : choisissez une IP libre"
 	}
 	iface, pfx, ok := m.subnetOf(addr)

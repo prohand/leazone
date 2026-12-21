@@ -34,6 +34,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { setDensity, useDensity } from "@/hooks/use-density"
 import { errorMessage } from "@/lib/errors"
+import { matchesSearch } from "@/lib/search"
 import { cn } from "@/lib/utils"
 import { t } from "@/lib/i18n"
 
@@ -88,13 +89,8 @@ export function ActionsHeader() {
 }
 
 // Case and accent insensitive "contains".
-const normalize = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const containsFilter: FilterFn<Features, any> = (row, columnId, value: string) => {
-  const v = row.getValue(columnId)
-  if (v === null || v === undefined) return false
-  return normalize(String(v)).includes(normalize(value))
-}
+const containsFilter: FilterFn<Features, any> = (row, columnId, value: string) => matchesSearch([row.getValue(columnId)], value)
 
 export const pageSizes = [25, 50, 100, 250] as const
 const pageSizeKey = "leazone.pageSize"

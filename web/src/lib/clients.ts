@@ -1,4 +1,4 @@
-import type { Lease } from "@/api/types"
+import type { Lease, Reservation } from "@/api/types"
 import { normalizeMac } from "./dhcp"
 import { isIP } from "./net"
 
@@ -32,6 +32,13 @@ export function clientLeases(all: Lease[], key: ClientKey): Lease[] {
     key.kind === "mac" ? normalizeMac(l.mac ?? "") === key.mac : key.kind === "ip" ? l.ip === key.ip : false,
   )
   return mine.sort((a, b) => Number(live(b)) - Number(live(a)) || endTime(b) - endTime(a))
+}
+
+/** Reservation of this client: by MAC when known (the one of the lease's scope first), else by IP. */
+export function clientReservation(all: Reservation[], c: { mac?: string; ip?: string; scopeId?: string }): Reservation | undefined {
+  const mac = c.mac ? normalizeMac(c.mac) : null
+  const mine = all.filter((r) => (mac ? normalizeMac(r.mac ?? "") === mac : !!c.ip && r.ip === c.ip))
+  return mine.find((r) => r.scopeId === c.scopeId) ?? mine[0]
 }
 
 /** Most asked names in a list of queries: [name, count], biggest first. */

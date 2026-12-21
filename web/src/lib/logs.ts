@@ -6,6 +6,11 @@ import { LOCALE } from "./format"
 export const fmtInt = new Intl.NumberFormat(LOCALE)
 export const fmtOneDecimal = new Intl.NumberFormat(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
+/** Queries per second: a small but non-zero rate is "< 0,1", never "0,0". */
+export function formatRate(v: number): string {
+  return v > 0 && v < 0.05 ? `< ${fmtOneDecimal.format(0.1)}` : fmtOneDecimal.format(v)
+}
+
 export const dnsSources: DnsLogSource[] = ["local", "cache", "forwarder", "blocked", "refused", "error"]
 export const dnsSourceLabel: Record<DnsLogSource, string> = {
   local: "local",

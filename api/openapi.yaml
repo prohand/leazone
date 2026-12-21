@@ -2153,7 +2153,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LogSettings" }
     put:
-      summary: Update log settings (config.write)
+      summary: Update log settings (config.write; step-up required to disable a log or keep it for less time)
       requestBody:
         required: true
         content:
@@ -3531,6 +3531,7 @@ components:
           properties:
             selfSignedCertificate: { type: boolean, description: "The browser sees the self-signed certificate (false behind a trusted proxy)" }
             dnsListeners: { type: array, items: { $ref: "#/components/schemas/DnsListener" } }
+            recursive: { type: boolean, description: "Recursive resolution is on: no global forwarder needed" }
         blocking:
           type: [object, "null"]
           description: "null when the module is off"
@@ -3814,3 +3815,7 @@ components:
               username: { type: string }
               disabled: { type: boolean, description: "Deleted since the backup: restored disabled, without API tokens" }
               kept: { type: array, items: { type: string, enum: [password, disabled, role] } }
+        tsigKeys:
+          type: array
+          description: Names of the TSIG keys of the backup not restored (backup of this installation only), deleted here since.
+          items: { type: string }

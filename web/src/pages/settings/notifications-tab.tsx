@@ -23,7 +23,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError, formError, toastError } from "@/lib/errors"
+import { parsePort } from "@/lib/net"
+import { useSyncedForm } from "@/lib/synced-form"
 
 const MAX_CHANNELS = 10
 
@@ -111,7 +114,7 @@ function channelInput(c: ChannelForm): NotifyChannelInput {
     secret: c.secret.trim() || undefined,
     clearSecret: c.clearSecret || undefined,
   }
-  const port = Number(c.port) || 0
+  const port = parsePort(c.port) ?? 0
   switch (c.type) {
     case "webhook":
       // No header: no secret to keep either.
@@ -136,6 +139,10 @@ function channelInput(c: ChannelForm): NotifyChannelInput {
   }
 }
 
+/** Error of the port field, for the channels that have one. */
+const portError = (c: ChannelForm) =>
+  (c.type === "email" || c.type === "syslog") && parsePort(c.port) === null ? "Nombre entre 1 et 65535, ou vide." : undefined
+
 /** Comparable state of a channel (the local key and the typed secret excluded). */
 const savedShape = (c: ChannelForm) => JSON.stringify({ ...c, key: "" })
 
@@ -148,12 +155,14 @@ export function NotificationsTab() {
 
 function NotificationsForm({ view }: { view: NotifyView }) {
   const qc = useQueryClient()
-  const [form, setForm] = React.useState<Form>(() => toForm(view))
-  const [cooldownError, setCooldownError] = React.useState("")
   const saved = React.useMemo(() => toForm(view), [view])
+  const [form, setForm] = useSyncedForm(saved)
+  const [cooldownError, setCooldownError] = React.useState("")
+  const [showPorts, setShowPorts] = React.useState(false)
   const savedById = React.useMemo(() => new Map(saved.channels.map((c) => [c.id, savedShape(c)])), [saved])
   const dirty = JSON.stringify({ ...form, channels: form.channels.map(savedShape) }) !==
     JSON.stringify({ ...saved, channels: saved.channels.map(savedShape) })
+  useUnsavedChanges(dirty)
 
   const save = useMutation({
     mutationFn: (body: { channels: NotifyChannelInput[]; events: Record<string, boolean>; cooldownMinutes: number }) =>
@@ -184,11 +193,10 @@ function NotificationsForm({ view }: { view: NotifyView }) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const cd = Number(form.cooldown)
-    if (!Number.isInteger(cd) || cd < 1 || cd > 1440) {
-      setCooldownError("Entre 1 et 1440 minutes.")
-      return
-    }
-    setCooldownError("")
+    const badCooldown = !Number.isInteger(cd) || cd < 1 || cd > 1440
+    setCooldownError(badCooldown ? "Entre 1 et 1440 minutes." : "")
+    setShowPorts(true)
+    if (badCooldown || form.channels.some(portError)) return
     save.mutate({ channels: form.channels.map(channelInput), events: form.events, cooldownMinutes: cd })
   }
 
@@ -220,7 +228,7 @@ function NotificationsForm({ view }: { view: NotifyView }) {
                 key={c.key}
                 c={c}
                 index={i}
-                error={(f) => channelFieldErr(i, f)}
+                error={(f) => (f === "port" && showPorts && portError(c)) || channelFieldErr(i, f)}
                 onChange={(patch) => setChannel(c.key, patch)}
                 onRemove={() => setForm((f) => ({ ...f, channels: f.channels.filter((x) => x.key !== c.key) }))}
                 testDisabledReason={changed ? "Enregistrez d'abord le canal pour le tester." : undefined}
@@ -319,6 +327,7 @@ function NotificationsForm({ view }: { view: NotifyView }) {
             onClick={() => {
               setForm(toForm(view))
               setCooldownError("")
+              setShowPorts(false)
               save.reset()
             }}
           >

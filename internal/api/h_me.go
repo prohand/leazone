@@ -47,8 +47,16 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	p := current(r)
 	if _, err := s.auth.Authenticate(r.Context(), p.User.Username, in.CurrentPassword, client(r).IP.String()); err != nil {
-		s.record(r, "user.password.change", p.User.Username, audit.Failure, map[string]any{"reason": "bad_current_password"})
-		if err == auth.ErrInvalidCredentials {
+		// Attempts refused by the lockout are not password failures: they are
+		// audited once per window, not one by one.
+		var rl *auth.RateLimitError
+		if errors.As(err, &rl) {
+			s.audit.RecordThrottled(r.Context(), "user.password.change:"+p.User.ID, rateLimitedAuditWindow, audit.Entry{Actor: p.actor(),
+				IP: client(r).IP.String(), Action: "user.password.change", Target: p.User.Username, Result: audit.Failure,
+				Details: map[string]any{"reason": "rate_limited"}})
+		}
+		if errors.Is(err, auth.ErrInvalidCredentials) {
+			s.record(r, "user.password.change", p.User.Username, audit.Failure, map[string]any{"reason": "bad_current_password"})
 			s.fail(w, r, auth.ErrValidation{"currentPassword": "mot de passe actuel incorrect"})
 			return
 		}

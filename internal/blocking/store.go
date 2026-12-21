@@ -170,6 +170,9 @@ func (in *ListInput) validate() error {
 	u, err := url.Parse(in.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		errs["url"] = "adresse http:// ou https:// requise"
+	} else if u.User != nil {
+		// Every account can read the lists, and the address goes to the audit log.
+		errs["url"] = "identifiants dans l'adresse non acceptés"
 	}
 	switch in.Format {
 	case "":
@@ -273,7 +276,7 @@ func (s *Store) UpdateList(ctx context.Context, id string, in ListInput) (*List,
 	}
 	if cur.URL != in.URL || cur.Format != in.Format {
 		// Content changed: forget the download state.
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM block_list_state WHERE list_id = ?`, id); err != nil {
+		if err := s.forgetListState(ctx, id); err != nil {
 			return nil, err
 		}
 	}
@@ -305,16 +308,30 @@ func (s *Store) SetListState(ctx context.Context, id string, fetched *time.Time,
 	return err
 }
 
+// forgetListState makes a list due for download.
+func (s *Store) forgetListState(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM block_list_state WHERE list_id = ?`, id)
+	return err
+}
+
 // ---- rules ----
 
 // NormalizeDomain lowercases a domain and checks its syntax ("*." and a
-// trailing dot are accepted and removed).
+// trailing dot are accepted and removed). Only letters, digits, "-", "_"
+// and non-ASCII characters: a web page ("<html>") served in place of a list
+// must not pass for domains.
 func NormalizeDomain(in string) (string, bool) {
 	d := strings.ToLower(strings.TrimSpace(in))
 	d = strings.TrimPrefix(d, "*.")
 	d = strings.TrimSuffix(d, ".")
-	if d == "" || len(d) > 253 || strings.ContainsAny(d, " /:@") {
+	if d == "" || len(d) > 253 {
 		return "", false
+	}
+	for i := 0; i < len(d); i++ {
+		c := d[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c >= 0x80) {
+			return "", false
+		}
 	}
 	if _, ok := dns.IsDomainName(d); !ok {
 		return "", false

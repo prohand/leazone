@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { downloadCsv } from "@/lib/csv"
+import { downloadCsv, fileDate } from "@/lib/csv"
+import { countLabel } from "@/lib/dhcp"
 import { day } from "./common"
 import { DhcpStats } from "./dhcp-tab"
 import { DnsStats } from "./dns-tab"
@@ -54,7 +55,7 @@ export default function StatsPage() {
           s ? (
             <span data-testid="stats-note">
               {scopeName.charAt(0).toUpperCase() + scopeName.slice(1)} · une valeur par {s.bucketSeconds && s.bucketSeconds >= 86400 ? "jour" : "heure"} · historique gardé{" "}
-              {s.retentionDays} jours
+              {countLabel(s.retentionDays ?? 0, "jour", "jours")}
               {s.since ? `, données depuis le ${day(s.since)}` : ""}
               {s.previous?.since ? ` · ▲▼ : écart avec les ${periods.find((x) => x.value === period)?.label} d'avant` : ""}
             </span>
@@ -128,31 +129,34 @@ export default function StatsPage() {
           </CardContent>
         </Card>
       )}
-      <Tabs value={tab} onValueChange={(v) => set("tab", v)}>
-        <TabsList>
-          <TabsTrigger value="dns">DNS</TabsTrigger>
-          <TabsTrigger value="dhcp">DHCP</TabsTrigger>
-          {s?.cluster && <TabsTrigger value="ha">Haute disponibilité</TabsTrigger>}
-        </TabsList>
-        <TabsContent value="dns" className="mt-4">
-          <DnsStats s={s} loading={q.isPending} />
-        </TabsContent>
-        <TabsContent value="dhcp" className="mt-4">
-          <DhcpStats s={s} loading={q.isPending} />
-        </TabsContent>
-        {s?.cluster && (
-          <TabsContent value="ha" className="mt-4">
-            <HaStats s={s} loading={q.isPending} />
+      {/* Nothing loaded: only the error above, not a page of zeros. */}
+      {(s || !q.isError) && (
+        <Tabs value={tab} onValueChange={(v) => set("tab", v)}>
+          <TabsList>
+            <TabsTrigger value="dns">DNS</TabsTrigger>
+            <TabsTrigger value="dhcp">DHCP</TabsTrigger>
+            {s?.cluster && <TabsTrigger value="ha">Haute disponibilité</TabsTrigger>}
+          </TabsList>
+          <TabsContent value="dns" className="mt-4">
+            <DnsStats s={s} loading={q.isPending} />
           </TabsContent>
-        )}
-      </Tabs>
+          <TabsContent value="dhcp" className="mt-4">
+            <DhcpStats s={s} loading={q.isPending} />
+          </TabsContent>
+          {s?.cluster && (
+            <TabsContent value="ha" className="mt-4">
+              <HaStats s={s} loading={q.isPending} />
+            </TabsContent>
+          )}
+        </Tabs>
+      )}
     </>
   )
 }
 
 function exportCsv(s: Stats, tab: "dns" | "dhcp" | "ha") {
   const who = s.scope === "all" && s.cluster ? "cluster" : s.node || "noeud"
-  const name = `leazone-${who}-${tab}-${s.period}-${new Date().toISOString().slice(0, 10)}.csv`
+  const name = `leazone-${who}-${tab}-${s.period}-${fileDate()}.csv`
   if (tab === "ha") {
     const nodes = s.ha ?? []
     downloadCsv(

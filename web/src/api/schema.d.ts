@@ -5786,7 +5786,7 @@ export interface paths {
                 };
             };
         };
-        /** Update log settings (config.write) */
+        /** Update log settings (config.write; step-up required to disable a log or keep it for less time) */
         put: {
             parameters: {
                 query?: never;
@@ -7381,6 +7381,8 @@ export interface components {
                 /** @description The browser sees the self-signed certificate (false behind a trusted proxy) */
                 selfSignedCertificate?: boolean;
                 dnsListeners?: components["schemas"]["DnsListener"][];
+                /** @description Recursive resolution is on: no global forwarder needed */
+                recursive?: boolean;
             };
             /** @description null when the module is off */
             blocking?: {
@@ -7655,6 +7657,8 @@ export interface components {
                 disabled?: boolean;
                 kept?: ("password" | "disabled" | "role")[];
             }[];
+            /** @description Names of the TSIG keys of the backup not restored (backup of this installation only), deleted here since. */
+            tsigKeys?: string[];
         };
     };
     responses: {

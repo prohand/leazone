@@ -14,8 +14,10 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { LoadError } from "@/components/form-field"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
+import { useSyncedForm } from "@/lib/synced-form"
 
 const STEPS: { code: NonNullable<AcmeStatus["step"]>; title: string }[] = [
   { code: "account", title: "Connexion au compte Let's Encrypt" },
@@ -60,6 +62,10 @@ function formFrom(v: AcmeView): Form {
   }
 }
 
+/** Comparable state of the form (an emptied field is the same as an absent one). */
+const formState = (f: Form) =>
+  JSON.stringify({ ...f, credentials: Object.entries(f.credentials).filter(([, v]) => v !== "").sort() })
+
 export function AcmeCard() {
   const acme = useQuery({
     queryKey: qk.acme,
@@ -96,7 +102,8 @@ export function AcmeCard() {
 
 function AcmeForm({ view }: { view: AcmeView }) {
   const qc = useQueryClient()
-  const [form, setForm] = React.useState<Form>(() => formFrom(view))
+  const [form, setForm] = useSyncedForm(formFrom(view))
+  useUnsavedChanges(!view.fileManaged && formState(form) !== formState(formFrom(view)))
   const set = (patch: Partial<Form>) => setForm((f) => ({ ...f, ...patch }))
   const providers = view.providers ?? []
   const provider = providers.find((p) => p.name === form.provider)
@@ -146,7 +153,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
     onSuccess: (v) => {
       qc.setQueryData(qk.acme, v)
       // Secrets are never shown again.
-      setForm((f) => ({ ...f, credentials: { ...(v.settings?.params ?? {}) } }))
+      setForm(formFrom(v))
     },
   })
 
@@ -155,7 +162,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
       // Save first (what is on screen is what is used).
       const saved = await api.put("/settings/tls/acme", { body: body() })
       qc.setQueryData(qk.acme, saved)
-      setForm((f) => ({ ...f, credentials: { ...(saved.settings?.params ?? {}) } }))
+      setForm(formFrom(saved))
       return api.post("/settings/tls/acme/issue")
     },
     onSuccess: (v) => {
@@ -263,7 +270,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
           </div>
         )}
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 *:min-w-0 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="acme-names">Noms du certificat</Label>
             <Textarea
@@ -338,13 +345,22 @@ function AcmeForm({ view }: { view: AcmeView }) {
       <CardFooter className="flex-wrap justify-end gap-2 border-t pt-6">
         <Button
           variant="outline"
-          onClick={() => save.mutate(undefined, { onSuccess: () => toast.success("Réglages enregistrés.") })}
+          onClick={() => {
+            issue.reset()
+            save.mutate(undefined, { onSuccess: () => toast.success("Réglages enregistrés.") })
+          }}
           disabled={busy || !form.provider}
         >
           {save.isPending && !issue.isPending ? <Loader2 className="animate-spin" /> : <Save />}
           Enregistrer
         </Button>
-        <Button onClick={() => issue.mutate()} disabled={busy || !form.provider}>
+        <Button
+          onClick={() => {
+            save.reset()
+            issue.mutate()
+          }}
+          disabled={busy || !form.provider}
+        >
           {issue.isPending || running ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
           Obtenir le certificat
         </Button>

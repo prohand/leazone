@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -306,7 +307,9 @@ func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
 		if !n.stillFollowing(p.addr) {
 			return nil
 		}
-		return n.snapshotLocked(ctx, p, false, "resynchronisation demandée")
+		// Maybe a former primary: its lost changes are kept as conflicts
+		// (none are found when the history is the primary's).
+		return n.snapshotLocked(ctx, p, true, "resynchronisation demandée")
 	}
 	var resp proto.ChangesResponse
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -403,11 +406,6 @@ func (n *Node) snapshotLocked(ctx context.Context, p pullTarget, diverged bool, 
 	if err != nil {
 		return fmt.Errorf("clé de données du cluster illisible (clé de cluster différente ?) : %w", err)
 	}
-	if !bytes.Equal(dek, n.d.Box.Key()) {
-		if err := n.d.SetDEK(ctx, dek); err != nil {
-			return err
-		}
-	}
 	if diverged {
 		// After the download (a failed one is retried) and before the
 		// journal is replaced; SaveConflicts is idempotent.
@@ -422,17 +420,46 @@ func (n *Node) snapshotLocked(ctx context.Context, p pullTarget, diverged bool, 
 			}
 		}
 	}
-	if err := n.d.Repl.ApplySnapshot(ctx, &snap); err != nil {
+	if err := n.applySnapshot(ctx, &snap, dek); err != nil {
 		return err
 	}
 	n.mu.Lock()
 	n.forceResync = false
-	n.epoch = max(n.epoch, snap.Epoch)
+	n.epoch = snap.Epoch // our own history, maybe with a newer epoch, is gone
 	n.lastApplied = time.Now()
 	n.mu.Unlock()
 	n.log().Info("configuration synchronized from the primary (snapshot)", "reason", reason, "epoch", snap.Epoch, "seq", snap.Seq)
 	n.d.ConfigApplied(ctx)
 	return nil
+}
+
+// applySnapshot stores the snapshot and, when it changed, the data key its
+// rows are encrypted with, in one transaction: a failure (or a crash) must not
+// leave the old rows with the new key. Same scheme as backup.Restore.
+func (n *Node) applySnapshot(ctx context.Context, snap *proto.Snapshot, dek []byte) error {
+	if bytes.Equal(dek, n.d.Box.Key()) {
+		return n.d.Repl.ApplySnapshot(ctx, snap)
+	}
+	if _, err := secrets.NewBox(dek); err != nil {
+		return err
+	}
+	var swap func(key []byte) error
+	err := n.d.Repl.ApplySnapshot(ctx, snap, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('dek', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			n.d.WrapDEK(dek)); err != nil {
+			return err
+		}
+		swap = n.d.Box.BeginReplace()
+		return nil
+	})
+	if swap != nil {
+		if err != nil {
+			_ = swap(nil) // rolled back: keep the current key
+		} else if err = swap(dek); err == nil {
+			n.log().Info("data encryption key adopted from the cluster primary")
+		}
+	}
+	return err
 }
 
 // ---- state and leases ----

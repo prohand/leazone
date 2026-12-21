@@ -164,6 +164,8 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// The new password must work at once, even on a locked account.
+	_ = s.auth.UnlockUser(r.Context(), u.Username)
 	s.record(r, "user.password_reset", u.Username, audit.Success, nil)
 	writeJSON(w, http.StatusOK, map[string]string{"temporaryPassword": pw})
 }

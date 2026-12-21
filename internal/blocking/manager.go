@@ -33,6 +33,7 @@ type Manager struct {
 	mu     sync.Mutex // serializes reloads
 	dlMu   sync.Mutex // serializes downloads
 	cache  map[string]cachedList
+	src    map[string]string // list id -> address and format at the last reload
 	wakeup chan struct{}
 }
 
@@ -47,7 +48,7 @@ type cachedList struct {
 func NewManager(db *store.DB, engine *Engine, dataDir string, log *slog.Logger) *Manager {
 	return &Manager{Store: NewStore(db), Engine: engine, db: db, dir: filepath.Join(dataDir, "blocklists"), log: log,
 		Client: &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}},
-		cache:  map[string]cachedList{}, wakeup: make(chan struct{}, 1)}
+		cache:  map[string]cachedList{}, src: map[string]string{}, wakeup: make(chan struct{}, 1)}
 }
 
 func (m *Manager) file(id string) string { return filepath.Join(m.dir, id+".txt") }
@@ -79,6 +80,20 @@ func (m *Manager) Reload(ctx context.Context) error {
 		return err
 	}
 	missing := false
+	src := map[string]string{}
+	for _, l := range lists {
+		src[l.ID] = l.Format + " " + l.URL
+		if old, ok := m.src[l.ID]; ok && old != src[l.ID] {
+			// Another address (changed here or on the other node, whose
+			// download state is its own): download it now.
+			failures.Delete(l.ID)
+			if err := m.Store.forgetListState(ctx, l.ID); err != nil {
+				return err
+			}
+			missing = true
+		}
+	}
+	m.src = src
 	keep := map[string]bool{}
 	if c.Enabled {
 		for _, l := range lists {

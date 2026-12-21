@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError, toastError } from "@/lib/errors"
 import { isIPOrCidr } from "@/lib/net"
+import { useSyncedForm } from "@/lib/synced-form"
 
 type Form = {
   mfaRequiredFor: NonNullable<SecuritySettings["mfaRequiredFor"]>
@@ -57,18 +58,15 @@ function Choice({ value, id, label, help }: { value: string; id: string; label: 
 export function SecurityTab() {
   const qc = useQueryClient()
   const settings = useQuery({ queryKey: qk.securitySettings, queryFn: () => api.get("/settings/security") })
-  const [form, setForm] = React.useState<Form | null>(null)
+  const [form, setForm] = useSyncedForm<Form>(settings.data && toForm(settings.data))
   const [errors, setErrors] = React.useState<Record<string, string>>({})
-
-  React.useEffect(() => {
-    if (settings.data) setForm(toForm(settings.data))
-  }, [settings.data])
 
   const save = useMutation({
     mutationFn: (body: SecuritySettings) => api.put("/settings/security", { body }),
     meta: { silent: true },
     onSuccess: (s) => {
       qc.setQueryData(qk.securitySettings, s)
+      setForm(toForm(s))
       void qc.invalidateQueries({ queryKey: qk.systemInfo })
       // The accepted MFA methods change what /me offers (totpAllowed).
       void qc.invalidateQueries({ queryKey: qk.me, exact: true })

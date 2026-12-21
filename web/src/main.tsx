@@ -13,7 +13,7 @@ import { safeUrl } from "@/hooks/use-cluster"
 import { errorMessage, toastError } from "@/lib/errors"
 import { lang, t } from "@/lib/i18n"
 import { ThemeProvider } from "@/lib/theme"
-import { reloadForNewVersion } from "@/components/route-error"
+import { chunkFailed } from "@/components/route-error"
 import { router } from "./router"
 import "./index.css"
 
@@ -86,9 +86,7 @@ setReadOnlyHandler((err) => {
 
 // A file of the previous version that no longer exists (Leazone updated while
 // the tab was open): reload once to get the new version.
-window.addEventListener("vite:preloadError", (event) => {
-  if (reloadForNewVersion()) event.preventDefault()
-})
+window.addEventListener("vite:preloadError", () => void chunkFailed())
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

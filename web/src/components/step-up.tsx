@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { authenticate, webauthnSupported } from "@/lib/webauthn"
 import { CodeInput } from "./code-input"
 
@@ -118,7 +119,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
       if (sessionGone(e)) return
       setCode("")
       setError(
-        isApiError(e) && (e.status === 401 || e.is(ProblemType.validation)) ? "Code incorrect." : errorMessage(e),
+        isApiError(e) && (e.status === 401 || e.is(ProblemType.validation)) ? t("Code incorrect.") : errorMessage(e),
       )
     } finally {
       setBusy(null)
@@ -134,7 +135,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
     } catch (e) {
       if (sessionGone(e)) return
       setPassword("")
-      setError(isApiError(e) && e.is(ProblemType.validation) ? "Mot de passe incorrect." : errorMessage(e))
+      setError(isApiError(e) && e.is(ProblemType.validation) ? t("Mot de passe incorrect.") : errorMessage(e))
     } finally {
       setBusy(null)
     }
@@ -144,14 +145,14 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
     <>
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2">
-          <ShieldCheck className="size-5" /> Confirmez votre identité
+          <ShieldCheck className="size-5" /> {t("Confirmez votre identité")}
         </DialogTitle>
         <DialogDescription>
           {setup
-            ? "Avant d'ajouter une passkey, entrez un code de l'application TOTP configurée sur votre compte."
+            ? t("Avant d'ajouter une passkey, entrez un code de l'application TOTP configurée sur votre compte.")
             : usePassword
-              ? "Cette action est sensible. Entrez votre mot de passe pour continuer."
-              : "Cette action est sensible. Vérifiez votre identité pour continuer."}
+              ? t("Cette action est sensible. Entrez votre mot de passe pour continuer.")
+              : t("Cette action est sensible. Vérifiez votre identité pour continuer.")}
         </DialogDescription>
       </DialogHeader>
 
@@ -163,12 +164,12 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
         <div className="space-y-3">
           <Alert variant="destructive">
             <AlertDescription>
-              Impossible de charger vos méthodes de vérification : {errorMessage(me.error)}
+              {t("Impossible de charger vos méthodes de vérification : {e}", { e: errorMessage(me.error) })}
             </AlertDescription>
           </Alert>
           <Button variant="outline" className="w-full" onClick={() => void me.refetch()} disabled={me.isFetching}>
             {me.isFetching ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-            Réessayer
+            {t("Réessayer")}
           </Button>
         </div>
       ) : (
@@ -176,12 +177,12 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
           {hasPasskey && (
             <Button className="w-full" onClick={viaPasskey} disabled={busy !== null}>
               {busy === "passkey" ? <Loader2 className="animate-spin" /> : <Fingerprint />}
-              Utiliser ma passkey
+              {t("Utiliser ma passkey")}
             </Button>
           )}
           {hasPasskey && hasTotp && (
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              <Separator className="flex-1" /> ou <Separator className="flex-1" />
+              <Separator className="flex-1" /> {t("ou")} <Separator className="flex-1" />
             </div>
           )}
           {hasTotp && (
@@ -192,7 +193,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
                 void viaTotp()
               }}
             >
-              <Label htmlFor="stepup-code">Code de l'application (6 chiffres)</Label>
+              <Label htmlFor="stepup-code">{t("Code de l'application (6 chiffres)")}</Label>
               <CodeInput
                 id="stepup-code"
                 autoFocus={!hasPasskey}
@@ -203,7 +204,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
               />
               <Button type="submit" variant="outline" className="w-full" disabled={busy !== null || code.length !== 6}>
                 {busy === "totp" && <Loader2 className="animate-spin" />}
-                Vérifier
+                {t("Vérifier")}
               </Button>
             </form>
           )}
@@ -215,7 +216,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
                 void viaPassword()
               }}
             >
-              <Label htmlFor="stepup-password">Mot de passe</Label>
+              <Label htmlFor="stepup-password">{t("Mot de passe")}</Label>
               <Input
                 id="stepup-password"
                 type="password"
@@ -227,15 +228,14 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
               />
               <Button type="submit" className="w-full" disabled={busy !== null || !password}>
                 {busy === "password" ? <Loader2 className="animate-spin" /> : <KeyRound />}
-                Vérifier
+                {t("Vérifier")}
               </Button>
             </form>
           )}
           {!hasPasskey && !hasTotp && !usePassword && (
             <Alert>
               <AlertDescription>
-                Aucune méthode de vérification n'est disponible. Ajoutez une passkey ou une application TOTP dans
-                « Mon compte ».
+                {t("Aucune méthode de vérification n'est disponible. Ajoutez une passkey ou une application TOTP dans « Mon compte ».")}
               </AlertDescription>
             </Alert>
           )}
@@ -245,7 +245,7 @@ function StepUpBody({ onDone }: { onDone: (ok: boolean) => void }) {
 
       <DialogFooter>
         <Button variant="ghost" onClick={() => onDone(false)} disabled={busy !== null}>
-          Annuler
+          {t("Annuler")}
         </Button>
       </DialogFooter>
     </>

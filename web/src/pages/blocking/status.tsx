@@ -1,7 +1,9 @@
+import { Link } from "react-router"
 import { useQuery } from "@tanstack/react-query"
 import { Check, CirclePause, Loader2, Play, ShieldBan, ShieldCheck } from "lucide-react"
 import { blockingStatusQuery, blockRulesQuery } from "@/api/queries"
 import type { BlockingStatus } from "@/api/types"
+import { LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Badge } from "@/components/ui/badge"
@@ -80,9 +82,21 @@ export function StatusCard() {
                     ? "Tous les noms sont résolus normalement pendant la pause."
                     : state.tone === "off"
                       ? s
-                        ? "Aucun domaine n'est bloqué : toutes les requêtes sont résolues normalement. Activez le blocage dans l'onglet « Réglages »."
+                        ? "Aucun domaine n'est bloqué : toutes les requêtes sont résolues normalement. "
                         : ""
-                      : "Module actif : les domaines des listes reçoivent une réponse vide."}
+                      : "Module actif : les domaines des listes ne sont pas résolus."}
+                {s?.enabled === false &&
+                  (perms.allowed("admin") ? (
+                    <>
+                      Activez le module dans{" "}
+                      <Link to="/settings?tab=modules" className="underline underline-offset-2">
+                        Paramètres › Modules
+                      </Link>
+                      .
+                    </>
+                  ) : (
+                    "Un administrateur peut activer le module."
+                  ))}
               </p>
             </div>
           </div>
@@ -134,7 +148,9 @@ export function TopBlockedCard() {
         <CardDescription>Si un site utile ne marche plus, autorisez son domaine.</CardDescription>
       </CardHeader>
       <CardContent>
-        {top.length === 0 ? (
+        {status.isError && !status.data ? (
+          <LoadError error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
+        ) : top.length === 0 ? (
           <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
             {status.isPending ? "Chargement…" : "Rien de bloqué pour l'instant."}
           </p>

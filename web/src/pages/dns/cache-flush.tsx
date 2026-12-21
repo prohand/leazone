@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { countLabel } from "@/lib/dhcp"
 import { cn } from "@/lib/utils"
 
 export function useCacheFlush() {
@@ -16,7 +17,7 @@ export function useCacheFlush() {
     mutationFn: (name: string) => api.post("/dns/cache/flush", { body: name ? { name } : {} }),
     onSuccess: (r, name) => {
       const n = r?.removed ?? 0
-      const what = n === 1 ? "1 entrée supprimée" : `${n} entrées supprimées`
+      const what = countLabel(n, "entrée supprimée", "entrées supprimées")
       toast.success(name ? `Cache vidé pour ${name} : ${what}.` : `Cache DNS vidé : ${what}.`)
       void qc.invalidateQueries({ queryKey: qk.dnsStatus })
     },

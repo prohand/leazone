@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError, toastError } from "@/lib/errors"
 import { isIPOrCidr } from "@/lib/net"
+import { useSyncedForm } from "@/lib/synced-form"
 import { UpdateCard } from "./update-card"
 
 /** Help text of a setting set by an environment variable or leazone.yaml. */
@@ -46,9 +47,8 @@ export function GeneralTab() {
 
 function SharedCard({ settings }: { settings: GeneralSettings }) {
   const qc = useQueryClient()
-  const [form, setForm] = React.useState<Form>(() => toForm(settings))
+  const [form, setForm] = useSyncedForm(toForm(settings))
   const [errors, setErrors] = React.useState<Record<string, string>>({})
-  React.useEffect(() => setForm(toForm(settings)), [settings])
 
   const save = useMutation({
     mutationFn: (body: { publicUrl?: string; trustedProxies?: string[]; logLevel?: "debug" | "info" | "warn" | "error" }) =>
@@ -56,6 +56,7 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
     meta: { silent: true },
     onSuccess: (s) => {
       qc.setQueryData(qk.generalSettings, s)
+      setForm(toForm(s))
       // The public URL changes the passkey checks.
       void qc.invalidateQueries({ queryKey: qk.systemInfo })
       toast.success("Paramètres enregistrés.")
@@ -156,7 +157,15 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
           </Field>
         </CardContent>
         <CardFooter className="justify-end gap-2">
-          <Button type="button" variant="outline" disabled={!dirty || save.isPending} onClick={() => setForm(toForm(settings))}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!dirty || save.isPending}
+            onClick={() => {
+              setForm(toForm(settings))
+              setErrors({})
+            }}
+          >
             Annuler
           </Button>
           <Button type="submit" disabled={!dirty || save.isPending}>
@@ -210,7 +219,12 @@ function NodeCard({ settings }: { settings: GeneralSettings }) {
   }
 
   const restart = async () => {
-    await api.post("/system/restart")
+    try {
+      await api.post("/system/restart")
+    } catch (e) {
+      toastError(e)
+      throw e
+    }
     setRestarting({})
   }
 
@@ -244,7 +258,7 @@ function NodeCard({ settings }: { settings: GeneralSettings }) {
             />
           </Field>
         </CardContent>
-        <CardFooter className="justify-between gap-2">
+        <CardFooter className="flex-wrap justify-between gap-2">
           <Button type="button" variant="outline" onClick={() => setConfirm("restart")}>
             <RotateCcw /> Redémarrer Leazone
           </Button>

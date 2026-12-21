@@ -37,6 +37,8 @@ const (
 // Blocker decides whether a recursive query is blocked (ad blocking).
 type Blocker interface {
 	Filter(name string, client, local netip.Addr, count bool) (blocked, nullIP bool)
+	// Allowed reports whether name is in the manual whitelist.
+	Allowed(name string) bool
 }
 
 // QueryInfo describes an answered query (logs, statistics).
@@ -241,6 +243,14 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 		recursive: st.Recursive})
 	if old.recursive && !st.Recursive {
 		e.iter.flush()
+	}
+	// Answers of the previous upstreams do not outlive a change.
+	if old.recursive != st.Recursive {
+		e.cache.flush("")
+	} else {
+		for _, d := range changedDomains(old.fwd, e.st.Load().fwd) {
+			e.cache.flush(d)
+		}
 	}
 	if c != nil && c.Validate {
 		e.validator.Store(newValidator(e.anchors, func(ctx context.Context, name string, qtype uint16) (*dns.Msg, error) {
@@ -452,15 +462,23 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 // It returns the upstream answer, without DNSSEC records when !do, and
 // whether it was validated. A nil answer with a nil error means m was
 // turned into the final answer (blocked name, bogus data) with ede.
+//
+// A whitelisted name is answered whatever its CNAME targets. The answers of
+// a conditional forwarder are not validated: its domain is usually private
+// (corp.local), so the public chain of trust would make it bogus.
 func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns.Question, clientCD, do bool,
 	client, local netip.Addr, count bool) (up *dns.Msg, secure bool, src string, ede *dns.EDNS0_EDE, err error) {
-	if e.blocker != nil {
+	allowed := e.blocker != nil && (e.blocker.Allowed(orig.Name) || e.blocker.Allowed(q.Name))
+	if e.blocker != nil && (count || !allowed) { // a whitelisted name is still counted
 		if blocked, null := e.blocker.Filter(q.Name, client, local, count); blocked {
 			e.blocked.Add(1)
 			return nil, false, SourceBlocked, blockedReply(m, orig, null), nil
 		}
 	}
 	v := e.validator.Load()
+	if len(st.fwd.pickConditional(q.Name)) > 0 {
+		v = nil
+	}
 	cd := clientCD
 	if v != nil {
 		cd = true // get the signed data even if the forwarder finds it bogus
@@ -481,7 +499,7 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 		}
 		secure = status == vSecure
 	}
-	if e.blocker != nil {
+	if e.blocker != nil && !allowed {
 		// CNAME cloaking: a tracker hidden behind a CNAME is blocked too.
 		for _, rr := range up.Answer {
 			if c, ok := rr.(*dns.CNAME); ok {

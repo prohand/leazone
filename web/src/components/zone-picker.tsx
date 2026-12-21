@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { zonesQuery } from "@/api/queries"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
+import { LoadError } from "./form-field"
 import { BlockSpinner } from "./spinner"
 
 /** Checkbox list of the DNS zones (ids in `value`). */
@@ -19,6 +20,7 @@ export function ZonePicker({
   const zones = useQuery(zonesQuery)
   const items = zones.data?.items ?? []
   if (zones.isPending) return <BlockSpinner />
+  if (zones.isError && !zones.data) return <LoadError error={zones.error} onRetry={() => void zones.refetch()} retrying={zones.isFetching} />
   if (items.length === 0) return <p className="text-sm text-muted-foreground">Aucune zone DNS. Créez d'abord une zone.</p>
   const toggle = (zid: string, on: boolean) => onChange(on ? [...value, zid] : value.filter((v) => v !== zid))
   return (

@@ -369,7 +369,8 @@ func (s *Server) importZone(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	res, err := s.dns.Store.Import(r.Context(), r.PathValue("id"), in.Content, in.Replace)
+	// A closed browser tab must not stop an import halfway.
+	res, err := s.dns.Store.Import(context.WithoutCancel(r.Context()), r.PathValue("id"), in.Content, in.Replace)
 	if err != nil {
 		s.fail(w, r, err)
 		return

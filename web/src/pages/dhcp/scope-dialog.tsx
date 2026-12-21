@@ -902,7 +902,8 @@ export function ScopeDialog({
                         <Info className="mt-px size-3.5 shrink-0" />
                         <span>
                           Le DHCP est désactivé sur {chosenIface.name}. Activez-le dans{" "}
-                          <Link to="/interfaces" className="underline underline-offset-2" onClick={() => onOpenChange(false)}>
+                          {/* New tab: what was typed here is kept. */}
+                          <Link to="/interfaces" target="_blank" className="underline underline-offset-2">
                             Interfaces
                           </Link>
                           .

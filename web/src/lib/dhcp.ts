@@ -1,7 +1,8 @@
-import type { DhcpOptionType, LeaseState, Scope, ScopeInput, ScopeMode } from "@/api/types"
+import type { DhcpOptionType, Lease, LeaseState, Scope, ScopeInput, ScopeMode } from "@/api/types"
 import { isIPv4 } from "./net"
 import { LOCALE } from "./format"
 import { t } from "./i18n"
+import { matchesSearch } from "./search"
 
 /* DHCP labels and small IPv4 helpers (client-side hints only; the server validates). */
 
@@ -194,6 +195,19 @@ export function scopeInputOf(s: Scope, patch: Partial<ScopeInput> = {}): ScopeIn
   return { ...rest, ...patch }
 }
 
+/** Texts a lease is searched by: the values of the searchable columns of the leases table (one entry per column). */
+export const leaseSearch = {
+  mac: (l: Lease) => `${l.mac ?? ""} ${l.clientId ?? ""}`,
+  hostname: (l: Lease) => `${l.hostname ?? ""} ${l.dnsName ?? ""}`,
+  state: (l: Lease) => leaseStateLabel[l.state ?? "bound"],
+  scope: (l: Lease) => `${l.scopeName ?? ""} ${l.vlanId ?? ""}`,
+  relay: (l: Lease) => `${l.giaddr ?? ""} ${l.circuitId ?? ""} ${l.remoteId ?? ""}`,
+}
+
+/** Same rows as the search of the leases table (used by its CSV export). */
+export const leaseMatches = (l: Lease, search: string, inCluster: boolean) =>
+  matchesSearch([l.ip, ...Object.values(leaseSearch).map((f) => f(l)), inCluster ? l.servedBy : ""], search)
+
 /** "VLAN 20 · Invités", "VLAN 20", or "Sans VLAN". */
 export function vlanLabel(vlanId?: number | null, name?: string | null): string {
   if (vlanId === null || vlanId === undefined) return "Sans VLAN"
@@ -204,7 +218,7 @@ export const fmtInt = new Intl.NumberFormat(LOCALE)
 
 export function formatPercent(p?: number | null): string {
   if (p === null || p === undefined || !Number.isFinite(p)) return "—"
-  return `${p < 10 && p > 0 ? p.toFixed(1).replace(".", ",") : Math.round(p)} %`
+  return `${p < 10 && p > 0 ? p.toLocaleString(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : Math.round(p)} %`
 }
 
 /** French count: 0 and 1 take the singular ("0 bail actif", "1 bail actif", "3 baux actifs"). */

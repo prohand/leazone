@@ -421,14 +421,14 @@ func (v *validator) negative(ctx context.Context, name string, qtype uint16, m *
 	// The parent of the trust anchor cannot be validated: the anchor itself
 	// may deny its own DS (the root for "DS .").
 	strict := qtype == dns.TypeDS && name != v.anchorZone()
-find:
 	for _, s := range sets {
 		for _, sig := range s.sigs {
 			// The denial must come from the zone of name (from the parent
-			// zone for a DS), not from a zone the sender picked.
-			if c := strings.ToLower(sig.SignerName); v.signerOK(c, name, strict) {
+			// zone for a DS), not from a zone the sender picked. The deepest
+			// one: the section may also hold the proofs of an earlier link
+			// of a CNAME chain, signed by a parent zone.
+			if c := strings.ToLower(sig.SignerName); v.signerOK(c, name, strict) && len(c) > len(signer) {
 				signer = c
-				break find
 			}
 		}
 	}
@@ -446,6 +446,9 @@ find:
 		case dns.TypeNSEC, dns.TypeNSEC3, dns.TypeSOA:
 			if s.t == dns.TypeSOA && (s.owner != signer || !dns.IsSubDomain(s.owner, name)) {
 				return negResult{st: vBogus, why: "SOA de " + s.owner + " dans la réponse pour " + name}
+			}
+			if s.t != dns.TypeSOA && !signedBy(s, signer) {
+				continue // the proof of another zone of the chain: not used here
 			}
 			if v.verifySet(s, signer, keys) == nil {
 				return negResult{st: vBogus, why: "signature invalide (" + dns.TypeToString[s.t] + " " + s.owner + ")"}
@@ -480,6 +483,11 @@ find:
 		}
 	}
 	return negResult{st: vBogus, why: "preuve de non-existence absente ou incomplète pour " + name}
+}
+
+// signedBy tells whether a signature of the set names signer.
+func signedBy(s *rrset, signer string) bool {
+	return slices.ContainsFunc(s.sigs, func(sig *dns.RRSIG) bool { return strings.EqualFold(sig.SignerName, signer) })
 }
 
 // delegationBitmap tells whether a NSEC(3) bitmap is the one of a zone cut
@@ -668,9 +676,11 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 		return result, ""
 	}
 	// Negative answer for the last name of the chain.
+	// The signatures of other zones (wildcard proofs of the chain) say
+	// nothing of it.
 	hasSig := false
 	for _, rr := range m.Ns {
-		if rr.Header().Rrtype == dns.TypeRRSIG {
+		if s, ok := rr.(*dns.RRSIG); ok && v.signerOK(s.SignerName, cur, qtype == dns.TypeDS && cur != v.anchorZone()) {
 			hasSig = true
 		}
 	}
@@ -679,6 +689,13 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 	}
 	neg := v.negative(ctx, cur, qtype, m)
 	if neg.st == vBogus {
+		// After a CNAME, the only usable signature may be the proof of an
+		// earlier link, in a parent of the unsigned zone of cur.
+		if cur != strings.ToLower(dns.Fqdn(qname)) && qtype != dns.TypeDS {
+			if st, _ := v.unsignedStatus(ctx, cur, ""); st == vInsecure {
+				return vInsecure, ""
+			}
+		}
 		return vBogus, neg.why
 	}
 	if neg.st == vInsecure {

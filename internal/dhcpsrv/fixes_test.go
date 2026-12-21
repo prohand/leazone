@@ -255,3 +255,97 @@ func TestEventHostnameCleaned(t *testing.T) {
 		t.Fatalf("normal name changed: %q", got)
 	}
 }
+
+// Cut from the peer, a node expires a lease the peer renewed meanwhile: when
+// they meet again the renewal wins, on both nodes, in any order.
+func TestPeerRenewalWinsOverLocalExpiry(t *testing.T) {
+	a, _, nowA := newEngine(t)
+	b, _, nowB := newEngine(t)
+	a.NodeID, b.NodeID = "a", "b"
+	setConfig(b, scopesOf(a))
+	ctx := context.Background()
+	ip, _ := dora(t, a, mac(1), 10)
+	b.ApplyRemote(ctx, a.TakeOutbox())
+	*nowA = nowA.Add(1800 * time.Second)
+	if r := a.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10}); r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck {
+		t.Fatalf("renewal: %v", r)
+	}
+	*nowA = nowA.Add(1815 * time.Second)
+	*nowB = *nowA
+	a.Sweep(ctx)
+	b.Sweep(ctx)
+	if st := leaseOf(b, ip).State; st != StateExpired {
+		t.Fatalf("lease on b: %s", st)
+	}
+	if out := b.TakeOutbox(); len(out) != 0 {
+		t.Fatalf("expiry sent to the peer: %+v", out)
+	}
+	a.ApplyRemote(ctx, b.Leases())
+	b.ApplyRemote(ctx, a.Leases())
+	for _, e := range []*Engine{a, b} {
+		if st := leaseOf(e, ip).State; st != StateBound {
+			t.Fatalf("lease on %s: %s", e.NodeID, st)
+		}
+	}
+}
+
+// The same device with another client identifier (PXE firmware then OS)
+// gets its reserved address at once; another device still does not.
+func TestReservationSameMACOtherClientID(t *testing.T) {
+	e, _, _ := newEngine(t)
+	id := firstScope(e, "eth0.10")
+	res := &dhcpconf.Reservation{ID: "r1", ScopeID: id, MAC: mac(42).String(), IP: "10.0.10.60"}
+	setConfig(e, scopesOf(e), res)
+	pxe := dhcpv4.WithOption(dhcpv4.OptClientIdentifier(append([]byte{1}, mac(42)...)))
+	duid := dhcpv4.WithOption(dhcpv4.OptClientIdentifier([]byte{255, 1, 2, 3, 4, 0, 2}))
+	for _, cid := range []dhcpv4.Modifier{pxe, duid, pxe} {
+		if ip, _ := dora(t, e, mac(42), 10, cid); ip.String() != res.IP {
+			t.Fatalf("got %v", ip)
+		}
+	}
+	// INIT-REBOOT of the other system.
+	want := netip.MustParseAddr(res.IP)
+	r := e.Handle(context.Background(), Packet{Msg: request(mac(42), want, netip.Addr{}, duid), IfIndex: 10})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeAck {
+		t.Fatalf("INIT-REBOOT: %v", r)
+	}
+	// Reservation moved to another device: it waits for the end of the lease.
+	setConfig(e, scopesOf(e), &dhcpconf.Reservation{ID: "r2", ScopeID: id, MAC: mac(43).String(), IP: res.IP})
+	if ip, _ := dora(t, e, mac(43), 10); ip.IsValid() {
+		t.Fatalf("address in use given to another device: %v", ip)
+	}
+}
+
+// RFC 2131 §4.4.6: a relayed client releases by unicast, without giaddr. The
+// events of its renewals and releases name its scope, not the one of the
+// receiving interface.
+func TestRelayedClientReleasesByUnicast(t *testing.T) {
+	e, h, _ := newEngine(t)
+	ctx := context.Background()
+	var evs []Event
+	e.OnEvent = func(ev Event) { evs = append(evs, ev) }
+	ip, _ := dora(t, e, mac(1), 1, dhcpv4.WithGatewayIP(net.IPv4(10, 0, 40, 1)))
+	scopeID := leaseOf(e, ip).ScopeID
+	us := netip.MustParseAddr("10.0.10.2")
+	release := func(hw net.HardwareAddr, src netip.Addr) {
+		m, _ := dhcpv4.New(dhcpv4.WithMessageType(dhcpv4.MessageTypeRelease), dhcpv4.WithHwAddr(hw), dhcpv4.WithClientIP(net.IP(ip.AsSlice())),
+			dhcpv4.WithOption(dhcpv4.OptServerIdentifier(net.IP(us.AsSlice()))))
+		e.Handle(ctx, Packet{Msg: m, IfIndex: 10, Dst: us, Src: src})
+	}
+	e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 10, Dst: us, Src: ip})
+	if ev := evs[len(evs)-1]; ev.Kind != "ack" || ev.ScopeID != scopeID {
+		t.Fatalf("renewal event: %+v", ev)
+	}
+	release(mac(1), netip.MustParseAddr("10.0.10.77")) // forged from VLAN 10
+	release(mac(2), ip)                                // another client
+	if st := leaseOf(e, ip).State; st != StateBound {
+		t.Fatalf("released by someone else: %s", st)
+	}
+	release(mac(1), ip)
+	if st := leaseOf(e, ip).State; st != StateReleased || h.ended != 1 {
+		t.Fatalf("state %s, ended %d", st, h.ended)
+	}
+	if ev := evs[len(evs)-1]; ev.Kind != "release" || ev.ScopeID != scopeID {
+		t.Fatalf("release event: %+v", ev)
+	}
+}

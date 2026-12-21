@@ -57,13 +57,19 @@ export function ReservationImportDialog({
   const [fileError, setFileError] = React.useState("")
   const fileRef = React.useRef<HTMLInputElement>(null)
 
+  // What is on screen now: the answer to an older text must not show as its preview.
+  const current = React.useRef({ text, scopeId })
+  React.useLayoutEffect(() => {
+    current.current = { text, scopeId }
+  })
+
   const run = useMutation({
-    mutationFn: (dryRun: boolean) =>
-      api.post("/dhcp/reservations/import", { body: { csv: text, scopeId: scopeId || undefined, dryRun } }),
+    mutationFn: (v: { dryRun: boolean; text: string; scopeId: string }) =>
+      api.post("/dhcp/reservations/import", { body: { csv: v.text, scopeId: v.scopeId || undefined, dryRun: v.dryRun } }),
     meta: { silent: true },
-    onSuccess: (r, dryRun) => {
-      if (dryRun || !r.applied) {
-        setPreview(r)
+    onSuccess: (r, v) => {
+      if (v.dryRun || !r.applied) {
+        if (v.text === current.current.text && v.scopeId === current.current.scopeId) setPreview(r)
         return
       }
       void qc.invalidateQueries({ queryKey: qk.dhcp })
@@ -247,12 +253,12 @@ export function ReservationImportDialog({
             Annuler
           </Button>
           {preview && (preview.errors ?? 0) === 0 && changes > 0 ? (
-            <Button type="button" disabled={run.isPending} onClick={() => run.mutate(false)}>
+            <Button type="button" disabled={run.isPending} onClick={() => run.mutate({ dryRun: false, text, scopeId })}>
               {run.isPending && <Loader2 className="animate-spin" />}
               {changes > 1 ? `Importer ${changes} réservations` : "Importer 1 réservation"}
             </Button>
           ) : (
-            <Button type="button" disabled={run.isPending || !text.trim() || (!!preview && (preview.errors ?? 0) === 0)} onClick={() => run.mutate(true)}>
+            <Button type="button" disabled={run.isPending || !text.trim() || (!!preview && (preview.errors ?? 0) === 0)} onClick={() => run.mutate({ dryRun: true, text, scopeId })}>
               {run.isPending && <Loader2 className="animate-spin" />}
               {preview && (preview.errors ?? 0) === 0 ? "Rien à importer" : "Vérifier"}
             </Button>

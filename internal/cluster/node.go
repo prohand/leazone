@@ -90,13 +90,14 @@ type Deps struct {
 	Log    *slog.Logger
 	// ConfigApplied reloads every runtime component after replicated changes.
 	ConfigApplied func(ctx context.Context)
-	// SetDEK stores a data key received from the primary (wrapped locally).
-	SetDEK func(ctx context.Context, dek []byte) error
-	DHCP   *dhcpsrv.Engine
-	VIP    *vip.Manager
-	VLANs  func() []string
-	Audit  func(ctx context.Context, action, target string, details map[string]any)
-	Pinger interface {
+	// WrapDEK seals a data key received from the primary for storage in meta
+	// (local master key).
+	WrapDEK func(dek []byte) string
+	DHCP    *dhcpsrv.Engine
+	VIP     *vip.Manager
+	VLANs   func() []string
+	Audit   func(ctx context.Context, action, target string, details map[string]any)
+	Pinger  interface {
 		InUse(ctx context.Context, ip netip.Addr) bool
 	}
 	// StatsHours returns the hourly statistics of this node in [from, to)
@@ -612,6 +613,9 @@ func (n *Node) decide(ctx context.Context) {
 	n.mu.Unlock()
 	if role == proto.RolePrimary {
 		n.asPrimary(ctx)
+		if n.d.VIP != nil {
+			_ = n.d.VIP.Ensure() // does nothing if asPrimary gave up the role
+		}
 	} else {
 		n.asFollower(ctx)
 	}
@@ -686,8 +690,12 @@ func (n *Node) asFollower(ctx context.Context) {
 	if time.Since(since) < wait {
 		return
 	}
-	// Never promote a node that is behind a live peer: the peer will.
-	if peerUp != nil && (peerEpoch > myEpoch || (peerEpoch == myEpoch && peerSeq > mySeq)) {
+	// Never promote a node that is behind a live peer: the peer will. The
+	// witness may refuse the peer though (a node used alone for a while has a
+	// newer epoch, but misses committed changes): once the peer had the time
+	// to try, ask the witness too. It refuses this node if it is really behind.
+	if peerUp != nil && (peerEpoch > myEpoch || (peerEpoch == myEpoch && peerSeq > mySeq)) &&
+		(n.witnessM != "container" || time.Since(since) < wait+n.leaseDur()+n.deadAfter()) {
 		return
 	}
 	// A brand new node does not take over while a peer may hold real data,
@@ -853,6 +861,7 @@ func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) e
 	n.mu.Lock()
 	n.role, n.epoch, n.primaryID, n.primaryURL = proto.RolePrimary, epoch, n.d.NodeID, n.d.Config.PublicURL
 	n.inSyncSince, n.blocked = time.Time{}, ""
+	n.forceResync = false // asked as a secondary: must not fire at a later step-down
 	// The witness just confirmed the peer is gone: serve all DHCP clients.
 	n.partnerDown = n.witnessM == "container" && n.anyAlivePeer() == nil
 	n.mu.Unlock()

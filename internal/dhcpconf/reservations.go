@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 
@@ -85,14 +86,44 @@ func reservationIPError(sc *Scope, a netip.Addr) string {
 }
 
 func (s *Store) validateReservation(ctx context.Context, in ReservationInput, exceptID string) (Reservation, error) {
-	errs := Validation{}
-	r := Reservation{ScopeID: in.ScopeID, Description: strings.TrimSpace(in.Description)}
 	sc, err := s.Scope(ctx, in.ScopeID)
 	if err != nil {
-		errs["scopeId"] = "étendue inconnue"
-		return r, errs
+		return Reservation{}, Validation{"scopeId": "étendue inconnue"}
 	}
-	r.ScopeName = sc.Name
+	list, err := s.Reservations(ctx, in.ScopeID)
+	if err != nil {
+		return Reservation{}, err
+	}
+	return checkReservation(sc, newResIndex(list), in, exceptID)
+}
+
+// resIndex finds the reservations of one scope by address and client.
+type resIndex struct{ ip, mac, cid map[string]*Reservation }
+
+func newResIndex(list []*Reservation) *resIndex {
+	x := &resIndex{ip: map[string]*Reservation{}, mac: map[string]*Reservation{}, cid: map[string]*Reservation{}}
+	for _, r := range list {
+		x.add(r)
+	}
+	return x
+}
+
+func (x *resIndex) add(r *Reservation) {
+	x.ip[r.IP] = r
+	if r.MAC != "" {
+		x.mac[r.MAC] = r
+	}
+	if r.ClientID != "" {
+		x.cid[r.ClientID] = r
+	}
+}
+
+// checkReservation validates an input against its scope and the other
+// reservations of the scope (exceptID: the one being replaced).
+func checkReservation(sc *Scope, idx *resIndex, in ReservationInput, exceptID string) (Reservation, error) {
+	errs := Validation{}
+	r := Reservation{ScopeID: sc.ID, ScopeName: sc.Name, Description: strings.TrimSpace(in.Description)}
+	var err error
 	if r.MAC, err = NormalizeMAC(in.MAC); err != nil {
 		errs["mac"] = err.Error()
 	}
@@ -122,22 +153,15 @@ func (s *Store) validateReservation(ctx context.Context, in ReservationInput, ex
 		return r, errs
 	}
 	// Uniqueness inside the scope: IP, MAC and client id.
-	list, err := s.Reservations(ctx, in.ScopeID)
-	if err != nil {
-		return r, err
+	other := func(o *Reservation) bool { return o != nil && o.ID != exceptID }
+	if o := idx.ip[r.IP]; other(o) {
+		return r, ErrConflict{Msg: "l'adresse " + r.IP + " est déjà réservée pour " + o.label()}
 	}
-	for _, o := range list {
-		if o.ID == exceptID {
-			continue
-		}
-		switch {
-		case o.IP == r.IP:
-			return r, ErrConflict{Msg: "l'adresse " + r.IP + " est déjà réservée pour " + o.label()}
-		case r.MAC != "" && o.MAC == r.MAC:
-			return r, ErrConflict{Msg: "cette adresse MAC a déjà une réservation (" + o.IP + ")"}
-		case r.ClientID != "" && o.ClientID == r.ClientID:
-			return r, ErrConflict{Msg: "cet identifiant client a déjà une réservation (" + o.IP + ")"}
-		}
+	if o := idx.mac[r.MAC]; other(o) {
+		return r, ErrConflict{Msg: "cette adresse MAC a déjà une réservation (" + o.IP + ")"}
+	}
+	if o := idx.cid[r.ClientID]; other(o) {
+		return r, ErrConflict{Msg: "cet identifiant client a déjà une réservation (" + o.IP + ")"}
 	}
 	return r, nil
 }
@@ -245,11 +269,7 @@ func (s *Store) Reservations(ctx context.Context, scopeID string) ([]*Reservatio
 }
 
 func sortByIP(list []*Reservation) {
-	for i := 1; i < len(list); i++ {
-		for j := i; j > 0 && less(list[j], list[j-1]); j-- {
-			list[j], list[j-1] = list[j-1], list[j]
-		}
-	}
+	sort.SliceStable(list, func(i, j int) bool { return less(list[i], list[j]) })
 }
 
 func less(a, b *Reservation) bool {

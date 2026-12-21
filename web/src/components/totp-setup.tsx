@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { CodeInput } from "./code-input"
 import { CopyButton } from "./copy-button"
 
@@ -30,7 +31,7 @@ export function TotpSetup({ onEnrolled, onCancel }: { onEnrolled: (r: MfaEnrollR
     onError: (e) => {
       setCode("")
       setError(
-        isCredentialRefused(e) || isApiError(e, ProblemType.validation) ? "Code incorrect. Réessayez." : errorMessage(e),
+        isCredentialRefused(e) || isApiError(e, ProblemType.validation) ? t("Code incorrect. Réessayez.") : errorMessage(e),
       )
     },
   })
@@ -53,7 +54,7 @@ export function TotpSetup({ onEnrolled, onCancel }: { onEnrolled: (r: MfaEnrollR
       <div className="space-y-3">
         <p className="text-sm text-destructive">{errorMessage(setup.error)}</p>
         <Button variant="outline" onClick={() => setup.mutate()}>
-          Réessayer
+          {t("Réessayer")}
         </Button>
       </div>
     )
@@ -65,15 +66,15 @@ export function TotpSetup({ onEnrolled, onCancel }: { onEnrolled: (r: MfaEnrollR
   return (
     <div className="space-y-5">
       <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
-        <li>Ouvrez une application d'authentification (Aegis, Google Authenticator, 1Password…).</li>
-        <li>Scannez le QR code, ou saisissez la clé à la main.</li>
-        <li>Tapez le code à 6 chiffres affiché par l'application.</li>
+        <li>{t("Ouvrez une application d'authentification (Aegis, Google Authenticator, 1Password…).")}</li>
+        <li>{t("Scannez le QR code, ou saisissez la clé à la main.")}</li>
+        <li>{t("Tapez le code à 6 chiffres affiché par l'application.")}</li>
       </ol>
       <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
         {data?.qrPng ? (
           <img
             src={data.qrPng}
-            alt="QR code TOTP"
+            alt={t("QR code TOTP")}
             width={176}
             height={176}
             className="size-44 shrink-0 rounded-lg border bg-white p-2"
@@ -82,7 +83,7 @@ export function TotpSetup({ onEnrolled, onCancel }: { onEnrolled: (r: MfaEnrollR
           <Skeleton className="size-44 shrink-0 rounded-lg" />
         )}
         <div className="w-full min-w-0 space-y-2">
-          <Label>Clé secrète</Label>
+          <Label>{t("Clé secrète")}</Label>
           <div className="flex items-center gap-2">
             <code className="flex-1 rounded-md border bg-muted/40 px-3 py-2 font-mono text-sm break-all select-all">
               {grouped ?? "…"}
@@ -98,7 +99,7 @@ export function TotpSetup({ onEnrolled, onCancel }: { onEnrolled: (r: MfaEnrollR
           submit()
         }}
       >
-        <Label htmlFor="totp-confirm">Code de vérification</Label>
+        <Label htmlFor="totp-confirm">{t("Code de vérification")}</Label>
         <div className="flex gap-2">
           <CodeInput
             id="totp-confirm"
@@ -110,11 +111,11 @@ export function TotpSetup({ onEnrolled, onCancel }: { onEnrolled: (r: MfaEnrollR
           />
           <Button type="submit" className="h-11" disabled={!data || code.length !== 6 || confirm.isPending}>
             {confirm.isPending && <Loader2 className="animate-spin" />}
-            Activer
+            {t("Activer")}
           </Button>
           {onCancel && (
             <Button type="button" variant="ghost" className="h-11" onClick={onCancel}>
-              Annuler
+              {t("Annuler")}
             </Button>
           )}
         </div>

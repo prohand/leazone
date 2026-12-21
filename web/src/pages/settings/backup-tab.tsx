@@ -204,6 +204,19 @@ function sortedTables(tables?: Record<string, number>) {
   )
 }
 
+const keptLabel = { password: "mot de passe", disabled: "compte désactivé", role: "rôle" }
+
+/** What a restore changes in the backup: no access removed since comes back. */
+function restoreNotes(r: RestoreResult): string[] {
+  const out: string[] = []
+  for (const u of r.users ?? []) {
+    if (u.disabled) out.push(`Compte ${u.username} : supprimé depuis, il revient désactivé et sans jeton d'API.`)
+    else if (u.kept?.length) out.push(`Compte ${u.username} : valeur actuelle gardée (${u.kept.map((k) => keptLabel[k]).join(", ")}).`)
+  }
+  for (const k of r.tsigKeys ?? []) out.push(`Clé TSIG ${k} : supprimée depuis, elle ne revient pas.`)
+  return out
+}
+
 function RestoreCard() {
   const qc = useQueryClient()
   const perms = usePermissions()
@@ -263,6 +276,7 @@ function RestoreCard() {
 
   const err = check.error ?? restore.error
   const tables = sortedTables(checked?.tables)
+  const notes = checked ? restoreNotes(checked) : []
 
   const body = (
     <form onSubmit={submitCheck} noValidate className="space-y-4">
@@ -331,6 +345,18 @@ function RestoreCard() {
                 </li>
               ))}
             </ul>
+          )}
+          {notes.length > 0 && (
+            <div className="text-sm" data-testid="restore-notes">
+              <p className="font-medium">Ce qui ne sera pas restauré tel quel</p>
+              <ul className="list-disc pl-5 text-muted-foreground">
+                {notes.map((n) => (
+                  <li key={n} className="break-words">
+                    {n}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           <div className="flex flex-wrap justify-end gap-2 pt-1">
             <Button type="button" variant="outline" onClick={reset}>
@@ -499,16 +525,18 @@ function AutoBackupSettings() {
   }
   const on = enabled ?? s.autoBackup
   const needPassword = on && !s.backupPasswordSet
-  const dirty = on !== s.autoBackup || password !== ""
+  // The password fields are hidden when off: what they hold does not count.
+  const newPassword = on ? password : ""
+  const dirty = on !== s.autoBackup || newPassword !== ""
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const errs: Record<string, string> = {}
-    if ((needPassword || password) && password.length < MIN_PASSWORD) errs.password = `Au moins ${MIN_PASSWORD} caractères.`
-    else if (password && password !== confirm) errs.confirm = "Les deux mots de passe sont différents."
+    if ((needPassword || newPassword) && newPassword.length < MIN_PASSWORD) errs.password = `Au moins ${MIN_PASSWORD} caractères.`
+    else if (newPassword && newPassword !== confirm) errs.confirm = "Les deux mots de passe sont différents."
     setErrors(errs)
     if (Object.keys(errs).length) return
-    save.mutate({ autoBackup: on, ...(password ? { backupPassword: password } : {}) })
+    save.mutate({ autoBackup: on, ...(newPassword ? { backupPassword: newPassword } : {}) })
   }
 
   return (

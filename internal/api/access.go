@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/prohand/leazone/internal/auth"
+	"github.com/prohand/leazone/internal/store"
 )
 
 // SessionCookie is the session cookie name. The __Host- prefix forces
@@ -285,6 +286,9 @@ func (s *Server) authenticate(r *http.Request) (*principal, error) {
 		return nil, err
 	}
 	u, err := s.auth.GetUser(r.Context(), se.UserID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err // database error: the session is still valid
+	}
 	if err != nil || u.Disabled {
 		_ = s.auth.RevokeSession(r.Context(), se)
 		return nil, auth.ErrNoSession
@@ -327,7 +331,12 @@ func (s *Server) originOK(r *http.Request) bool {
 		sfs := r.Header.Get("Sec-Fetch-Site")
 		return sfs == "" || sfs == "same-origin" || sfs == "none"
 	}
-	return strings.EqualFold(o, client(r).Origin)
+	// The address of the request itself is accepted next to the public URL:
+	// the interface may also be open on another port of the same name (e.g.
+	// :8443 directly, before or beside nginx). A cross-site page cannot
+	// choose the Host its request is sent to.
+	c := client(r)
+	return strings.EqualFold(o, c.Origin) || strings.EqualFold(o, strings.TrimSuffix(c.Direct, ":443"))
 }
 
 func setSessionCookie(w http.ResponseWriter, token string) {

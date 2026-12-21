@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import type { Lease } from "@/api/types"
-import { clientLeases, clientPath, parseClientKey, topNames } from "./clients"
+import type { Lease, Reservation } from "@/api/types"
+import { clientLeases, clientPath, clientReservation, parseClientKey, topNames } from "./clients"
 
 describe("fiche client", () => {
   it("adresse de la page", () => {
@@ -26,5 +26,21 @@ describe("fiche client", () => {
       ["b", 3],
       ["a", 2],
     ])
+  })
+})
+
+describe("réservation du client", () => {
+  const all = [
+    { mac: "aa:bb:cc:dd:ee:ff", ip: "10.0.0.4", scopeId: "a" },
+    { mac: "AA:BB:CC:DD:EE:FF", ip: "10.0.1.4", scopeId: "b" },
+    { clientId: "01:02", ip: "10.0.0.9", scopeId: "a" },
+  ] as Reservation[]
+  it("par MAC, celle de l'étendue du bail d'abord", () => {
+    expect(clientReservation(all, { mac: "aa:bb:cc:dd:ee:ff" })?.ip).toBe("10.0.0.4")
+    expect(clientReservation(all, { mac: "aa:bb:cc:dd:ee:ff", scopeId: "b" })?.ip).toBe("10.0.1.4")
+  })
+  it("par IP sans MAC", () => {
+    expect(clientReservation(all, { ip: "10.0.0.9" })?.clientId).toBe("01:02")
+    expect(clientReservation(all, {})).toBeUndefined()
   })
 })

@@ -1,4 +1,5 @@
 import type { ForwarderConfig, ForwarderProtocol, InterfaceType, RecordType } from "@/api/types"
+import { LOCALE } from "./format"
 import { t } from "./i18n"
 
 /** "86400" -> "1 jour", "5400" -> "1 h 30 min". */
@@ -89,7 +90,7 @@ export function forwarderTarget(f: ForwarderConfig): string {
 
 export function formatLatency(ms: number | undefined | null): string {
   if (ms === undefined || ms === null || !Number.isFinite(ms)) return ""
-  return ms < 10 ? `${ms.toFixed(1).replace(".", ",")} ms` : `${Math.round(ms)} ms`
+  return ms < 10 ? `${ms.toLocaleString(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ms` : `${Math.round(ms)} ms`
 }
 
 export function hitRate(hits = 0, misses = 0): number | null {

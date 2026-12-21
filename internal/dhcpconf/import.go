@@ -124,14 +124,15 @@ func parseCSV(text string) ([]csvRow, error) {
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		line, _ := r.FieldPos(0)
 		if err != nil {
+			line := 0 // FieldPos panics after an error in the first field
 			var pe *csv.ParseError
 			if errors.As(err, &pe) {
 				line = pe.StartLine
 			}
 			return nil, fmt.Errorf("ligne %d illisible : %v", line, err)
 		}
+		line, _ := r.FieldPos(0)
 		blank := true
 		for _, f := range rec {
 			blank = blank && strings.TrimSpace(f) == ""
@@ -200,6 +201,17 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 	if err != nil {
 		return nil, err
 	}
+	// Indexed once: loading them again for each line takes minutes for a
+	// large file.
+	byScope := map[string]*resIndex{}
+	for _, sc := range scopes {
+		byScope[sc.ID] = newResIndex(nil)
+	}
+	for _, o := range existing {
+		if x := byScope[o.ScopeID]; x != nil {
+			x.add(o)
+		}
+	}
 	findScope := func(name, network string) *Scope {
 		for _, sc := range scopes {
 			if name != "" && (sc.ID == name || strings.EqualFold(sc.Name, name)) {
@@ -256,10 +268,8 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 		mac, _ := NormalizeMAC(in.MAC)
 		cid, _, _ := NormalizeHex(in.ClientID)
 		if a, err := parseV4(in.IP); err == nil {
-			for _, o := range existing {
-				if o.ScopeID == sc.ID && o.IP == a.String() && o.MAC == mac && o.ClientID == cid {
-					same = o
-				}
+			if o := byScope[sc.ID].ip[a.String()]; o != nil && o.MAC == mac && o.ClientID == cid {
+				same = o
 			}
 		}
 		exceptID := ""
@@ -267,7 +277,7 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 			exceptID = same.ID
 			in.Boot = same.Boot // the file carries no boot settings: keep them
 		}
-		r, err := s.validateReservation(ctx, in, exceptID)
+		r, err := checkReservation(sc, byScope[sc.ID], in, exceptID)
 		if err != nil {
 			fail(humanError(err))
 			continue

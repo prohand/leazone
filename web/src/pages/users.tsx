@@ -344,7 +344,7 @@ function CreateUserDialog({
   const [username, setUsername] = React.useState("")
   const [role, setRole] = React.useState<Role>("readonly")
   const [password, setPassword] = React.useState("")
-  const [localError, setLocalError] = React.useState<string | null>(null)
+  const [localError, setLocalError] = React.useState<{ username?: string; password?: string }>({})
 
   const create = useMutation({
     mutationFn: () =>
@@ -360,21 +360,22 @@ function CreateUserDialog({
       setUsername("")
       setRole("readonly")
       setPassword("")
-      setLocalError(null)
+      setLocalError({})
       resetCreate()
     }
   }, [open, resetCreate])
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    setLocalError(null)
+    setLocalError({})
     if (!/^[a-z0-9][a-z0-9._-]{1,31}$/.test(username.trim()))
-      return setLocalError("2 à 32 caractères : lettres minuscules, chiffres, « . », « _ » ou « - ».")
-    if (password && password.length < 12) return setLocalError("Le mot de passe doit faire au moins 12 caractères.")
+      return setLocalError({ username: "2 à 32 caractères : lettres minuscules, chiffres, « . », « _ » ou « - »." })
+    if (password && password.length < 12) return setLocalError({ password: "Le mot de passe doit faire au moins 12 caractères." })
     create.mutate()
   }
 
-  const usernameError = localError ?? fieldError(create.error, "username")
+  const usernameError = localError.username ?? fieldError(create.error, "username")
+  const passwordError = localError.password ?? fieldError(create.error, "password")
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -425,9 +426,7 @@ function CreateUserDialog({
               onChange={(e) => setPassword(e.target.value)}
             />
             <p className="text-xs text-muted-foreground">Laissez vide pour générer un mot de passe temporaire.</p>
-            {fieldError(create.error, "password") && (
-              <p className="text-sm text-destructive">{fieldError(create.error, "password")}</p>
-            )}
+            {passwordError && <p className="text-sm text-destructive">{passwordError}</p>}
           </div>
           {formError(create.error, ["username", "password"]) && (
             <p className="text-sm text-destructive">{formError(create.error, ["username", "password"])}</p>

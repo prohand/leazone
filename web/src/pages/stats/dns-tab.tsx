@@ -1,7 +1,8 @@
 import type { Stats } from "@/api/types"
 import { Donut, TimeChart, colorClass, type ChartColor, type ChartSeries } from "@/components/time-chart"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { fmtInt, fmtOneDecimal } from "@/lib/logs"
+import { countLabel } from "@/lib/dhcp"
+import { fmtInt, formatRate } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { ForwarderHealth } from "@/components/forwarder-health"
 import { Kpi, ShareBars, TopList, deltaPct, deltaPts, fmtCompact, ms, ratio, share, when } from "./common"
@@ -35,13 +36,13 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         <Kpi
           title="Requêtes"
           value={fmtCompact.format(q)}
-          hint={hours > 0 ? `${fmtOneDecimal.format(q / hours)} /s en moyenne` : undefined}
+          hint={hours > 0 ? `${formatRate(q / hours)} /s en moyenne` : undefined}
           delta={deltaPct(q, pq)}
           loading={loading}
         />
         <Kpi
           title="Pic horaire"
-          value={d?.peakAt ? `${fmtOneDecimal.format(d.peakQps ?? 0)} /s` : "—"}
+          value={d?.peakAt ? `${formatRate(d.peakQps ?? 0)} /s` : "—"}
           hint={d?.peakAt ? `heure du ${when(d.peakAt)}` : "pas de données"}
           delta={d?.peakAt ? deltaPct(d.peakQps, p?.peakQps) : null}
           loading={loading}
@@ -56,7 +57,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         <Kpi
           title="NXDOMAIN"
           value={share(d?.nxdomain, q)}
-          hint={`${fmtInt.format(d?.nxdomain ?? 0)} noms inexistants`}
+          hint={countLabel(d?.nxdomain ?? 0, "nom inexistant", "noms inexistants")}
           tone={nxPct >= 10 ? "warning" : undefined}
           delta={deltaPts(d?.nxdomain, q, p?.nxdomain, pq, "down")}
           loading={loading}

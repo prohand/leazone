@@ -19,6 +19,7 @@ type cache struct {
 	minTTL uint32
 	maxTTL uint32
 	negMax uint32
+	bytes  int // size of the answers held
 	ll     *list.List
 	items  map[string]*list.Element
 	now    func() time.Time
@@ -30,9 +31,14 @@ type cacheEntry struct {
 	key     string
 	qname   string
 	msg     *dns.Msg
+	size    int
 	stored  time.Time
 	expires time.Time
 }
+
+// maxEntryBytes is the average size allowed per entry: the memory stays
+// bounded when many answers are large (up to 64 KB over TCP).
+const maxEntryBytes = 4096
 
 func newCache() *cache {
 	return &cache{ll: list.New(), items: map[string]*list.Element{}, now: time.Now}
@@ -42,9 +48,7 @@ func (c *cache) configure(max int, minTTL, maxTTL, negMax uint32) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.max, c.minTTL, c.maxTTL, c.negMax = max, minTTL, maxTTL, negMax
-	for c.ll.Len() > c.max {
-		c.removeOldest()
-	}
+	c.shrink()
 }
 
 // cacheKey identifies an upstream answer. The CD bit is part of it: an
@@ -73,7 +77,7 @@ func (c *cache) clamp(ttl uint32) uint32 {
 }
 
 // ttlOf computes how long a response may be cached; ok=false: do not cache.
-func (c *cache) ttlOf(m *dns.Msg) (uint32, bool) {
+func (c *cache) ttlOf(qtype uint16, m *dns.Msg) (uint32, bool) {
 	if m.Truncated {
 		return 0, false
 	}
@@ -82,7 +86,7 @@ func (c *cache) ttlOf(m *dns.Msg) (uint32, bool) {
 	default:
 		return 0, false
 	}
-	if m.Rcode == dns.RcodeSuccess && len(m.Answer) > 0 {
+	if m.Rcode == dns.RcodeSuccess && answered(qtype, m.Answer) {
 		ttl := ^uint32(0)
 		for _, rr := range append(append([]dns.RR{}, m.Answer...), m.Ns...) {
 			if rr.Header().Ttl < ttl {
@@ -91,7 +95,8 @@ func (c *cache) ttlOf(m *dns.Msg) (uint32, bool) {
 		}
 		return c.clamp(ttl), true
 	}
-	// Negative answer: TTL from the SOA in the authority section.
+	// Negative answer: TTL from the SOA in the authority section, and from
+	// the CNAME chain that leads there.
 	neg := uint32(30)
 	for _, rr := range m.Ns {
 		if soa, ok := rr.(*dns.SOA); ok {
@@ -101,10 +106,22 @@ func (c *cache) ttlOf(m *dns.Msg) (uint32, bool) {
 			}
 		}
 	}
-	if neg > c.negMax {
-		neg = c.negMax
+	for _, rr := range m.Answer {
+		neg = min(neg, rr.Header().Ttl)
 	}
+	neg = min(neg, c.negMax)
 	return neg, neg > 0
+}
+
+// answered reports whether the answer section holds the type asked, not
+// only a CNAME chain that ends without it.
+func answered(qtype uint16, answer []dns.RR) bool {
+	for _, rr := range answer {
+		if qtype == dns.TypeANY || rr.Header().Rrtype == qtype {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *cache) set(q dns.Question, do, cd bool, m *dns.Msg) {
@@ -113,22 +130,19 @@ func (c *cache) set(q dns.Question, do, cd bool, m *dns.Msg) {
 	if c.max <= 0 {
 		return
 	}
-	ttl, ok := c.ttlOf(m)
+	ttl, ok := c.ttlOf(q.Qtype, m)
 	if !ok {
 		return
 	}
 	now := c.now()
 	key := cacheKey(q, do, cd)
-	e := &cacheEntry{key: key, qname: strings.ToLower(q.Name), msg: m.Copy(), stored: now, expires: now.Add(time.Duration(ttl) * time.Second)}
+	e := &cacheEntry{key: key, qname: strings.ToLower(q.Name), msg: m.Copy(), size: m.Len(), stored: now, expires: now.Add(time.Duration(ttl) * time.Second)}
 	if el, ok := c.items[key]; ok {
-		el.Value = e
-		c.ll.MoveToFront(el)
-		return
+		c.remove(el)
 	}
 	c.items[key] = c.ll.PushFront(e)
-	for c.ll.Len() > c.max {
-		c.removeOldest()
-	}
+	c.bytes += e.size
+	c.shrink()
 }
 
 // get returns a copy of the cached answer with decremented TTLs.
@@ -143,8 +157,7 @@ func (c *cache) get(q dns.Question, do, cd bool) *dns.Msg {
 	e := el.Value.(*cacheEntry)
 	now := c.now()
 	if !now.Before(e.expires) {
-		c.ll.Remove(el)
-		delete(c.items, e.key)
+		c.remove(el)
 		c.misses.Add(1)
 		return nil
 	}
@@ -173,13 +186,18 @@ func (c *cache) get(q dns.Question, do, cd bool) *dns.Msg {
 	return m
 }
 
-func (c *cache) removeOldest() {
-	el := c.ll.Back()
-	if el == nil {
-		return
+// shrink drops the least recently used entries over the limits.
+func (c *cache) shrink() {
+	for c.ll.Len() > c.max || c.bytes > c.max*maxEntryBytes {
+		c.remove(c.ll.Back())
 	}
+}
+
+func (c *cache) remove(el *list.Element) {
+	e := el.Value.(*cacheEntry)
 	c.ll.Remove(el)
-	delete(c.items, el.Value.(*cacheEntry).key)
+	c.bytes -= e.size
+	delete(c.items, e.key)
 }
 
 // flush removes everything (name == "") or name and its sub-names.
@@ -189,16 +207,16 @@ func (c *cache) flush(name string) int {
 	if name == "" {
 		n := c.ll.Len()
 		c.ll.Init()
+		c.bytes = 0
 		c.items = map[string]*list.Element{}
 		return n
 	}
 	name = strings.ToLower(dns.Fqdn(name))
 	n := 0
-	for k, el := range c.items {
+	for _, el := range c.items {
 		q := el.Value.(*cacheEntry).qname
 		if q == name || strings.HasSuffix(q, "."+name) {
-			c.ll.Remove(el)
-			delete(c.items, k)
+			c.remove(el)
 			n++
 		}
 	}

@@ -4,9 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/netip"
+	"slices"
+	"strings"
 
 	"github.com/prohand/leazone/internal/ids"
+	"github.com/prohand/leazone/internal/store"
 )
 
 // EnsureZone returns the zone named name, creating it (auto) if missing.
@@ -54,13 +58,61 @@ func ReverseZonesFor(p netip.Prefix) []netip.Prefix {
 	return out
 }
 
-// EnsureReverseZones creates the reverse zones of a DHCP scope network.
+// widerReverseZone returns the local reverse zone that already holds the
+// names of the reverse zone name (168.192.in-addr.arpa for
+// 20.168.192.in-addr.arpa), "" if none. A zone that delegates name does not
+// hold it.
+func (s *Store) widerReverseZone(ctx context.Context, name string) (string, error) {
+	for i := strings.IndexByte(name, '.'); i >= 0; {
+		rel, parent := name[:i], name[i+1:]
+		if !IsReverseName(parent) {
+			return "", nil
+		}
+		z, err := s.ZoneByName(ctx, parent)
+		if err == nil {
+			var n int
+			if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM records WHERE zone_id = ? AND type = 'NS' AND name != '@'
+				AND (name = ? OR ? LIKE '%.' || name)`, z.ID, rel, rel).Scan(&n); err != nil {
+				return "", err
+			}
+			if n > 0 {
+				return "", nil
+			}
+			return z.Name, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return "", err
+		}
+		j := strings.IndexByte(parent, '.')
+		if j < 0 {
+			return "", nil
+		}
+		i += j + 1
+	}
+	return "", nil
+}
+
+// EnsureReverseZones creates the reverse zones of a DHCP scope network. A
+// wider reverse zone already there is used instead: a new empty zone below
+// it would hide its records.
 func (s *Store) EnsureReverseZones(ctx context.Context, network netip.Prefix) ([]string, error) {
 	var names []string
 	for _, p := range ReverseZonesFor(network) {
 		name, err := ReverseZone(p)
 		if err != nil {
 			return nil, err
+		}
+		if _, err := s.ZoneByName(ctx, name); err != nil {
+			wider, err := s.widerReverseZone(ctx, name)
+			if err != nil {
+				return nil, err
+			}
+			if wider != "" {
+				if !slices.Contains(names, wider) {
+					names = append(names, wider)
+				}
+				continue
+			}
 		}
 		if _, err := s.EnsureZone(ctx, name); err != nil {
 			return nil, err

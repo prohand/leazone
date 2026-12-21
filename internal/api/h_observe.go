@@ -76,6 +76,8 @@ type dashSetup struct {
 	// (false behind a trusted proxy, which shows its own).
 	SelfSignedCertificate bool                    `json:"selfSignedCertificate"`
 	DNSListeners          []dnssrv.ListenerStatus `json:"dnsListeners"`
+	// Recursive: names are resolved without forwarders.
+	Recursive bool `json:"recursive"`
 }
 
 type dashHA struct {
@@ -125,6 +127,11 @@ func (s *Server) buildDashboard(r *http.Request) (*dashboard, error) {
 	d := &dashboard{GeneratedAt: time.Now().UTC(), Node: s.cfg.NodeName}
 	d.Setup.SelfSignedCertificate = s.tls != nil && s.tls.SelfSigned() && !client(r).ViaProxy
 	d.Setup.DNSListeners = []dnssrv.ListenerStatus{}
+	if s.dns != nil {
+		if set, err := s.dns.Store.Settings(ctx); err == nil {
+			d.Setup.Recursive = set.Recursive
+		}
+	}
 	if s.stats != nil {
 		d.UptimeSeconds = int64(time.Since(s.stats.Started()).Seconds())
 		d.DNS = s.stats.Summary(10)

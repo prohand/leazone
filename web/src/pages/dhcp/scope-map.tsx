@@ -2,9 +2,10 @@ import * as React from "react"
 import { Link, useNavigate, useParams } from "react-router"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowLeft, BookmarkCheck, MonitorSmartphone, Search, Timer, TriangleAlert } from "lucide-react"
-import { api } from "@/api/client"
+import { api, isApiError, ProblemType } from "@/api/client"
 import { leasesQuery, qk, reservationsQuery } from "@/api/queries"
 import { ModeBadge } from "@/components/dhcp"
+import { LoadError } from "@/components/form-field"
 import { PageHeader } from "@/components/page-header"
 import { BlockSpinner } from "@/components/spinner"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -15,6 +16,7 @@ import { clientPath } from "@/lib/clients"
 import { fmtInt, formatPercent, vlanLabel } from "@/lib/dhcp"
 import { formatRelativeShort } from "@/lib/format"
 import { buildScopeMap, cellKinds, cellLabel, cellText, type Cell, type CellKind } from "@/lib/ipmap"
+import { useCustomTitle } from "@/lib/page-title"
 import { cn } from "@/lib/utils"
 
 export const cellClass: Record<CellKind, string> = {
@@ -48,11 +50,12 @@ export default function ScopeMapPage() {
     () => (scope.data ? buildScopeMap(scope.data, leases.data?.items ?? [], reservations.data?.items ?? []) : null),
     [scope.data, leases.data, reservations.data],
   )
-  React.useEffect(() => {
-    if (scope.data?.name) document.title = `${scope.data.name} · carte · Leazone`
-  }, [scope.data?.name])
+  useCustomTitle(scope.data?.name && `${scope.data.name} · carte`)
 
-  if (scope.isPending || (leases.isPending && !leases.data)) return <BlockSpinner />
+  // Without the leases or the reservations, taken addresses would be drawn as free.
+  const failed = [scope, leases, reservations].find((x) => x.isError && !x.data && !isApiError(x.error, ProblemType.notFound))
+  if (failed) return <LoadError error={failed.error} onRetry={() => void failed.refetch()} retrying={failed.isFetching} />
+  if (scope.isPending || leases.isPending || reservations.isPending) return <BlockSpinner />
   if (!scope.data || !map) {
     return (
       <Alert variant="destructive">
@@ -147,8 +150,8 @@ export default function ScopeMapPage() {
             <div className="inline-block min-w-full" onMouseLeave={() => setHover(null)}>
               {rows.map((row) => (
                 <div key={row[0].n} className="flex items-center gap-2">
-                  <span className={cn("w-24 shrink-0 text-right font-mono text-muted-foreground", small ? "text-[10px]" : "text-xs")}>{row[0].ip}</span>
-                  <div className="grid flex-1 gap-0.5 py-px" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+                  <span className={cn("shrink-0 text-right font-mono text-muted-foreground", small ? "w-24 text-[10px]" : "w-28 text-xs")}>{row[0].ip}</span>
+                  <div className="grid flex-1 gap-0.5 py-px" style={{ gridTemplateColumns: `repeat(${cols}, minmax(${small ? "0.75rem" : "1.75rem"}, 1fr))` }}>
                     {row.map((c) => {
                       const last = c.ip.slice(c.ip.lastIndexOf(".") + 1)
                       const title = [c.ip, cellLabel[c.kind], c.lease?.hostname || c.reservation?.hostname, c.lease?.mac || c.reservation?.mac]
@@ -165,8 +168,8 @@ export default function ScopeMapPage() {
                           onFocus={() => setHover(c)}
                           onClick={() => setPicked(c)}
                           className={cn(
-                            "flex aspect-square min-w-3 items-center justify-center rounded-[3px] border font-mono leading-none transition-[opacity,transform] hover:z-10 hover:scale-125 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                            small ? "text-[0px]" : "min-w-7 text-[10px]",
+                            "flex aspect-square items-center justify-center rounded-[3px] border font-mono leading-none transition-[opacity,transform] hover:z-10 hover:scale-125 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                            small ? "text-[0px]" : "text-[10px]",
                             cellClass[c.kind],
                             filtering && !match(c) && "opacity-15",
                             current?.n === c.n && "ring-2 ring-ring ring-offset-1 ring-offset-background",

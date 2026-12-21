@@ -10,18 +10,19 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { formatLatency, lookupTypes } from "@/lib/dns"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { isIP, reverseName } from "@/lib/net"
 import { cn } from "@/lib/utils"
 
 type LookupType = (typeof lookupTypes)[number]
 
 const sourceLabel: Record<NonNullable<LookupResult["source"]>, string> = {
-  local: "Zone locale",
+  local: t("Zone locale"),
   cache: "Cache",
-  forwarder: "Redirecteur",
-  blocked: "Bloqué",
-  refused: "Refusé",
-  error: "Erreur",
+  forwarder: t("Redirecteur"),
+  blocked: t("Bloqué"),
+  refused: t("Refusé"),
+  error: t("Erreur"),
 }
 
 function RcodeBadge({ rcode }: { rcode?: string }) {
@@ -60,13 +61,14 @@ export function LookupResultView({ result }: { result: LookupResult }) {
       </div>
       {src === "blocked" && (
         <p className="text-xs text-muted-foreground">
-          Nom bloqué par le module Blocage (liste ou liste noire) : les clients reçoivent une réponse NXDOMAIN ou 0.0.0.0 selon les réglages du blocage. Pour l'autoriser, ajoutez-le à la
-          liste blanche (Blocage › Liste blanche).
+          {t(
+            "Nom bloqué par le module Blocage (liste ou liste noire) : les clients reçoivent une réponse NXDOMAIN ou 0.0.0.0 selon les réglages du blocage. Pour l'autoriser, ajoutez-le à la liste blanche (Blocage › Liste blanche).",
+          )}
         </p>
       )}
       {src === "refused" && (
         <p className="text-xs text-muted-foreground">
-          Nom externe refusé : ce réseau n'est pas autorisé à utiliser les redirecteurs (Paramètres › DNS).
+          {t("Nom externe refusé : ce réseau n'est pas autorisé à utiliser les redirecteurs (Paramètres › DNS).")}
         </p>
       )}
       {answers.length > 0 ? (
@@ -74,11 +76,11 @@ export function LookupResultView({ result }: { result: LookupResult }) {
           {answers.join("\n")}
         </pre>
       ) : (
-        <p className="text-sm text-muted-foreground">Aucune réponse.</p>
+        <p className="text-sm text-muted-foreground">{t("Aucune réponse.")}</p>
       )}
       {authority.length > 0 && (
         <div className="space-y-1">
-          <p className="text-xs font-medium text-muted-foreground">Autorité</p>
+          <p className="text-xs font-medium text-muted-foreground">{t("Autorité")}</p>
           <pre className="overflow-x-auto rounded-md bg-muted/40 p-3 font-mono text-xs leading-relaxed text-muted-foreground">
             {authority.join("\n")}
           </pre>
@@ -101,24 +103,23 @@ export default function LookupPanel({ initialName = "" }: { initialName?: string
     e.preventDefault()
     let n = name.trim()
     if (!n) return
-    let t: string = type
-    // Typing an IP means "who is this address": ask for the PTR record.
+    let asked: string = type
+    // Typing an IP means "who is this address": ask for the PTR record (the chosen type stays for the next name).
     if (isIP(n)) {
       const rev = reverseName(n)
       if (rev) {
         n = rev
-        t = "PTR"
-        setType("PTR")
+        asked = "PTR"
       }
     }
-    lookup.mutate({ name: n, type: t })
+    lookup.mutate({ name: n, type: asked })
   }
 
   return (
     <div className="space-y-4">
       <form onSubmit={submit} className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="flex-1 space-y-2">
-          <Label htmlFor="lookup-name">Nom</Label>
+          <Label htmlFor="lookup-name">{t("Nom")}</Label>
           <Input
             id="lookup-name"
             autoFocus
@@ -126,7 +127,7 @@ export default function LookupPanel({ initialName = "" }: { initialName?: string
             spellCheck={false}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="ex. : nas.maison.lan ou 192.168.1.10"
+            placeholder={t("ex. : nas.maison.lan ou 192.168.1.10")}
           />
         </div>
         <div className="space-y-2">
@@ -146,7 +147,7 @@ export default function LookupPanel({ initialName = "" }: { initialName?: string
         </div>
         <Button type="submit" disabled={lookup.isPending || !name.trim()}>
           {lookup.isPending ? <Loader2 className="animate-spin" /> : <Search />}
-          Résoudre
+          {t("Résoudre")}
         </Button>
       </form>
       {lookup.isError && <p className="text-sm text-destructive">{errorMessage(lookup.error)}</p>}

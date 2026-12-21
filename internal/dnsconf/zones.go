@@ -93,7 +93,7 @@ func (s *Store) checkSOA(soa *SOA, zone string, errs Validation) {
 	if soa.AdminEmail == "" {
 		soa.AdminEmail = "hostmaster@" + zone
 	}
-	if at := strings.Index(soa.AdminEmail, "@"); at <= 0 || at == len(soa.AdminEmail)-1 {
+	if _, ok := rname(soa.AdminEmail); !ok {
 		errs["soa.adminEmail"] = "adresse e-mail invalide"
 	}
 	if soa.Refresh == 0 {

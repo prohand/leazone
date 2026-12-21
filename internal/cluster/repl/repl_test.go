@@ -2,6 +2,7 @@ package repl
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -663,5 +664,41 @@ func TestDHCPClassesReplicate(t *testing.T) {
 	rows := snap.Tables["dhcp_scopes"]
 	if len(rows) != 1 || rows[0]["classes"] == nil || rows[0]["known_clients_only"] == nil {
 		t.Fatal("classes missing from the snapshot")
+	}
+}
+
+// A UNIQUE value that moved to another row on the primary (reservation
+// addresses) does not make the snapshot fail on a secondary that still has
+// the old rows; extra shares the transaction.
+func TestSnapshotUniqueMoved(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	a.BeginEpoch(ctx, 1, "A", "node1", "bootstrap")
+	b.SetRecording(ctx, false, 0)
+	seed(t, adb)
+	scope(t, adb, "s1", "lan")
+	exec(t, adb, `INSERT INTO dhcp_reservations(id, scope_id, ip, created_at, updated_at) VALUES ('a', 's1', '10.0.0.10', 1, 1), ('b', 's1', '10.0.0.11', 1, 1)`)
+	snap, _ := a.Snapshot(ctx)
+	if err := b.ApplySnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	lease(t, bdb, "s1", "10.0.0.150")
+	exec(t, adb, `UPDATE dhcp_reservations SET ip = '10.0.0.12' WHERE id = 'b'`)
+	exec(t, adb, `UPDATE dhcp_reservations SET ip = '10.0.0.11' WHERE id = 'a'`)
+	snap, _ = a.Snapshot(ctx)
+	_, before, _ := b.Hashes(ctx)
+	if err := b.ApplySnapshot(ctx, snap, func(*sql.Tx) error { return errors.New("no") }); err == nil {
+		t.Fatal("error of extra ignored")
+	}
+	if _, after, _ := b.Hashes(ctx); after != before {
+		t.Fatal("snapshot not rolled back")
+	}
+	if err := b.ApplySnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	sameConfig(t, a, b)
+	if count(bdb, `SELECT COUNT(*) FROM dhcp_leases`) != 1 {
+		t.Fatal("lease of an unchanged scope lost")
 	}
 }

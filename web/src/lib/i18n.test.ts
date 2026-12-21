@@ -12,6 +12,18 @@ describe("traductions", () => {
   it("français par défaut", () => {
     expect(t("Annuler")).toBe("Annuler")
   })
+  it("chaque texte passé à t() est traduit", () => {
+    const files = import.meta.glob("../**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>
+    const missing: string[] = []
+    for (const [file, code] of Object.entries(files)) {
+      if (file.includes(".test.")) continue
+      for (const m of code.matchAll(/(?<![\w.])t\(\s*"((?:[^"\\]|\\.)*)"/g)) {
+        const key = JSON.parse(`"${m[1]}"`) as string
+        if (!(key in en)) missing.push(`${file} : ${key}`)
+      }
+    }
+    expect(missing).toEqual([])
+  })
   it("chaque texte anglais garde les variables du français", () => {
     for (const [fr, text] of Object.entries(en)) {
       expect(vars(text), fr).toEqual(vars(fr))

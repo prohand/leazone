@@ -27,11 +27,12 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { usePermissions } from "@/hooks/use-cluster"
-import { clientLeases, parseClientKey, topNames } from "@/lib/clients"
+import { clientLeases, clientReservation, parseClientKey, topNames } from "@/lib/clients"
 import { vlanLabel } from "@/lib/dhcp"
 import { formatDateTime, formatRelativeShort } from "@/lib/format"
 import { dhcpEventClass, dhcpEventShort, dnsSourceClass, dnsSourceLabel, fmtInt, logTime, rcodeClass } from "@/lib/logs"
 import { useModules } from "@/lib/modules"
+import { useCustomTitle } from "@/lib/page-title"
 import { cn } from "@/lib/utils"
 import { WakeButton } from "./wake-button"
 
@@ -39,7 +40,7 @@ const DNS_SAMPLE = 200
 
 export default function ClientPage() {
   const { id = "" } = useParams()
-  const key = parseClientKey(decodeURIComponent(id))
+  const key = parseClientKey(id)
   const qc = useQueryClient()
   const navigate = useNavigate()
   const perms = usePermissions()
@@ -52,15 +53,11 @@ export default function ClientPage() {
   const mine = React.useMemo(() => clientLeases(leases.data?.items ?? [], key), [leases.data, JSON.stringify(key)])
   const lease: Lease | undefined = mine[0]
   const mac = key.kind === "mac" ? key.mac : lease?.mac
-  const ip = key.kind === "ip" ? key.ip : lease?.ip
-  const reservation = (reservations.data?.items ?? []).find((r) =>
-    mac ? r.mac?.toLowerCase() === mac.toLowerCase() : ip ? r.ip === ip : false,
-  )
+  const reservation = clientReservation(reservations.data?.items ?? [], { mac, ip: key.kind === "ip" ? key.ip : lease?.ip, scopeId: lease?.scopeId })
+  const ip = key.kind === "ip" ? key.ip : (lease?.ip ?? reservation?.ip)
   const name = lease?.hostname || reservation?.hostname || lease?.dnsName?.replace(/\.$/, "")
 
-  React.useEffect(() => {
-    document.title = `${name || mac || ip || "Client"} · Leazone`
-  }, [name, mac, ip])
+  useCustomTitle(name || mac || ip)
 
   // The client's queries are searched by its current IP (the DNS log only knows IPs).
   const dns = useQuery({

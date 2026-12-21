@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { intToIp, ipToInt, normalizeMac, parseNet4, suggestRange } from "./dhcp"
+import type { Lease } from "@/api/types"
+import { countLabel, formatPercent, intToIp, ipToInt, leaseMatches, normalizeMac, parseNet4, suggestRange } from "./dhcp"
+import { formatLatency } from "./dns"
 
 describe("DHCP", () => {
   it("IP <-> nombre", () => {
@@ -22,5 +24,27 @@ describe("DHCP", () => {
     expect(normalizeMac("AA-BB-CC-DD-EE-FF")).toBe("aa:bb:cc:dd:ee:ff")
     expect(normalizeMac("aabb.ccdd.eeff")).toBe("aa:bb:cc:dd:ee:ff")
     expect(normalizeMac("aa:bb:cc")).toBeNull()
+  })
+})
+
+describe("textes et recherche DHCP", () => {
+  it("singulier pour 0 et 1", () => {
+    expect(countLabel(0, "réponse", "réponses")).toBe("0 réponse")
+    expect(countLabel(1, "réponse", "réponses")).toBe("1 réponse")
+    expect(countLabel(2, "réponse", "réponses")).toBe("2 réponses")
+  })
+  it("décimales dans la langue de l'interface", () => {
+    expect(formatPercent(4.25)).toMatch(/^4,[23] %$/)
+    expect(formatPercent(42.4)).toBe("42 %")
+    expect(formatLatency(1.2)).toBe("1,2 ms")
+    expect(formatLatency(38.4)).toBe("38 ms")
+  })
+  it("baux : mêmes lignes que la recherche du tableau", () => {
+    const l = { ip: "192.168.20.5", mac: "aa:bb:cc:dd:ee:ff", hostname: "Télé", state: "bound", scopeName: "IOT", vlanId: 20, servedBy: "n2" } as Lease
+    for (const q of ["", " tele ", "actif", "iot 20", "dd:ee", "20.5"]) expect(leaseMatches(l, q, false), q).toBe(true)
+    expect(leaseMatches(l, "libéré", false)).toBe(false)
+    // The node column only exists in a cluster.
+    expect(leaseMatches(l, "n2", false)).toBe(false)
+    expect(leaseMatches(l, "n2", true)).toBe(true)
   })
 })

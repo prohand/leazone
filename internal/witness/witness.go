@@ -37,6 +37,9 @@ type persisted struct {
 	// CommittedEpoch is the epoch of the committed change (0: unknown,
 	// e.g. a state file written by an older version).
 	CommittedEpoch uint64 `json:"committedEpoch,omitempty"`
+	// LeaseMs is the duration of the last lease granted (0: unknown, e.g. a
+	// state file written by an older version).
+	LeaseMs int64 `json:"leaseMs,omitempty"`
 }
 
 // Witness holds the lease.
@@ -51,7 +54,8 @@ type Witness struct {
 }
 
 // New loads the state file. After a restart the lease is considered held
-// for one more lease period, so a primary that was renewing keeps its role.
+// for one more lease period (the longest one when unknown): the primary may
+// still rely on the lease it got just before.
 func New(dataDir string, log *slog.Logger) (*Witness, error) {
 	w := &Witness{path: filepath.Join(dataDir, "witness.json"), log: log, now: time.Now}
 	b, err := os.ReadFile(w.path)
@@ -62,19 +66,25 @@ func New(dataDir string, log *slog.Logger) (*Witness, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	w.expires = w.now().Add(maxLease / 2)
+	held := maxLease
+	if w.st.LeaseMs > 0 {
+		held = leaseOf(w.st.LeaseMs)
+	}
+	w.expires = w.now().Add(held)
 	return w, nil
 }
 
-// commit saves st then makes it the current state. On a write error
-// nothing changes (neither the state nor the lease).
-func (w *Witness) commit(st persisted, expires time.Time) error {
+// commit saves st then makes it the current state, with a lease of leaseMs
+// from now. On a write error nothing changes (neither the state nor the lease).
+func (w *Witness) commit(st persisted, now time.Time, leaseMs int64) error {
+	lease := leaseOf(leaseMs)
+	st.LeaseMs = lease.Milliseconds()
 	if st != w.st {
 		if err := w.save(st); err != nil {
 			return err
 		}
 	}
-	w.st, w.expires = st, expires
+	w.st, w.expires = st, now.Add(lease)
 	return nil
 }
 
@@ -159,7 +169,7 @@ func (w *Witness) Renew(r proto.LeaseRequest) proto.LeaseResponse {
 	}
 	next := w.st
 	next.raise(r.LastEpoch, r.Seq)
-	if err := w.commit(next, w.now().Add(leaseOf(r.LeaseMs))); err != nil {
+	if err := w.commit(next, w.now(), r.LeaseMs); err != nil {
 		return w.resp(false, "témoin : écriture impossible : "+err.Error())
 	}
 	return w.resp(true, "")
@@ -181,7 +191,7 @@ func (w *Witness) Acquire(r proto.LeaseRequest) proto.LeaseResponse {
 	next.Epoch = next.newEpoch(r)
 	next.PrimaryID, next.PrimaryName = r.NodeID, r.Name
 	next.raise(r.LastEpoch, r.Seq)
-	if err := w.commit(next, now.Add(leaseOf(r.LeaseMs))); err != nil {
+	if err := w.commit(next, now, r.LeaseMs); err != nil {
 		return w.resp(false, "témoin : écriture impossible : "+err.Error())
 	}
 	w.log.Info("primary lease granted", "node", r.Name, "epoch", w.st.Epoch)
@@ -203,7 +213,7 @@ func (w *Witness) Transfer(r proto.LeaseRequest) proto.LeaseResponse {
 	next.Epoch = next.newEpoch(r)
 	next.PrimaryID, next.PrimaryName = r.To, r.ToName
 	next.raise(r.LastEpoch, r.Seq)
-	if err := w.commit(next, w.now().Add(leaseOf(r.LeaseMs))); err != nil {
+	if err := w.commit(next, w.now(), r.LeaseMs); err != nil {
 		return w.resp(false, "témoin : écriture impossible : "+err.Error())
 	}
 	w.log.Info("primary lease transferred", "to", r.ToName, "epoch", w.st.Epoch)

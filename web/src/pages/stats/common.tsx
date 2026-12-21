@@ -153,7 +153,7 @@ export function TopList({
                     <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-baseline gap-2">
-                        <span className={cn("font-mono text-xs", s ? "shrink-0" : "truncate")} title={t.name}>
+                        <span className={cn("truncate font-mono text-xs", s && "max-w-[70%] shrink-0")} title={t.name}>
                           {t.name}
                         </span>
                         {s && <span className="truncate text-xs text-muted-foreground">{s}</span>}

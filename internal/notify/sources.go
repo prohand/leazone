@@ -89,7 +89,7 @@ func SourcesOf(w Watched) Sources {
 		src.TLS = func() CertState {
 			i := w.TLS.Info()
 			return CertState{Subject: i.Subject, NotAfter: i.NotAfter, Renewed: i.Source == tlsmgr.SourceSelfSigned,
-				File: i.Source == tlsmgr.SourceFile}
+				File: i.Source == tlsmgr.SourceFile, WarnBefore: i.WarnBefore()}
 		}
 	}
 	if w.Blocking != nil && w.DB != nil {

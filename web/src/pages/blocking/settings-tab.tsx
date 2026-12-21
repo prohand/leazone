@@ -16,6 +16,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
 import { usePermissions } from "@/hooks/use-cluster"
 import { fieldError, formError } from "@/lib/errors"
+import { useSyncedForm } from "@/lib/synced-form"
 
 type Mode = NonNullable<BlockingSettings["responseMode"]>
 type Form = { responseMode: Mode; refreshHours: string; defaultEnabled: boolean }
@@ -40,18 +41,15 @@ export function SettingsTab() {
 function SettingsForm({ canEdit }: { canEdit: boolean }) {
   const qc = useQueryClient()
   const settings = useQuery(blockingSettingsQuery)
-  const [form, setForm] = React.useState<Form | null>(null)
+  const [form, setForm] = useSyncedForm<Form>(settings.data && toForm(settings.data))
   const [local, setLocal] = React.useState<Record<string, string>>({})
-
-  React.useEffect(() => {
-    if (settings.data) setForm(toForm(settings.data))
-  }, [settings.data])
 
   const save = useMutation({
     mutationFn: (body: BlockingSettings) => api.put("/blocking/settings", { body }),
     meta: { silent: true },
     onSuccess: (s) => {
       qc.setQueryData(qk.blockingSettings, s)
+      setForm(toForm(s))
       toast.success("Réglages du blocage enregistrés.")
     },
   })

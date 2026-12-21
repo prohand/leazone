@@ -53,7 +53,8 @@ function validate(f: Form): Record<string, string> {
   if (!(fc >= 2 && fc <= 20)) e.failCount = "Entre 2 et 20."
   if (!(lease >= 2000 && lease <= 60000)) e.leaseMs = "Entre 2 000 et 60 000 ms."
   else if (hb > 0 && fc > 0 && lease < hb * fc) e.leaseMs = `Au moins la durée de détection (${hb * fc} ms).`
-  if (!(delay >= 0 && delay <= 86400)) e.failbackDelaySec = "Entre 0 et 86 400 s (24 h)."
+  // The delay is only shown (and used) in automatic mode.
+  if (f.failbackMode === "auto" && !(delay >= 0 && delay <= 86400)) e.failbackDelaySec = "Entre 0 et 86 400 s (24 h)."
   return e
 }
 
@@ -116,7 +117,7 @@ export function SettingsCard({ view, isAdmin }: { view: ClusterView; isAdmin: bo
       failCount: fc,
       leaseMs: int(form.leaseMs),
       failbackMode: form.failbackMode,
-      failbackDelaySec: delay,
+      failbackDelaySec: form.failbackMode === "auto" ? delay : (settings.data?.failbackDelaySec ?? 300),
       dhcpMode: form.dhcpMode,
     })
   }

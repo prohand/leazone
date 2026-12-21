@@ -225,6 +225,13 @@ func (s *snapshot) decide(name string) Decision {
 	return d
 }
 
+// Allowed reports whether name is in the manual whitelist: its CNAME
+// targets are then not filtered either.
+func (e *Engine) Allowed(name string) bool {
+	s := e.snap.Load()
+	return suffixes(strings.TrimSuffix(strings.ToLower(name), "."), func(n string) bool { return s.manualAllow[n] })
+}
+
 func (s *snapshot) listName(i uint16) string {
 	if int(i) < len(s.listNames) {
 		return s.listNames[i]

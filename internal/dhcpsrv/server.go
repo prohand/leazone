@@ -39,6 +39,9 @@ type Server struct {
 	workers  chan struct{}
 	perMAC   *ratelimit.Limiter[string]
 	perLink  *ratelimit.Limiter[string]
+	muteMu   sync.Mutex
+	muted    map[string]time.Time // MACs over their rate -> end of the silence
+	now      func() time.Time
 	dropped  atomic.Uint64
 	lastWarn atomic.Int64
 }
@@ -53,12 +56,14 @@ const (
 	linkRate     = 200 // requests per second per interface or relay
 	linkBurst    = 500
 	limiterKeys  = 20000
+	mutedMax     = 1000 // past this size, ended silences are purged
 	dropWarnSecs = 60
 )
 
 // NewServer returns a server bound to nothing yet.
 func NewServer(e *Engine, port int, log *slog.Logger) *Server {
 	return &Server{Engine: e, Port: port, log: log, workers: make(chan struct{}, maxWorkers),
+		muted: map[string]time.Time{}, now: time.Now,
 		perMAC: ratelimit.New[string](macRate, macBurst, limiterKeys), perLink: ratelimit.New[string](linkRate, linkBurst, 4096)}
 }
 
@@ -75,7 +80,38 @@ func (s *Server) admit(p Packet) bool {
 		link += "|gi:" + gi.String()
 	}
 	mac := strconv.Itoa(p.IfIndex) + "|" + string(p.Msg.ClientHWAddr)
-	return s.perLink.Allow(link) && s.perMAC.Allow(mac)
+	// A client over its rate is dropped before the link is counted: one
+	// looping device must not use up the rate of its whole network. The link
+	// still comes before perMAC, whose table it protects from random MACs.
+	if s.isMuted(mac) || !s.perLink.Allow(link) {
+		return false
+	}
+	if !s.perMAC.Allow(mac) {
+		s.mute(mac)
+		return false
+	}
+	return true
+}
+
+func (s *Server) isMuted(mac string) bool {
+	s.muteMu.Lock()
+	defer s.muteMu.Unlock()
+	return s.now().Before(s.muted[mac])
+}
+
+// mute drops the packets of a client until it has a token again.
+func (s *Server) mute(mac string) {
+	s.muteMu.Lock()
+	defer s.muteMu.Unlock()
+	now := s.now()
+	if len(s.muted) >= mutedMax {
+		for k, end := range s.muted {
+			if !now.Before(end) {
+				delete(s.muted, k)
+			}
+		}
+	}
+	s.muted[mac] = now.Add(time.Second / macRate)
 }
 
 // drop counts a request dropped by the flood protection and warns at most
