@@ -5,6 +5,9 @@
 Mise à jour sans réglage à changer. En HA, mettez à jour les deux nœuds et le témoin avant d'utiliser les nouveautés
 (vues DNS, étendues IPv6…).
 
+Contient aussi les corrections de la 1.6.2, jamais publiée seule, **dont des correctifs de sécurité** (détail dans
+`CHANGELOG.md`). Refaites une sauvegarde après la mise à jour : les anciennes contiennent des codes de secours déjà utilisés.
+
 ### Nouveau : historique et annulation
 
 - **Page *Historique*** (menu Système, administrateurs) : chaque modification de la configuration, avec son auteur, sa
