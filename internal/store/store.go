@@ -317,7 +317,7 @@ func (db *DB) Backup(ctx context.Context, dir, tag string) (string, error) {
 		return "", err
 	}
 	f.Close()
-	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, dst); err != nil {
+	if _, err := db.DB.ExecContext(ctx, `VACUUM INTO ?`, dst); err != nil { // never in a transaction
 		_ = os.Remove(dst)
 		return "", err
 	}
@@ -342,10 +342,59 @@ func (db *DB) Tx(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := TagOp(ctx, tx, true); err != nil {
+		return err
+	}
 	if err := fn(tx); err != nil {
 		return err
 	}
+	if err := TagOp(ctx, tx, false); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+type opKey struct{}
+
+// WithOp marks the writes made with the returned context (Tx, ExecContext)
+// as part of one user action, for the configuration history: the triggers
+// record the rows they change under op. See package history.
+func WithOp(ctx context.Context, op string) context.Context {
+	return context.WithValue(ctx, opKey{}, op)
+}
+
+// OpFrom returns the user action of ctx ("" = none).
+func OpFrom(ctx context.Context) string {
+	op, _ := ctx.Value(opKey{}).(string)
+	return op
+}
+
+// TagOp starts (on) or ends the recording of the user action of ctx in tx.
+// The mark is only ever set inside a transaction, and there is one write
+// transaction at a time: a write of somebody else never sees it.
+func TagOp(ctx context.Context, tx *sql.Tx, on bool) error {
+	op := OpFrom(ctx)
+	if op == "" {
+		return nil
+	}
+	if !on {
+		op = ""
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE repl_state SET op = ? WHERE id = 1`, op)
+	return err
+}
+
+// ExecContext runs one statement, in a transaction of its own when it
+// belongs to a user action (see WithOp).
+func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (res sql.Result, err error) {
+	if OpFrom(ctx) == "" {
+		return db.DB.ExecContext(ctx, query, args...)
+	}
+	err = db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err = tx.ExecContext(ctx, query, args...)
+		return err
+	})
+	return res, err
 }
 
 // Meta returns a value from the meta table ("" when missing).

@@ -2,7 +2,6 @@ import * as React from "react"
 import { Link, useNavigate, useParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Download, Globe, Lock, Pencil, Plus, Settings2, ShieldCheck, Trash2, Upload } from "lucide-react"
-import { toast } from "sonner"
 import { api, isApiError, ProblemType } from "@/api/client"
 import { qk, recordsQuery, zoneQuery } from "@/api/queries"
 import type { DnsRecord, RecordType } from "@/api/types"
@@ -16,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { WriteGuard } from "@/components/read-only"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { humanDuration, recordTypes } from "@/lib/dns"
 import { useZoneDnssec } from "@/lib/dnssec"
@@ -59,11 +59,12 @@ export default function ZoneDetailPage() {
     void qc.invalidateQueries({ queryKey: qk.zone(id) })
     void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
   }
-  const deleteRecord = (rid: string) => api.delete("/dns/zones/{id}/records/{rid}", { params: { id, rid } })
+  const deleteRecord = (rid: string) => api.deleteTracked("/dns/zones/{id}/records/{rid}", { params: { id, rid } })
+  const undoToast = useUndoToast()
   const remove = useMutation({
     mutationFn: deleteRecord,
-    onSuccess: () => {
-      toast.success("Enregistrement supprimé.")
+    onSuccess: (entry) => {
+      undoToast("Enregistrement supprimé.", entry)
       refresh()
     },
   })

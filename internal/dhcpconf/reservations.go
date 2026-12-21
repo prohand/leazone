@@ -244,13 +244,17 @@ func (s *Store) Reservation(ctx context.Context, id string) (*Reservation, error
 
 // Reservations lists the reservations of a scope ("" = all scopes).
 func (s *Store) Reservations(ctx context.Context, scopeID string) ([]*Reservation, error) {
+	return listReservations(ctx, s.db, scopeID)
+}
+
+func listReservations(ctx context.Context, db querier, scopeID string) ([]*Reservation, error) {
 	q := `SELECT ` + resCols + ` FROM dhcp_reservations r JOIN dhcp_scopes s ON s.id = r.scope_id`
 	var args []any
 	if scopeID != "" {
 		q += ` WHERE r.scope_id = ?`
 		args = append(args, scopeID)
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY s.name, r.ip`, args...)
+	rows, err := db.QueryContext(ctx, q+` ORDER BY s.name, r.ip`, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -166,7 +166,8 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
     if (!/^\d+$/.test(form.retentionDays.trim()) || days < 1 || days > 365) errs.retentionDays = "Entre 1 et 365 jours."
     if (!/^\d+$/.test(form.maxSizeMb.trim()) || mb < 10 || mb > 100000) errs.maxSizeMb = "Entre 10 et 100 000 Mo."
     if (Object.keys(errs).length) return setLocal(errs)
-    save.mutate({ dnsQueries: form.dnsQueries, dhcpEvents: form.dhcpEvents, retentionDays: days, maxSizeMb: mb })
+    // historyDays is set in Paramètres > Sauvegarde.
+    save.mutate({ ...initial, dnsQueries: form.dnsQueries, dhcpEvents: form.dhcpEvents, retentionDays: days, maxSizeMb: mb })
   }
 
   return (

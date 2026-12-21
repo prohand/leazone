@@ -42,6 +42,7 @@ import (
 	"github.com/prohand/leazone/internal/dnssec"
 	"github.com/prohand/leazone/internal/dnssrv"
 	"github.com/prohand/leazone/internal/dnsupdate"
+	"github.com/prohand/leazone/internal/history"
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/netif"
 	"github.com/prohand/leazone/internal/notify"
@@ -70,6 +71,7 @@ type Node struct {
 	ready  atomic.Bool
 
 	backup       *backup.Service
+	history      *history.Store
 	notify       *notify.Service
 	afterRestore func(context.Context)
 	writable     func() (done func(), err error) // nil on a single node
@@ -148,6 +150,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	}
 	if err := startJournal(ctx, n.repl, cfg.Clustered(), nodeID, cfg.NodeName); err != nil {
 		return err
+	}
+	n.history = history.New(n.db, n.repl, nodeID, log)
+	if err := n.history.Recover(ctx); err != nil {
+		log.Warn("history of an interrupted change", "err", err)
 	}
 	if err := n.sys.AdoptEnvironment(ctx); err != nil {
 		log.Warn("environment settings not saved in the database", "err", err)
@@ -375,7 +381,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	// Backup/restore must be ready before the API and the control socket
 	// can call them.
 	n.backup = &backup.Service{DB: n.db, Repl: n.repl, Box: n.box, Node: cfg.NodeName,
-		WrapDEK: n.wrapDEK}
+		WrapDEK: n.wrapDEK, OnRestore: n.history.Barrier}
 	n.afterRestore = reloadAll
 	if node != nil {
 		n.writable, n.otherPrimary = node.BeginWrite, node.ReachablePrimary
@@ -406,7 +412,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		},
 		OnNew: func(latest, link string) { n.notify.NewVersion(ctx, version.Version, latest, link) }}
 	srv := api.New(api.Deps{Config: cfg, DB: n.db, Auth: n.auth, Audit: n.audit, TLS: tm, DNS: dm, DHCP: hm, Cluster: node,
-		Blocking: bm, Stats: rec, QueryLog: qlog, Backup: n.backup, Notify: n.notify, AfterRestore: reloadAll,
+		Blocking: bm, Stats: rec, QueryLog: qlog, Backup: n.backup, History: n.history, Notify: n.notify, AfterRestore: reloadAll,
 		Log: log, UI: web.Dist(), Spec: spec, Sys: n.sys, Restart: restart, SetupCode: n.setupCode, Update: checker, Devices: known, DHCP6: v6})
 
 	ln, err := net.Listen("tcp", cfg.HTTPListen)
@@ -596,6 +602,18 @@ func httpPort(listen string) string {
 	return listen
 }
 
+// purgeHistory applies the retention of the configuration history
+// (Paramètres > Journaux).
+func (n *Node) purgeHistory(ctx context.Context) {
+	st, err := querylog.LoadSettings(ctx, n.db)
+	if err == nil {
+		_, err = n.history.Purge(ctx, st.HistoryDays)
+	}
+	if err != nil {
+		n.log.Warn("history purge", "err", err)
+	}
+}
+
 func (n *Node) housekeeping(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
@@ -613,6 +631,7 @@ func (n *Node) housekeeping(ctx context.Context) {
 			}
 			// Audit retention, chain heads in the application log, daily check.
 			n.audit.Maintain(ctx, n.auth.Security().AuditRetentionDays)
+			n.purgeHistory(ctx)
 			// Keep the journal bounded; a single node has nobody to ship state to.
 			_ = n.repl.Trim(ctx, 20000)
 			if !n.cfg.Clustered() {
@@ -751,6 +770,7 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 			}
 			defer done()
 		}
+		ctx = history.Begin(ctx, "cli (docker exec)", "")
 		res, err := n.backup.Restore(ctx, []byte(req.Args["content"]), pw, dry)
 		if err != nil {
 			return control.Response{Message: err.Error()}
@@ -765,6 +785,9 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		n.afterRestore(ctx)
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "backup.restore", Target: res.Node,
 			Details: map[string]any{"createdAt": res.CreatedAt, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys}})
+		if _, err := n.history.Record(ctx, history.ActionRestore, res.Node); err != nil {
+			n.log.Warn("history write failed", "err", err)
+		}
 		msg := fmt.Sprintf("Configuration restaurée (sauvegarde du %s, nœud %s).", res.CreatedAt.Format("2006-01-02 15:04 UTC"), res.Node)
 		if sum := res.Summary(); sum != "" {
 			msg += "\nÀ noter : " + sum + "."

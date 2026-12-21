@@ -22,6 +22,7 @@ import { fieldError, formError, toastError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 import { fmtInt, formatSize } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import { HistoryCard } from "./history-card"
 
 const MIN_PASSWORD = 12
 const MAX_FILE = 32 * 1024 * 1024
@@ -33,6 +34,7 @@ export function BackupTab() {
       <DownloadCard />
       <RestoreCard />
       <AutoBackupsCard />
+      <HistoryCard />
       <DataVolumeCard />
     </div>
   )

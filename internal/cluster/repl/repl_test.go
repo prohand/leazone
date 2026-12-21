@@ -445,6 +445,27 @@ func TestAuditDeleteNotReplicated(t *testing.T) {
 	}
 }
 
+// History entries may be large: a batch for the peer stays small, but always
+// moves forward.
+func TestOutboxBatchSize(t *testing.T) {
+	ctx := context.Background()
+	db, a := node(t)
+	big := strings.Repeat("x", 3<<20)
+	for _, id := range []string{"h1", "h2", "h3"} {
+		exec(t, db, `INSERT INTO history(id, epoch, pos, ts, node_id, actor, ip, action, target, tables, rows, changes)
+			VALUES('`+id+`', 0, 1, 1, 'n', 'a', '', 'x', '', '', 1, '`+big+`')`)
+	}
+	for i := range 3 {
+		ids, rows, err := a.Outbox(ctx, 100)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("batch %d: %d rows, %v", i, len(rows), err)
+		}
+		if err := a.AckOutbox(ctx, ids[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Without a witness, two nodes cut from each other may both open epoch 5:
 // their entries (seq, 5) differ although the numbers match. The opener of
 // the epoch tells them apart, and the follower's entries become conflicts.

@@ -78,6 +78,9 @@ type Service struct {
 	Node string
 	// WrapDEK seals the data key for storage in meta (local master key).
 	WrapDEK func(dek []byte) string
+	// OnRestore, when set, runs in the transaction of a restore (the
+	// configuration history notes it).
+	OnRestore func(ctx context.Context, tx *sql.Tx) error
 	// Argon2 cost (tests lower it).
 	Time      uint32
 	MemoryKiB uint32
@@ -496,6 +499,11 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 	err = s.Repl.Restore(ctx, f.Tables, func(tx *sql.Tx) error {
 		if err := dropRevokedAccess(ctx, tx, local, s.now()); err != nil {
 			return err
+		}
+		if s.OnRestore != nil {
+			if err := s.OnRestore(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if !res.KeyChanged {
 			return nil

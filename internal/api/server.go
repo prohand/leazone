@@ -24,6 +24,7 @@ import (
 	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpmgr"
 	"github.com/prohand/leazone/internal/dnsmgr"
+	"github.com/prohand/leazone/internal/history"
 	"github.com/prohand/leazone/internal/notify"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/stats"
@@ -72,6 +73,7 @@ type Server struct {
 	setupCode string
 	update    *update.Checker
 	devices   *devices.Store
+	history   *history.Store
 	dhcp6     *dhcp6.Server
 	setupMu   sync.Mutex
 	hasUsers  atomic.Bool
@@ -97,6 +99,8 @@ type Deps struct {
 	Stats    *stats.Recorder
 	QueryLog *querylog.Log
 	Backup   *backup.Service
+	// History keeps the configuration changes and undoes them.
+	History *history.Store
 	// Notify stores the alert settings and sends the alerts (built from
 	// Sys when nil).
 	Notify *notify.Service
@@ -126,6 +130,7 @@ func New(d Deps) *Server {
 	if s.sys == nil {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
 	}
+	s.history = d.History
 	s.devices = d.Devices
 	s.dhcp6 = d.DHCP6
 	if s.devices == nil {

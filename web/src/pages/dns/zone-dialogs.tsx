@@ -6,6 +6,7 @@ import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { Soa, Zone } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
+import { useUndoToast } from "@/components/undo-toast"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -567,13 +568,14 @@ export function ZoneDeleteDialog({
   const qc = useQueryClient()
   const [typed, setTyped] = React.useState("")
   const id = zone.id ?? ""
+  const undoToast = useUndoToast()
   const del = useMutation({
-    mutationFn: () => api.delete("/dns/zones/{id}", { params: { id } }),
+    mutationFn: () => api.deleteTracked("/dns/zones/{id}", { params: { id } }),
     meta: { silent: true },
-    onSuccess: () => {
+    onSuccess: (entry) => {
       // Only the list: refetching the deleted zone itself would 404.
       void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
-      toast.success(`Zone ${zone.name} supprimée.`)
+      undoToast(`Zone ${zone.name} supprimée.`, entry)
       onDeleted()
     },
   })
@@ -604,7 +606,7 @@ export function ZoneDeleteDialog({
                 ? "La zone sera supprimée."
                 : `La zone et ${countLabel(zone.recordCount ?? 0, "enregistrement seront supprimés", "enregistrements seront supprimés")}.`}{" "}
               Les appareils ne pourront plus
-              résoudre ces noms. Cette action est définitive.
+              résoudre ces noms. Un administrateur peut annuler cette suppression, sauf pour les clés DNSSEC.
             </DialogDescription>
           </DialogHeader>
           <Field label={<>Tapez <span className="font-mono">{zone.name}</span> pour confirmer</>} htmlFor="zone-confirm">

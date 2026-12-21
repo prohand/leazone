@@ -74,6 +74,7 @@ func (s *Server) record(r *http.Request, action, target, result string, details 
 	actor := current(r).actor()
 	s.audit.Record(r.Context(), audit.Entry{Actor: actor, IP: client(r).IP.String(), Action: action,
 		Target: target, Result: result, Details: details})
+	s.remember(r, action, target)
 }
 
 func (s *Server) recordAs(r *http.Request, actor, action, target, result string, details map[string]any) {

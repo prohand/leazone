@@ -5,6 +5,7 @@ import {
   EthernetPort,
   Forward,
   Globe,
+  History,
   Layers,
   LayoutDashboard,
   Network,
@@ -65,6 +66,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { title: "Cluster", path: "/cluster", icon: Server, keywords: ["HA", "haute disponibilité", "témoin"] },
       { title: t("Journaux"), path: "/logs", icon: ScrollText, keywords: ["audit", "logs", "requêtes", "DHCP", "historique"] },
+      { title: t("Historique"), path: "/history", icon: History, adminOnly: true, keywords: ["modifications", "annuler", "undo", "revenir", "configuration"] },
       { title: t("Utilisateurs"), path: "/users", icon: Users, adminOnly: true, keywords: ["comptes"] },
       { title: t("Paramètres"), path: "/settings", icon: Settings, adminOnly: true, keywords: ["sécurité", "HTTPS", "certificat", "sauvegarde", "restaurer", "notifications", "alertes"] },
     ],

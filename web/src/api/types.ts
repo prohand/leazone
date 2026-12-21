@@ -130,6 +130,8 @@ export type DhcpLogEvent = NonNullable<DhcpLogEntry["event"]>
 export type LogSettings = S["LogSettings"]
 export type LogStatus = S["LogStatus"]
 export type RestoreResult = S["RestoreResult"]
+export type HistoryEntry = S["HistoryEntry"]
+export type HistoryChange = S["HistoryChange"]
 
 // ---- Settings saved from the interface (formerly environment variables) ----
 export type GeneralSettings = S["GeneralSettings"]

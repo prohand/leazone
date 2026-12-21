@@ -331,8 +331,15 @@ func scanScope(row interface{ Scan(...any) error }) (*Scope, error) {
 const scopeFrom = ` FROM dhcp_scopes s LEFT JOIN vlans v ON v.vlan_id = s.vlan_id`
 
 // Scopes lists all scopes sorted by VLAN then name.
-func (s *Store) Scopes(ctx context.Context) ([]*Scope, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+scopeCols+scopeFrom+` ORDER BY COALESCE(s.vlan_id, 0), s.name`)
+func (s *Store) Scopes(ctx context.Context) ([]*Scope, error) { return listScopes(ctx, s.db) }
+
+// querier is the database or a transaction.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func listScopes(ctx context.Context, q querier) ([]*Scope, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+scopeCols+scopeFrom+` ORDER BY COALESCE(s.vlan_id, 0), s.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -361,6 +368,10 @@ func (s *Store) checkOverlap(ctx context.Context, sc Scope, exceptID string) err
 	if err != nil {
 		return err
 	}
+	return overlaps(all, sc, exceptID)
+}
+
+func overlaps(all []*Scope, sc Scope, exceptID string) error {
 	p := sc.Prefix()
 	for _, o := range all {
 		if o.ID == exceptID {

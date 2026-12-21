@@ -52,7 +52,7 @@ var ConfigTables = []struct {
 var localColumns = map[string][]string{"api_tokens": {"last_used_at"}}
 
 // StateTables are merged between nodes (no single source of truth).
-var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery_usage", "login_guard", "audit_log", "user_activity"}
+var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery_usage", "login_guard", "audit_log", "user_activity", "history"}
 
 type column struct {
 	name string
@@ -258,6 +258,9 @@ func (s *Store) installTriggers(ctx context.Context) error {
 			return fmt.Sprintf(`INSERT INTO changelog(epoch, tbl, pk, op, row, ts) VALUES ((SELECT epoch FROM repl_state WHERE id = 1), '%s', %s.%s, '%s', %s, %s)`,
 				t.name, p, t.pk, op, row, nowMs)
 		}
+		// Next to the journal entry: the row before and after, for the
+		// history of the user actions ("" for the tables left out).
+		hist := t.historySQL
 		upd := ""
 		if len(t.local) > 0 {
 			// Not when only local columns are set.
@@ -284,9 +287,9 @@ func (s *Store) installTriggers(ctx context.Context) error {
 				t.name, strings.Join(local, ", "), t.name, t.name, t.pk, t.pkExpr("NEW"), strings.Join(parts, ", ")))
 		}
 		stmts = append(stmts,
-			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; END`, t.name, t.name, cond("NEW"), ins("upsert", "NEW")),
-			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE%s ON %s WHEN %s BEGIN %s; END`, t.name, upd, t.name, cond("NEW"), ins("upsert", "NEW")),
-			fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, cond("OLD"), ins("delete", "OLD")))
+			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; %s END`, t.name, t.name, cond("NEW"), ins("upsert", "NEW"), hist(false, true)),
+			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE%s ON %s WHEN %s BEGIN %s; %s END`, t.name, upd, t.name, cond("NEW"), ins("upsert", "NEW"), hist(true, true)),
+			fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; %s END`, t.name, t.name, cond("OLD"), ins("delete", "OLD"), hist(true, false)))
 	}
 	for _, t := range s.state {
 		guard := `(SELECT applying = 0 FROM repl_state WHERE id = 1)`
@@ -748,8 +751,10 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot, extra .
 				done[fmt.Sprint(r[t.pk])] = true
 			}
 		}
-		// Leases and DHCP records of deleted scopes/zones go away too.
+		// Leases and DHCP records of deleted scopes/zones go away too, and
+		// the history of this node before it joined the cluster.
 		for _, q := range []string{
+			`DELETE FROM history WHERE epoch = 0 AND node_id <> (SELECT node_id FROM epochs ORDER BY epoch LIMIT 1)`,
 			`DELETE FROM dhcp_leases WHERE scope_id NOT IN (SELECT id FROM dhcp_scopes)`,
 			`DELETE FROM records WHERE zone_id NOT IN (SELECT id FROM zones)`,
 			`DELETE FROM dhcp_reservations WHERE scope_id NOT IN (SELECT id FROM dhcp_scopes)`,
@@ -1150,6 +1155,9 @@ func (s *Store) Trim(ctx context.Context, keep int) error {
 // ---- state ----
 
 // Outbox returns pending state rows (with their outbox ids).
+//
+// A batch is also bounded in size (at least one row): a history entry may
+// hold thousands of rows, and a shipment has a few seconds.
 func (s *Store) Outbox(ctx context.Context, limit int) ([]int64, []proto.StateRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, tbl, op, row FROM state_outbox ORDER BY id LIMIT ?`, limit)
 	if err != nil {
@@ -1158,17 +1166,23 @@ func (s *Store) Outbox(ctx context.Context, limit int) ([]int64, []proto.StateRo
 	defer rows.Close()
 	var idsOut []int64
 	var out []proto.StateRow
+	size := 0
 	for rows.Next() {
 		var id int64
 		var r proto.StateRow
 		if err := rows.Scan(&id, &r.Table, &r.Op, &r.Row); err != nil {
 			return nil, nil, err
 		}
+		if size += len(r.Row); size > maxOutboxBatch && len(out) > 0 {
+			break
+		}
 		idsOut = append(idsOut, id)
 		out = append(out, r)
 	}
 	return idsOut, out, rows.Err()
 }
+
+const maxOutboxBatch = 4 << 20
 
 // AckOutbox removes sent rows.
 func (s *Store) AckOutbox(ctx context.Context, upTo int64) error {
@@ -1350,7 +1364,8 @@ var mergeRules = map[string]map[string]string{
 // chain it verifies (see audit.purgeNode); a deletion copied from the peer
 // would remove entries out of that order, or another entry altogether when
 // it named a seq, and break the chain verification.
-var localDeletes = map[string]bool{"audit_log": true}
+// history: each node purges by the same rule (see package history).
+var localDeletes = map[string]bool{"audit_log": true, "history": true}
 
 // ApplyState merges state rows received from the peer.
 func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
@@ -1385,6 +1400,13 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 					return err
 				}
 				continue
+			}
+			if t.name == "history" {
+				if ok, err := s.acceptHistory(ctx, tx, row); err != nil {
+					return err
+				} else if !ok {
+					continue
+				}
 			}
 			if t.name == "audit_log" {
 				// Append-only: keep the local numbering, ignore known entries.

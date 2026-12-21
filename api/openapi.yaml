@@ -24,6 +24,8 @@ info:
       - `urn:leazone:upstream` (502) -> a remote server (Technitium import) failed
       - `urn:leazone:not-primary` (409) -> this node is a cluster secondary: config is read-only here; `primaryUrl` gives the primary UI
       - `urn:leazone:read-only` (409) -> config temporarily read-only (update in progress, switchover)
+
+    `X-Leazone-History` on the answer to a change gives its entry in the configuration history (see `/history/{id}/undo`).
 servers:
   - url: /api/v1
 security:
@@ -1010,6 +1012,84 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/AuditEntry" } }
                   nextCursor: { type: [string, "null"] }
+
+  /history:
+    get:
+      summary: History of the configuration (admin), newest first
+      description: >-
+        One entry per user action that changed the configuration (zones, manual records, forwarders, interfaces, VLANs,
+        scopes, reservations, blocking and some settings), kept `historyDays` days (log settings). Accounts, access,
+        keys, certificates and secrets are never in it.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+        - { name: cursor, in: query, schema: { type: string }, description: "nextCursor of the previous page (422 when malformed)" }
+        - { name: q, in: query, schema: { type: string }, description: "Search in actor, action, target, IP and values" }
+        - { name: kind, in: query, schema: { type: string, enum: [dns, dhcp, blocking, interfaces, settings] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/HistoryEntry" } }
+                  nextCursor: { type: [string, "null"] }
+  /history/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: One entry of the history with its values before and after (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/HistoryEntry"
+                  - type: object
+                    required: [changes]
+                    properties:
+                      changes: { type: array, items: { $ref: "#/components/schemas/HistoryChange" }, description: "The first 200" }
+  /history/{id}/undo:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Put back the values before one entry (config.write, primary only)
+      description: >-
+        All or nothing. 409 when something changed since (the message says what) or when the entry cannot be undone.
+        Asks for a step-up when the undo deletes a zone or a scope, or changes the modules or the log settings. The undo
+        is an entry too: undo it to redo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HistoryUndoRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HistoryUndoResult" }
+  /history/{id}/revert:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Go back to the configuration right after one entry (config.write, primary only)
+      description: Undoes every later entry, newest first, as one change. Same rules as undo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HistoryUndoRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HistoryUndoResult" }
 
   /interfaces:
     get:
@@ -2900,6 +2980,81 @@ components:
         result: { type: string, enum: [success, failure] }
         details: { type: object }
 
+    HistoryEntry:
+      type: object
+      required: [id, ts, nodeId, actor, ip, action, target, tables, rows, undoable]
+      properties:
+        id: { type: string }
+        ts: { type: string, format: date-time }
+        nodeId: { type: string, description: "Node where the change was made (cluster)" }
+        actor: { type: string }
+        ip: { type: string }
+        action: { type: string, example: dns.record.update, description: "Same names as the audit log" }
+        target: { type: string }
+        tables: { type: array, items: { type: string }, example: [records] }
+        rows: { type: integer, description: "Rows changed" }
+        undoable: { type: boolean, description: "Nothing rules the undo out beforehand; a later change of the same rows still can" }
+        reason:
+          type: string
+          enum: [undone, restore, before-restore, size, lost, empty]
+          description: >-
+            Why it cannot be undone: already undone, a restore of a backup, made before one, too large to be kept, lost
+            in a change of primary, nothing left to undo
+        undoneBy:
+          type: object
+          required: [id, ts, actor]
+          properties:
+            id: { type: string }
+            ts: { type: string, format: date-time }
+            actor: { type: string }
+        undid:
+          type: object
+          description: What this undo undid
+          required: [action, target, count, revert]
+          properties:
+            action: { type: string }
+            target: { type: string }
+            count: { type: integer }
+            revert: { type: boolean }
+
+    HistoryChange:
+      type: object
+      description: One row, with the fields that differ
+      required: [table, label, op, fields]
+      properties:
+        table: { type: string, example: records }
+        label: { type: string, example: www.maison.lan A }
+        op: { type: string, enum: [create, update, delete] }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string }
+              before: { description: "Any JSON value; null when absent" }
+              after: { description: "Any JSON value; null when absent" }
+
+    HistoryUndoRequest:
+      type: object
+      properties:
+        dryRun: { type: boolean, default: false, description: "Check everything, change nothing" }
+        last: { type: string, description: "`last` of the preview: 409 when a change was made since (revert)" }
+
+    HistoryUndoResult:
+      type: object
+      required: [count, rows, changes, warnings, stepUp, last, action, target]
+      properties:
+        id: { type: string, description: "Entry of the undo (absent for a dry run)" }
+        count: { type: integer, description: "Entries undone" }
+        rows: { type: integer, description: "Rows changed" }
+        changes: { type: array, items: { $ref: "#/components/schemas/HistoryChange" }, description: "The first 200" }
+        warnings: { type: array, items: { type: string } }
+        stepUp: { type: boolean, description: "A confirmation of identity is needed" }
+        last: { type: string, description: "Newest entry of the history" }
+        action: { type: string }
+        target: { type: string }
+
     NetAddress:
       type: object
       properties:
@@ -4002,6 +4157,7 @@ components:
         dhcpEvents: { type: boolean, default: true }
         retentionDays: { type: integer, minimum: 1, maximum: 365, default: 7 }
         maxSizeMb: { type: integer, minimum: 10, maximum: 100000, default: 500 }
+        historyDays: { type: integer, minimum: 1, maximum: 365, default: 90, description: "Days kept in the configuration history" }
 
     LogStatus:
       type: object

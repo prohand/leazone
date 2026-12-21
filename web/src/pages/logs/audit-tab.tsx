@@ -40,6 +40,7 @@ const actionFilters = [
   { value: "blocking.", label: "Blocage (blocking.)" },
   { value: "logs.", label: "Journaux (logs.)" },
   { value: "backup.", label: "Sauvegardes (backup.)" },
+  { value: "history.", label: "Historique (history.)" },
   { value: "import.", label: "Import (import.)" },
   { value: "notify.", label: "Notifications (notify.)" },
   { value: "setup.", label: "Premier démarrage (setup.)" },
@@ -48,7 +49,7 @@ const actionFilters = [
 ]
 
 /** Readable label of the most common actions; the raw code stays visible next to it. */
-const actionLabel: Record<string, string> = {
+export const actionLabel: Record<string, string> = {
   "auth.login.success": "Connexion réussie",
   "auth.login.failure": "Échec de connexion",
   "auth.login.password_ok": "Mot de passe accepté (MFA attendu)",
@@ -135,6 +136,9 @@ const actionLabel: Record<string, string> = {
   "backup.create": "Sauvegarde créée",
   "backup.download": "Sauvegarde téléchargée",
   "backup.restore": "Sauvegarde restaurée",
+  "history.undo": "Modification annulée",
+  "history.revert": "Retour à un état précédent",
+  "config.partial": "Modification interrompue",
   "import.technitium": "Import Technitium",
   "cluster.settings.update": "Réglages HA modifiés",
   "cluster.primary": "Nœud devenu primaire",

@@ -102,6 +102,7 @@ export const settingSections: SettingSection[] = [
       { label: t("Télécharger une sauvegarde"), target: "backup-card", keywords: "export" },
       { label: t("Restaurer une sauvegarde"), target: "restore-card", keywords: "restauration" },
       { label: t("Sauvegardes automatiques"), target: "auto-backups", keywords: "planifiée quotidienne" },
+      { label: t("Durée de l'historique des modifications"), target: "history-days", keywords: "annuler rétention undo" },
     ],
   },
   {

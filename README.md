@@ -630,6 +630,30 @@ Bon à savoir :
 
 ---
 
+### Annuler une modification (page *Historique*)
+
+La page *Historique* (menu Système, réservée aux administrateurs) garde chaque modification de la configuration : qui,
+quand, et chaque valeur **avant et après**.
+
+- **Annuler cette modification** remet les valeurs d'avant : une zone supprimée revient avec ses enregistrements. Un
+  aperçu montre d'abord ce qui va changer. Si les mêmes éléments ont été modifiés depuis, Leazone refuse et dit lesquels.
+- **Revenir à cet état** annule d'un coup tout ce qui a été fait après une modification : tout ou rien.
+- Une annulation est elle aussi dans l'historique : annulez-la pour la refaire. Après une suppression (zone,
+  enregistrement, étendue, réservation), le message propose aussi un bouton *Annuler*.
+
+Dans l'historique : zones et enregistrements manuels, redirecteurs, interfaces, VLAN, étendues, réservations, blocage, et
+les réglages DNS, DHCPv6, blocage, modules et journaux. **Jamais** : les comptes, passkeys, jetons d'API, clés (DNSSEC,
+TSIG), certificats, règles de sécurité et mots de passe. Une annulation ne redonne donc jamais un accès retiré.
+
+Bon à savoir :
+
+- Une zone signée puis supprimée revient **sans signature** (ses clés ont été détruites) : retirez l'enregistrement DS du
+  domaine parent ou réactivez DNSSEC. Les baux d'une étendue supprimée ne reviennent pas non plus.
+- L'historique est gardé 90 jours (*Paramètres > Sauvegarde*), 5 000 modifications au plus. Une action de plus de
+  5 000 lignes y figure sans son détail et ne s'annule pas.
+- En HA, il est copié sur les deux nœuds ; une annulation se fait sur le primaire. Il n'est pas dans les sauvegardes, et
+  une restauration empêche d'annuler ce qui a été fait avant elle.
+
 ## Haute disponibilité en 5 minutes
 
 Deux nœuds Leazone (un conteneur par hôte) et un **témoin** sur un 3e hôte (petite VM, NAS, Raspberry Pi).

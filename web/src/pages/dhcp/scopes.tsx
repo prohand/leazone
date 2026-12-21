@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Switch } from "@/components/ui/switch"
 import { WriteGuard } from "@/components/read-only"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, fmtInt, scopeInputOf } from "@/lib/dhcp"
 import { Dhcp6Card } from "./dhcp6-card"
@@ -71,10 +72,11 @@ export default function ScopesPage() {
     onSuccess: (_, v) => toast.success(v.enabled ? `Étendue « ${v.s.name} » activée.` : `Étendue « ${v.s.name} » désactivée.`),
     onSettled: refresh,
   })
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/dhcp/scopes/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success("Étendue supprimée.")
+    mutationFn: (id: string) => api.deleteTracked("/dhcp/scopes/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast("Étendue supprimée.", entry)
       refresh()
       void qc.invalidateQueries({ queryKey: qk.zones })
     },

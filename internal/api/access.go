@@ -184,11 +184,15 @@ func (s *Server) guard(a access, h http.HandlerFunc) http.Handler {
 				return
 			}
 		}
+		run := h
+		if unsafe {
+			run = s.tracked(h)
+		}
 		if unsafe && !a.local && s.cluster != nil {
-			s.clusterWrite(w, r, h)
+			s.clusterWrite(w, r, run)
 			return
 		}
-		h(w, r)
+		run(w, r)
 	})
 }
 

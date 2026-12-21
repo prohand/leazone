@@ -2528,6 +2528,192 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History of the configuration (admin), newest first
+         * @description One entry per user action that changed the configuration (zones, manual records, forwarders, interfaces, VLANs, scopes, reservations, blocking and some settings), kept `historyDays` days (log settings). Accounts, access, keys, certificates and secrets are never in it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    /** @description nextCursor of the previous page (422 when malformed) */
+                    cursor?: string;
+                    /** @description Search in actor, action, target, IP and values */
+                    q?: string;
+                    kind?: "dns" | "dhcp" | "blocking" | "interfaces" | "settings";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["HistoryEntry"][];
+                            nextCursor: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One entry of the history with its values before and after (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryEntry"] & {
+                            /** @description The first 200 */
+                            changes: components["schemas"]["HistoryChange"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put back the values before one entry (config.write, primary only)
+         * @description All or nothing. 409 when something changed since (the message says what) or when the entry cannot be undone. Asks for a step-up when the undo deletes a zone or a scope, or changes the modules or the log settings. The undo is an entry too: undo it to redo.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HistoryUndoRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryUndoResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/{id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go back to the configuration right after one entry (config.write, primary only)
+         * @description Undoes every later entry, newest first, as one change. Same rules as undo.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HistoryUndoRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryUndoResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/interfaces": {
         parameters: {
             query?: never;
@@ -6894,6 +7080,91 @@ export interface components {
             result?: "success" | "failure";
             details?: Record<string, never>;
         };
+        HistoryEntry: {
+            id: string;
+            /** Format: date-time */
+            ts: string;
+            /** @description Node where the change was made (cluster) */
+            nodeId: string;
+            actor: string;
+            ip: string;
+            /**
+             * @description Same names as the audit log
+             * @example dns.record.update
+             */
+            action: string;
+            target: string;
+            /**
+             * @example [
+             *       "records"
+             *     ]
+             */
+            tables: string[];
+            /** @description Rows changed */
+            rows: number;
+            /** @description Nothing rules the undo out beforehand; a later change of the same rows still can */
+            undoable: boolean;
+            /**
+             * @description Why it cannot be undone: already undone, a restore of a backup, made before one, too large to be kept, lost in a change of primary, nothing left to undo
+             * @enum {string}
+             */
+            reason?: "undone" | "restore" | "before-restore" | "size" | "lost" | "empty";
+            undoneBy?: {
+                id: string;
+                /** Format: date-time */
+                ts: string;
+                actor: string;
+            };
+            /** @description What this undo undid */
+            undid?: {
+                action: string;
+                target: string;
+                count: number;
+                revert: boolean;
+            };
+        };
+        /** @description One row, with the fields that differ */
+        HistoryChange: {
+            /** @example records */
+            table: string;
+            /** @example www.maison.lan A */
+            label: string;
+            /** @enum {string} */
+            op: "create" | "update" | "delete";
+            fields: {
+                name: string;
+                /** @description Any JSON value; null when absent */
+                before?: unknown;
+                /** @description Any JSON value; null when absent */
+                after?: unknown;
+            }[];
+        };
+        HistoryUndoRequest: {
+            /**
+             * @description Check everything, change nothing
+             * @default false
+             */
+            dryRun?: boolean;
+            /** @description `last` of the preview: 409 when a change was made since (revert) */
+            last?: string;
+        };
+        HistoryUndoResult: {
+            /** @description Entry of the undo (absent for a dry run) */
+            id?: string;
+            /** @description Entries undone */
+            count: number;
+            /** @description Rows changed */
+            rows: number;
+            /** @description The first 200 */
+            changes: components["schemas"]["HistoryChange"][];
+            warnings: string[];
+            /** @description A confirmation of identity is needed */
+            stepUp: boolean;
+            /** @description Newest entry of the history */
+            last: string;
+            action: string;
+            target: string;
+        };
         NetAddress: {
             /** @example 192.168.20.1 */
             address?: string;
@@ -8048,6 +8319,11 @@ export interface components {
             retentionDays?: number;
             /** @default 500 */
             maxSizeMb?: number;
+            /**
+             * @description Days kept in the configuration history
+             * @default 90
+             */
+            historyDays?: number;
         };
         LogStatus: {
             dnsEntries?: number;

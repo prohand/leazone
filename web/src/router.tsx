@@ -19,6 +19,7 @@ const AccountPage = React.lazy(() => import("@/pages/account"))
 const UsersPage = React.lazy(() => import("@/pages/users"))
 const SettingsPage = React.lazy(() => import("@/pages/settings"))
 const LogsPage = React.lazy(() => import("@/pages/logs"))
+const HistoryPage = React.lazy(() => import("@/pages/history"))
 const InterfacesPage = React.lazy(() => import("@/pages/interfaces"))
 const ZonesPage = React.lazy(() => import("@/pages/dns/zones"))
 const ZoneDetailPage = React.lazy(() => import("@/pages/dns/zone-detail"))
@@ -79,6 +80,7 @@ export const router = createBrowserRouter([
           { path: "/clients/:id", element: <ClientPage /> },
           { path: "/cluster", element: <ClusterPage /> },
           { path: "/logs", element: <LogsPage /> },
+          { path: "/history", element: <RequireAdmin><HistoryPage /></RequireAdmin> },
           { path: "/account", element: <AccountPage /> },
           { path: "/users", element: <RequireAdmin><UsersPage /></RequireAdmin> },
           { path: "/settings", element: <RequireAdmin><SettingsPage /></RequireAdmin> },

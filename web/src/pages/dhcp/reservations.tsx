@@ -2,7 +2,6 @@ import * as React from "react"
 import { Link, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookmarkCheck, Download, FileUp, Pencil, Plus, Trash2 } from "lucide-react"
-import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk, reservationsQuery, scopesQuery } from "@/api/queries"
 import type { Reservation, Scope } from "@/api/types"
@@ -15,6 +14,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { WriteGuard } from "@/components/read-only"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { clientPath } from "@/lib/clients"
 import { downloadCsv, fileDate } from "@/lib/csv"
@@ -64,10 +64,11 @@ export default function ReservationsPage() {
     }
   }, [params, setParams, canWrite])
 
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/dhcp/reservations/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success("Réservation supprimée.")
+    mutationFn: (id: string) => api.deleteTracked("/dhcp/reservations/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast("Réservation supprimée.", entry)
       void qc.invalidateQueries({ queryKey: qk.dhcp })
       void qc.invalidateQueries({ queryKey: qk.vlans })
     },

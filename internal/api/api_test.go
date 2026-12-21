@@ -41,6 +41,7 @@ import (
 	"github.com/prohand/leazone/internal/dnssec"
 	"github.com/prohand/leazone/internal/dnssrv"
 	"github.com/prohand/leazone/internal/dnsupdate"
+	"github.com/prohand/leazone/internal/history"
 	"github.com/prohand/leazone/internal/netif"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/secrets"
@@ -72,6 +73,7 @@ type harness struct {
 	stats    *stats.Recorder
 	qlog     *querylog.Log
 	sys      *sysconf.Manager
+	history  *history.Store
 	restarts atomic.Int32
 }
 
@@ -187,9 +189,11 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	t.Cleanup(h.dhcp.Server.Close)
 	h.sys = &sysconf.Manager{DB: db, Box: box, Master: master, Cfg: cfg, Log: log,
 		Ifaces: func() []netif.Interface { return h.ifaces.list }}
+	h.history = history.New(db, rs, "node-test", log)
 	h.srv = New(Deps{Sys: h.sys, Restart: func() { h.restarts.Add(1) }, SetupCode: env["_setup"], Config: cfg, DB: db, Auth: svc, Audit: h.audit, TLS: tm, DNS: h.dns, DHCP: h.dhcp, Blocking: h.blocking, Stats: h.stats, QueryLog: h.qlog, Log: log,
 		Backup: &backup.Service{DB: db, Repl: rs, Box: box, Node: "node-test", Time: 1, MemoryKiB: 64,
-			WrapDEK: func(dek []byte) string { return master.Seal(dek, "dek") }},
+			WrapDEK: func(dek []byte) string { return master.Seal(dek, "dek") }, OnRestore: h.history.Barrier},
+		History: h.history,
 		AfterRestore: func(ctx context.Context) {
 			_ = svc.ReloadSettings(ctx)
 			_ = h.blocking.Reload(ctx)
@@ -207,6 +211,7 @@ type testClient struct {
 	csrf   string
 	origin string
 	token  string
+	header http.Header // of the last answer
 }
 
 func (h *harness) client() *testClient {
@@ -255,6 +260,7 @@ func (c *testClient) do(method, path string, body any, out any) int {
 		c.h.t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	c.header = resp.Header
 	raw, _ := io.ReadAll(resp.Body)
 	// Like the UI: keep the CSRF token of the session state an auth
 	// endpoint returns (it changes when the login completes).

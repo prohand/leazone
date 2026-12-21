@@ -77,6 +77,7 @@ func (s *Server) registerRoutes() {
 	// Audit (admin)
 	s.handle("GET /audit", need(auth.PermAdmin), s.listAudit)
 
+	s.registerHistoryRoutes()
 	s.registerDNSRoutes()
 	s.registerDHCPRoutes()
 	s.registerImportRoutes()

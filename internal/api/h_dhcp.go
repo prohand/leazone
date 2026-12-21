@@ -335,11 +335,7 @@ func (s *Server) deleteScope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Remove the DNS records of the scope's leases first.
-	for _, l := range s.dhcp.Engine.Leases() {
-		if l.ScopeID == sc.ID && l.State == dhcpsrv.StateBound && s.dhcp.Engine.Hooks != nil {
-			s.dhcp.Engine.Hooks.Ended(r.Context(), sc, l)
-		}
-	}
+	s.endLeases(r.Context(), sc)
 	if err := s.dhcp.Conf.DeleteScope(r.Context(), sc.ID); err != nil {
 		s.fail(w, r, err)
 		return
