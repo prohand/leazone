@@ -1,5 +1,23 @@
 # Changements
 
+## 1.6.1
+
+### Corrections
+
+- **Toutes les pages prennent la largeur de l'écran.** Avant, seules les pages de données (baux, réservations,
+  journaux, détail d'une zone, carte des adresses) le faisaient ; les autres restaient dans une colonne centrée.
+  Les champs des formulaires gardent une largeur lisible (48rem au plus).
+- **Tableau de bord : graphique en temps réel sans fausse chute.** Le dernier point était la minute en cours,
+  incomplète : la courbe semblait chuter. Chaque point compte maintenant 60 s complètes et la courbe avance toutes
+  les 10 s. API : `dns.series` de `GET /dashboard` et du flux `/events`.
+- **Tableau de bord : plus de retard.**
+  - Un redirecteur ajouté ou modifié ailleurs (autre onglet, autre nœud) apparaît tout de suite (avant : jusqu'à 15 s).
+  - « Disponible » et « Moyenne » des redirecteurs tiennent compte de l'état actuel (avant : une mesure par minute ;
+    un nouveau redirecteur affichait « — »).
+  - « Bien démarrer » coche « Importer un certificat » dès l'import (avant : jusqu'à 5 min), et l'alerte d'écoute DNS
+    suit le flux direct (avant : 10 s).
+  - API : champs `forwarders[].config` et `setup` (`selfSignedCertificate`, `dnsListeners`) de `GET /dashboard`.
+
 ## 1.6.0
 
 ### Nouveautés

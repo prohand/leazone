@@ -119,6 +119,7 @@ export type StatsScopeHistory = NonNullable<StatsDhcp["scopes"]>[number]
 export type StatsHaNode = NonNullable<Stats["ha"]>[number]
 export type StatsFailover = NonNullable<Stats["failovers"]>[number]
 export type ForwarderHistory = S["ForwarderHistory"]
+export type ForwarderConfig = S["ForwarderConfig"]
 export type DashboardForwarder = NonNullable<Dashboard["forwarders"]>[number]
 export type DnsLogEntry = S["DnsLogEntry"]
 export type DnsLogSource = NonNullable<DnsLogEntry["source"]>

@@ -6731,6 +6731,10 @@ export interface components {
                 lastCheckAt?: string | null;
             };
         };
+        /** @description A forwarder as configured, without its health */
+        ForwarderConfig: components["schemas"]["ForwarderInput"] & {
+            id?: string;
+        };
         ForwarderTest: {
             ok?: boolean;
             latencyMs?: number;
@@ -7297,7 +7301,7 @@ export interface components {
                 cacheHitRate?: number;
                 blocked24h?: number;
                 failed24h?: number;
-                /** @description Last hour, one point per minute (oldest first) */
+                /** @description Last hour, 60 points of 60 s (oldest first), the last one ending where the current 10 s bucket starts: every point is a full minute, and the series moves every 10 s */
                 series?: {
                     /** Format: date-time */
                     t?: string;
@@ -7355,11 +7359,13 @@ export interface components {
             } | null;
             forwarders?: {
                 id?: string;
+                config?: components["schemas"]["ForwarderConfig"];
                 healthy?: boolean;
                 latencyMs?: number;
                 error?: string;
                 /** Format: date-time */
                 lastCheckAt?: string | null;
+                /** @description Stored samples (one per minute) and the state now */
                 upPct24h?: number | null;
                 avgMs24h?: number | null;
                 /** @description Last 24 hours, one point per hour */
@@ -7370,6 +7376,12 @@ export interface components {
                     avgMs?: number | null;
                 }[];
             }[];
+            /** @description State for the first steps checklist and the listener alert */
+            setup?: {
+                /** @description The browser sees the self-signed certificate (false behind a trusted proxy) */
+                selfSignedCertificate?: boolean;
+                dnsListeners?: components["schemas"]["DnsListener"][];
+            };
             /** @description null when the module is off */
             blocking?: {
                 percent?: number;

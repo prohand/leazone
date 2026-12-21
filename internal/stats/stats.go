@@ -19,7 +19,7 @@ import (
 
 const (
 	bucket      = 10 * time.Second
-	seriesLen   = 360 // one hour of 10 s buckets
+	seriesLen   = 366 // one hour of complete 10 s buckets, the current one and a margin
 	hours       = 24
 	topCapacity = 2000 // entries per map per hour
 )
@@ -491,30 +491,31 @@ func (r *Recorder) Summary(n int) Summary {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := Summary{Series: make([]Point, 0, 60)}
-	// Series: the last 60 full or current minutes.
-	curMin := now - now%60
-	minutes := map[int64]*Point{}
+	// Series: 60 points of 60 s each, the last one ending where the current
+	// (incomplete) 10 s bucket starts. An incomplete minute would show as a
+	// drop at the end of the chart; this way the chart moves every 10 s and
+	// each point is a full minute.
+	curBucket := now - now%10
+	from := curBucket - 3600
 	for i := 0; i < 60; i++ {
-		t := curMin - int64(59-i)*60
-		p := Point{T: time.Unix(t, 0).UTC()}
-		out.Series = append(out.Series, p)
-	}
-	for i := range out.Series {
-		minutes[out.Series[i].T.Unix()] = &out.Series[i]
+		out.Series = append(out.Series, Point{T: time.Unix(from+int64(i)*60, 0).UTC()})
 	}
 	// Queries per second over the last ~minute: the current bucket and the
 	// five before it, divided by the time they really cover.
-	curBucket := now - now%10
 	qpsFrom := curBucket - 50
 	var lastMin, hourQ, hourC uint64
 	for _, s := range r.series {
-		if s.start == 0 || now-s.start >= 3600 {
+		if s.start == 0 {
 			continue
 		}
-		if p := minutes[s.start-s.start%60]; p != nil {
+		if s.start >= from && s.start < curBucket {
+			p := &out.Series[(s.start-from)/60]
 			p.Queries += s.queries
 			p.Cached += s.cached
 			p.Blocked += s.blocked
+		}
+		if now-s.start >= 3600 {
+			continue
 		}
 		if s.start >= qpsFrom {
 			lastMin += s.queries

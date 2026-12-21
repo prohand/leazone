@@ -52,8 +52,12 @@ func TestDashboardAndLogs(t *testing.T) {
 			TopClients []struct{ Name string }
 			TopBlocked []struct{ Name string }
 		}
-		DHCP struct{ Scopes []any }
-		HA   any
+		DHCP  struct{ Scopes []any }
+		HA    any
+		Setup struct {
+			SelfSignedCertificate *bool
+			DNSListeners          []any
+		}
 	}
 	if s := ro.do("GET", "/api/v1/dashboard", nil, &d); s != 200 {
 		t.Fatalf("dashboard: %d", s)
@@ -61,6 +65,9 @@ func TestDashboardAndLogs(t *testing.T) {
 	if d.DNS.Queries24h != 4 || d.DNS.CacheHitRate != 25 || len(d.DNS.Series) != 60 || d.DNS.TopDomains[0].Name != "www.example.com" ||
 		d.DNS.TopDomains[0].Count != 2 || d.DNS.TopClients[0].Name != "192.168.20.5" || d.DNS.TopBlocked[0].Name != "ads.example.net" || d.HA != nil {
 		t.Fatalf("dashboard: %+v", d)
+	}
+	if d.Setup.SelfSignedCertificate == nil || d.Setup.DNSListeners == nil {
+		t.Fatalf("dashboard setup: %+v", d.Setup)
 	}
 
 	type page struct {

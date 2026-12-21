@@ -50,7 +50,7 @@ export function PasskeyRegister({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-2">
+    <form onSubmit={submit} className="max-w-3xl space-y-2">
       <Label htmlFor="passkey-name">Nom de la passkey</Label>
       <div className="flex flex-col gap-2 sm:flex-row">
         <Input

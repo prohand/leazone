@@ -1,4 +1,4 @@
-import type { Forwarder, ForwarderProtocol, InterfaceType, RecordType } from "@/api/types"
+import type { ForwarderConfig, ForwarderProtocol, InterfaceType, RecordType } from "@/api/types"
 import { t } from "./i18n"
 
 /** "86400" -> "1 jour", "5400" -> "1 h 30 min". */
@@ -80,7 +80,7 @@ export const protocolLongLabel: Record<ForwarderProtocol, string> = {
 export const defaultPort: Record<ForwarderProtocol, number> = { udp: 53, tcp: 53, dot: 853, doh: 443 }
 
 /** Address of a forwarder: "9.9.9.9:853", "[2620:fe::fe]:53" or its DoH URL. */
-export function forwarderTarget(f: Forwarder): string {
+export function forwarderTarget(f: ForwarderConfig): string {
   if (f.protocol === "doh") return f.dohUrl ?? ""
   const port = f.port ?? defaultPort[f.protocol ?? "udp"]
   const addr = f.address?.includes(":") ? `[${f.address}]` : (f.address ?? "")

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { forwardersQuery } from "@/api/queries"
-import type { Forwarder } from "@/api/types"
+import type { Forwarder, ForwarderConfig } from "@/api/types"
 import { Sparkline } from "@/components/time-chart"
 import { forwarderTarget, protocolLabel } from "@/lib/dns"
 import { cn } from "@/lib/utils"
@@ -21,6 +21,8 @@ export type ForwarderRow = {
   upPct?: number | null
   avgMs?: number | null
   series?: { avgMs?: number | null }[]
+  /** The forwarder as configured (dashboard, live): no need for the forwarder list. */
+  config?: ForwarderConfig | null
 }
 
 const pct = (v?: number | null) => (v === null || v === undefined ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })} %`)
@@ -28,8 +30,10 @@ const ms = (v?: number | null) =>
   v === null || v === undefined || v <= 0 ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: v < 10 ? 1 : 0 })} ms`
 
 export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRow[]; live?: boolean; periodLabel: string }) {
-  const fq = useQuery(forwardersQuery)
-  const byId = new Map<string | undefined, Forwarder>((fq.data?.items ?? []).map((f) => [f.id, f]))
+  // The forwarder list is only needed for rows without their configuration (statistics page).
+  const fq = useQuery({ ...forwardersQuery, enabled: rows.some((r) => !r.config) })
+  const byId = new Map<string | undefined, ForwarderConfig>((fq.data?.items ?? []).map((f: Forwarder) => [f.id, f]))
+  for (const r of rows) if (r.config) byId.set(r.id, r.config)
   // Forwarders deleted since: left out (no name to show).
   const list = rows.filter((r) => byId.has(r.id) || !fq.data)
   if (list.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucun redirecteur configuré.")}</p>

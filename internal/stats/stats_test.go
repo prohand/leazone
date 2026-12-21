@@ -89,3 +89,44 @@ func TestNth(t *testing.T) {
 		}
 	}
 }
+
+// Every point of the series is a full minute: a steady load gives a flat
+// line, without a drop at the end for the minute in progress.
+func TestSummarySeriesFullMinutes(t *testing.T) {
+	r := New()
+	now := time.Date(2026, 11, 26, 12, 30, 25, 0, time.UTC)
+	r.Now = func() time.Time { return now }
+	for s := 0; s < 3700; s++ { // 1 query/s for more than an hour
+		r.Record(Query{Time: now.Add(-time.Duration(s) * time.Second), Name: "a.example"})
+	}
+	s := r.Summary(5)
+	if len(s.Series) != 60 {
+		t.Fatalf("points %d", len(s.Series))
+	}
+	for i, p := range s.Series {
+		if p.Queries != 60 {
+			t.Fatalf("point %d (%s): %d queries, want 60", i, p.T, p.Queries)
+		}
+	}
+	// The last point ends where the current 10 s bucket starts (12:30:20).
+	if got := s.Series[59].T; !got.Equal(time.Date(2026, 11, 26, 12, 29, 20, 0, time.UTC)) {
+		t.Fatalf("last point %s", got)
+	}
+}
+
+// The state now counts as one more sample: a forwarder without stored
+// samples has figures at once.
+func TestForwarders24hLive(t *testing.T) {
+	r := New()
+	now := time.Date(2026, 11, 26, 12, 30, 0, 0, time.UTC)
+	r.Now = func() time.Time { return now }
+	r.SampleForwarders(now, []FwdSample{{ID: "q9", Healthy: true, LatencyMs: 10}})
+	fw := r.Forwarders24h(FwdSample{ID: "q9", Healthy: false}, FwdSample{ID: "new", Healthy: true, LatencyMs: 4})
+	if len(fw) != 2 || fw[0].ID != "new" || *fw[0].UpPct != 100 || *fw[0].AvgMs != 4 || *fw[1].UpPct != 50 || *fw[1].AvgMs != 10 {
+		t.Fatalf("forwarders %+v", fw)
+	}
+	// Not stored.
+	if fw := r.Forwarders24h(); len(fw) != 1 || *fw[0].UpPct != 100 {
+		t.Fatalf("stored %+v", fw)
+	}
+}

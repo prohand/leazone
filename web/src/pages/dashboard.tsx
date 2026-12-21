@@ -16,8 +16,8 @@ import {
   Activity,
   type LucideIcon,
 } from "lucide-react"
-import { dnsStatusQuery, meQuery, systemInfoQuery } from "@/api/queries"
-import type { Dashboard, DashboardBlocking, DashboardForwarder, DashboardHa, DashboardScope, TopCount } from "@/api/types"
+import { meQuery } from "@/api/queries"
+import type { Dashboard, DashboardBlocking, DashboardForwarder, DashboardHa, DashboardScope, DnsListener, TopCount } from "@/api/types"
 import { ClusterRoleBadge } from "@/components/cluster"
 import { UsageBar, usageTone, usageToneClass } from "@/components/dhcp"
 import { ForwarderHealth } from "@/components/forwarder-health"
@@ -202,7 +202,7 @@ export default function DashboardPage() {
           </AlertDescription>
         </Alert>
       )}
-      <ListenerAlert />
+      <ListenerAlert listeners={d?.setup?.dnsListeners} />
       <div className="space-y-6">
         {layout.order
           .filter((id) => !layout.hidden.includes(id))
@@ -605,10 +605,9 @@ function BlockingCard({ b }: { b: DashboardBlocking }) {
   )
 }
 
-/** Red line when some DNS listening addresses failed (port already used...). */
-function ListenerAlert() {
-  const dns = useQuery(dnsStatusQuery)
-  const failed = (dns.data?.listeners ?? []).filter((l) => l.state !== "listening")
+/** Red line when some DNS listening addresses failed (port already used...). Live (dashboard stream). */
+function ListenerAlert({ listeners }: { listeners?: DnsListener[] }) {
+  const failed = (listeners ?? []).filter((l) => l.state !== "listening")
   if (failed.length === 0) return null
   return (
     <Alert variant="destructive" className="mb-4" data-testid="listener-alert">
@@ -634,13 +633,13 @@ type Step = { label: string; done: boolean; to?: string; note?: string }
 function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
   const user = useCurrentUser()
   const me = useQuery(meQuery)
-  const info = useQuery(systemInfoQuery)
-  const dns = useQuery(dnsStatusQuery)
   const isAdmin = can(user?.role, "admin")
-  if (!me.data || !info.data || !dns.data || !dashboard) return null
+  if (!me.data || !dashboard) return null
 
-  const listening = (dns.data.listeners ?? []).some((l) => l.state === "listening")
-  const forwarders = (dns.data.forwarders?.length ?? 0) > 0
+  // Certificate, listeners and forwarders come with the live dashboard: a step done elsewhere is ticked at once.
+  const setup = dashboard.setup
+  const listening = (setup?.dnsListeners ?? []).some((l) => l.state === "listening")
+  const forwarders = (dashboard.forwarders?.length ?? 0) > 0
   const scopes = (dashboard.dhcp?.scopes?.length ?? 0) > 0
   const adminStep = (label: string, done: boolean, to: string): Step => ({
     label,
@@ -650,7 +649,7 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
   })
   const steps: Step[] = [
     { label: t("Configurer le MFA"), done: !!me.data.totpEnabled || (me.data.passkeyCount ?? 0) > 0, to: "/account?tab=passkeys" },
-    adminStep(t("Importer un certificat"), !info.data.selfSignedCertificate, "/settings?tab=https"),
+    adminStep(t("Importer un certificat"), !setup?.selfSignedCertificate, "/settings?tab=https"),
     adminStep(t("Activer le DNS sur une interface"), listening, "/interfaces"),
     adminStep(t("Ajouter un redirecteur (ex. : Quad9)"), forwarders, "/dns/forwarders?new=1"),
     adminStep(t("Créer une étendue DHCP"), scopes, "/dhcp/scopes?new=1"),

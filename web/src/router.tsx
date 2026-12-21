@@ -1,6 +1,6 @@
 import * as React from "react"
 import { createBrowserRouter, Outlet } from "react-router"
-import { AppLayout, type RouteHandle } from "@/components/app-layout"
+import { AppLayout } from "@/components/app-layout"
 import { AuthGate } from "@/components/auth-gate"
 import { RequireModule } from "@/components/module-gate"
 import { RouteError } from "@/components/route-error"
@@ -34,9 +34,6 @@ const DnssecPage = React.lazy(() => import("@/pages/dnssec"))
 const DnssecZonePage = React.lazy(() => import("@/pages/dnssec/zone"))
 const NotFoundPage = React.lazy(() => import("@/pages/not-found"))
 
-// Data-heavy pages (long tables) use the whole width of the screen.
-const fullWidth: RouteHandle = { fullWidth: true }
-
 function Root() {
   return (
     <React.Suspense fallback={<FullScreenSpinner />}>
@@ -67,18 +64,18 @@ export const router = createBrowserRouter([
           { path: "/interfaces", element: <InterfacesPage /> },
           { path: "/vlans", element: <VlansPage /> },
           { path: "/dns/zones", element: <ZonesPage /> },
-          { path: "/dns/zones/:id", element: <ZoneDetailPage />, handle: fullWidth },
+          { path: "/dns/zones/:id", element: <ZoneDetailPage /> },
           { path: "/dns/forwarders", element: <ForwardersPage /> },
           { path: "/blocking", element: <RequireModule module="blocking"><BlockingPage /></RequireModule> },
           { path: "/dnssec", element: <RequireModule module="dnssec"><DnssecPage /></RequireModule> },
           { path: "/dnssec/:id", element: <RequireModule module="dnssec"><DnssecZonePage /></RequireModule> },
           { path: "/dhcp/scopes", element: <ScopesPage /> },
-          { path: "/dhcp/scopes/:id/map", element: <ScopeMapPage />, handle: fullWidth },
-          { path: "/dhcp/leases", element: <LeasesPage />, handle: fullWidth },
-          { path: "/dhcp/reservations", element: <ReservationsPage />, handle: fullWidth },
+          { path: "/dhcp/scopes/:id/map", element: <ScopeMapPage /> },
+          { path: "/dhcp/leases", element: <LeasesPage /> },
+          { path: "/dhcp/reservations", element: <ReservationsPage /> },
           { path: "/clients/:id", element: <ClientPage /> },
           { path: "/cluster", element: <ClusterPage /> },
-          { path: "/logs", element: <LogsPage />, handle: fullWidth },
+          { path: "/logs", element: <LogsPage /> },
           { path: "/account", element: <AccountPage /> },
           { path: "/users", element: <RequireAdmin><UsersPage /></RequireAdmin> },
           { path: "/settings", element: <RequireAdmin><SettingsPage /></RequireAdmin> },

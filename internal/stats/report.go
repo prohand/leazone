@@ -361,8 +361,11 @@ func avgMs(u FwdUse) *float64 {
 }
 
 // Forwarders24h is the forwarder part of the last 24 hours (hourly
-// points, oldest first), light enough for the live dashboard.
-func (r *Recorder) Forwarders24h() []FwdReport {
+// points, oldest first), light enough for the live dashboard. The live
+// samples (state now, not stored) count as one more sample of the current
+// hour: the figures follow the state without waiting for the next stored
+// sample (one per minute), and a new forwarder has figures at once.
+func (r *Recorder) Forwarders24h(live ...FwdSample) []FwdReport {
 	now := r.Now().Unix()
 	end := now - now%3600 + 3600
 	from := end - hours*3600
@@ -381,6 +384,17 @@ func (r *Recorder) Forwarders24h() []FwdReport {
 		}
 	}
 	r.mu.Unlock()
+	for _, f := range live {
+		if per[f.ID] == nil {
+			per[f.ID] = make([]FwdUse, hours)
+		}
+		u := &per[f.ID][hours-1]
+		u.N++
+		if f.Healthy {
+			u.Up++
+			u.Ms += f.LatencyMs
+		}
+	}
 	out := make([]FwdReport, 0, len(per))
 	for id, list := range per {
 		fr := FwdReport{ID: id, Series: make([]FwdPoint, hours)}

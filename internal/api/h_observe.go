@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/dnsconf"
+	"github.com/prohand/leazone/internal/dnssrv"
 	"github.com/prohand/leazone/internal/querylog"
 	"github.com/prohand/leazone/internal/stats"
 )
@@ -61,12 +61,21 @@ type dashboard struct {
 	HA *dashHA `json:"ha"`
 	// Forwarders: health now and over the last 24 hours.
 	Forwarders []dashForwarder `json:"forwarders"`
-	Blocking   *struct {
+	// Setup: state used by the first steps checklist and the listener alert.
+	Setup    dashSetup `json:"setup"`
+	Blocking *struct {
 		Percent float64 `json:"percent"`
 		Blocked uint64  `json:"blocked"`
 		Queries uint64  `json:"queries"`
 		Paused  bool    `json:"paused"`
 	} `json:"blocking"`
+}
+
+type dashSetup struct {
+	// SelfSignedCertificate: the browser sees the self-signed certificate
+	// (false behind a trusted proxy, which shows its own).
+	SelfSignedCertificate bool                    `json:"selfSignedCertificate"`
+	DNSListeners          []dnssrv.ListenerStatus `json:"dnsListeners"`
 }
 
 type dashHA struct {
@@ -98,18 +107,24 @@ type dashNode struct {
 }
 
 type dashForwarder struct {
-	ID          string           `json:"id"`
-	Healthy     bool             `json:"healthy"`
-	LatencyMs   float64          `json:"latencyMs"`
-	Error       string           `json:"error"`
-	LastCheckAt *time.Time       `json:"lastCheckAt"`
-	UpPct24h    *float64         `json:"upPct24h"`
-	AvgMs24h    *float64         `json:"avgMs24h"`
-	Series      []stats.FwdPoint `json:"series"`
+	ID string `json:"id"`
+	// Config: the forwarder as configured (address, protocol...), so a
+	// forwarder added or changed elsewhere shows at once.
+	Config      *dnsconf.Forwarder `json:"config"`
+	Healthy     bool               `json:"healthy"`
+	LatencyMs   float64            `json:"latencyMs"`
+	Error       string             `json:"error"`
+	LastCheckAt *time.Time         `json:"lastCheckAt"`
+	UpPct24h    *float64           `json:"upPct24h"`
+	AvgMs24h    *float64           `json:"avgMs24h"`
+	Series      []stats.FwdPoint   `json:"series"`
 }
 
-func (s *Server) buildDashboard(ctx context.Context) (*dashboard, error) {
+func (s *Server) buildDashboard(r *http.Request) (*dashboard, error) {
+	ctx := r.Context()
 	d := &dashboard{GeneratedAt: time.Now().UTC(), Node: s.cfg.NodeName}
+	d.Setup.SelfSignedCertificate = s.tls != nil && s.tls.SelfSigned() && !client(r).ViaProxy
+	d.Setup.DNSListeners = []dnssrv.ListenerStatus{}
 	if s.stats != nil {
 		d.UptimeSeconds = int64(time.Since(s.stats.Started()).Seconds())
 		d.DNS = s.stats.Summary(10)
@@ -162,18 +177,41 @@ func (s *Server) buildDashboard(ctx context.Context) (*dashboard, error) {
 	}
 	d.Forwarders = []dashForwarder{}
 	if s.dns != nil {
+		if ls := s.dns.Engine.Listeners(); ls != nil {
+			d.Setup.DNSListeners = ls
+		}
+		configs := map[string]*dnsconf.Forwarder{}
+		list, err := s.dns.Store.Forwarders(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range list {
+			configs[f.ID] = f
+		}
+		health := s.dns.Engine.Health()
 		var hist map[string]stats.FwdReport
 		if s.stats != nil {
+			// The state now counts as a sample (checked forwarders only).
+			var live []stats.FwdSample
+			for _, h := range health {
+				if h.LastCheckAt != nil && configs[h.ID] != nil {
+					live = append(live, stats.FwdSample{ID: h.ID, Healthy: h.Healthy, LatencyMs: h.LastLatencyMs})
+				}
+			}
 			hist = map[string]stats.FwdReport{}
-			for _, f := range s.stats.Forwarders24h() {
+			for _, f := range s.stats.Forwarders24h(live...) {
 				hist[f.ID] = f
 			}
 		}
-		for _, h := range s.dns.Engine.Health() {
-			f := dashForwarder{ID: h.ID, Healthy: h.Healthy, LatencyMs: h.LastLatencyMs, Error: h.LastError, LastCheckAt: h.LastCheckAt,
+		for _, h := range health {
+			cfg := configs[h.ID]
+			if cfg == nil {
+				continue // deleted since the engine loaded it
+			}
+			f := dashForwarder{ID: h.ID, Config: cfg, Healthy: h.Healthy, LatencyMs: h.LastLatencyMs, Error: h.LastError, LastCheckAt: h.LastCheckAt,
 				Series: []stats.FwdPoint{}}
-			if r, ok := hist[h.ID]; ok {
-				f.UpPct24h, f.AvgMs24h, f.Series = r.UpPct, r.AvgMs, r.Series
+			if rep, ok := hist[h.ID]; ok {
+				f.UpPct24h, f.AvgMs24h, f.Series = rep.UpPct, rep.AvgMs, rep.Series
 			}
 			d.Forwarders = append(d.Forwarders, f)
 		}
@@ -218,7 +256,7 @@ func (s *Server) hostNames(want map[string]bool) map[string]string {
 }
 
 func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request) {
-	d, err := s.buildDashboard(r.Context())
+	d, err := s.buildDashboard(r)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -270,7 +308,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		d, err := s.buildDashboard(ctx)
+		d, err := s.buildDashboard(r)
 		if err == nil && !send("dashboard", d) {
 			return
 		}
