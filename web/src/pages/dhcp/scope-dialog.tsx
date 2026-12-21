@@ -41,6 +41,7 @@ import {
   type Net4,
 } from "@/lib/dhcp"
 import { fieldError, formError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { isIPv4 } from "@/lib/net"
 import {
   BootFields,
@@ -172,16 +173,16 @@ function toForm(s: Scope): Form {
 
 /** Drop empty list rows before validation, so error indexes match what is sent. */
 function clean(f: Form): Form {
-  const t = (l: string[]) => l.map((x) => x.trim()).filter(Boolean)
+  const trimmed = (l: string[]) => l.map((x) => x.trim()).filter(Boolean)
   return {
     ...f,
     exclusions: f.exclusions
       .map((r) => ({ start: r.start.trim(), end: r.end.trim() }))
       .filter((r) => r.start || r.end)
       .map((r) => ({ start: r.start, end: r.end || r.start })),
-    dnsServers: t(f.dnsServers),
-    ntpServers: t(f.ntpServers),
-    relayAgents: t(f.relayAgents),
+    dnsServers: trimmed(f.dnsServers),
+    ntpServers: trimmed(f.ntpServers),
+    relayAgents: trimmed(f.relayAgents),
     options: cleanOptionRows(f.options),
     classes: cleanClassRows(f.classes),
   }
@@ -239,69 +240,69 @@ function validate(f: Form): Record<string, string> {
   const net = prefixOk ? parsed : null
   const host = (ip: string) => netHostContains(net, ip)
   const name = f.name.trim()
-  if (!name) e.name = "Obligatoire."
-  else if (name.length > 64) e.name = "64 caractères au plus."
+  if (!name) e.name = t("Obligatoire.")
+  else if (name.length > 64) e.name = t("64 caractères au plus.")
   if (f.vlanId.trim()) {
     const v = Number(f.vlanId)
-    if (!/^\d+$/.test(f.vlanId.trim()) || v < 1 || v > 4094) e.vlanId = "Numéro entre 1 et 4094."
+    if (!/^\d+$/.test(f.vlanId.trim()) || v < 1 || v > 4094) e.vlanId = t("Numéro entre 1 et 4094.")
   }
-  if (!f.network.trim()) e.network = "Obligatoire."
-  else if (!parsed) e.network = "Réseau IPv4 non valide (ex. : 192.168.20.0/24)."
-  else if (!prefixOk) e.network = `Préfixe entre /${SCOPE_MIN_PREFIX} et /${SCOPE_MAX_PREFIX}.`
+  if (!f.network.trim()) e.network = t("Obligatoire.")
+  else if (!parsed) e.network = t("Réseau IPv4 non valide (ex. : 192.168.20.0/24).")
+  else if (!prefixOk) e.network = t("Préfixe entre /{min} et /{max}.", { min: SCOPE_MIN_PREFIX, max: SCOPE_MAX_PREFIX })
   for (const k of ["rangeStart", "rangeEnd"] as const) {
     const v = f[k].trim()
-    if (!v) e[k] = "Obligatoire."
-    else if (!isIPv4(v)) e[k] = "Adresse IPv4 non valide."
+    if (!v) e[k] = t("Obligatoire.")
+    else if (!isIPv4(v)) e[k] = t("Adresse IPv4 non valide.")
     else if (net && !host(v))
       e[k] = netContains(net, v)
-        ? "Ni l'adresse du réseau, ni celle de broadcast."
-        : `Hors du réseau ${net4String(net)}.`
+        ? t("Ni l'adresse du réseau, ni celle de broadcast.")
+        : t("Hors du réseau {n}.", { n: net4String(net) })
   }
   const start = ipToInt(f.rangeStart.trim())
   const end = ipToInt(f.rangeEnd.trim())
   if (!e.rangeStart && !e.rangeEnd && start !== null && end !== null) {
-    if (start > end) e.rangeEnd = "La fin doit être après le début."
-    else if (end - start + 1 > MAX_SCOPE_SIZE) e.rangeEnd = `Plage trop grande (${fmtInt.format(MAX_SCOPE_SIZE)} adresses au plus).`
+    if (start > end) e.rangeEnd = t("La fin doit être après le début.")
+    else if (end - start + 1 > MAX_SCOPE_SIZE) e.rangeEnd = t("Plage trop grande ({n} adresses au plus).", { n: fmtInt.format(MAX_SCOPE_SIZE) })
   }
   const rangeOk = !e.rangeStart && !e.rangeEnd && start !== null && end !== null
   f.exclusions.forEach((r, i) => {
     const a = ipToInt(r.start)
     const b = ipToInt(r.end)
     if (a === null || b === null) e[`exclusions[${i}]`] = "Adresses IPv4 attendues."
-    else if (a > b) e[`exclusions[${i}]`] = "La fin doit être après le début."
-    else if (rangeOk && (a < start || b > end)) e[`exclusions[${i}]`] = "L'exclusion doit être dans la plage."
+    else if (a > b) e[`exclusions[${i}]`] = t("La fin doit être après le début.")
+    else if (rangeOk && (a < start || b > end)) e[`exclusions[${i}]`] = t("L'exclusion doit être dans la plage.")
   })
   const lease = Number(f.leaseValue.replace(",", "."))
   const leaseSeconds = lease * unitSeconds[f.leaseUnit]
-  if (!(lease > 0)) e.leaseTime = "Durée positive."
-  else if (leaseSeconds < MIN_LEASE_SECONDS) e.leaseTime = "Au moins 1 minute."
-  else if (leaseSeconds > MAX_LEASE_SECONDS) e.leaseTime = "365 jours au plus."
+  if (!(lease > 0)) e.leaseTime = t("Durée positive.")
+  else if (leaseSeconds < MIN_LEASE_SECONDS) e.leaseTime = t("Au moins 1 minute.")
+  else if (leaseSeconds > MAX_LEASE_SECONDS) e.leaseTime = t("365 jours au plus.")
   const gw = f.gateway.trim()
   if (gw) {
-    if (!isIPv4(gw)) e.gateway = "Adresse IPv4 non valide."
+    if (!isIPv4(gw)) e.gateway = t("Adresse IPv4 non valide.")
     else if (net && !host(gw))
       e.gateway = netContains(net, gw)
-        ? "La passerelle ne peut pas être l'adresse du réseau ni celle de broadcast."
-        : "La passerelle doit être dans le réseau."
-    else if (gatewayInRange(f)) e.gateway = "La passerelle est dans la plage distribuée : ajoutez une exclusion."
+        ? t("La passerelle ne peut pas être l'adresse du réseau ni celle de broadcast.")
+        : t("La passerelle doit être dans le réseau.")
+    else if (gatewayInRange(f)) e.gateway = t("La passerelle est dans la plage distribuée : ajoutez une exclusion.")
   }
-  f.dnsServers.forEach((v, i) => !isIPv4(v) && (e[`dnsServers[${i}]`] = "Adresse IPv4 non valide."))
-  f.ntpServers.forEach((v, i) => !isIPv4(v) && (e[`ntpServers[${i}]`] = "Adresse IPv4 non valide."))
-  f.relayAgents.forEach((v, i) => !isIPv4(v) && (e[`relayAgents[${i}]`] = "Adresse IPv4 non valide."))
-  if (f.domain.trim() && !domainRe.test(f.domain.trim())) e.domain = "Nom de domaine non valide."
+  f.dnsServers.forEach((v, i) => !isIPv4(v) && (e[`dnsServers[${i}]`] = t("Adresse IPv4 non valide.")))
+  f.ntpServers.forEach((v, i) => !isIPv4(v) && (e[`ntpServers[${i}]`] = t("Adresse IPv4 non valide.")))
+  f.relayAgents.forEach((v, i) => !isIPv4(v) && (e[`relayAgents[${i}]`] = t("Adresse IPv4 non valide.")))
+  if (f.domain.trim() && !domainRe.test(f.domain.trim())) e.domain = t("Nom de domaine non valide.")
   checkOptionRows("options", f.options, e)
   checkBoot("", f.nextServer, f.bootFile, e)
   checkClasses(f.classes, e)
-  if (f.direct && !f.interface) e.interface = "Choisissez l'interface du VLAN, ou désactivez le mode direct."
+  if (f.direct && !f.interface) e.interface = t("Choisissez l'interface du VLAN, ou désactivez le mode direct.")
   // Server rule: the DDNS domain defaults to the scope domain; one of them is required when DDNS is on.
   if (f.ddnsEnabled) {
     const d = f.ddnsDomain.trim()
-    if (d && !domainRe.test(d)) e.ddnsDomain = "Nom de domaine non valide (ex. : invites.lan)."
+    if (d && !domainRe.test(d)) e.ddnsDomain = t("Nom de domaine non valide (ex. : invites.lan).")
     else if (!d && !f.domain.trim())
-      e.ddnsDomain = "Indiquez le domaine DNS (ou le domaine de l'étendue), ou désactivez l'enregistrement dans le DNS."
+      e.ddnsDomain = t("Indiquez le domaine DNS (ou le domaine de l'étendue), ou désactivez l'enregistrement dans le DNS.")
   }
-  const t = Number(f.alertThreshold)
-  if (!/^\d+$/.test(f.alertThreshold.trim()) || t < 1 || t > 100) e.alertThreshold = "Entre 1 et 100."
+  const threshold = Number(f.alertThreshold)
+  if (!/^\d+$/.test(f.alertThreshold.trim()) || threshold < 1 || threshold > 100) e.alertThreshold = t("Entre 1 et 100.")
   return e
 }
 
@@ -364,10 +365,12 @@ export function ScopeDialog({
       void qc.invalidateQueries({ queryKey: qk.dhcp })
       void qc.invalidateQueries({ queryKey: qk.vlans })
       void qc.invalidateQueries({ queryKey: qk.zones })
-      toast.success(scope ? "Étendue modifiée." : `Étendue « ${s.name} » créée.`, {
+      toast.success(scope ? t("Étendue modifiée.") : t("Étendue « {name} » créée.", { name: s.name ?? "" }), {
         description:
           !scope && (s.reverseZones ?? []).length > 0
-            ? `${(s.reverseZones ?? []).length > 1 ? "Zones inverses" : "Zone inverse"} : ${reverseZonesSummary(s.reverseZones ?? [])}`
+            ? (s.reverseZones ?? []).length > 1
+              ? t("Zones inverses : {z}", { z: reverseZonesSummary(s.reverseZones ?? []) })
+              : t("Zone inverse : {z}", { z: reverseZonesSummary(s.reverseZones ?? []) })
             : undefined,
       })
       onOpenChange(false)
@@ -532,24 +535,24 @@ export function ScopeDialog({
       <DialogContent className="flex max-h-[92svh] flex-col gap-0 p-0 sm:max-w-3xl">
         <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
           <DialogHeader className="border-b px-6 pt-6 pb-4">
-            <DialogTitle>{scope ? `Modifier « ${scope.name} »` : "Nouvelle étendue"}</DialogTitle>
+            <DialogTitle>{scope ? t("Modifier « {name} »", { name: scope.name ?? "" }) : t("Nouvelle étendue")}</DialogTitle>
             <DialogDescription>
-              Plage d'adresses que Leazone distribue sur un réseau, avec les réglages envoyés aux clients.
+              {t("Plage d'adresses que Leazone distribue sur un réseau, avec les réglages envoyés aux clients.")}
             </DialogDescription>
           </DialogHeader>
 
           <div ref={bodyRef} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
             {/* ---- Général ---- */}
-            <Section title="Général">
+            <Section title={t("Général")}>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Nom" htmlFor="sc-name" error={err("name")}>
-                  <Input id="sc-name" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="20 - Invités" />
+                <Field label={t("Nom")} htmlFor="sc-name" error={err("name")}>
+                  <Input id="sc-name" value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder={t("20 - Invités")} />
                 </Field>
                 <Field
                   label="VLAN"
                   htmlFor="sc-vlan"
                   error={err("vlanId")}
-                  help={vlanChoice === "other" ? "Un nom de VLAN est créé s'il n'existe pas." : undefined}
+                  help={vlanChoice === "other" ? t("Un nom de VLAN est créé s'il n'existe pas.") : undefined}
                 >
                   <div className="flex gap-2">
                     <Select value={vlanChoice} onValueChange={pickVlan}>
@@ -557,18 +560,18 @@ export function ScopeDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="none">Aucun VLAN</SelectItem>
+                        <SelectItem value="none">{t("Aucun VLAN")}</SelectItem>
                         {knownVlans.map((v) => (
                           <SelectItem key={v.id} value={String(v.id)}>
                             {vlanLabel(v.id, v.name)}
                           </SelectItem>
                         ))}
-                        <SelectItem value="other">Autre numéro…</SelectItem>
+                        <SelectItem value="other">{t("Autre numéro…")}</SelectItem>
                       </SelectContent>
                     </Select>
                     {vlanChoice === "other" && (
                       <Input
-                        aria-label="Numéro de VLAN"
+                        aria-label={t("Numéro de VLAN")}
                         inputMode="numeric"
                         className="w-24"
                         autoFocus
@@ -580,23 +583,23 @@ export function ScopeDialog({
                   </div>
                 </Field>
               </div>
-              <SwitchRow id="sc-enabled" title="Étendue activée" description="Désactivée : Leazone ne répond plus aux clients de ce réseau.">
+              <SwitchRow id="sc-enabled" title={t("Étendue activée")} description={t("Désactivée : Leazone ne répond plus aux clients de ce réseau.")}>
                 <Switch id="sc-enabled" checked={form.enabled} onCheckedChange={(v) => set({ enabled: v })} />
               </SwitchRow>
             </Section>
 
             {/* ---- Réseau ---- */}
-            <Section title="Réseau" description="Adresses que les clients peuvent recevoir.">
+            <Section title={t("Réseau")} description={t("Adresses que les clients peuvent recevoir.")}>
               <Field
-                label="Réseau"
+                label={t("Réseau")}
                 htmlFor="sc-network"
                 error={err("network")}
                 help={
                   net && prefixOk
-                    ? `${fmtInt.format(net.size - 2)} adresses utilisables.`
+                    ? t("{n} adresses utilisables.", { n: fmtInt.format(net.size - 2) })
                     : net
-                      ? `Préfixe entre /${SCOPE_MIN_PREFIX} et /${SCOPE_MAX_PREFIX}.`
-                      : "Ex. : 192.168.20.0/24"
+                      ? t("Préfixe entre /{min} et /{max}.", { min: SCOPE_MIN_PREFIX, max: SCOPE_MAX_PREFIX })
+                      : t("Ex. : 192.168.20.0/24")
                 }
               >
                 <Input
@@ -612,7 +615,7 @@ export function ScopeDialog({
               </Field>
               <div className="space-y-2">
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Début de plage" htmlFor="sc-start" error={err("rangeStart")}>
+                  <Field label={t("Début de plage")} htmlFor="sc-start" error={err("rangeStart")}>
                     <Input
                       id="sc-start"
                       className="font-mono"
@@ -624,7 +627,7 @@ export function ScopeDialog({
                       placeholder={placeholderIp(100)}
                     />
                   </Field>
-                  <Field label="Fin de plage" htmlFor="sc-end" error={err("rangeEnd")}>
+                  <Field label={t("Fin de plage")} htmlFor="sc-end" error={err("rangeEnd")}>
                     <Input
                       id="sc-end"
                       className="font-mono"
@@ -645,20 +648,20 @@ export function ScopeDialog({
                     className="h-auto px-0 text-xs"
                     onClick={() => set({ rangeStart: suggestion.start, rangeEnd: suggestion.end })}
                   >
-                    <Sparkles /> Proposer {suggestion.start} – {suggestion.end}
+                    <Sparkles /> {t("Proposer {a} – {b}", { a: suggestion.start, b: suggestion.end })}
                   </Button>
                 )}
               </div>
               <div className="space-y-2">
-                <p className="text-sm font-medium">Exclusions</p>
-                <p className="text-xs text-muted-foreground">Adresses de la plage à ne jamais donner (ex. : imprimantes en IP fixe).</p>
+                <p className="text-sm font-medium">{t("Exclusions")}</p>
+                <p className="text-xs text-muted-foreground">{t("Adresses de la plage à ne jamais donner (ex. : imprimantes en IP fixe).")}</p>
                 {form.exclusions.map((r, i) => {
                   const e = errItem("exclusions", i)
                   return (
                     <div key={i} className="space-y-1">
                       <div className="flex items-center gap-2">
                         <Input
-                          aria-label={`Exclusion ${i + 1} : début`}
+                          aria-label={t("Exclusion {n} : début", { n: i + 1 })}
                           className="font-mono"
                           value={r.start}
                           aria-invalid={!!e || undefined}
@@ -669,7 +672,7 @@ export function ScopeDialog({
                         />
                         <span className="text-muted-foreground">–</span>
                         <Input
-                          aria-label={`Exclusion ${i + 1} : fin`}
+                          aria-label={t("Exclusion {n} : fin", { n: i + 1 })}
                           className="font-mono"
                           value={r.end}
                           aria-invalid={!!e || undefined}
@@ -682,7 +685,7 @@ export function ScopeDialog({
                           type="button"
                           variant="ghost"
                           size="icon-sm"
-                          aria-label="Retirer l'exclusion"
+                          aria-label={t("Retirer l'exclusion")}
                           className="text-muted-foreground hover:text-destructive"
                           onClick={() => set({ exclusions: form.exclusions.filter((_, j) => j !== i) })}
                         >
@@ -708,15 +711,15 @@ export function ScopeDialog({
                   size="sm"
                   onClick={() => set({ exclusions: [...form.exclusions, { start: "", end: "" }] })}
                 >
-                  <Plus /> Ajouter une exclusion
+                  <Plus /> {t("Ajouter une exclusion")}
                 </Button>
               </div>
             </Section>
 
             {/* ---- Options ---- */}
-            <Section title="Options" description="Réglages envoyés aux clients avec leur adresse.">
+            <Section title={t("Options")} description={t("Réglages envoyés aux clients avec leur adresse.")}>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Passerelle" htmlFor="sc-gateway" error={err("gateway")} help="Le routeur du réseau.">
+                <Field label={t("Passerelle")} htmlFor="sc-gateway" error={err("gateway")} help={t("Le routeur du réseau.")}>
                   <Input
                     id="sc-gateway"
                     className="font-mono"
@@ -729,7 +732,7 @@ export function ScopeDialog({
                       {!err("gateway") && (
                         <>
                           <TriangleAlert className="size-3.5 shrink-0" />
-                          <span>Dans la plage distribuée : à exclure.</span>
+                          <span>{t("Dans la plage distribuée : à exclure.")}</span>
                         </>
                       )}
                       <Button
@@ -742,12 +745,12 @@ export function ScopeDialog({
                           set({ exclusions: [...form.exclusions, { start: g, end: g }], gateway: g })
                         }}
                       >
-                        Exclure {form.gateway.trim()}
+                        {t("Exclure {ip}", { ip: form.gateway.trim() })}
                       </Button>
                     </p>
                   )}
                 </Field>
-                <Field label="Durée du bail" htmlFor="sc-lease" error={err("leaseTime")} help="Les clients renouvellent à mi-parcours.">
+                <Field label={t("Durée du bail")} htmlFor="sc-lease" error={err("leaseTime")} help={t("Les clients renouvellent à mi-parcours.")}>
                   <div className="flex gap-2">
                     <Input
                       id="sc-lease"
@@ -757,14 +760,14 @@ export function ScopeDialog({
                       onChange={(e) => set({ leaseValue: e.target.value })}
                     />
                     <Select value={form.leaseUnit} onValueChange={(v) => set({ leaseUnit: v as Unit })}>
-                      <SelectTrigger className="w-32" aria-label="Unité de la durée">
+                      <SelectTrigger className="w-32" aria-label={t("Unité de la durée")}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="s">secondes</SelectItem>
-                        <SelectItem value="min">minutes</SelectItem>
-                        <SelectItem value="h">heures</SelectItem>
-                        <SelectItem value="j">jours</SelectItem>
+                        <SelectItem value="s">{t("secondes")}</SelectItem>
+                        <SelectItem value="min">{t("minutes")}</SelectItem>
+                        <SelectItem value="h">{t("heures")}</SelectItem>
+                        <SelectItem value="j">{t("jours")}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -772,39 +775,39 @@ export function ScopeDialog({
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field
-                  label="Serveurs DNS"
+                  label={t("Serveurs DNS")}
                   htmlFor={form.dnsServers.length > 0 ? "sc-dns" : undefined}
                   error={err("dnsServers")}
-                  help="En général l'adresse de Leazone sur ce réseau."
+                  help={t("En général l'adresse de Leazone sur ce réseau.")}
                 >
                   <ListInput
                     id="sc-dns"
-                    label="Serveurs DNS"
+                    label={t("Serveurs DNS")}
                     values={form.dnsServers}
                     onChange={(v) => set({ dnsServers: v })}
                     placeholder={chosenInNet[0]?.address ?? placeholderIp(1)}
-                    addLabel="Ajouter un serveur DNS"
+                    addLabel={t("Ajouter un serveur DNS")}
                     errorAt={(i) => err(`dnsServers[${i}]`)}
                   />
                 </Field>
                 <Field
-                  label="Serveurs NTP"
+                  label={t("Serveurs NTP")}
                   htmlFor={form.ntpServers.length > 0 ? "sc-ntp" : undefined}
                   error={err("ntpServers")}
-                  help="Facultatif : serveurs d'heure."
+                  help={t("Facultatif : serveurs d'heure.")}
                 >
                   <ListInput
                     id="sc-ntp"
-                    label="Serveurs NTP"
+                    label={t("Serveurs NTP")}
                     values={form.ntpServers}
                     onChange={(v) => set({ ntpServers: v })}
                     placeholder={placeholderIp(1)}
-                    addLabel="Ajouter un serveur NTP"
+                    addLabel={t("Ajouter un serveur NTP")}
                     errorAt={(i) => err(`ntpServers[${i}]`)}
                   />
                 </Field>
               </div>
-              <Field label="Domaine" htmlFor="sc-domain" error={err("domain")} help="Suffixe donné aux clients (option 15).">
+              <Field label={t("Domaine")} htmlFor="sc-domain" error={err("domain")} help={t("Suffixe donné aux clients (option 15).")}>
                 <Input
                   id="sc-domain"
                   className="sm:max-w-64"
@@ -812,7 +815,7 @@ export function ScopeDialog({
                   spellCheck={false}
                   value={form.domain}
                   onChange={(e) => setDomain(e.target.value)}
-                  placeholder="invites.lan"
+                  placeholder={t("invites.lan")}
                 />
               </Field>
               <CustomOptions form={form} set={set} err={err} />
@@ -820,8 +823,8 @@ export function ScopeDialog({
 
             {/* ---- Démarrage réseau ---- */}
             <Section
-              title="Démarrage réseau (PXE)"
-              description="Pour les postes qui démarrent sur le réseau. Les classes donnent un fichier différent selon le client (BIOS, UEFI, iPXE…) : la première qui correspond gagne."
+              title={t("Démarrage réseau (PXE)")}
+              description={t("Pour les postes qui démarrent sur le réseau. Les classes donnent un fichier différent selon le client (BIOS, UEFI, iPXE…) : la première qui correspond gagne.")}
             >
               <BootFields
                 idPrefix="sc-boot"
@@ -831,10 +834,11 @@ export function ScopeDialog({
                 err={err}
               />
               <div className="space-y-2">
-                <p className="text-sm font-medium">Classes de clients</p>
+                <p className="text-sm font-medium">{t("Classes de clients")}</p>
                 <p className="text-xs text-muted-foreground">
-                  Une classe reconnaît un client par ce qu'il envoie (options 60, 77, 93 ou début de MAC) et remplace pour lui le
-                  serveur, le fichier et les options de l'étendue.
+                  {t(
+                    "Une classe reconnaît un client par ce qu'il envoie (options 60, 77, 93 ou début de MAC) et remplace pour lui le serveur, le fichier et les options de l'étendue.",
+                  )}
                 </p>
                 <ClassesEditor
                   rows={form.classes}
@@ -847,31 +851,31 @@ export function ScopeDialog({
 
             {/* ---- Mode de service ---- */}
             <Section
-              title="Mode de service"
+              title={t("Mode de service")}
               description={
                 <span className="inline-flex flex-wrap items-center gap-2">
-                  Mode obtenu : <ModeBadge mode={mode} /> <span>{modeHelp[mode]}</span>
+                  {t("Mode obtenu :")} <ModeBadge mode={mode} /> <span>{modeHelp[mode]}</span>
                 </span>
               }
             >
               <div className="space-y-3 rounded-lg border p-3">
                 <div className="flex items-center justify-between gap-3">
                   <label htmlFor="sc-direct" className="flex flex-col gap-0.5 text-sm">
-                    <span className="font-medium">Direct</span>
-                    <span className="text-xs text-muted-foreground">Leazone a une patte dans le VLAN et répond lui-même sur cette interface.</span>
+                    <span className="font-medium">{t("Direct")}</span>
+                    <span className="text-xs text-muted-foreground">{t("Leazone a une patte dans le VLAN et répond lui-même sur cette interface.")}</span>
                   </label>
                   <Switch id="sc-direct" checked={form.direct} onCheckedChange={(v) => set({ direct: v })} />
                 </div>
                 {form.direct && (
-                  <Field label="Interface" htmlFor="sc-iface" error={err("interface")}>
+                  <Field label={t("Interface")} htmlFor="sc-iface" error={err("interface")}>
                     <Select value={form.interface || "__none"} onValueChange={(v) => pickIface(v === "__none" ? "" : v)}>
                       <SelectTrigger id="sc-iface" className="w-full">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="__none">Choisir une interface…</SelectItem>
+                        <SelectItem value="__none">{t("Choisir une interface…")}</SelectItem>
                         {form.interface && !chosenIface && (
-                          <SelectItem value={form.interface}>{form.interface} (absente de l'hôte)</SelectItem>
+                          <SelectItem value={form.interface}>{t("{name} (absente de l'hôte)", { name: form.interface })}</SelectItem>
                         )}
                         {sortedIfaces.map((i) => {
                           const inNet = addressesIn(i, net)
@@ -880,9 +884,9 @@ export function ScopeDialog({
                             <SelectItem key={i.name} value={i.name ?? ""}>
                               <span className="font-medium">{i.name}</span>
                               <span className="font-mono text-xs text-muted-foreground">
-                                {v4.length ? v4.map((a) => `${a.address}/${a.prefixLength}`).join(", ") : "aucune IPv4"}
+                                {v4.length ? v4.map((a) => `${a.address}/${a.prefixLength}`).join(", ") : t("aucune IPv4")}
                               </span>
-                              {inNet.length > 0 && <span className="text-xs text-success">dans le réseau</span>}
+                              {inNet.length > 0 && <span className="text-xs text-success">{t("dans le réseau")}</span>}
                             </SelectItem>
                           )
                         })}
@@ -892,8 +896,10 @@ export function ScopeDialog({
                       <p className="flex items-start gap-1.5 text-xs text-warning">
                         <TriangleAlert className="mt-px size-3.5 shrink-0" />
                         <span>
-                          {chosenIface.name} n'a pas d'adresse dans {net4String(net)} : donnez-lui une IP de ce réseau sur l'hôte, sinon les
-                          clients ne recevront rien.
+                          {t(
+                            "{name} n'a pas d'adresse dans {net} : donnez-lui une IP de ce réseau sur l'hôte, sinon les clients ne recevront rien.",
+                            { name: chosenIface.name ?? "", net: net4String(net) },
+                          )}
                         </span>
                       </p>
                     )}
@@ -901,10 +907,10 @@ export function ScopeDialog({
                       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
                         <Info className="mt-px size-3.5 shrink-0" />
                         <span>
-                          Le DHCP est désactivé sur {chosenIface.name}. Activez-le dans{" "}
+                          {t("Le DHCP est désactivé sur {name}. Activez-le dans", { name: chosenIface.name ?? "" })}{" "}
                           {/* New tab: what was typed here is kept. */}
                           <Link to="/interfaces" target="_blank" className="underline underline-offset-2">
-                            Interfaces
+                            {t("Interfaces")}
                           </Link>
                           .
                         </span>
@@ -916,27 +922,27 @@ export function ScopeDialog({
               <div className="space-y-3 rounded-lg border p-3">
                 <div className="flex items-center justify-between gap-3">
                   <label htmlFor="sc-relay" className="flex flex-col gap-0.5 text-sm">
-                    <span className="font-medium">Relais</span>
+                    <span className="font-medium">{t("Relais")}</span>
                     <span className="text-xs text-muted-foreground">
-                      Le routeur du VLAN relaie les demandes vers Leazone (ip helper-address).
+                      {t("Le routeur du VLAN relaie les demandes vers Leazone (ip helper-address).")}
                     </span>
                   </label>
                   <Switch id="sc-relay" checked={form.relay} onCheckedChange={(v) => set({ relay: v })} />
                 </div>
                 {form.relay && (
                   <Field
-                    label="Agents relais supplémentaires"
+                    label={t("Agents relais supplémentaires")}
                     htmlFor={form.relayAgents.length > 0 ? "sc-relays" : undefined}
                     error={err("relayAgents")}
-                    help="Facultatif : relais de confiance. Ajoutez un relais dont l'adresse (giaddr) est hors du réseau de l'étendue, ou qui envoie depuis une autre adresse que giaddr en étant sur un réseau servi en direct. Les options 82.5 et 118 ne sont suivies que pour ces relais."
+                    help={t("Facultatif : relais de confiance. Ajoutez un relais dont l'adresse (giaddr) est hors du réseau de l'étendue, ou qui envoie depuis une autre adresse que giaddr en étant sur un réseau servi en direct. Les options 82.5 et 118 ne sont suivies que pour ces relais.")}
                   >
                     <ListInput
                       id="sc-relays"
-                      label="Agents relais supplémentaires"
+                      label={t("Agents relais supplémentaires")}
                       values={form.relayAgents}
                       onChange={(v) => set({ relayAgents: v })}
                       placeholder="10.255.0.2"
-                      addLabel="Ajouter un agent relais"
+                      addLabel={t("Ajouter un agent relais")}
                       errorAt={(i) => err(`relayAgents[${i}]`)}
                     />
                   </Field>
@@ -944,14 +950,14 @@ export function ScopeDialog({
               </div>
               {mode === "none" && (
                 <p className="flex items-center gap-1.5 text-xs text-warning">
-                  <TriangleAlert className="size-3.5" /> Sans mode direct ni relais, l'étendue ne sert aucun client.
+                  <TriangleAlert className="size-3.5" /> {t("Sans mode direct ni relais, l'étendue ne sert aucun client.")}
                 </p>
               )}
             </Section>
 
             {/* ---- DNS automatique ---- */}
-            <Section title="DNS automatique" description="Les clients reçoivent un nom dans le DNS, ex. : pc-marie.invites.lan.">
-              <SwitchRow id="sc-ddns" title="Enregistrer les clients dans le DNS">
+            <Section title={t("DNS automatique")} description={t("Les clients reçoivent un nom dans le DNS, ex. : pc-marie.invites.lan.")}>
+              <SwitchRow id="sc-ddns" title={t("Enregistrer les clients dans le DNS")}>
                 <Switch
                   id="sc-ddns"
                   checked={form.ddnsEnabled}
@@ -963,10 +969,10 @@ export function ScopeDialog({
               </SwitchRow>
               {form.ddnsEnabled && (
                 <Field
-                  label="Domaine DNS"
+                  label={t("Domaine DNS")}
                   htmlFor="sc-ddns-domain"
                   error={err("ddnsDomain")}
-                  help={form.domain.trim() ? "Vide : le domaine de l'étendue. La zone est créée si besoin." : "Obligatoire. La zone est créée si besoin."}
+                  help={form.domain.trim() ? t("Vide : le domaine de l'étendue. La zone est créée si besoin.") : t("Obligatoire. La zone est créée si besoin.")}
                 >
                   <Input
                     id="sc-ddns-domain"
@@ -975,54 +981,54 @@ export function ScopeDialog({
                     spellCheck={false}
                     value={form.ddnsDomain}
                     onChange={(e) => set({ ddnsDomain: e.target.value })}
-                    placeholder={form.domain || "invites.lan"}
+                    placeholder={form.domain || t("invites.lan")}
                   />
                 </Field>
               )}
               <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
                 <Info className="mt-px size-3.5 shrink-0" />
                 <span>
-                  {reverseZones.length > 1 ? "Les zones inverses" : "La zone inverse"}
+                  {reverseZones.length > 1 ? t("Les zones inverses") : t("La zone inverse")}
                   {reverseZones.length > 0 && (
                     <span className="font-mono" title={reverseZones.length > 2 ? reverseZones.join("\n") : undefined}>
                       {" "}
                       {reverseZonesSummary(reverseZones)}
                     </span>
                   )}{" "}
-                  {reverseZones.length > 1 ? "sont créées" : "est créée"} automatiquement avec l'étendue.
+                  {reverseZones.length > 1 ? t("sont créées automatiquement avec l'étendue.") : t("est créée automatiquement avec l'étendue.")}
                 </span>
               </p>
             </Section>
 
             {/* ---- Avancé ---- */}
-            <Section title="Avancé">
+            <Section title={t("Avancé")}>
               <SwitchRow
                 id="sc-known"
-                title="Clients connus seulement"
-                description="Seuls les appareils qui ont une réservation reçoivent une adresse. Les autres sont ignorés (visible dans les journaux DHCP)."
+                title={t("Clients connus seulement")}
+                description={t("Seuls les appareils qui ont une réservation reçoivent une adresse. Les autres sont ignorés (visible dans les journaux DHCP).")}
               >
                 <Switch id="sc-known" checked={form.knownOnly} onCheckedChange={(v) => set({ knownOnly: v })} />
               </SwitchRow>
               {form.knownOnly && (!scope || (reservations.data && (reservations.data.items ?? []).length === 0)) && (
                 <p className="flex items-start gap-1.5 text-xs text-warning">
                   <TriangleAlert className="mt-px size-3.5 shrink-0" />
-                  <span>Aucune réservation dans cette étendue pour l'instant : aucun appareil ne recevra d'adresse.</span>
+                  <span>{t("Aucune réservation dans cette étendue pour l'instant : aucun appareil ne recevra d'adresse.")}</span>
                 </p>
               )}
               <SwitchRow
                 id="sc-ping"
-                title="Ping avant attribution"
-                description="Vérifie qu'aucun appareil n'utilise déjà l'adresse avant de la donner (300 ms de plus)."
+                title={t("Ping avant attribution")}
+                description={t("Vérifie qu'aucun appareil n'utilise déjà l'adresse avant de la donner (300 ms de plus).")}
               >
                 <Switch id="sc-ping" checked={form.pingCheck} onCheckedChange={(v) => set({ pingCheck: v })} />
               </SwitchRow>
               {pingUnavailable && (
                 <p className="flex items-start gap-1.5 text-xs text-warning">
                   <TriangleAlert className="mt-px size-3.5 shrink-0" />
-                  <span>Le ping ne fonctionne pas sur ce serveur : il manque la capacité NET_RAW. Le réglage est gardé mais sans effet.</span>
+                  <span>{t("Le ping ne fonctionne pas sur ce serveur : il manque la capacité NET_RAW. Le réglage est gardé mais sans effet.")}</span>
                 </p>
               )}
-              <Field label="Seuil d'alerte" htmlFor="sc-alert" error={err("alertThreshold")} help="La carte du VLAN passe en rouge au-delà de ce remplissage.">
+              <Field label={t("Seuil d'alerte")} htmlFor="sc-alert" error={err("alertThreshold")} help={t("La carte du VLAN passe en rouge au-delà de ce remplissage.")}>
                 <div className="flex items-center gap-2">
                   <Input
                     id="sc-alert"
@@ -1038,15 +1044,15 @@ export function ScopeDialog({
           </div>
 
           <div className="space-y-3 border-t px-6 py-4">
-            {hasLocalErrors && <FormError message="Corrigez les champs en rouge." />}
-            <FormError message={formError(save.error, shownKey) ?? (save.error && !hasLocalErrors ? "Corrigez les champs en rouge." : undefined)} />
+            {hasLocalErrors && <FormError message={t("Corrigez les champs en rouge.")} />}
+            <FormError message={formError(save.error, shownKey) ?? (save.error && !hasLocalErrors ? t("Corrigez les champs en rouge.") : undefined)} />
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
-                Annuler
+                {t("Annuler")}
               </Button>
               <Button type="submit" disabled={save.isPending}>
                 {save.isPending && <Loader2 className="animate-spin" />}
-                {scope ? "Enregistrer" : "Créer l'étendue"}
+                {scope ? t("Enregistrer") : t("Créer l'étendue")}
               </Button>
             </DialogFooter>
           </div>
@@ -1067,10 +1073,11 @@ function CustomOptions({
 }) {
   return (
     <div className="space-y-2">
-      <p className="text-sm font-medium">Options personnalisées</p>
+      <p className="text-sm font-medium">{t("Options personnalisées")}</p>
       <p className="text-xs text-muted-foreground">
-        Pour les options non prévues ci-dessus. Ex. : 66 = serveur TFTP (texte), 67 = fichier de démarrage (texte), 150 = TFTP
-        Cisco (IP). Valeurs : listes séparées par des virgules, hexadécimal en octets (01:02:0a).
+        {t(
+          "Pour les options non prévues ci-dessus. Ex. : 66 = serveur TFTP (texte), 67 = fichier de démarrage (texte), 150 = TFTP Cisco (IP). Valeurs : listes séparées par des virgules, hexadécimal en octets (01:02:0a).",
+        )}
       </p>
       <OptionRowsEditor rows={form.options} onChange={(options) => set({ options })} err={err} prefix="options" />
     </div>

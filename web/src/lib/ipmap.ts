@@ -1,5 +1,6 @@
 import type { Lease, Reservation, Scope } from "@/api/types"
 import { intToIp, ipToInt, parseNet4 } from "./dhcp"
+import { t } from "./i18n"
 
 /*
  * Address map of a DHCP scope: one cell per IPv4 address of its network (or of
@@ -26,15 +27,15 @@ export type Cell = {
 }
 
 export const cellLabel: Record<CellKind, string> = {
-  network: "Réseau / diffusion",
-  gateway: "Passerelle",
-  outside: "Hors plage",
-  excluded: "Exclue",
-  free: "Libre",
-  reserved: "Réservée (inactive)",
-  bound: "Bail actif",
-  offered: "Offerte",
-  declined: "Conflit",
+  network: t("Réseau / diffusion"),
+  gateway: t("Passerelle"),
+  outside: t("Hors plage"),
+  excluded: t("Exclue"),
+  free: t("Libre"),
+  reserved: t("Réservée (inactive)"),
+  bound: t("Bail actif"),
+  offered: t("Offerte"),
+  declined: t("Conflit"),
 }
 
 /** Order of the legend. */

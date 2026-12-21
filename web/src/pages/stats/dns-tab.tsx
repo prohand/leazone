@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { ForwarderHealth } from "@/components/forwarder-health"
 import { Kpi, ShareBars, TopList, deltaPct, deltaPts, fmtCompact, ms, ratio, share, when } from "./common"
 import { t } from "@/lib/i18n"
-import { LOCALE } from "@/lib/format"
+import { LOCALE, PCT } from "@/lib/format"
 
 const rcodeColor: Record<string, ChartColor> = { NOERROR: 3, NXDOMAIN: 2, SERVFAIL: 5, REFUSED: 4 }
 
@@ -20,11 +20,11 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
   const origin: ChartSeries[] = [
     { key: "cached", label: "Cache", color: 3 },
     ...(d?.stale ? [{ key: "stale", label: t("Cache périmé"), color: 3 as const, dashed: true }] : []),
-    { key: "local", label: "Zones locales", color: 1 },
-    { key: "forwarded", label: "Redirecteurs", color: 4 },
-    ...(hasBlocked ? [{ key: "blocked", label: "Bloquées", color: 2 as const }] : []),
+    { key: "local", label: t("Zones locales"), color: 1 },
+    { key: "forwarded", label: t("Redirecteurs"), color: 4 },
+    ...(hasBlocked ? [{ key: "blocked", label: t("Bloquées"), color: 2 as const }] : []),
     ...((d?.safeSearch ?? 0) > 0 ? [{ key: "safeSearch", label: t("Recherche sécurisée"), color: 6 as const }] : []),
-    { key: "other", label: "Refusées / erreurs", color: 5 },
+    { key: "other", label: t("Refusées / erreurs"), color: 5 },
   ]
   const nxPct = ratio(d?.nxdomain, q)
   const failPct = ratio(d?.failed, q)
@@ -37,36 +37,36 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-3 xl:grid-cols-6" data-testid="dns-kpis">
         <Kpi
-          title="Requêtes"
+          title={t("Requêtes")}
           value={fmtCompact.format(q)}
-          hint={hours > 0 ? `${formatRate(q / hours)} /s en moyenne` : undefined}
+          hint={hours > 0 ? t("{r} /s en moyenne", { r: formatRate(q / hours) }) : undefined}
           delta={deltaPct(q, pq)}
           loading={loading}
         />
         <Kpi
-          title="Pic horaire"
+          title={t("Pic horaire")}
           value={d?.peakAt ? `${formatRate(d.peakQps ?? 0)} /s` : "—"}
-          hint={d?.peakAt ? `heure du ${when(d.peakAt)}` : "pas de données"}
+          hint={d?.peakAt ? t("heure du {d}", { d: when(d.peakAt) }) : t("pas de données")}
           delta={d?.peakAt ? deltaPct(d.peakQps, p?.peakQps) : null}
           loading={loading}
         />
         <Kpi
-          title="Taux de cache"
+          title={t("Taux de cache")}
           value={share(d?.cached, q)}
-          hint={q ? `local ${share(d?.local, q)} · redirecteurs ${share(d?.forwarded, q)}` : undefined}
+          hint={q ? t("local {l} · redirecteurs {f}", { l: share(d?.local, q), f: share(d?.forwarded, q) }) : undefined}
           delta={deltaPts(d?.cached, q, p?.cached, pq, "up")}
           loading={loading}
         />
         <Kpi
           title="NXDOMAIN"
           value={share(d?.nxdomain, q)}
-          hint={countLabel(d?.nxdomain ?? 0, "nom inexistant", "noms inexistants")}
+          hint={countLabel(d?.nxdomain ?? 0, t("nom inexistant"), t("noms inexistants"))}
           tone={nxPct >= 10 ? "warning" : undefined}
           delta={deltaPts(d?.nxdomain, q, p?.nxdomain, pq, "down")}
           loading={loading}
         />
         <Kpi
-          title="Échecs"
+          title={t("Échecs")}
           value={share(d?.failed, q)}
           hint={`${fmtInt.format(d?.servfail ?? 0)} SERVFAIL`}
           tone={failPct >= 5 ? "alert" : failPct >= 1 ? "warning" : undefined}
@@ -74,9 +74,9 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
-          title="Temps de réponse"
+          title={t("Temps de réponse")}
           value={ms(d?.latencyP50Ms)}
-          hint={d?.latencyP95Ms ? `médiane · 95 % sous ${ms(d.latencyP95Ms)}` : "médiane"}
+          hint={d?.latencyP95Ms ? t("médiane · 95 % sous {v}", { v: ms(d.latencyP95Ms) }) : t("médiane")}
           delta={d?.latencyP50Ms ? deltaPct(d.latencyP50Ms, p?.latencyP50Ms || undefined, "down") : null}
           loading={loading}
         />
@@ -84,8 +84,12 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
 
       <Card className="gap-4" data-testid="dns-origin-chart">
         <CardHeader>
-          <CardTitle>Requêtes par origine de la réponse</CardTitle>
-          <CardDescription>Une valeur par {bucket >= 86400 ? "jour" : "heure"}. Survol ou flèches du clavier pour le détail.</CardDescription>
+          <CardTitle>{t("Requêtes par origine de la réponse")}</CardTitle>
+          <CardDescription>
+            {bucket >= 86400
+              ? t("Une valeur par jour. Survol ou flèches du clavier pour le détail.")
+              : t("Une valeur par heure. Survol ou flèches du clavier pour le détail.")}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {s && (
@@ -95,7 +99,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
               bucketSeconds={bucket}
               mode={bucket >= 86400 ? "bars" : "area"}
               height={260}
-              label="Requêtes DNS par origine de la réponse"
+              label={t("Requêtes DNS par origine de la réponse")}
               showTotal
             />
           )}
@@ -105,13 +109,13 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="min-w-0 gap-4" data-testid="dns-rcodes">
           <CardHeader>
-            <CardTitle className="text-base">Codes de réponse</CardTitle>
-            <CardDescription>Sur la période</CardDescription>
+            <CardTitle className="text-base">{t("Codes de réponse")}</CardTitle>
+            <CardDescription>{t("Sur la période")}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap items-center gap-6">
             <Donut
               total={fmtCompact.format(q)}
-              caption="requêtes"
+              caption={t("requêtes")}
               parts={(d?.rcodes ?? []).map((r) => ({ label: r.name ?? "", value: r.count ?? 0, color: rcodeColor[r.name ?? ""] ?? 1 }))}
             />
             <ul className="min-w-40 flex-1 space-y-1.5 text-sm">
@@ -122,14 +126,14 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
                   <span className="text-xs tabular-nums">{share(r.count, q)}</span>
                 </li>
               ))}
-              {(d?.rcodes?.length ?? 0) === 0 && <li className="text-muted-foreground">Rien sur cette période.</li>}
+              {(d?.rcodes?.length ?? 0) === 0 && <li className="text-muted-foreground">{t("Rien sur cette période.")}</li>}
             </ul>
           </CardContent>
         </Card>
         <Card className="min-w-0 gap-4" data-testid="dns-types">
           <CardHeader>
-            <CardTitle className="text-base">Types de requêtes</CardTitle>
-            <CardDescription>Sur la période</CardDescription>
+            <CardTitle className="text-base">{t("Types de requêtes")}</CardTitle>
+            <CardDescription>{t("Sur la période")}</CardDescription>
           </CardHeader>
           <CardContent>
             <ShareBars
@@ -141,8 +145,8 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         </Card>
         <Card className="min-w-0 gap-4" data-testid="dns-latency">
           <CardHeader>
-            <CardTitle className="text-base">Temps de réponse</CardTitle>
-            <CardDescription>Médiane et 95 % des réponses, toutes origines</CardDescription>
+            <CardTitle className="text-base">{t("Temps de réponse")}</CardTitle>
+            <CardDescription>{t("Médiane et 95 % des réponses, toutes origines")}</CardDescription>
           </CardHeader>
           <CardContent>
             {s && (
@@ -153,8 +157,8 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
                   p95: p.queries ? p.latencyP95Ms : null,
                 }))}
                 series={[
-                  { key: "p50", label: "Médiane", color: 1 },
-                  { key: "p95", label: "95 %", color: 2 },
+                  { key: "p50", label: t("Médiane"), color: 1 },
+                  { key: "p95", label: `95${PCT}`, color: 2 },
                 ]}
                 bucketSeconds={bucket}
                 mode="lines"
@@ -162,7 +166,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
                 format={(v) => ms(v)}
                 axisFormat={(v) => `${v.toLocaleString(LOCALE, { maximumFractionDigits: 2 })} ms`}
                 decimals
-                label="Temps de réponse DNS"
+                label={t("Temps de réponse DNS")}
               />
             )}
           </CardContent>
@@ -172,18 +176,20 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="min-w-0 gap-4" data-testid="dns-types-chart">
           <CardHeader>
-            <CardTitle className="text-base">Requêtes par type</CardTitle>
-            <CardDescription>Les types les plus fréquents, une valeur par {bucket >= 86400 ? "jour" : "heure"}.</CardDescription>
+            <CardTitle className="text-base">{t("Requêtes par type")}</CardTitle>
+            <CardDescription>
+              {bucket >= 86400 ? t("Les types les plus fréquents, une valeur par jour.") : t("Les types les plus fréquents, une valeur par heure.")}
+            </CardDescription>
           </CardHeader>
           <CardContent>{s && <TypesChart s={s} />}</CardContent>
         </Card>
         <Card className="min-w-0 gap-4" data-testid="dns-forwarders">
           <CardHeader>
-            <CardTitle className="text-base">Redirecteurs</CardTitle>
-            <CardDescription>Relevé chaque minute : disponibilité et temps de la dernière réponse.</CardDescription>
+            <CardTitle className="text-base">{t("Redirecteurs")}</CardTitle>
+            <CardDescription>{t("Relevé chaque minute : disponibilité et temps de la dernière réponse.")}</CardDescription>
           </CardHeader>
           <CardContent>
-            <ForwarderHealth rows={d?.forwarders ?? []} periodLabel={bucket >= 86400 ? "Par jour" : "Par heure"} />
+            <ForwarderHealth rows={d?.forwarders ?? []} periodLabel={bucket >= 86400 ? t("Par jour") : t("Par heure")} />
           </CardContent>
         </Card>
       </div>
@@ -191,15 +197,15 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
       <div className={cn("grid gap-4", hasBlocked ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
         <TopList
           testId="stats-top-domains"
-          title="Top domaines"
+          title={t("Top domaines")}
           items={d?.topDomains}
           total={q}
           linkOf={(t) => `/logs?tab=dns&period=${logsPeriod}&q=${encodeURIComponent(t.name ?? "")}`}
         />
         <TopList
           testId="stats-top-clients"
-          title="Top clients"
-          description="Avec le nom du bail DHCP actif"
+          title={t("Top clients")}
+          description={t("Avec le nom du bail DHCP actif")}
           items={d?.topClients}
           total={q}
           barClass="bg-series-4"
@@ -209,7 +215,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         {hasBlocked && (
           <TopList
             testId="stats-top-blocked"
-            title="Top bloqués"
+            title={t("Top bloqués")}
             items={d?.topBlocked}
             total={d?.blocked ?? 0}
             barClass="bg-series-2"
@@ -237,8 +243,8 @@ function TypesChart({ s }: { s: Stats }) {
     out.other = other
     return out
   })
-  if (names.length > shown.length || (s.dns?.typeNames ?? []).includes("OTHER")) series.push({ key: "other", label: "Autres", color: 5 })
-  if (series.length === 0) return <p className="text-sm text-muted-foreground">Rien sur cette période.</p>
+  if (names.length > shown.length || (s.dns?.typeNames ?? []).includes("OTHER")) series.push({ key: "other", label: t("Autres"), color: 5 })
+  if (series.length === 0) return <p className="text-sm text-muted-foreground">{t("Rien sur cette période.")}</p>
   return (
     <TimeChart
       points={points}
@@ -246,7 +252,7 @@ function TypesChart({ s }: { s: Stats }) {
       bucketSeconds={s.bucketSeconds ?? 3600}
       mode={(s.bucketSeconds ?? 3600) >= 86400 ? "bars" : "area"}
       height={220}
-      label="Requêtes DNS par type"
+      label={t("Requêtes DNS par type")}
       showTotal
     />
   )

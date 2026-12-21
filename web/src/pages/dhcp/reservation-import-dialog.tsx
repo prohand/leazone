@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { countLabel } from "@/lib/dhcp"
 import { errorMessage, fieldError } from "@/lib/errors"
+import { t, tr } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** Request body limit of the server is 1 MiB (JSON included). */
@@ -32,10 +33,10 @@ async function readText(f: File): Promise<string> {
 }
 
 const actionLabel: Record<string, { label: string; className: string }> = {
-  create: { label: "à créer", className: "border-success/40 text-success" },
-  update: { label: "à modifier", className: "border-brand/40 text-brand" },
-  unchanged: { label: "inchangée", className: "border-transparent bg-muted text-foreground" },
-  error: { label: "erreur", className: "border-destructive/40 text-destructive" },
+  create: { label: t("à créer"), className: "border-success/40 text-success" },
+  update: { label: t("à modifier"), className: "border-brand/40 text-brand" },
+  unchanged: { label: t("inchangée"), className: "border-transparent bg-muted text-foreground" },
+  error: { label: t("erreur"), className: "border-destructive/40 text-destructive" },
 }
 
 export function ReservationImportDialog({
@@ -75,11 +76,11 @@ export function ReservationImportDialog({
       void qc.invalidateQueries({ queryKey: qk.dhcp })
       void qc.invalidateQueries({ queryKey: qk.vlans })
       const parts = [
-        r.created ? countLabel(r.created, "réservation créée", "réservations créées") : "",
-        r.updated ? countLabel(r.updated, "modifiée", "modifiées") : "",
-        r.unchanged ? countLabel(r.unchanged, "inchangée", "inchangées") : "",
+        r.created ? countLabel(r.created, t("réservation créée"), t("réservations créées")) : "",
+        r.updated ? countLabel(r.updated, t("modifiée"), t("modifiées")) : "",
+        r.unchanged ? countLabel(r.unchanged, t("inchangée"), t("inchangées")) : "",
       ].filter(Boolean)
-      toast.success("Import terminé.", { description: parts.join(", ") })
+      toast.success(t("Import terminé."), { description: parts.join(", ") })
       onOpenChange(false)
     },
   })
@@ -105,7 +106,7 @@ export function ReservationImportDialog({
     setFileError("")
     if (!f) return
     if (f.size > MAX_FILE) {
-      setFileError("Fichier trop gros (900 Ko au plus) : découpez-le en plusieurs imports.")
+      setFileError(t("Fichier trop gros (900 Ko au plus) : découpez-le en plusieurs imports."))
       return
     }
     setFileName(f.name)
@@ -122,10 +123,11 @@ export function ReservationImportDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92svh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Importer des réservations</DialogTitle>
+          <DialogTitle>{t("Importer des réservations")}</DialogTitle>
           <DialogDescription>
-            Fichier CSV avec une ligne d'en-tête. Colonnes : scope (nom de l'étendue) ou network, mac, ip, hostname, description,
-            clientId (facultatif). Séparateur « ; » ou « , ». Astuce : exportez d'abord pour obtenir un modèle.
+            {t(
+              "Fichier CSV avec une ligne d'en-tête. Colonnes : scope (nom de l'étendue) ou network, mac, ip, hostname, description, clientId (facultatif). Séparateur « ; » ou « , ». Astuce : exportez d'abord pour obtenir un modèle.",
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -142,12 +144,12 @@ export function ReservationImportDialog({
               }}
             />
             <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
-              <FileUp /> Choisir un fichier
+              <FileUp /> {t("Choisir un fichier")}
             </Button>
             {fileName && <span className="truncate text-sm text-muted-foreground">{fileName}</span>}
           </div>
           {fileError && <FormError message={fileError} />}
-          <Field label="Contenu" htmlFor="ri-text" error={csvError} help="Vous pouvez aussi coller le contenu ici.">
+          <Field label={t("Contenu")} htmlFor="ri-text" error={csvError} help={t("Vous pouvez aussi coller le contenu ici.")}>
             <Textarea
               id="ri-text"
               rows={6}
@@ -155,13 +157,13 @@ export function ReservationImportDialog({
               spellCheck={false}
               value={text}
               onChange={(e) => changeText(e.target.value)}
-              placeholder={"scope;mac;ip;hostname;description\nLAN;aa:bb:cc:dd:ee:ff;192.168.20.20;imprimante;RDC"}
+              placeholder={`scope;mac;ip;hostname;description\nLAN;aa:bb:cc:dd:ee:ff;192.168.20.20;${tr("imprimante;RDC", "printer;Ground floor")}`}
             />
           </Field>
           <Field
-            label="Étendue par défaut"
+            label={t("Étendue par défaut")}
             htmlFor="ri-scope"
-            help="Pour les lignes sans colonne scope ni network."
+            help={t("Pour les lignes sans colonne scope ni network.")}
           >
             <Select
               value={scopeId || "none"}
@@ -174,7 +176,7 @@ export function ReservationImportDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">Aucune (colonne obligatoire)</SelectItem>
+                <SelectItem value="none">{t("Aucune (colonne obligatoire)")}</SelectItem>
                 {scopes.map((s) => (
                   <SelectItem key={s.id} value={s.id ?? ""}>
                     {s.name} <span className="font-mono text-xs text-muted-foreground">{s.network}</span>
@@ -188,32 +190,32 @@ export function ReservationImportDialog({
             <div className="space-y-2">
               <div className="flex flex-wrap gap-2 text-sm">
                 <Badge variant="outline" className={actionLabel.create.className}>
-                  {countLabel(preview.created ?? 0, "à créer", "à créer")}
+                  {countLabel(preview.created ?? 0, t("à créer"), t("à créer"))}
                 </Badge>
                 <Badge variant="outline" className={actionLabel.update.className}>
-                  {countLabel(preview.updated ?? 0, "à modifier", "à modifier")}
+                  {countLabel(preview.updated ?? 0, t("à modifier"), t("à modifier"))}
                 </Badge>
                 <Badge variant="outline" className={actionLabel.unchanged.className}>
-                  {countLabel(preview.unchanged ?? 0, "inchangée", "inchangées")}
+                  {countLabel(preview.unchanged ?? 0, t("inchangée"), t("inchangées"))}
                 </Badge>
                 <Badge variant="outline" className={actionLabel.error.className}>
-                  {countLabel(preview.errors ?? 0, "erreur", "erreurs")}
+                  {countLabel(preview.errors ?? 0, t("erreur"), t("erreurs"))}
                 </Badge>
               </div>
               {(preview.errors ?? 0) > 0 && (
                 <p className="text-sm text-destructive">
-                  Rien n'est enregistré tant qu'une ligne est en erreur : corrigez le fichier puis vérifiez à nouveau.
+                  {t("Rien n'est enregistré tant qu'une ligne est en erreur : corrigez le fichier puis vérifiez à nouveau.")}
                 </p>
               )}
               <div className="max-h-72 overflow-auto rounded-lg border">
                 <Table>
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
-                      <TableHead className="w-14">Ligne</TableHead>
+                      <TableHead className="w-14">{t("Ligne")}</TableHead>
                       <TableHead>IP</TableHead>
-                      <TableHead className="hidden sm:table-cell">MAC / identifiant</TableHead>
-                      <TableHead className="hidden md:table-cell">Étendue</TableHead>
-                      <TableHead>Résultat</TableHead>
+                      <TableHead className="hidden sm:table-cell">{t("MAC / identifiant")}</TableHead>
+                      <TableHead className="hidden md:table-cell">{t("Étendue")}</TableHead>
+                      <TableHead>{t("Résultat")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -241,7 +243,7 @@ export function ReservationImportDialog({
                 </Table>
               </div>
               {shown.length > MAX_SHOWN && (
-                <p className="text-xs text-muted-foreground">{MAX_SHOWN} premières lignes affichées sur {lines.length}.</p>
+                <p className="text-xs text-muted-foreground">{t("{n} premières lignes affichées sur {total}.", { n: MAX_SHOWN, total: lines.length })}</p>
               )}
             </div>
           )}
@@ -250,17 +252,17 @@ export function ReservationImportDialog({
 
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-            Annuler
+            {t("Annuler")}
           </Button>
           {preview && (preview.errors ?? 0) === 0 && changes > 0 ? (
             <Button type="button" disabled={run.isPending} onClick={() => run.mutate({ dryRun: false, text, scopeId })}>
               {run.isPending && <Loader2 className="animate-spin" />}
-              {changes > 1 ? `Importer ${changes} réservations` : "Importer 1 réservation"}
+              {changes > 1 ? t("Importer {n} réservations", { n: changes }) : t("Importer 1 réservation")}
             </Button>
           ) : (
             <Button type="button" disabled={run.isPending || !text.trim() || (!!preview && (preview.errors ?? 0) === 0)} onClick={() => run.mutate({ dryRun: true, text, scopeId })}>
               {run.isPending && <Loader2 className="animate-spin" />}
-              {preview && (preview.errors ?? 0) === 0 ? "Rien à importer" : "Vérifier"}
+              {preview && (preview.errors ?? 0) === 0 ? t("Rien à importer") : tr("Vérifier", "Check")}
             </Button>
           )}
         </DialogFooter>

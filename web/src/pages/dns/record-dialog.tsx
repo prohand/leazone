@@ -60,44 +60,44 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
     case "target":
       if (type === "HTTPS" || type === "SVCB")
         return {
-          label: "Nom cible",
+          label: t("Nom cible"),
           placeholder: ".",
-          help: "« . » = ce nom lui-même. En mode alias : le nom vers lequel renvoyer.",
+          help: t("« . » = ce nom lui-même. En mode alias : le nom vers lequel renvoyer."),
         }
-      if (type === "CNAME") return { label: "Nom cible", placeholder: "nas", help: "Nom relatif à la zone, ou complet avec un point final (ex. : exemple.com.)." }
-      if (type === "PTR") return { label: "Nom de la machine", placeholder: "nas.maison.lan.", help: "Nom complet avec un point final." }
-      return { label: "Serveur cible", placeholder: "sip.maison.lan.", help: "Machine qui offre le service." }
+      if (type === "CNAME") return { label: t("Nom cible"), placeholder: "nas", help: t("Nom relatif à la zone, ou complet avec un point final (ex. : exemple.com.).") }
+      if (type === "PTR") return { label: t("Nom de la machine"), placeholder: t("nas.maison.lan."), help: t("Nom complet avec un point final.") }
+      return { label: t("Serveur cible"), placeholder: t("sip.maison.lan."), help: t("Machine qui offre le service.") }
     case "host":
-      return { label: "Serveur DNS", placeholder: "ns1.maison.lan." }
+      return { label: t("Serveur DNS"), placeholder: t("ns1.maison.lan.") }
     case "preference":
-      return { label: "Priorité", placeholder: "10", help: "Le plus petit nombre est essayé en premier." }
+      return { label: t("Priorité"), placeholder: "10", help: t("Le plus petit nombre est essayé en premier.") }
     case "exchange":
-      return { label: "Serveur de messagerie", placeholder: "mail" }
+      return { label: t("Serveur de messagerie"), placeholder: "mail" }
     case "text":
-      return { label: "Texte", placeholder: "v=spf1 mx -all", help: "Les textes longs sont découpés automatiquement." }
+      return { label: t("Texte"), placeholder: "v=spf1 mx -all", help: t("Les textes longs sont découpés automatiquement.") }
     case "priority":
       if (type === "HTTPS" || type === "SVCB")
-        return { label: "Priorité", placeholder: "1", help: "0 = alias vers un autre nom. Sinon, le plus petit est essayé en premier." }
-      return { label: "Priorité", placeholder: "10" }
+        return { label: t("Priorité"), placeholder: "1", help: t("0 = alias vers un autre nom. Sinon, le plus petit est essayé en premier.") }
+      return { label: t("Priorité"), placeholder: "10" }
     case "weight":
-      return { label: "Poids", placeholder: "5" }
+      return { label: t("Poids"), placeholder: "5" }
     case "port":
-      return { label: "Port", placeholder: "5060" }
+      return { label: t("Port"), placeholder: "5060" }
     case "flags":
-      return { label: "Drapeau" }
+      return { label: t("Drapeau") }
     case "tag":
-      return { label: "Étiquette" }
+      return { label: t("Étiquette") }
     case "value":
       return {
-        label: "Valeur",
+        label: t("Valeur"),
         placeholder: "letsencrypt.org",
-        help: "issue / issuewild : nom de l'autorité (ex. : letsencrypt.org), ou « ; » pour n'en autoriser aucune. iodef : mailto:… ou https://…",
+        help: t("issue / issuewild : nom de l'autorité (ex. : letsencrypt.org), ou « ; » pour n'en autoriser aucune. iodef : mailto:… ou https://…"),
       }
     case "params":
       return {
-        label: "Paramètres (facultatif)",
+        label: t("Paramètres (facultatif)"),
         placeholder: "alpn=h2,h3 port=443",
-        help: `Forme clé=valeur, séparés par des espaces. Clés : ${svcParamKeys.join(", ")}.`,
+        help: t("Forme clé=valeur, séparés par des espaces. Clés : {list}.", { list: svcParamKeys.join(", ") }),
       }
   }
 }
@@ -165,7 +165,7 @@ export function RecordDialog({
       void qc.invalidateQueries({ queryKey: qk.records(zoneId) })
       void qc.invalidateQueries({ queryKey: qk.zone(zoneId) })
       void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
-      toast.success(record ? "Enregistrement modifié." : `Enregistrement ${r.fqdn ?? r.name ?? ""} ajouté.`)
+      toast.success(record ? t("Enregistrement modifié.") : t("Enregistrement {name} ajouté.", { name: r.fqdn ?? r.name ?? "" }))
       onOpenChange(false)
     },
   })
@@ -203,27 +203,27 @@ export function RecordDialog({
     for (const k of fields) {
       const raw = form[k].trim()
       if (!raw) {
-        if (!optional.includes(k)) errors[`data.${k}`] = "Obligatoire."
+        if (!optional.includes(k)) errors[`data.${k}`] = t("Obligatoire.")
         continue
       }
       if (numeric.includes(k)) {
         const n = Number(raw)
-        if (!Number.isInteger(n) || n < 0 || n > 65535) errors[`data.${k}`] = "Nombre entre 0 et 65535."
-        else if (k === "flags" && n !== 0 && n !== 128) errors[`data.${k}`] = "0 ou 128."
+        if (!Number.isInteger(n) || n < 0 || n > 65535) errors[`data.${k}`] = t("Nombre entre 0 et 65535.")
+        else if (k === "flags" && n !== 0 && n !== 128) errors[`data.${k}`] = t("0 ou 128.")
         else (data as Record<string, number>)[k] = n
       } else {
         ;(data as Record<string, string>)[k] = k === "text" ? form[k] : raw
       }
     }
-    if (form.type === "A" && data.ip && !isIPv4(data.ip)) errors["data.ip"] = "Adresse IPv4 non valide (ex. : 192.168.1.10)."
-    if (form.type === "AAAA" && data.ip && !isIPv6(data.ip)) errors["data.ip"] = "Adresse IPv6 non valide (ex. : fd00::10)."
+    if (form.type === "A" && data.ip && !isIPv4(data.ip)) errors["data.ip"] = t("Adresse IPv4 non valide (ex. : 192.168.1.10).")
+    if (form.type === "AAAA" && data.ip && !isIPv6(data.ip)) errors["data.ip"] = t("Adresse IPv6 non valide (ex. : fd00::10).")
     if ((form.type === "HTTPS" || form.type === "SVCB") && data.priority === 0 && data.params)
-      errors["data.params"] = "Pas de paramètres en mode alias (priorité 0)."
+      errors["data.params"] = t("Pas de paramètres en mode alias (priorité 0).")
     let ttl: number | null = null
     if (form.ttl.trim()) {
       const n = Number(form.ttl)
       // Same bound as the server (internal/dnsconf/records.go): 0 to 2^31 − 1.
-      if (!Number.isInteger(n) || n < 0 || n > 2147483647) errors.ttl = "Nombre de secondes entier, entre 0 et 2 147 483 647."
+      if (!Number.isInteger(n) || n < 0 || n > 2147483647) errors.ttl = t("Nombre de secondes entier, entre 0 et 2 147 483 647.")
       else ttl = n
     }
     setLocal(errors)
@@ -240,16 +240,16 @@ export function RecordDialog({
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>{record ? "Modifier l'enregistrement" : "Ajouter un enregistrement"}</DialogTitle>
-            <DialogDescription>Zone {zoneName}</DialogDescription>
+            <DialogTitle>{record ? t("Modifier l'enregistrement") : t("Ajouter un enregistrement")}</DialogTitle>
+            <DialogDescription>{t("Zone {name}", { name: zoneName })}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
             <Field
-              label="Nom"
+              label={t("Nom")}
               htmlFor="rec-name"
               help={
                 <>
-                  {reverse ? "Fin de l'adresse, ex. : 10 pour …10. " : "@ = la zone elle-même. "}
+                  {reverse ? t("Fin de l'adresse, ex. : 10 pour …10. ") : t("@ = la zone elle-même. ")}
                   <span className="font-mono">{preview(form.name, zoneName)}</span>
                 </>
               }
@@ -265,7 +265,7 @@ export function RecordDialog({
                 placeholder="@"
               />
             </Field>
-            <Field label="Type" htmlFor="rec-type" error={err("type")}>
+            <Field label={t("Type")} htmlFor="rec-type" error={err("type")}>
               <Select value={form.type} onValueChange={(v) => set("type", v as RecordType)}>
                 <SelectTrigger id="rec-type" className="w-full">
                   <SelectValue />
@@ -311,14 +311,14 @@ export function RecordDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="0">0 (normal)</SelectItem>
-                        <SelectItem value="128">128 (critique)</SelectItem>
+                        <SelectItem value="0">{t("0 (normal)")}</SelectItem>
+                        <SelectItem value="128">{t("128 (critique)")}</SelectItem>
                       </SelectContent>
                     </Select>
                   ) : k === "tag" ? (
                     <Select value={form.tag} onValueChange={(v) => set("tag", v)}>
                       <SelectTrigger id={`rec-${k}`} className="w-full">
-                        <SelectValue placeholder="Choisir" />
+                        <SelectValue placeholder={t("Choisir")} />
                       </SelectTrigger>
                       <SelectContent>
                         {caaTags.map((t) => (
@@ -382,12 +382,12 @@ export function RecordDialog({
             </Field>
           )}
           <Field
-            label="TTL (secondes, facultatif)"
+            label={t("TTL (secondes, facultatif)")}
             htmlFor="rec-ttl"
             help={
               form.ttl.trim() && Number.isFinite(ttlNum)
                 ? `= ${humanDuration(ttlNum)}`
-                : `Vide = TTL par défaut de la zone (${zone.ttl ?? 3600} s).`
+                : t("Vide = TTL par défaut de la zone ({n} s).", { n: zone.ttl ?? 3600 })
             }
             error={err("ttl")}
           >
@@ -395,18 +395,18 @@ export function RecordDialog({
               id="rec-ttl"
               inputMode="numeric"
               value={form.ttl}
-              placeholder={`défaut (${zone.ttl ?? 3600})`}
+              placeholder={t("défaut ({n})", { n: zone.ttl ?? 3600 })}
               onChange={(e) => set("ttl", e.target.value)}
             />
           </Field>
           <FormError message={formError(save.error, known)} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}
-              {record ? "Enregistrer" : "Ajouter"}
+              {record ? t("Enregistrer") : t("Ajouter")}
             </Button>
           </DialogFooter>
         </form>

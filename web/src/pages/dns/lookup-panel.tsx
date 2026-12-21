@@ -147,7 +147,7 @@ export default function LookupPanel({ initialName = "" }: { initialName?: string
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="lookup-type">Type</Label>
+            <Label htmlFor="lookup-type">{t("Type")}</Label>
             <Select value={type} onValueChange={(v) => setType(v as LookupType)}>
               <SelectTrigger id="lookup-type" className="w-full sm:w-28">
                 <SelectValue />

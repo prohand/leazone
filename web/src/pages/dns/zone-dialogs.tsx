@@ -25,6 +25,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { countLabel } from "@/lib/dhcp"
 import { humanDuration } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
+import { t, tr } from "@/lib/i18n"
 import { isCidr } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import { LOCALE } from "@/lib/format"
@@ -48,12 +49,12 @@ const soaToForm = (s?: Soa): SoaForm => {
 }
 
 const soaLabels: Record<keyof Soa, { label: string; help: string }> = {
-  primaryNs: { label: "Serveur principal", help: "ex. : ns1.maison.lan." },
-  adminEmail: { label: "E-mail de l'administrateur", help: "ex. : admin@maison.lan" },
-  refresh: { label: "Rafraîchissement (s)", help: "Délai avant qu'un serveur secondaire revérifie la zone." },
-  retry: { label: "Nouvel essai (s)", help: "Délai avant un nouvel essai si le rafraîchissement échoue." },
-  expire: { label: "Expiration (s)", help: "Un secondaire arrête de répondre après ce délai sans nouvelles." },
-  minimum: { label: "TTL négatif (s)", help: "Durée en cache d'une réponse « nom inconnu »." },
+  primaryNs: { label: "Serveur principal", help: t("ex. : ns1.maison.lan.") },
+  adminEmail: { label: t("E-mail de l'administrateur"), help: t("ex. : admin@maison.lan") },
+  refresh: { label: t("Rafraîchissement (s)"), help: t("Délai avant qu'un serveur secondaire revérifie la zone.") },
+  retry: { label: "Nouvel essai (s)", help: t("Délai avant un nouvel essai si le rafraîchissement échoue.") },
+  expire: { label: "Expiration (s)", help: t("Un secondaire arrête de répondre après ce délai sans nouvelles.") },
+  minimum: { label: t("TTL négatif (s)"), help: t("Durée en cache d'une réponse « nom inconnu ».") },
 }
 
 /** Checks the SOA form; returns errors keyed like the API ("soa.refresh"). */
@@ -67,7 +68,7 @@ function checkSoa(f: SoaForm): { soa?: Soa; errors: Record<string, string> } {
     if (!v) continue
     const n = Number(v)
     if (!/^\d+$/.test(v) || !Number.isSafeInteger(n) || n > SOA_MAX[k])
-      errors[`soa.${k}`] = `Nombre de secondes entier, entre 0 (valeur par défaut) et ${SOA_MAX[k].toLocaleString(LOCALE)}.`
+      errors[`soa.${k}`] = t("Nombre de secondes entier, entre 0 (valeur par défaut) et {max}.", { max: SOA_MAX[k].toLocaleString(LOCALE) })
     else (soa as Record<string, unknown>)[k] = n
   }
   return { soa: Object.keys(soa).length ? soa : undefined, errors }
@@ -105,7 +106,7 @@ function SoaFields({
               autoCapitalize="none"
               spellCheck={false}
               value={value[k]}
-              placeholder={placeholders?.[k] ?? (isNum ? String(soaDefaults[k]) : "automatique")}
+              placeholder={placeholders?.[k] ?? (isNum ? String(soaDefaults[k]) : t("automatique"))}
               onChange={(e) => onChange({ ...value, [k]: e.target.value }, k)}
             />
           </Field>
@@ -126,8 +127,8 @@ function SoaSection(props: React.ComponentProps<typeof SoaFields> & { defaultOpe
           className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm font-medium hover:bg-muted/50"
         >
           <ChevronRight className={cn("size-4 transition-transform", open && "rotate-90")} />
-          SOA avancé
-          <span className="ml-auto text-xs font-normal text-muted-foreground">facultatif</span>
+          {t("SOA avancé")}
+          <span className="ml-auto text-xs font-normal text-muted-foreground">{t("facultatif")}</span>
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent className="border-t p-3">
@@ -139,7 +140,9 @@ function SoaSection(props: React.ComponentProps<typeof SoaFields> & { defaultOpe
 
 const ttlHelp = (ttl: string) => {
   const n = Number(ttl)
-  return `Durée en cache des enregistrements sans TTL propre${ttl && Number.isFinite(n) && n > 0 ? ` (= ${humanDuration(n)})` : ""}.`
+  return t("Durée en cache des enregistrements sans TTL propre{d}.", {
+    d: ttl && Number.isFinite(n) && n > 0 ? ` (= ${humanDuration(n)})` : "",
+  })
 }
 
 function parseTtl(v: string): number | undefined | null {
@@ -147,7 +150,7 @@ function parseTtl(v: string): number | undefined | null {
   const n = Number(v)
   return Number.isInteger(n) && n > 0 && n <= ZONE_TTL_MAX ? n : null
 }
-const ttlError = `Nombre de secondes entier, entre 1 et ${ZONE_TTL_MAX.toLocaleString(LOCALE)} (7 jours).`
+const ttlError = t("Nombre de secondes entier, entre 1 et {max} (7 jours).", { max: ZONE_TTL_MAX.toLocaleString(LOCALE) })
 
 /** Local (client-side) errors, each one cleared as soon as its field changes. */
 function useLocalErrors() {
@@ -187,7 +190,7 @@ export function ZoneCreateDialog({
     meta: { silent: true },
     onSuccess: (z) => {
       void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
-      toast.success(`Zone ${z.name} créée.`)
+      toast.success(t("Zone {name} créée.", { name: z.name ?? "" }))
       onCreated(z)
     },
   })
@@ -209,14 +212,14 @@ export function ZoneCreateDialog({
     e.preventDefault()
     const errors: Record<string, string> = {}
     const n = name.trim()
-    if (!n) errors.name = "Indiquez un nom de zone."
-    const t = parseTtl(ttl)
-    if (t === null) errors.ttl = ttlError
+    if (!n) errors.name = t("Indiquez un nom de zone.")
+    const seconds = parseTtl(ttl)
+    if (seconds === null) errors.ttl = ttlError
     const s = checkSoa(soa)
     Object.assign(errors, s.errors)
     setLocal(errors)
     if (Object.keys(errors).length) return
-    create.mutate({ name: n, ...(t ? { ttl: t } : {}), ...(s.soa ? { soa: s.soa } : {}) })
+    create.mutate({ name: n, ...(seconds ? { ttl: seconds } : {}), ...(s.soa ? { soa: s.soa } : {}) })
   }
 
   const reverse = isCidr(name.trim())
@@ -226,16 +229,16 @@ export function ZoneCreateDialog({
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>Nouvelle zone</DialogTitle>
-            <DialogDescription>Leazone répondra pour ce domaine avec les enregistrements que vous ajouterez.</DialogDescription>
+            <DialogTitle>{t("Nouvelle zone")}</DialogTitle>
+            <DialogDescription>{t("Leazone répondra pour ce domaine avec les enregistrements que vous ajouterez.")}</DialogDescription>
           </DialogHeader>
           <Field
-            label="Nom"
+            label={t("Nom")}
             htmlFor="zone-name"
             help={
               reverse
-                ? "Zone inverse : elle donnera le nom des adresses de ce réseau (enregistrements PTR)."
-                : "maison.lan, ou un réseau comme 192.168.20.0/24 pour une zone inverse"
+                ? t("Zone inverse : elle donnera le nom des adresses de ce réseau (enregistrements PTR).")
+                : t("maison.lan, ou un réseau comme 192.168.20.0/24 pour une zone inverse")
             }
             error={err("name")}
           >
@@ -249,10 +252,10 @@ export function ZoneCreateDialog({
                 setName(e.target.value)
                 clearLocal("name")
               }}
-              placeholder="maison.lan"
+              placeholder={t("maison.lan")}
             />
           </Field>
-          <Field label="TTL par défaut (secondes)" htmlFor="zone-ttl" help={ttlHelp(ttl)} error={err("ttl")}>
+          <Field label={t("TTL par défaut (secondes)")} htmlFor="zone-ttl" help={ttlHelp(ttl)} error={err("ttl")}>
             <Input
               id="zone-ttl"
               inputMode="numeric"
@@ -275,11 +278,11 @@ export function ZoneCreateDialog({
           <FormError message={formError(create.error, known)} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={create.isPending || !name.trim()}>
               {create.isPending && <Loader2 className="animate-spin" />}
-              Créer la zone
+              {t("Créer la zone")}
             </Button>
           </DialogFooter>
         </form>
@@ -311,7 +314,7 @@ export function ZoneSettingsDialog({
     onSuccess: (z) => {
       qc.setQueryData(qk.zone(id), z)
       void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
-      toast.success("Paramètres de la zone enregistrés.")
+      toast.success(t("Paramètres de la zone enregistrés."))
       onOpenChange(false)
     },
   })
@@ -331,14 +334,14 @@ export function ZoneSettingsDialog({
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const errors: Record<string, string> = {}
-    const t = parseTtl(ttl)
-    if (!t) errors.ttl = ttlError
+    const seconds = parseTtl(ttl)
+    if (!seconds) errors.ttl = ttlError
     const s = checkSoa(soa)
     Object.assign(errors, s.errors)
     setLocal(errors)
-    if (!t || Object.keys(errors).length) return
+    if (!seconds || Object.keys(errors).length) return
     // An empty SOA field goes back to its default value: always sent.
-    save.mutate({ ttl: t, soa: s.soa ?? {} })
+    save.mutate({ ttl: seconds, soa: s.soa ?? {} })
   }
 
   return (
@@ -346,10 +349,10 @@ export function ZoneSettingsDialog({
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>Paramètres de {zone.name}</DialogTitle>
-            <DialogDescription>Le numéro de série augmente tout seul à chaque changement.</DialogDescription>
+            <DialogTitle>{t("Paramètres de {name}", { name: zone.name ?? "" })}</DialogTitle>
+            <DialogDescription>{t("Le numéro de série augmente tout seul à chaque changement.")}</DialogDescription>
           </DialogHeader>
-          <Field label="TTL par défaut (secondes)" htmlFor="zs-ttl" help={ttlHelp(ttl)} error={err("ttl")}>
+          <Field label={t("TTL par défaut (secondes)")} htmlFor="zs-ttl" help={ttlHelp(ttl)} error={err("ttl")}>
             <Input
               id="zs-ttl"
               inputMode="numeric"
@@ -373,11 +376,11 @@ export function ZoneSettingsDialog({
           <FormError message={formError(save.error, known)} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}
-              Enregistrer
+              {t("Enregistrer")}
             </Button>
           </DialogFooter>
         </form>
@@ -401,7 +404,10 @@ function importBodySize(content: string) {
 function importTooBig(content: string): string | null {
   const size = importBodySize(content)
   if (size <= MAX_IMPORT_BODY) return null
-  return `Fichier de zone trop gros (${Math.ceil(size / 1000).toLocaleString(LOCALE)} Ko une fois envoyé, ${(MAX_IMPORT_BODY / 1000).toLocaleString(LOCALE)} Ko au plus). Découpez-le en plusieurs imports.`
+  return t("Fichier de zone trop gros ({n} Ko une fois envoyé, {max} Ko au plus). Découpez-le en plusieurs imports.", {
+    n: Math.ceil(size / 1000).toLocaleString(LOCALE),
+    max: (MAX_IMPORT_BODY / 1000).toLocaleString(LOCALE),
+  })
 }
 
 export function ZoneImportDialog({
@@ -428,7 +434,7 @@ export function ZoneImportDialog({
       void qc.invalidateQueries({ queryKey: qk.zone(id) })
       void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
       const n = r?.imported ?? 0
-      toast.success(`${countLabel(n, "enregistrement importé", "enregistrements importés")}.`)
+      toast.success(`${countLabel(n, t("enregistrement importé"), t("enregistrements importés"))}.`)
     },
   })
 
@@ -445,11 +451,13 @@ export function ZoneImportDialog({
     const f = e.target.files?.[0]
     if (!f) return
     e.target.value = ""
-    const limit = `${(MAX_IMPORT_BODY / 1000).toLocaleString(LOCALE)} Ko au plus`
     // Quick check before reading a huge file, then the exact encoded size.
     if (f.size > MAX_IMPORT_BODY) {
       return void toast.error(
-        `Fichier de zone trop gros (${Math.ceil(f.size / 1000).toLocaleString(LOCALE)} Ko, ${limit}). Découpez-le en plusieurs imports.`,
+        t("Fichier de zone trop gros ({n} Ko, {max} Ko au plus). Découpez-le en plusieurs imports.", {
+          n: Math.ceil(f.size / 1000).toLocaleString(LOCALE),
+          max: (MAX_IMPORT_BODY / 1000).toLocaleString(LOCALE),
+        }),
       )
     }
     const text = await f.text()
@@ -462,9 +470,9 @@ export function ZoneImportDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Importer dans {zone.name}</DialogTitle>
+          <DialogTitle>{t("Importer dans {name}", { name: zone.name ?? "" })}</DialogTitle>
           <DialogDescription>
-            Fichier de zone au format BIND. Les lignes SOA sont ignorées.
+            {t("Fichier de zone au format BIND. Les lignes SOA sont ignorées.")}
           </DialogDescription>
         </DialogHeader>
         {result ? (
@@ -472,16 +480,16 @@ export function ZoneImportDialog({
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-lg border p-3">
                 <div className="text-2xl font-semibold tabular-nums">{result.imported ?? 0}</div>
-                <div className="text-xs text-muted-foreground">importés</div>
+                <div className="text-xs text-muted-foreground">{t("importés")}</div>
               </div>
               <div className="rounded-lg border p-3">
                 <div className="text-2xl font-semibold tabular-nums">{result.skipped ?? 0}</div>
-                <div className="text-xs text-muted-foreground">ignorés</div>
+                <div className="text-xs text-muted-foreground">{t("ignorés")}</div>
               </div>
             </div>
             {(result.errors ?? []).length > 0 && (
               <div className="space-y-1">
-                <p className="text-sm font-medium text-destructive">Lignes en erreur</p>
+                <p className="text-sm font-medium text-destructive">{t("Lignes en erreur")}</p>
                 <ul className="max-h-48 space-y-1 overflow-y-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
                   {(result.errors ?? []).map((e, i) => (
                     <li key={i}>{e}</li>
@@ -490,7 +498,7 @@ export function ZoneImportDialog({
               </div>
             )}
             <DialogFooter>
-              <Button onClick={() => onOpenChange(false)}>Fermer</Button>
+              <Button onClick={() => onOpenChange(false)}>{t("Fermer")}</Button>
             </DialogFooter>
           </div>
         ) : (
@@ -506,10 +514,10 @@ export function ZoneImportDialog({
           >
             <div className="space-y-2">
               <div className="flex items-end justify-between gap-2">
-                <Label htmlFor="import-content">Contenu</Label>
+                <Label htmlFor="import-content">{t("Contenu")}</Label>
                 <input ref={fileRef} type="file" accept=".zone,.txt,.db,text/plain" className="hidden" onChange={onFile} />
                 <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-                  <FileUp /> Choisir un fichier
+                  <FileUp /> {t("Choisir un fichier")}
                 </Button>
               </div>
               <Textarea
@@ -525,24 +533,24 @@ export function ZoneImportDialog({
             <div className="flex items-start gap-3">
               <Checkbox id="import-replace" checked={replace} onCheckedChange={(v) => setReplace(v === true)} />
               <Label htmlFor="import-replace" className="flex flex-col items-start gap-0.5 font-normal">
-                <span>Remplacer les enregistrements existants</span>
-                <span className="text-xs text-muted-foreground">Les enregistrements manuels actuels seront supprimés avant l'import.</span>
+                <span>{t("Remplacer les enregistrements existants")}</span>
+                <span className="text-xs text-muted-foreground">{t("Les enregistrements manuels actuels seront supprimés avant l'import.")}</span>
               </Label>
             </div>
             {replace && (
               <Alert variant="destructive">
                 <TriangleAlert />
-                <AlertDescription>Les enregistrements actuels de la zone seront effacés.</AlertDescription>
+                <AlertDescription>{t("Les enregistrements actuels de la zone seront effacés.")}</AlertDescription>
               </Alert>
             )}
             <FormError message={run.error ? formError(run.error, []) : undefined} />
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-                Annuler
+                {t("Annuler")}
               </Button>
               <Button type="submit" disabled={run.isPending || !content.trim()}>
                 {run.isPending && <Loader2 className="animate-spin" />}
-                Importer
+                {t("Importer")}
               </Button>
             </DialogFooter>
           </form>
@@ -575,7 +583,7 @@ export function ZoneDeleteDialog({
     onSuccess: (entry) => {
       // Only the list: refetching the deleted zone itself would 404.
       void qc.invalidateQueries({ queryKey: qk.zones, exact: true })
-      undoToast(`Zone ${zone.name} supprimée.`, entry)
+      undoToast(t("Zone {name} supprimée.", { name: zone.name ?? "" }), entry)
       onDeleted()
     },
   })
@@ -600,16 +608,20 @@ export function ZoneDeleteDialog({
           }}
         >
           <DialogHeader>
-            <DialogTitle>Supprimer la zone {zone.name} ?</DialogTitle>
+            <DialogTitle>{t("Supprimer la zone {name} ?", { name: zone.name ?? "" })}</DialogTitle>
             <DialogDescription>
               {(zone.recordCount ?? 0) === 0
-                ? "La zone sera supprimée."
-                : `La zone et ${countLabel(zone.recordCount ?? 0, "enregistrement seront supprimés", "enregistrements seront supprimés")}.`}{" "}
-              Les appareils ne pourront plus
-              résoudre ces noms. Un administrateur peut annuler cette suppression, sauf pour les clés DNSSEC.
+                ? t("La zone sera supprimée.")
+                : tr(
+                    `La zone et ${countLabel(zone.recordCount ?? 0, "enregistrement seront supprimés", "enregistrements seront supprimés")}.`,
+                    `The zone and ${countLabel(zone.recordCount ?? 0, "record", "records")} will be deleted.`,
+                  )}{" "}
+              {t(
+                "Les appareils ne pourront plus résoudre ces noms. Un administrateur peut annuler cette suppression, sauf pour les clés DNSSEC.",
+              )}
             </DialogDescription>
           </DialogHeader>
-          <Field label={<>Tapez <span className="font-mono">{zone.name}</span> pour confirmer</>} htmlFor="zone-confirm">
+          <Field label={<>{t("Tapez")} <span className="font-mono">{zone.name}</span> {t("pour confirmer")}</>} htmlFor="zone-confirm">
             <Input
               id="zone-confirm"
               autoFocus
@@ -623,11 +635,11 @@ export function ZoneDeleteDialog({
           <FormError message={del.error ? formError(del.error, []) : undefined} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={del.isPending}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" variant="destructive" disabled={!match || del.isPending}>
               {del.isPending && <Loader2 className="animate-spin" />}
-              Supprimer la zone
+              {t("Supprimer la zone")}
             </Button>
           </DialogFooter>
         </form>

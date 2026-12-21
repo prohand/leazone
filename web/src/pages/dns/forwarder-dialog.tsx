@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { defaultPort, formatLatency, protocolLongLabel } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { isIP, urlHost } from "@/lib/net"
 import { cn } from "@/lib/utils"
 
@@ -85,18 +86,18 @@ function validate(f: Form): Record<string, string> {
   const e: Record<string, string> = {}
   const address = f.address.trim()
   if (f.domain.trim() && !/^[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?(\.[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?)*\.?$/.test(f.domain.trim()))
-    e.domain = "Nom de domaine non valide (ex. : corp.local)."
+    e.domain = t("Nom de domaine non valide (ex. : corp.local).")
   if (f.protocol === "doh") {
     const url = f.dohUrl.trim()
     const host = urlHost(url)
-    if (!/^https:\/\//i.test(url) || !host) e.dohUrl = "Adresse https:// complète (ex. : https://dns.quad9.net/dns-query)."
-    else if (!address && !isIP(host)) e.address = "Indiquez l'IP du serveur : le nom dans l'URL ne peut pas être résolu sans elle."
-    if (address && !isIP(address)) e.address = "Adresse IP non valide."
+    if (!/^https:\/\//i.test(url) || !host) e.dohUrl = t("Adresse https:// complète (ex. : https://dns.quad9.net/dns-query).")
+    else if (!address && !isIP(host)) e.address = t("Indiquez l'IP du serveur : le nom dans l'URL ne peut pas être résolu sans elle.")
+    if (address && !isIP(address)) e.address = t("Adresse IP non valide.")
   } else {
-    if (!address) e.address = "Obligatoire."
-    else if (!isIP(address)) e.address = "Adresse IP non valide (ex. : 9.9.9.9)."
+    if (!address) e.address = t("Obligatoire.")
+    else if (!isIP(address)) e.address = t("Adresse IP non valide (ex. : 9.9.9.9).")
     const port = Number(f.port)
-    if (f.port.trim() && (!Number.isInteger(port) || port < 1 || port > 65535)) e.port = "Port entre 1 et 65535."
+    if (f.port.trim() && (!Number.isInteger(port) || port < 1 || port > 65535)) e.port = t("Port entre 1 et 65535.")
   }
   return e
 }
@@ -113,8 +114,8 @@ export function TestResult({ result }: { result: ForwarderTest }) {
     >
       <p className={cn("font-medium", result.ok ? "text-success" : "text-destructive")}>
         {result.ok
-          ? `Réponse en ${formatLatency(result.latencyMs)}${result.rcode ? ` · ${result.rcode}` : ""}`
-          : `Échec : ${result.error || "pas de réponse"}`}
+          ? `${t("Réponse en {ms}", { ms: formatLatency(result.latencyMs) })}${result.rcode ? ` · ${result.rcode}` : ""}`
+          : t("Échec : {e}", { e: result.error || t("pas de réponse") })}
       </p>
       {answers.length > 0 && (
         <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-muted-foreground">{answers.join("\n")}</pre>
@@ -148,7 +149,7 @@ export function ForwarderDialog({
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.forwarders })
       void qc.invalidateQueries({ queryKey: qk.dnsStatus })
-      toast.success(forwarder ? "Redirecteur modifié." : "Redirecteur ajouté.")
+      toast.success(forwarder ? t("Redirecteur modifié.") : t("Redirecteur ajouté."))
       onOpenChange(false)
     },
   })
@@ -220,13 +221,13 @@ export function ForwarderDialog({
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>{forwarder ? "Modifier le redirecteur" : "Ajouter un redirecteur"}</DialogTitle>
-            <DialogDescription>Serveur DNS à qui Leazone demande les noms qu'il ne connaît pas.</DialogDescription>
+            <DialogTitle>{forwarder ? t("Modifier le redirecteur") : t("Ajouter un redirecteur")}</DialogTitle>
+            <DialogDescription>{t("Serveur DNS à qui Leazone demande les noms qu'il ne connaît pas.")}</DialogDescription>
           </DialogHeader>
 
           {!forwarder && (
             <div className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">Préréglages</p>
+              <p className="text-xs font-medium text-muted-foreground">{t("Préréglages")}</p>
               <div className="flex flex-wrap gap-2">
                 {presets.map((pr) => (
                   <Button
@@ -247,9 +248,9 @@ export function ForwarderDialog({
           )}
 
           <Field
-            label="Domaine (facultatif)"
+            label={t("Domaine (facultatif)")}
             htmlFor="fw-domain"
-            help="Vide = redirecteur global. Ex. : corp.local pour envoyer ce domaine à un autre serveur."
+            help={t("Vide = redirecteur global. Ex. : corp.local pour envoyer ce domaine à un autre serveur.")}
             error={err("domain")}
           >
             <Input
@@ -258,11 +259,11 @@ export function ForwarderDialog({
               spellCheck={false}
               value={form.domain}
               onChange={(e) => set({ domain: e.target.value })}
-              placeholder="tous les noms"
+              placeholder={t("tous les noms")}
             />
           </Field>
 
-          <Field label="Protocole" htmlFor="fw-protocol" error={err("protocol")}>
+          <Field label={t("Protocole")} htmlFor="fw-protocol" error={err("protocol")}>
             <Select value={p} onValueChange={(v) => setProtocol(v as ForwarderProtocol)}>
               <SelectTrigger id="fw-protocol" className="w-full">
                 <SelectValue />
@@ -278,7 +279,7 @@ export function ForwarderDialog({
           </Field>
 
           {p === "doh" && (
-            <Field label="URL DoH" htmlFor="fw-url" error={err("dohUrl")}>
+            <Field label={t("URL DoH")} htmlFor="fw-url" error={err("dohUrl")}>
               <Input
                 id="fw-url"
                 autoCapitalize="none"
@@ -293,9 +294,9 @@ export function ForwarderDialog({
 
           <div className={p === "doh" ? undefined : "grid gap-4 sm:grid-cols-[1fr_7rem]"}>
             <Field
-              label={p === "doh" ? "IP de démarrage" : "Adresse IP"}
+              label={p === "doh" ? t("IP de démarrage") : t("Adresse IP")}
               htmlFor="fw-address"
-              help={p === "doh" ? "IP du serveur de l'URL. Facultatif si l'URL contient déjà une IP." : undefined}
+              help={p === "doh" ? t("IP du serveur de l'URL. Facultatif si l'URL contient déjà une IP.") : undefined}
               error={err("address")}
             >
               <Input
@@ -309,7 +310,7 @@ export function ForwarderDialog({
               />
             </Field>
             {p !== "doh" && (
-              <Field label="Port" htmlFor="fw-port" error={err("port")}>
+              <Field label={t("Port")} htmlFor="fw-port" error={err("port")}>
                 <Input
                   id="fw-port"
                   inputMode="numeric"
@@ -323,9 +324,9 @@ export function ForwarderDialog({
 
           {p === "dot" && (
             <Field
-              label="Nom TLS du serveur"
+              label={t("Nom TLS du serveur")}
               htmlFor="fw-tlsname"
-              help="Nom attendu dans le certificat, ex. : dns.quad9.net."
+              help={t("Nom attendu dans le certificat, ex. : dns.quad9.net.")}
               error={err("tlsServerName")}
             >
               <Input
@@ -344,14 +345,14 @@ export function ForwarderDialog({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
                 <Label htmlFor="fw-verify" className="flex flex-col items-start gap-0.5 font-normal">
-                  <span className="font-medium">Vérifier le certificat TLS</span>
-                  <span className="text-xs text-muted-foreground">Protège contre un faux serveur. Laissez activé.</span>
+                  <span className="font-medium">{t("Vérifier le certificat TLS")}</span>
+                  <span className="text-xs text-muted-foreground">{t("Protège contre un faux serveur. Laissez activé.")}</span>
                 </Label>
                 <Switch id="fw-verify" checked={form.tlsVerify} onCheckedChange={(v) => set({ tlsVerify: v })} />
               </div>
               {!form.tlsVerify && (
                 <p className="flex items-center gap-1.5 text-xs text-warning">
-                  <TriangleAlert className="size-3.5" /> Sans vérification, n'importe qui sur le chemin peut se faire passer pour ce serveur.
+                  <TriangleAlert className="size-3.5" /> {t("Sans vérification, n'importe qui sur le chemin peut se faire passer pour ce serveur.")}
                 </p>
               )}
             </div>
@@ -364,15 +365,15 @@ export function ForwarderDialog({
           <DialogFooter className="gap-2 sm:justify-between">
             <Button type="button" variant="outline" onClick={runTest} disabled={test.isPending}>
               {test.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />}
-              Tester
+              {t("Tester")}
             </Button>
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
               <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-                Annuler
+                {t("Annuler")}
               </Button>
               <Button type="submit" disabled={save.isPending}>
                 {save.isPending && <Loader2 className="animate-spin" />}
-                {forwarder ? "Enregistrer" : "Ajouter"}
+                {forwarder ? t("Enregistrer") : t("Ajouter")}
               </Button>
             </div>
           </DialogFooter>

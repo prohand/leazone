@@ -84,9 +84,10 @@ function DnsStatusCard() {
   return (
     <Card data-testid="dns-status">
       <CardHeader>
-        <CardTitle>État du serveur DNS</CardTitle>
+        <CardTitle>{t("État du serveur DNS")}</CardTitle>
         <CardDescription>
-          {s?.port ? `Port ${s.port}. ` : ""}Les adresses d'écoute viennent des interfaces où le DNS est activé.
+          {s?.port ? t("Port {n}. ", { n: s.port }) : ""}
+          {t("Les adresses d'écoute viennent des interfaces où le DNS est activé.")}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -97,17 +98,17 @@ function DnsStatusCard() {
         ) : (
           <>
             <div className="grid gap-3 sm:grid-cols-5">
-              <Stat label="Entrées en cache" value={fmt.format(s?.cache?.entries ?? 0)} />
-              <Stat label="Trouvées en cache" value={fmt.format(s?.cache?.hits ?? 0)} />
-              <Stat label="Absentes du cache" value={fmt.format(s?.cache?.misses ?? 0)} />
+              <Stat label={t("Entrées en cache")} value={fmt.format(s?.cache?.entries ?? 0)} />
+              <Stat label={t("Trouvées en cache")} value={fmt.format(s?.cache?.hits ?? 0)} />
+              <Stat label={t("Absentes du cache")} value={fmt.format(s?.cache?.misses ?? 0)} />
               <Stat label={t("Réponses périmées servies")} value={fmt.format(s?.cache?.stale ?? 0)} />
-              <Stat label="Taux de cache" value={rate === null ? "—" : percent(rate)} />
+              <Stat label={t("Taux de cache")} value={rate === null ? "—" : percent(rate)} />
             </div>
             <div className="space-y-2">
-              <p className="text-sm font-medium">Écoute</p>
+              <p className="text-sm font-medium">{t("Écoute")}</p>
               {listeners.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  Rien n'écoute : activez le DNS sur une interface qui a une adresse IP.
+                  {t("Rien n'écoute : activez le DNS sur une interface qui a une adresse IP.")}
                 </p>
               ) : (
                 <ul className="divide-y rounded-lg border">
@@ -118,7 +119,7 @@ function DnsStatusCard() {
                       <span className="text-xs text-muted-foreground uppercase">{l.protocol}</span>
                       {l.interface && <span className="text-xs text-muted-foreground">{l.interface}</span>}
                       <span className={l.state === "listening" ? "ml-auto text-xs text-success" : "ml-auto text-xs text-destructive"}>
-                        {l.state === "listening" ? "écoute" : l.error || "erreur"}
+                        {l.state === "listening" ? t("écoute") : l.error || t("erreur")}
                       </span>
                     </li>
                   ))}
@@ -128,7 +129,7 @@ function DnsStatusCard() {
           </>
         )}
         <div className="space-y-2 border-t pt-4">
-          <p className="text-sm font-medium">Vider le cache</p>
+          <p className="text-sm font-medium">{t("Vider le cache")}</p>
           <CacheFlushForm className="sm:max-w-lg" />
         </div>
       </CardContent>
@@ -159,7 +160,7 @@ function DnsSettingsForm() {
       setForm(toForm(s))
       void qc.invalidateQueries({ queryKey: qk.dnsStatus })
       setErrors({})
-      toast.success("Paramètres DNS enregistrés.")
+      toast.success(t("Paramètres DNS enregistrés."))
     },
     onError: (e) => {
       // Keys may point inside a list ("recursionNetworks[2]"): show them on the list field.
@@ -190,17 +191,17 @@ function DnsSettingsForm() {
     for (const k of Object.keys(limits) as NumKey[]) {
       const n = Number(form[k])
       const [min, max] = limits[k]
-      if (!form[k].trim() || !Number.isInteger(n) || n < min || n > max) errs[k] = `Entre ${fmt.format(min)} et ${fmt.format(max)}.`
+      if (!form[k].trim() || !Number.isInteger(n) || n < min || n > max) errs[k] = t("Entre {min} et {max}.", { min: fmt.format(min), max: fmt.format(max) })
       else nums[k] = n
     }
     if (!errs.cacheMinTtl && !errs.cacheMaxTtl && nums.cacheMinTtl > nums.cacheMaxTtl)
-      errs.cacheMaxTtl = "Doit être supérieur ou égal au TTL minimum."
+      errs.cacheMaxTtl = t("Doit être supérieur ou égal au TTL minimum.")
     const networks = lines(form.recursionNetworks)
     const badNet = networks.filter((n) => !isCidr(n))
-    if (badNet.length) errs.recursionNetworks = `Réseau non valide : ${badNet.join(", ")} (format attendu : 192.168.1.0/24).`
+    if (badNet.length) errs.recursionNetworks = t("Réseau non valide : {list} (format attendu : 192.168.1.0/24).", { list: badNet.join(", ") })
     const addrs = lines(form.extraListenAddresses)
     const badIp = addrs.filter((a) => !isIP(a))
-    if (badIp.length) errs.extraListenAddresses = `Adresse non valide : ${badIp.join(", ")}.`
+    if (badIp.length) errs.extraListenAddresses = t("Adresse non valide : {list}.", { list: badIp.join(", ") })
     setErrors(errs)
     if (Object.keys(errs).length) return
     save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive, serveStale: form.serveStale })
@@ -212,40 +213,40 @@ function DnsSettingsForm() {
     <form onSubmit={submit} noValidate>
       <Card>
         <CardHeader>
-          <CardTitle>Réglages DNS</CardTitle>
-          <CardDescription>Cache, accès à la résolution externe et adresses d'écoute.</CardDescription>
+          <CardTitle>{t("Réglages DNS")}</CardTitle>
+          <CardDescription>{t("Cache, accès à la résolution externe et adresses d'écoute.")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-8">
           <div className="grid gap-6 sm:grid-cols-2">
             <Field
-              label="Taille du cache (entrées)"
+              label={t("Taille du cache (entrées)")}
               htmlFor="dns-cache-size"
-              help={cacheOff ? "0 = cache désactivé." : "0 désactive le cache."}
+              help={cacheOff ? t("0 = cache désactivé.") : t("0 désactive le cache.")}
               error={errors.cacheSize}
             >
               <Input id="dns-cache-size" inputMode="numeric" value={form.cacheSize} onChange={(e) => set("cacheSize", e.target.value)} />
             </Field>
             <div className="hidden sm:block" />
             <Field
-              label="TTL minimum (secondes)"
+              label={t("TTL minimum (secondes)")}
               htmlFor="dns-min-ttl"
-              help={secondsHint(form.cacheMinTtl, "Une réponse reste au moins ce temps en cache")}
+              help={secondsHint(form.cacheMinTtl, t("Une réponse reste au moins ce temps en cache"))}
               error={errors.cacheMinTtl}
             >
               <Input id="dns-min-ttl" inputMode="numeric" value={form.cacheMinTtl} onChange={(e) => set("cacheMinTtl", e.target.value)} />
             </Field>
             <Field
-              label="TTL maximum (secondes)"
+              label={t("TTL maximum (secondes)")}
               htmlFor="dns-max-ttl"
-              help={secondsHint(form.cacheMaxTtl, "Une réponse ne reste jamais plus longtemps")}
+              help={secondsHint(form.cacheMaxTtl, t("Une réponse ne reste jamais plus longtemps"))}
               error={errors.cacheMaxTtl}
             >
               <Input id="dns-max-ttl" inputMode="numeric" value={form.cacheMaxTtl} onChange={(e) => set("cacheMaxTtl", e.target.value)} />
             </Field>
             <Field
-              label="TTL négatif maximum (secondes)"
+              label={t("TTL négatif maximum (secondes)")}
               htmlFor="dns-neg-ttl"
-              help={secondsHint(form.cacheNegativeMaxTtl, "Durée max. en cache d'un « nom inconnu »")}
+              help={secondsHint(form.cacheNegativeMaxTtl, t("Durée max. en cache d'un « nom inconnu »"))}
               error={errors.cacheNegativeMaxTtl}
             >
               <Input
@@ -293,20 +294,20 @@ function DnsSettingsForm() {
             <Switch id="dns-recursive" checked={form.recursive} onCheckedChange={(v) => set("recursive", v)} className="mt-0.5" />
             <div className="space-y-1">
               <label htmlFor="dns-recursive" className="text-sm font-medium">
-                Résolution récursive (sans redirecteur)
+                {t("Résolution récursive (sans redirecteur)")}
               </label>
               <p className="text-sm text-muted-foreground">
-                Leazone interroge lui-même les serveurs racine, puis les serveurs de chaque domaine, au lieu de passer par les redirecteurs
-                globaux (qui sont alors ignorés). Les redirecteurs conditionnels restent utilisés. Il faut que le serveur puisse sortir en
-                UDP et TCP 53 vers Internet.
+                {t(
+                  "Leazone interroge lui-même les serveurs racine, puis les serveurs de chaque domaine, au lieu de passer par les redirecteurs globaux (qui sont alors ignorés). Les redirecteurs conditionnels restent utilisés. Il faut que le serveur puisse sortir en UDP et TCP 53 vers Internet.",
+                )}
               </p>
             </div>
           </div>
 
           <Field
-            label="Réseaux autorisés pour la récursion"
+            label={t("Réseaux autorisés pour la récursion")}
             htmlFor="dns-recursion"
-            help="Un réseau par ligne. Les zones locales répondent à tout le monde ; seuls ces réseaux peuvent résoudre des noms externes."
+            help={t("Un réseau par ligne. Les zones locales répondent à tout le monde ; seuls ces réseaux peuvent résoudre des noms externes.")}
             error={errors.recursionNetworks}
           >
             <Textarea
@@ -321,9 +322,9 @@ function DnsSettingsForm() {
           </Field>
 
           <Field
-            label="Adresses d'écoute supplémentaires"
+            label={t("Adresses d'écoute supplémentaires")}
             htmlFor="dns-extra"
-            help="Une IP par ligne, en plus des interfaces activées. Ex. : 127.0.0.1 pour l'hôte lui-même."
+            help={t("Une IP par ligne, en plus des interfaces activées. Ex. : 127.0.0.1 pour l'hôte lui-même.")}
             error={errors.extraListenAddresses}
           >
             <Textarea
@@ -347,11 +348,11 @@ function DnsSettingsForm() {
               setErrors({})
             }}
           >
-            Annuler
+            {t("Annuler")}
           </Button>
           <Button type="submit" disabled={!dirty || save.isPending}>
             {save.isPending && <Loader2 className="animate-spin" />}
-            Enregistrer
+            {t("Enregistrer")}
           </Button>
         </CardFooter>
       </Card>

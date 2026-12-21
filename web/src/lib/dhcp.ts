@@ -1,7 +1,7 @@
 import type { DhcpOptionType, Lease, LeaseState, Scope, ScopeInput, ScopeMode } from "@/api/types"
 import { isIPv4 } from "./net"
-import { LOCALE } from "./format"
-import { t } from "./i18n"
+import { LOCALE, PCT } from "./format"
+import { t, tr } from "./i18n"
 import { matchesSearch } from "./search"
 
 /* DHCP labels and small IPv4 helpers (client-side hints only; the server validates). */
@@ -14,10 +14,10 @@ export const modeLabel: Record<ScopeMode, string> = {
 }
 
 export const modeHelp: Record<ScopeMode, string> = {
-  direct: "Leazone répond lui-même sur une interface du VLAN.",
-  relay: "Le routeur relaie les demandes (ip helper-address).",
-  both: "En direct sur l'interface et par un relais.",
-  none: "Aucun mode choisi : l'étendue ne sert aucun client.",
+  direct: t("Leazone répond lui-même sur une interface du VLAN."),
+  relay: t("Le routeur relaie les demandes (ip helper-address)."),
+  both: t("En direct sur l'interface et par un relais."),
+  none: t("Aucun mode choisi : l'étendue ne sert aucun client."),
 }
 
 export const leaseStateLabel: Record<LeaseState, string> = {
@@ -32,25 +32,25 @@ export const leaseStates: LeaseState[] = ["bound", "offered", "declined", "relea
 
 export const optionTypes: { value: DhcpOptionType; label: string; placeholder: string }[] = [
   { value: "ip", label: "IP", placeholder: "192.168.20.5" },
-  { value: "ips", label: "Liste d'IP", placeholder: "10.0.0.1, 10.0.0.2" },
-  { value: "string", label: "Texte", placeholder: "pxelinux.0" },
-  { value: "u8", label: "Entier 8 bits", placeholder: "0 à 255" },
-  { value: "u16", label: "Entier 16 bits", placeholder: "0 à 65535" },
-  { value: "u32", label: "Entier 32 bits", placeholder: "0 à 4294967295" },
-  { value: "bool", label: "Oui / non", placeholder: "true ou false" },
-  { value: "hex", label: "Hexadécimal", placeholder: "01:02:0a" },
+  { value: "ips", label: t("Liste d'IP"), placeholder: "10.0.0.1, 10.0.0.2" },
+  { value: "string", label: t("Texte"), placeholder: "pxelinux.0" },
+  { value: "u8", label: t("Entier 8 bits"), placeholder: t("0 à 255") },
+  { value: "u16", label: t("Entier 16 bits"), placeholder: t("0 à 65535") },
+  { value: "u32", label: t("Entier 32 bits"), placeholder: t("0 à 4294967295") },
+  { value: "bool", label: t("Oui / non"), placeholder: t("true ou false") },
+  { value: "hex", label: t("Hexadécimal"), placeholder: "01:02:0a" },
 ]
 
 /** Value check of a custom option, by type. Returns an error message or undefined. */
 export function checkOptionValue(type: DhcpOptionType, value: string): string | undefined {
   const v = value.trim()
-  if (!v) return "Obligatoire."
-  const int = (max: number) => (/^\d+$/.test(v) && Number(v) <= max ? undefined : `Entier entre 0 et ${max}.`)
+  if (!v) return t("Obligatoire.")
+  const int = (max: number) => (/^\d+$/.test(v) && Number(v) <= max ? undefined : t("Entier entre 0 et {max}.", { max }))
   switch (type) {
     case "ip":
-      return isIPv4(v) ? undefined : "Adresse IPv4 attendue."
+      return isIPv4(v) ? undefined : t("Adresse IPv4 attendue.")
     case "ips":
-      return v.split(",").every((x) => isIPv4(x.trim())) ? undefined : "Adresses IPv4 séparées par des virgules."
+      return v.split(",").every((x) => isIPv4(x.trim())) ? undefined : t("Adresses IPv4 séparées par des virgules.")
     case "u8":
       return int(255)
     case "u16":
@@ -58,9 +58,9 @@ export function checkOptionValue(type: DhcpOptionType, value: string): string | 
     case "u32":
       return int(4294967295)
     case "bool":
-      return v === "true" || v === "false" ? undefined : "true ou false."
+      return v === "true" || v === "false" ? undefined : t("true ou false.")
     case "hex":
-      return /^[0-9a-fA-F]{2}([:]?[0-9a-fA-F]{2})*$/.test(v) ? undefined : "Octets en hexadécimal, ex. : 01:02:0a."
+      return /^[0-9a-fA-F]{2}([:]?[0-9a-fA-F]{2})*$/.test(v) ? undefined : t("Octets en hexadécimal, ex. : 01:02:0a.")
   }
   return undefined
 }
@@ -142,7 +142,7 @@ export function reverseZonesOf(cidr: string): string[] {
 
 /** "a.in-addr.arpa", "a et b", or "first … last (16 zones)". */
 export function reverseZonesSummary(zones: string[]): string {
-  if (zones.length <= 2) return zones.join(" et ")
+  if (zones.length <= 2) return zones.join(tr(" et ", " and "))
   return `${zones[0]} … ${zones[zones.length - 1]} (${zones.length} zones)`
 }
 
@@ -151,26 +151,26 @@ export function reverseZonesSummary(zones: string[]): string {
  * they are set by dedicated fields or by the protocol itself. Value = what to do instead.
  */
 export const reservedOptionCodes: Record<number, string> = {
-  1: "le masque est déduit du champ Réseau",
-  3: "utilisez le champ Passerelle",
-  6: "utilisez le champ Serveurs DNS",
-  15: "utilisez le champ Domaine",
-  42: "utilisez le champ Serveurs NTP",
-  51: "utilisez le champ Durée du bail",
-  50: "elle fait partie du protocole DHCP",
-  53: "elle fait partie du protocole DHCP",
-  54: "elle fait partie du protocole DHCP",
-  55: "elle fait partie du protocole DHCP",
-  58: "elle fait partie du protocole DHCP",
-  59: "elle fait partie du protocole DHCP",
-  61: "elle fait partie du protocole DHCP",
-  82: "elle est ajoutée par les relais",
+  1: t("le masque est déduit du champ Réseau"),
+  3: t("utilisez le champ Passerelle"),
+  6: t("utilisez le champ Serveurs DNS"),
+  15: t("utilisez le champ Domaine"),
+  42: t("utilisez le champ Serveurs NTP"),
+  51: t("utilisez le champ Durée du bail"),
+  50: t("elle fait partie du protocole DHCP"),
+  53: t("elle fait partie du protocole DHCP"),
+  54: t("elle fait partie du protocole DHCP"),
+  55: t("elle fait partie du protocole DHCP"),
+  58: t("elle fait partie du protocole DHCP"),
+  59: t("elle fait partie du protocole DHCP"),
+  61: t("elle fait partie du protocole DHCP"),
+  82: t("elle est ajoutée par les relais"),
 }
 
 /** "L'option 3 est gérée par Leazone : utilisez le champ Passerelle." or undefined. */
 export function reservedOptionMessage(code: number): string | undefined {
   const why = reservedOptionCodes[code]
-  return why ? `L'option ${code} est gérée par Leazone : ${why}.` : undefined
+  return why ? t("L'option {code} est gérée par Leazone : {why}.", { code, why }) : undefined
 }
 
 /** "aa-bb-cc-dd-ee-ff", "AABBCCDDEEFF"... -> "aa:bb:cc:dd:ee:ff"; null when not a MAC. */
@@ -210,7 +210,7 @@ export const leaseMatches = (l: Lease, search: string, inCluster: boolean) =>
 
 /** "VLAN 20 · Invités", "VLAN 20", or "Sans VLAN". */
 export function vlanLabel(vlanId?: number | null, name?: string | null): string {
-  if (vlanId === null || vlanId === undefined) return "Sans VLAN"
+  if (vlanId === null || vlanId === undefined) return t("Sans VLAN")
   return name ? `VLAN ${vlanId} · ${name}` : `VLAN ${vlanId}`
 }
 
@@ -218,11 +218,11 @@ export const fmtInt = new Intl.NumberFormat(LOCALE)
 
 export function formatPercent(p?: number | null): string {
   if (p === null || p === undefined || !Number.isFinite(p)) return "—"
-  return `${p < 10 && p > 0 ? p.toLocaleString(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : Math.round(p)} %`
+  return `${p < 10 && p > 0 ? p.toLocaleString(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : Math.round(p)}${PCT}`
 }
 
-/** French count: 0 and 1 take the singular ("0 bail actif", "1 bail actif", "3 baux actifs"). */
-export const countLabel = (n: number, singular: string, plural: string) => `${fmtInt.format(n)} ${n >= 2 ? plural : singular}`
+/** Count with its noun: 0 and 1 take the singular in French ("0 bail actif", "3 baux actifs"), only 1 in English. */
+export const countLabel = (n: number, singular: string, plural: string) => `${fmtInt.format(n)} ${tr(n >= 2, n !== 1) ? plural : singular}`
 
 /** "0 bail actif", "1 bail actif", "3 baux actifs". */
-export const activeLeasesLabel = (n: number) => countLabel(n, "bail actif", "baux actifs")
+export const activeLeasesLabel = (n: number) => countLabel(n, t("bail actif"), t("baux actifs"))

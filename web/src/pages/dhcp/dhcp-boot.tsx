@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { checkOptionValue, optionTypes, reservedOptionMessage } from "@/lib/dhcp"
+import { t } from "@/lib/i18n"
 import { isIPv4 } from "@/lib/net"
 
 /*
@@ -31,9 +32,9 @@ export function checkOptionRows(prefix: string, rows: OptionRow[], e: Record<str
   const seen = new Set<number>()
   rows.forEach((o, i) => {
     const c = Number(o.code)
-    if (!/^\d+$/.test(o.code.trim()) || c < 1 || c > 254) e[`${prefix}[${i}].code`] = "Code entre 1 et 254."
+    if (!/^\d+$/.test(o.code.trim()) || c < 1 || c > 254) e[`${prefix}[${i}].code`] = t("Code entre 1 et 254.")
     else if (reservedOptionMessage(c)) e[`${prefix}[${i}].code`] = reservedOptionMessage(c)!
-    else if (seen.has(c)) e[`${prefix}[${i}].code`] = "Option en double."
+    else if (seen.has(c)) e[`${prefix}[${i}].code`] = t("Option en double.")
     seen.add(c)
     const m = checkOptionValue(o.type, o.value)
     if (m) e[`${prefix}[${i}].value`] = m
@@ -42,9 +43,9 @@ export function checkOptionRows(prefix: string, rows: OptionRow[], e: Record<str
 
 /** Boot server and boot file checks (dhcpconf.validateBoot); keyPrefix is "" or "classes[0].". */
 export function checkBoot(keyPrefix: string, nextServer: string, bootFile: string, e: Record<string, string>) {
-  if (nextServer.trim() && !isIPv4(nextServer.trim())) e[`${keyPrefix}nextServer`] = "Adresse IPv4 non valide."
+  if (nextServer.trim() && !isIPv4(nextServer.trim())) e[`${keyPrefix}nextServer`] = t("Adresse IPv4 non valide.")
   const f = bootFile.trim()
-  if (f.length > 127 || /[^\x20-\x7e]/.test(f)) e[`${keyPrefix}bootFile`] = "127 caractères au plus, sans accents."
+  if (f.length > 127 || /[^\x20-\x7e]/.test(f)) e[`${keyPrefix}bootFile`] = t("127 caractères au plus, sans accents.")
 }
 
 type Err = (k: string) => string | undefined
@@ -64,7 +65,7 @@ export function OptionRowsEditor({
   onChange,
   err,
   prefix,
-  label = "Option",
+  label = t("Option"),
 }: {
   rows: OptionRow[]
   onChange: (rows: OptionRow[]) => void
@@ -78,9 +79,9 @@ export function OptionRowsEditor({
       {rows.length > 0 && (
         <div className="space-y-2">
           <div className="hidden grid-cols-[5rem_10rem_1fr_2rem] gap-2 text-xs text-muted-foreground sm:grid">
-            <span>Code</span>
-            <span>Type</span>
-            <span>Valeur</span>
+            <span>{t("Code")}</span>
+            <span>{t("Type")}</span>
+            <span>{t("Valeur")}</span>
           </div>
           {rows.map((o, i) => {
             const codeErr = err(`${prefix}[${i}].code`)
@@ -91,7 +92,7 @@ export function OptionRowsEditor({
               <div key={i} className="space-y-1 rounded-lg border p-2 sm:rounded-none sm:border-0 sm:p-0">
                 <div className="grid grid-cols-[5rem_1fr_2rem] gap-2 sm:grid-cols-[5rem_10rem_1fr_2rem]">
                   <Input
-                    aria-label={`${label} ${i + 1} : code`}
+                    aria-label={t("{label} {n} : code", { label, n: i + 1 })}
                     inputMode="numeric"
                     value={o.code}
                     aria-invalid={!!codeErr || undefined}
@@ -99,7 +100,7 @@ export function OptionRowsEditor({
                     placeholder="66"
                   />
                   <Select value={o.type} onValueChange={(v) => update(i, { type: v as DhcpOptionType })}>
-                    <SelectTrigger aria-label={`${label} ${i + 1} : type`} className="w-full">
+                    <SelectTrigger aria-label={t("{label} {n} : type", { label, n: i + 1 })} className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -111,7 +112,7 @@ export function OptionRowsEditor({
                     </SelectContent>
                   </Select>
                   <Input
-                    aria-label={`${label} ${i + 1} : valeur`}
+                    aria-label={t("{label} {n} : valeur", { label, n: i + 1 })}
                     className="col-span-2 font-mono max-sm:order-last sm:col-span-1"
                     value={o.value}
                     aria-invalid={!!valueErr || undefined}
@@ -122,7 +123,7 @@ export function OptionRowsEditor({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label="Retirer l'option"
+                    aria-label={t("Retirer l'option")}
                     className="self-center text-muted-foreground hover:text-destructive"
                     onClick={() => onChange(rows.filter((_, j) => j !== i))}
                   >
@@ -139,7 +140,7 @@ export function OptionRowsEditor({
       )}
       <FieldError message={err(prefix)} />
       <Button type="button" variant="outline" size="sm" onClick={() => onChange([...rows, { code: "", type: "string", value: "" }])}>
-        <Plus /> Ajouter une option
+        <Plus /> {t("Ajouter une option")}
       </Button>
     </div>
   )
@@ -153,7 +154,7 @@ export function BootFields({
   bootFile,
   onChange,
   err,
-  serverHelp = "Serveur TFTP ou HTTP qui fournit le fichier (champ siaddr). Vide : ce serveur.",
+  serverHelp = t("Serveur TFTP ou HTTP qui fournit le fichier (champ siaddr). Vide : ce serveur."),
 }: {
   idPrefix: string
   keyPrefix?: string
@@ -165,7 +166,7 @@ export function BootFields({
 }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      <Field label="Serveur de démarrage" htmlFor={`${idPrefix}-next`} error={err(`${keyPrefix}nextServer`)} help={serverHelp}>
+      <Field label={t("Serveur de démarrage")} htmlFor={`${idPrefix}-next`} error={err(`${keyPrefix}nextServer`)} help={serverHelp}>
         <Input
           id={`${idPrefix}-next`}
           className="font-mono"
@@ -175,10 +176,10 @@ export function BootFields({
         />
       </Field>
       <Field
-        label="Fichier de démarrage"
+        label={t("Fichier de démarrage")}
         htmlFor={`${idPrefix}-file`}
         error={err(`${keyPrefix}bootFile`)}
-        help="Nom du fichier (champ file, et option 67 si le client la demande)."
+        help={t("Nom du fichier (champ file, et option 67 si le client la demande).")}
       >
         <Input
           id={`${idPrefix}-file`}
@@ -209,13 +210,13 @@ export type ClassRow = {
 
 /** Client architectures (option 93, RFC 4578) offered as checkboxes. */
 export const archChoices: { value: number; label: string }[] = [
-  { value: 0, label: "BIOS (PC classique)" },
-  { value: 6, label: "UEFI 32 bits" },
+  { value: 0, label: t("BIOS (PC classique)") },
+  { value: 6, label: t("UEFI 32 bits") },
   { value: 7, label: "UEFI x64 (code 7)" },
   { value: 9, label: "UEFI x64 (code 9)" },
   { value: 11, label: "UEFI ARM64" },
-  { value: 16, label: "UEFI x64 par HTTP" },
-  { value: 19, label: "UEFI ARM64 par HTTP" },
+  { value: 16, label: t("UEFI x64 par HTTP") },
+  { value: 19, label: t("UEFI ARM64 par HTTP") },
 ]
 
 export const toClassRows = (list?: DhcpClass[] | null): ClassRow[] =>
@@ -246,22 +247,22 @@ export const toClasses = (rows: ClassRow[]): DhcpClass[] =>
 
 /** Client-side mirror of dhcpconf.validateClasses. */
 export function checkClasses(rows: ClassRow[], e: Record<string, string>) {
-  if (rows.length > 32) e.classes = "32 classes au plus."
+  if (rows.length > 32) e.classes = t("32 classes au plus.")
   const names = new Set<string>()
   rows.forEach((c, i) => {
     const p = `classes[${i}].`
     const name = c.name.trim()
-    if (!name || name.length > 64) e[`${p}name`] = "Nom obligatoire (64 caractères au plus)."
-    else if (names.has(name.toLowerCase())) e[`${p}name`] = "Une autre classe porte ce nom."
+    if (!name || name.length > 64) e[`${p}name`] = t("Nom obligatoire (64 caractères au plus).")
+    else if (names.has(name.toLowerCase())) e[`${p}name`] = t("Une autre classe porte ce nom.")
     names.add(name.toLowerCase())
     const mac = c.macPrefix.trim()
-    if (mac && !/^[0-9a-fA-F]{2}([:-]?[0-9a-fA-F]{2}){0,5}$/.test(mac)) e[`${p}macPrefix`] = "Début d'adresse MAC, ex. : 00:11:22."
+    if (mac && !/^[0-9a-fA-F]{2}([:-]?[0-9a-fA-F]{2}){0,5}$/.test(mac)) e[`${p}macPrefix`] = t("Début d'adresse MAC, ex. : 00:11:22.")
     if (!c.vendorClass.trim() && !c.userClass.trim() && c.arch.length === 0 && !mac)
-      e[`${p}vendorClass`] = "Choisissez au moins un critère."
+      e[`${p}vendorClass`] = t("Choisissez au moins un critère.")
     checkBoot(p, c.nextServer, c.bootFile, e)
     checkOptionRows(`${p}options`, c.options, e)
     if (!c.nextServer.trim() && !c.bootFile.trim() && c.options.length === 0 && !e[`${p}bootFile`])
-      e[`${p}bootFile`] = "La classe ne change rien : indiquez au moins un fichier, un serveur ou une option."
+      e[`${p}bootFile`] = t("La classe ne change rien : indiquez au moins un fichier, un serveur ou une option.")
   })
 }
 
@@ -291,21 +292,21 @@ function pxePresets(server: string): { key: string; label: string; help: string;
   return [
     {
       key: "ipxe",
-      label: "BIOS et UEFI avec iPXE (conseillé)",
-      help: "iPXE déjà chargé : script ; BIOS : undionly.kpxe ; UEFI x64 : ipxe.efi",
+      label: t("BIOS et UEFI avec iPXE (conseillé)"),
+      help: t("iPXE déjà chargé : script ; BIOS : undionly.kpxe ; UEFI x64 : ipxe.efi"),
       classes: [
-        { ...emptyClass(), name: "iPXE (déjà chargé)", userClass: "iPXE", bootFile: `${http}/boot.ipxe` },
+        { ...emptyClass(), name: t("iPXE (déjà chargé)"), userClass: "iPXE", bootFile: `${http}/boot.ipxe` },
         pxe("PXE BIOS", [0], "undionly.kpxe"),
         pxe("PXE UEFI x64", [7, 9], "ipxe.efi"),
       ],
     },
-    { key: "bios", label: "PXE BIOS seul", help: "undionly.kpxe", classes: [pxe("PXE BIOS", [0], "undionly.kpxe")] },
-    { key: "uefi", label: "PXE UEFI x64 seul", help: "ipxe.efi", classes: [pxe("PXE UEFI x64", [7, 9], "ipxe.efi")] },
-    { key: "arm", label: "PXE UEFI ARM64", help: "snp.efi (iPXE pour ARM64)", classes: [pxe("PXE UEFI ARM64", [11], "snp.efi")] },
+    { key: "bios", label: t("PXE BIOS seul"), help: "undionly.kpxe", classes: [pxe("PXE BIOS", [0], "undionly.kpxe")] },
+    { key: "uefi", label: t("PXE UEFI x64 seul"), help: "ipxe.efi", classes: [pxe("PXE UEFI x64", [7, 9], "ipxe.efi")] },
+    { key: "arm", label: "PXE UEFI ARM64", help: t("snp.efi (iPXE pour ARM64)"), classes: [pxe("PXE UEFI ARM64", [11], "snp.efi")] },
     {
       key: "http",
-      label: "Démarrage HTTP UEFI",
-      help: "Fichier donné par une adresse web",
+      label: t("Démarrage HTTP UEFI"),
+      help: t("Fichier donné par une adresse web"),
       classes: [
         {
           ...emptyClass(),
@@ -332,15 +333,15 @@ function PresetPicker({ onPick, defaultServer }: { onPick: (rows: ClassRow[]) =>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" variant="outline" size="sm">
-          <Sparkles /> Préréglage PXE
+          <Sparkles /> {t("Préréglage PXE")}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 space-y-3">
         <Field
-          label="Serveur de démarrage (TFTP / HTTP)"
+          label={t("Serveur de démarrage (TFTP / HTTP)")}
           htmlFor="pxe-server"
-          error={bad ? "Adresse IPv4 non valide." : undefined}
-          help="Adresse du serveur qui fournit les fichiers iPXE."
+          error={bad ? t("Adresse IPv4 non valide.") : undefined}
+          help={t("Adresse du serveur qui fournit les fichiers iPXE.")}
         >
           <Input id="pxe-server" className="font-mono" value={server} onChange={(e) => setServer(e.target.value)} placeholder="192.168.20.5" />
         </Field>
@@ -361,7 +362,7 @@ function PresetPicker({ onPick, defaultServer }: { onPick: (rows: ClassRow[]) =>
             </button>
           ))}
         </div>
-        <p className="text-xs text-muted-foreground">Les classes sont ajoutées à la fin de la liste : vérifiez les noms de fichiers.</p>
+        <p className="text-xs text-muted-foreground">{t("Les classes sont ajoutées à la fin de la liste : vérifiez les noms de fichiers.")}</p>
       </PopoverContent>
     </Popover>
   )
@@ -394,19 +395,19 @@ export function ClassesEditor({
             <div className="flex items-start gap-2">
               <span className="mt-2 w-6 shrink-0 text-sm text-muted-foreground tabular-nums">{i + 1}.</span>
               <div className="min-w-0 flex-1">
-                <Field label="Nom" htmlFor={`cl-${i}-name`} error={err(`${p}name`)}>
+                <Field label={t("Nom")} htmlFor={`cl-${i}-name`} error={err(`${p}name`)}>
                   <Input id={`cl-${i}-name`} value={c.name} onChange={(e) => update(i, { name: e.target.value })} placeholder="PXE UEFI x64" />
                 </Field>
               </div>
               <div className="mt-6 flex shrink-0 gap-0.5">
-                <Button type="button" variant="ghost" size="icon-sm" aria-label="Monter la classe" disabled={i === 0} onClick={() => move(i, -1)}>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label={t("Monter la classe")} disabled={i === 0} onClick={() => move(i, -1)}>
                   <ArrowUp />
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="Descendre la classe"
+                  aria-label={t("Descendre la classe")}
                   disabled={i === rows.length - 1}
                   onClick={() => move(i, 1)}
                 >
@@ -416,7 +417,7 @@ export function ClassesEditor({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="Retirer la classe"
+                  aria-label={t("Retirer la classe")}
                   className="text-muted-foreground hover:text-destructive"
                   onClick={() => onChange(rows.filter((_, j) => j !== i))}
                 >
@@ -425,9 +426,9 @@ export function ClassesEditor({
               </div>
             </div>
 
-            <p className="text-xs font-medium text-muted-foreground">Le client doit envoyer (tous les critères remplis) :</p>
+            <p className="text-xs font-medium text-muted-foreground">{t("Le client doit envoyer (tous les critères remplis) :")}</p>
             <div className="grid gap-4 sm:grid-cols-3">
-              <Field label="Classe fournisseur (60)" htmlFor={`cl-${i}-vc`} error={err(`${p}vendorClass`)} help="Début du texte, ex. : PXEClient.">
+              <Field label={t("Classe fournisseur (60)")} htmlFor={`cl-${i}-vc`} error={err(`${p}vendorClass`)} help={t("Début du texte, ex. : PXEClient.")}>
                 <Input
                   id={`cl-${i}-vc`}
                   className="font-mono"
@@ -436,7 +437,7 @@ export function ClassesEditor({
                   placeholder="PXEClient"
                 />
               </Field>
-              <Field label="Classe utilisateur (77)" htmlFor={`cl-${i}-uc`} error={err(`${p}userClass`)} help="Ex. : iPXE.">
+              <Field label={t("Classe utilisateur (77)")} htmlFor={`cl-${i}-uc`} error={err(`${p}userClass`)} help={t("Ex. : iPXE.")}>
                 <Input
                   id={`cl-${i}-uc`}
                   className="font-mono"
@@ -445,7 +446,7 @@ export function ClassesEditor({
                   placeholder="iPXE"
                 />
               </Field>
-              <Field label="Début de MAC" htmlFor={`cl-${i}-mac`} error={err(`${p}macPrefix`)} help="Facultatif, ex. : 00:11:22.">
+              <Field label={t("Début de MAC")} htmlFor={`cl-${i}-mac`} error={err(`${p}macPrefix`)} help={t("Facultatif, ex. : 00:11:22.")}>
                 <Input
                   id={`cl-${i}-mac`}
                   className="font-mono"
@@ -456,7 +457,7 @@ export function ClassesEditor({
               </Field>
             </div>
             <fieldset className="space-y-1.5">
-              <legend className="text-sm font-medium">Architecture (93)</legend>
+              <legend className="text-sm font-medium">{t("Architecture (93)")}</legend>
               <div className="flex flex-wrap gap-x-4 gap-y-1.5">
                 {archChoices.map((a) => (
                   <label key={a.value} className="flex items-center gap-1.5 text-sm">
@@ -480,7 +481,7 @@ export function ClassesEditor({
               <FieldError message={err(`${p}arch`)} />
             </fieldset>
 
-            <p className="text-xs font-medium text-muted-foreground">Il reçoit à la place des réglages de l'étendue :</p>
+            <p className="text-xs font-medium text-muted-foreground">{t("Il reçoit à la place des réglages de l'étendue :")}</p>
             <BootFields
               idPrefix={`cl-${i}`}
               keyPrefix={p}
@@ -488,7 +489,7 @@ export function ClassesEditor({
               bootFile={c.bootFile}
               onChange={(patch) => update(i, patch)}
               err={err}
-              serverHelp="Vide : celui de l'étendue."
+              serverHelp={t("Vide : celui de l'étendue.")}
             />
             <OptionRowsEditor rows={c.options} onChange={(options) => update(i, { options })} err={err} prefix={`${p}options`} />
           </div>
@@ -497,7 +498,7 @@ export function ClassesEditor({
       <FieldError message={err("classes")} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" onClick={() => onChange([...rows, emptyClass()])}>
-          <Plus /> Ajouter une classe
+          <Plus /> {t("Ajouter une classe")}
         </Button>
         <PresetPicker defaultServer={defaultServer} onPick={(list) => onChange([...rows, ...list])} />
       </div>
