@@ -1,4 +1,5 @@
 import type { DhcpLogEvent, DnsLogSource } from "@/api/types"
+import { t } from "./i18n"
 import { LOCALE } from "./format"
 
 /* Labels and helpers for the DNS / DHCP logs and the dashboard. */
@@ -11,12 +12,13 @@ export function formatRate(v: number): string {
   return v > 0 && v < 0.05 ? `< ${fmtOneDecimal.format(0.1)}` : fmtOneDecimal.format(v)
 }
 
-export const dnsSources: DnsLogSource[] = ["local", "cache", "forwarder", "blocked", "refused", "error"]
+export const dnsSources: DnsLogSource[] = ["local", "cache", "forwarder", "blocked", "safesearch", "refused", "error"]
 export const dnsSourceLabel: Record<DnsLogSource, string> = {
   local: "local",
   cache: "cache",
   forwarder: "redirecteur",
   blocked: "bloqué",
+  safesearch: t("recherche sécurisée"),
   refused: "refusé",
   error: "erreur",
 }
@@ -25,6 +27,7 @@ export const dnsSourceClass: Record<DnsLogSource, string> = {
   cache: "border-success/40 text-success",
   forwarder: "text-muted-foreground",
   blocked: "border-warning/50 text-warning",
+  safesearch: "border-brand/40 text-brand",
   refused: "border-warning/50 text-warning",
   error: "border-destructive/40 text-destructive",
 }

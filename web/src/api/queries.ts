@@ -54,6 +54,7 @@ export const qk = {
   blockLists: ["blocking", "lists"] as const,
   blockRules: ["blocking", "rules"] as const,
   blockPolicies: ["blocking", "policies"] as const,
+  blockServices: ["blocking", "services"] as const,
   dnssec: ["dnssec"] as const,
   dnssecZones: ["dnssec", "zones"] as const,
   dnssecZone: (id: string) => ["dnssec", "zones", id] as const,
@@ -278,6 +279,11 @@ export const blockRulesQuery = queryOptions({
 export const blockPoliciesQuery = queryOptions({
   queryKey: qk.blockPolicies,
   queryFn: () => api.get("/blocking/policies"),
+})
+
+export const blockServicesQuery = queryOptions({
+  queryKey: qk.blockServices,
+  queryFn: () => api.get("/blocking/services"),
 })
 
 export const dnssecZonesQuery = queryOptions({

@@ -2,7 +2,9 @@
 // downloaded by URL (hosts, plain domains, AdBlock), a manual blacklist and
 // whitelist (the whitelist always wins), policies saying where blocking
 // applies (interface, VLAN, client network), a temporary pause and
-// statistics.
+// statistics. It also blocks whole services (YouTube, TikTok...) and forces
+// the safe search of the search engines, everywhere or for some targets at
+// some hours (services.go).
 package blocking
 
 import (
@@ -13,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
@@ -111,8 +114,9 @@ type Policy struct {
 
 // Store gives access to the blocking tables.
 type Store struct {
-	db  *store.DB
-	Now func() time.Time
+	db    *store.DB
+	Now   func() time.Time
+	svcMu sync.Mutex // changes of the services setting (read, change, write)
 }
 
 // NewStore returns a Store.
@@ -409,35 +413,40 @@ func (s *Store) DeleteRule(ctx context.Context, id string) error {
 
 // ---- policies ----
 
-func (p *Policy) validate() error {
-	errs := dnsconf.Validation{}
-	p.Target = strings.TrimSpace(p.Target)
-	switch p.TargetKind {
+// validateTarget checks and normalizes the target of a policy or a rule.
+func validateTarget(kind string, target *string, errs map[string]string) {
+	*target = strings.TrimSpace(*target)
+	switch kind {
 	case "interface":
-		if p.Target == "" || len(p.Target) > 15 || strings.ContainsAny(p.Target, " /") {
+		if *target == "" || len(*target) > 15 || strings.ContainsAny(*target, " /") {
 			errs["target"] = "nom d'interface invalide"
 		}
 	case "vlan":
-		n, err := strconv.Atoi(p.Target)
+		n, err := strconv.Atoi(*target)
 		if err != nil || n < 1 || n > 4094 {
 			errs["target"] = "numéro de VLAN entre 1 et 4094"
 		} else {
-			p.Target = strconv.Itoa(n)
+			*target = strconv.Itoa(n)
 		}
 	case "network":
-		pf, err := netip.ParsePrefix(p.Target)
+		pf, err := netip.ParsePrefix(*target)
 		if err != nil {
-			a, aerr := netip.ParseAddr(p.Target)
+			a, aerr := netip.ParseAddr(*target)
 			if aerr != nil {
 				errs["target"] = "réseau invalide (ex. 192.168.20.0/24)"
 				break
 			}
 			pf = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
 		}
-		p.Target = pf.Masked().String()
+		*target = pf.Masked().String()
 	default:
 		errs["targetKind"] = "interface, vlan ou network"
 	}
+}
+
+func (p *Policy) validate() error {
+	errs := dnsconf.Validation{}
+	validateTarget(p.TargetKind, &p.Target, errs)
 	if len(p.Comment) > 200 {
 		errs["comment"] = "200 caractères maximum"
 	}

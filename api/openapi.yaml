@@ -2060,6 +2060,11 @@ paths:
                   reason: { type: string, description: "e.g. liste « OISD », règle manuelle, liste blanche" }
                   matched: { type: string, description: "Domain of the list entry that matched" }
                   policyActive: { type: boolean, description: "Blocking applies to this client" }
+                  rewrite: { type: string, description: "Not blocked, but answered as an alias of this host (safe search)" }
+                  other:
+                    type: array
+                    items: { type: string }
+                    description: "Service and safe search rules about this name that do not apply to this client now"
   /blocking/lists:
     get:
       summary: Subscribed lists
@@ -2170,6 +2175,73 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BlockPolicy" }
+  /blocking/services:
+    get:
+      summary: Catalogue of the services that can be blocked, what is blocked everywhere, and the rules by target and hour
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [catalog, global, rules]
+                properties:
+                  catalog: { type: array, items: { $ref: "#/components/schemas/BlockService" } }
+                  global: { $ref: "#/components/schemas/ServiceSet" }
+                  rules: { type: array, items: { $ref: "#/components/schemas/ServiceRule" } }
+  /blocking/services/global:
+    put:
+      summary: Services blocked and safe search forced for every client, always (config.write)
+      description: >
+        A blocking policy that turns blocking off for a target (interface, VLAN, network) also leaves it out of this.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceSet" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceSet" }
+  /blocking/services/rules:
+    post:
+      summary: Block services or force safe search for a target, at some hours or always (config.write)
+      description: >
+        Rules add up. A policy that turns blocking off for a more precise target wins over the rule.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRuleInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceRule" }
+  /blocking/services/rules/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Update a service rule (config.write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceRuleInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceRule" }
+    delete:
+      summary: Remove a service rule (config.write)
+      responses:
+        "204": { description: Deleted }
   /blocking/policies/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2333,7 +2405,7 @@ paths:
         - { name: client, in: query, schema: { type: string }, description: "Client IP or network (CIDR)" }
         - { name: type, in: query, schema: { type: string }, description: "A, AAAA, MX..." }
         - { name: rcode, in: query, schema: { type: string }, description: "NOERROR, NXDOMAIN, SERVFAIL, REFUSED" }
-        - { name: source, in: query, schema: { type: string, enum: [local, cache, forwarder, blocked, refused, error] } }
+        - { name: source, in: query, schema: { type: string, enum: [local, cache, forwarder, blocked, safesearch, refused, error] } }
         - { name: cname, in: query, schema: { type: boolean }, description: "Only queries whose first answer is an alias (CNAME)" }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
@@ -3125,7 +3197,7 @@ components:
       type: object
       properties:
         rcode: { type: string, example: NOERROR }
-        source: { type: string, enum: [local, cache, forwarder, blocked, refused, error] }
+        source: { type: string, enum: [local, cache, forwarder, blocked, safesearch, refused, error] }
         forwarder: { type: string }
         latencyMs: { type: number }
         answers: { type: array, items: { type: string }, description: "Records in presentation format" }
@@ -3715,6 +3787,7 @@ components:
         queries: { type: integer, description: "Queries checked since start (this node)" }
         blocked: { type: integer }
         percent: { type: number }
+        rewritten: { type: integer, description: "Answers forced to a safe search" }
         top:
           type: array
           items:
@@ -3760,21 +3833,75 @@ components:
         enabled: { type: boolean, description: "true: blocking on for this target, false: off" }
         comment: { type: string }
         schedule:
-          type: [object, "null"]
-          description: >
-            Hours when the policy applies, in the server time zone (null = always). Outside them, the next policy that
-            matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days
-            name the day the window starts).
-          required: [days, from, to]
-          properties:
-            days: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "1 = Monday … 7 = Sunday" }
-            from: { type: string, example: "21:00" }
-            to: { type: string, example: "07:00" }
+          oneOf:
+            - $ref: "#/components/schemas/BlockSchedule"
+            - type: "null"
+
+    BlockSchedule:
+      type: object
+      description: >
+        Hours when the policy or the rule applies, in the server time zone (null = always). Outside them, the next
+        policy that matches (wider network, VLAN, interface) or the default applies. to before from spans midnight
+        (the days name the day the window starts).
+      required: [days, from, to]
+      properties:
+        days: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "1 = Monday … 7 = Sunday" }
+        from: { type: string, example: "21:00" }
+        to: { type: string, example: "07:00" }
 
     BlockPolicy:
       allOf:
         - $ref: "#/components/schemas/BlockPolicyInput"
         - type: object
+          properties:
+            id: { type: string }
+
+    BlockService:
+      type: object
+      required: [id, name, category, domains, note]
+      properties:
+        id: { type: string, example: tiktok }
+        name: { type: string, example: TikTok }
+        category: { type: string, enum: [social, messaging, video, games, ai] }
+        domains: { type: array, items: { type: string }, description: "Blocked with their sub-domains" }
+        note: { type: string, description: "What else is affected, or what still works (French); empty: nothing to know" }
+
+    SafeSearch:
+      type: object
+      required: [google, bing, duckduckgo, youtube]
+      properties:
+        google: { type: boolean }
+        bing: { type: boolean }
+        duckduckgo: { type: boolean }
+        youtube: { type: string, enum: ["", moderate, strict], description: "Restricted mode; empty: off" }
+
+    ServiceSet:
+      type: object
+      required: [services, safeSearch]
+      properties:
+        services: { type: array, items: { type: string }, description: "Ids of the catalogue" }
+        safeSearch: { $ref: "#/components/schemas/SafeSearch" }
+
+    ServiceRuleInput:
+      allOf:
+        - $ref: "#/components/schemas/ServiceSet"
+        - type: object
+          required: [targetKind]
+          properties:
+            targetKind: { type: string, enum: [all, interface, vlan, network] }
+            target: { type: string, description: "Interface name, VLAN number or CIDR; empty for all" }
+            enabled: { type: boolean, default: true }
+            comment: { type: string }
+            schedule:
+              oneOf:
+                - $ref: "#/components/schemas/BlockSchedule"
+                - type: "null"
+
+    ServiceRule:
+      allOf:
+        - $ref: "#/components/schemas/ServiceRuleInput"
+        - type: object
+          required: [id, enabled]
           properties:
             id: { type: string }
 
@@ -3934,6 +4061,7 @@ components:
             local: { type: integer }
             forwarded: { type: integer }
             blocked: { type: integer }
+            safeSearch: { type: integer, description: "Search engines answered with their filtered version" }
             refused: { type: integer }
             failed: { type: integer, description: "SERVFAIL or error" }
             nxdomain: { type: integer }
@@ -3953,6 +4081,7 @@ components:
                   local: { type: integer }
                   forwarded: { type: integer }
                   blocked: { type: integer }
+                  safeSearch: { type: integer }
                   other: { type: integer, description: "Refused and errors" }
                   nxdomain: { type: integer }
                   servfail: { type: integer }
@@ -4131,7 +4260,7 @@ components:
         name: { type: string }
         type: { type: string, description: "Type asked by the client (QTYPE)" }
         rcode: { type: string }
-        source: { type: string, enum: [local, cache, forwarder, blocked, refused, error] }
+        source: { type: string, enum: [local, cache, forwarder, blocked, safesearch, refused, error] }
         latencyMs: { type: number }
         answer: { type: string, description: "First answer (short), if any" }
 

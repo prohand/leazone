@@ -5401,6 +5401,10 @@ export interface paths {
                             matched?: string;
                             /** @description Blocking applies to this client */
                             policyActive?: boolean;
+                            /** @description Not blocked, but answered as an alias of this host (safe search) */
+                            rewrite?: string;
+                            /** @description Service and safe search rules about this name that do not apply to this client now */
+                            other?: string[];
                         };
                     };
                 };
@@ -5703,6 +5707,196 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocking/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Catalogue of the services that can be blocked, what is blocked everywhere, and the rules by target and hour */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            catalog: components["schemas"]["BlockService"][];
+                            global: components["schemas"]["ServiceSet"];
+                            rules: components["schemas"]["ServiceRule"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocking/services/global": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Services blocked and safe search forced for every client, always (config.write)
+         * @description A blocking policy that turns blocking off for a target (interface, VLAN, network) also leaves it out of this.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ServiceSet"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServiceSet"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocking/services/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Block services or force safe search for a target, at some hours or always (config.write)
+         * @description Rules add up. A policy that turns blocking off for a more precise target wins over the rule.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ServiceRuleInput"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServiceRule"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocking/services/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a service rule (config.write) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ServiceRuleInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServiceRule"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Remove a service rule (config.write) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -6210,7 +6404,7 @@ export interface paths {
                     type?: string;
                     /** @description NOERROR, NXDOMAIN, SERVFAIL, REFUSED */
                     rcode?: string;
-                    source?: "local" | "cache" | "forwarder" | "blocked" | "refused" | "error";
+                    source?: "local" | "cache" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
                     /** @description Only queries whose first answer is an alias (CNAME) */
                     cname?: boolean;
                     from?: string;
@@ -7238,7 +7432,7 @@ export interface components {
             /** @example NOERROR */
             rcode?: string;
             /** @enum {string} */
-            source?: "local" | "cache" | "forwarder" | "blocked" | "refused" | "error";
+            source?: "local" | "cache" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
             forwarder?: string;
             latencyMs?: number;
             /** @description Records in presentation format */
@@ -7889,6 +8083,8 @@ export interface components {
             queries?: number;
             blocked?: number;
             percent?: number;
+            /** @description Answers forced to a safe search */
+            rewritten?: number;
             top?: {
                 domain?: string;
                 count?: number;
@@ -7930,18 +8126,59 @@ export interface components {
             /** @description true: blocking on for this target, false: off */
             enabled: boolean;
             comment?: string;
-            /** @description Hours when the policy applies, in the server time zone (null = always). Outside them, the next policy that matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days name the day the window starts). */
-            schedule?: {
-                /** @description 1 = Monday … 7 = Sunday */
-                days: number[];
-                /** @example 21:00 */
-                from: string;
-                /** @example 07:00 */
-                to: string;
-            } | null;
+            schedule?: components["schemas"]["BlockSchedule"] | null;
+        };
+        /** @description Hours when the policy or the rule applies, in the server time zone (null = always). Outside them, the next policy that matches (wider network, VLAN, interface) or the default applies. to before from spans midnight (the days name the day the window starts). */
+        BlockSchedule: {
+            /** @description 1 = Monday … 7 = Sunday */
+            days: number[];
+            /** @example 21:00 */
+            from: string;
+            /** @example 07:00 */
+            to: string;
         };
         BlockPolicy: components["schemas"]["BlockPolicyInput"] & {
             id?: string;
+        };
+        BlockService: {
+            /** @example tiktok */
+            id: string;
+            /** @example TikTok */
+            name: string;
+            /** @enum {string} */
+            category: "social" | "messaging" | "video" | "games" | "ai";
+            /** @description Blocked with their sub-domains */
+            domains: string[];
+            /** @description What else is affected, or what still works (French); empty: nothing to know */
+            note: string;
+        };
+        SafeSearch: {
+            google: boolean;
+            bing: boolean;
+            duckduckgo: boolean;
+            /**
+             * @description Restricted mode; empty: off
+             * @enum {string}
+             */
+            youtube: "" | "moderate" | "strict";
+        };
+        ServiceSet: {
+            /** @description Ids of the catalogue */
+            services: string[];
+            safeSearch: components["schemas"]["SafeSearch"];
+        };
+        ServiceRuleInput: components["schemas"]["ServiceSet"] & {
+            /** @enum {string} */
+            targetKind: "all" | "interface" | "vlan" | "network";
+            /** @description Interface name, VLAN number or CIDR; empty for all */
+            target?: string;
+            /** @default true */
+            enabled?: boolean;
+            comment?: string;
+            schedule?: components["schemas"]["BlockSchedule"] | null;
+        };
+        ServiceRule: components["schemas"]["ServiceRuleInput"] & {
+            id: string;
         };
         DnssecKey: {
             id?: string;
@@ -8114,6 +8351,8 @@ export interface components {
                 local?: number;
                 forwarded?: number;
                 blocked?: number;
+                /** @description Search engines answered with their filtered version */
+                safeSearch?: number;
                 refused?: number;
                 /** @description SERVFAIL or error */
                 failed?: number;
@@ -8133,6 +8372,7 @@ export interface components {
                     local?: number;
                     forwarded?: number;
                     blocked?: number;
+                    safeSearch?: number;
                     /** @description Refused and errors */
                     other?: number;
                     nxdomain?: number;
@@ -8288,7 +8528,7 @@ export interface components {
             type?: string;
             rcode?: string;
             /** @enum {string} */
-            source?: "local" | "cache" | "forwarder" | "blocked" | "refused" | "error";
+            source?: "local" | "cache" | "forwarder" | "blocked" | "safesearch" | "refused" | "error";
             latencyMs?: number;
             /** @description First answer (short), if any */
             answer?: string;

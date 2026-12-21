@@ -103,6 +103,8 @@ export function useAddRule({ silent = false }: { silent?: boolean } = {}) {
 
 export type PolicySchedule = { days: number[]; from: string; to: string }
 
+export const defaultSchedule: PolicySchedule = { days: [1, 2, 3, 4, 5, 6, 7], from: "21:00", to: "07:00" }
+
 /** Day names, 1 = Monday … 7 = Sunday. */
 export const weekDays = [
   { n: 1, short: "L", label: "lundi" },

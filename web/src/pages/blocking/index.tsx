@@ -2,10 +2,12 @@ import * as React from "react"
 import { useSearchParams } from "react-router"
 import { PageHeader } from "@/components/page-header"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { t } from "@/lib/i18n"
 import { CheckCard } from "./check-card"
 import { ListsTab } from "./lists-tab"
 import { PoliciesTab } from "./policies-tab"
 import { RulesTab } from "./rules-tab"
+import { ServicesTab } from "./services-tab"
 import { SettingsTab } from "./settings-tab"
 import { StatusCard, TopBlockedCard } from "./status"
 
@@ -13,6 +15,7 @@ const tabs = [
   { value: "lists", label: "Listes" },
   { value: "deny", label: "Liste noire" },
   { value: "allow", label: "Liste blanche" },
+  { value: "services", label: t("Services") },
   { value: "policies", label: "Où bloquer" },
   { value: "settings", label: "Réglages" },
 ] as const
@@ -20,8 +23,8 @@ type Tab = (typeof tabs)[number]["value"]
 
 export default function BlockingPage() {
   const [params, setParams] = useSearchParams()
-  const t = params.get("tab")
-  const tab: Tab = tabs.some((x) => x.value === t) ? (t as Tab) : "lists"
+  const asked = params.get("tab")
+  const tab: Tab = tabs.some((x) => x.value === asked) ? (asked as Tab) : "lists"
   const focusTest = params.get("test") === "1"
 
   // ⌘K "Tester un domaine" lands here with ?test=1: the test box takes the
@@ -37,7 +40,7 @@ export default function BlockingPage() {
     <>
       <PageHeader
         title="Blocage"
-        description="Bloque les publicités et les traqueurs pour tout le réseau, à partir de listes publiques."
+        description={t("Bloque les publicités, les traqueurs et des services entiers (réseaux sociaux, jeux…), pour tout le réseau ou une partie.")}
       />
       <div className="space-y-6">
         <StatusCard />
@@ -70,6 +73,9 @@ export default function BlockingPage() {
           </TabsContent>
           <TabsContent value="allow" className="mt-4">
             <RulesTab kind="allow" />
+          </TabsContent>
+          <TabsContent value="services" className="mt-4">
+            <ServicesTab />
           </TabsContent>
           <TabsContent value="policies" className="mt-4">
             <PoliciesTab />

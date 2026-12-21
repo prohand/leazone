@@ -6,6 +6,7 @@ import { fmtInt, formatRate } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { ForwarderHealth } from "@/components/forwarder-health"
 import { Kpi, ShareBars, TopList, deltaPct, deltaPts, fmtCompact, ms, ratio, share, when } from "./common"
+import { t } from "@/lib/i18n"
 import { LOCALE } from "@/lib/format"
 
 const rcodeColor: Record<string, ChartColor> = { NOERROR: 3, NXDOMAIN: 2, SERVFAIL: 5, REFUSED: 4 }
@@ -21,6 +22,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
     { key: "local", label: "Zones locales", color: 1 },
     { key: "forwarded", label: "Redirecteurs", color: 4 },
     ...(hasBlocked ? [{ key: "blocked", label: "Bloquées", color: 2 as const }] : []),
+    ...((d?.safeSearch ?? 0) > 0 ? [{ key: "safeSearch", label: t("Recherche sécurisée"), color: 6 as const }] : []),
     { key: "other", label: "Refusées / erreurs", color: 5 },
   ]
   const nxPct = ratio(d?.nxdomain, q)

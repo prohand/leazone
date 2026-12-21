@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useDebounced } from "@/hooks/use-debounced"
 import { useCurrentUser } from "@/hooks/use-session"
 import { formatDateTime } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { can } from "@/lib/permissions"
 
 /* Action prefixes written by the server (grep of the audit calls in internal/). */
@@ -131,6 +132,10 @@ export const actionLabel: Record<string, string> = {
   "blocking.policy.create": "Règle « où bloquer » ajoutée",
   "blocking.policy.update": "Règle « où bloquer » modifiée",
   "blocking.policy.delete": "Règle « où bloquer » supprimée",
+  "blocking.services.update": t("Services bloqués partout modifiés"),
+  "blocking.service_rule.create": t("Règle de services ajoutée"),
+  "blocking.service_rule.update": t("Règle de services modifiée"),
+  "blocking.service_rule.delete": t("Règle de services supprimée"),
   "logs.settings.update": "Conservation des journaux modifiée",
   "logs.purge": "Journaux purgés",
   "backup.create": "Sauvegarde créée",

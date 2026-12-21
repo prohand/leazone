@@ -39,6 +39,9 @@ type Blocker interface {
 	Filter(name string, client, local netip.Addr, count bool) (blocked, nullIP bool)
 	// Allowed reports whether name is in the manual whitelist.
 	Allowed(name string) bool
+	// Rewrite returns the host a name must be answered as an alias of (safe
+	// search), if any.
+	Rewrite(name string, client, local netip.Addr) (target string, ok bool)
 }
 
 // QueryInfo describes an answered query (logs, statistics).
@@ -473,6 +476,11 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 		if blocked, null := e.blocker.Filter(q.Name, client, local, count); blocked {
 			e.blocked.Add(1)
 			return nil, false, SourceBlocked, blockedReply(m, orig, null), nil
+		}
+	}
+	if e.blocker != nil && !allowed && rewritable(q.Qtype) {
+		if target, ok := e.blocker.Rewrite(q.Name, client, local); ok {
+			return e.rewrite(ctx, st, m, orig, q, target, clientCD, do, client, local)
 		}
 	}
 	v := e.validator.Load()

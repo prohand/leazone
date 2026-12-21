@@ -21,6 +21,7 @@ const sourceLabel: Record<NonNullable<LookupResult["source"]>, string> = {
   cache: "Cache",
   forwarder: t("Redirecteur"),
   blocked: t("Bloqué"),
+  safesearch: t("Recherche sécurisée"),
   refused: t("Refusé"),
   error: t("Erreur"),
 }
@@ -64,6 +65,11 @@ export function LookupResultView({ result }: { result: LookupResult }) {
           {t(
             "Nom bloqué par le module Blocage (liste ou liste noire) : les clients reçoivent une réponse NXDOMAIN ou 0.0.0.0 selon les réglages du blocage. Pour l'autoriser, ajoutez-le à la liste blanche (Blocage › Liste blanche).",
           )}
+        </p>
+      )}
+      {src === "safesearch" && (
+        <p className="text-xs text-muted-foreground">
+          {t("Le module Blocage impose la recherche sécurisée : ce nom mène au serveur filtré du moteur de recherche (Blocage › Services).")}
         </p>
       )}
       {src === "refused" && (

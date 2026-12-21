@@ -460,6 +460,28 @@ En HA, chaque nœud télécharge les listes lui-même (seul l'abonnement est ré
 
 > Le conteneur télécharge les listes : il lui faut un accès HTTPS sortant (proxy : `HTTPS_PROXY` est respecté).
 
+### Blocage par service et recherche sécurisée
+
+*Blocage > Services* : un clic bloque YouTube, TikTok, Instagram, Discord, Roblox, Fortnite, ChatGPT… (une quarantaine
+de services) pour tout le réseau. **Ajouter une règle** limite le blocage à un VLAN, un réseau client ou une
+interface, et à certaines heures (ex : TikTok bloqué pour le VLAN des enfants de 21 h à 7 h).
+
+La **recherche sécurisée** impose la version filtrée de Google (tous ses domaines nationaux), Bing, DuckDuckGo et
+YouTube (modéré ou strict) : ces noms mènent aux serveurs filtrés prévus par chaque moteur. Seuls les noms de recherche
+sont redirigés, pas Gmail ni Google Drive.
+
+- Les règles s'ajoutent. La **liste blanche** et la **pause** gardent la priorité.
+- Une cible « Ne pas bloquer » (*Où bloquer*) échappe aussi aux services bloqués pour une cible **plus large**. Une règle
+  de services pour la même cible, ou une plus précise, s'applique quand même.
+- *Tester un domaine* dit quelle règle bloque ou redirige un nom, et lesquelles ne comptent pas pour ce client à cette
+  heure. Les journaux montrent l'origine « recherche sécurisée ».
+- Certains services partagent leurs domaines avec d'autres : la page le signale (ex : bloquer Facebook coupe le bouton
+  « Se connecter avec Facebook »).
+
+> C'est un filtre **DNS** : un VPN, le relais privé iCloud, le DNS sécurisé d'un navigateur ou une application qui
+> utilise des adresses IP y échappent. Pour un filtrage plus strict, interdisez aussi les autres DNS sur le pare-feu.
+> En HA, les deux nœuds doivent être à la même version : un nœud plus ancien ignore ces règles.
+
 ### DNSSEC : signer vos zones
 
 1. *DNSSEC* > choisir la zone > **Signer la zone** : ECDSA P-256 (recommandé) ou Ed25519, NSEC3 (recommandé,

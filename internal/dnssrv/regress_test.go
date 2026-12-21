@@ -285,6 +285,8 @@ func (b nameBlocker) Filter(name string, _, _ netip.Addr, _ bool) (bool, bool) {
 
 func (nameBlocker) Allowed(string) bool { return false }
 
+func (nameBlocker) Rewrite(string, netip.Addr, netip.Addr) (string, bool) { return "", false }
+
 func TestLocalCNAMETargetBlocked(t *testing.T) {
 	z, recs := testZones() // ext.maison.lan CNAME target.example.
 	e := New(quiet, 0)

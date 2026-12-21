@@ -216,7 +216,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		m := map[netip.Addr]blocking.IfInfo{}
 		for _, it := range ifs {
 			for _, a := range it.Addresses {
-				m[a.Prefix.Addr()] = blocking.IfInfo{Name: it.Name, VLAN: it.VLANID}
+				m[a.Prefix.Addr()] = blocking.IfInfo{Name: it.Name, VLAN: it.VLANID, Prefix: a.Prefix.Masked()}
 			}
 		}
 		blockEngine.SetLocals(m)

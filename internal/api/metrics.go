@@ -82,6 +82,9 @@ func (c *metricsCollector) Collect(ch chan<- prometheus.Metric) {
 			"error": st.Failed, "blocked": st.Blocked} {
 			counter(mDNSAnswers, float64(v), src)
 		}
+		if s.blocking != nil {
+			counter(mDNSAnswers, float64(s.blocking.Engine.Status(0).Rewritten), "safesearch")
+		}
 		counter(mDNSCacheHits, float64(st.CacheHits))
 		counter(mDNSCacheMisses, float64(st.CacheMisses))
 		gauge(mDNSCacheSize, float64(st.CacheEntries))

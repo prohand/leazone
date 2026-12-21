@@ -75,6 +75,9 @@ func (m *Manager) Reload(ctx context.Context) error {
 	if c.Policies, err = m.Store.Policies(ctx); err != nil {
 		return err
 	}
+	if c.Services, err = m.Store.Services(ctx); err != nil {
+		return err
+	}
 	lists, err := m.Store.Lists(ctx)
 	if err != nil {
 		return err

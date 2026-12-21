@@ -25,10 +25,12 @@ type DNSReport struct {
 	Local     uint64 `json:"local"`
 	Forwarded uint64 `json:"forwarded"`
 	Blocked   uint64 `json:"blocked"`
-	Refused   uint64 `json:"refused"`
-	Failed    uint64 `json:"failed"`
-	NXDomain  uint64 `json:"nxdomain"`
-	ServFail  uint64 `json:"servfail"`
+	// SafeSearch: search engine names answered with their filtered version.
+	SafeSearch uint64 `json:"safeSearch"`
+	Refused    uint64 `json:"refused"`
+	Failed     uint64 `json:"failed"`
+	NXDomain   uint64 `json:"nxdomain"`
+	ServFail   uint64 `json:"servfail"`
 	// PeakQPS is the average rate of the busiest hour, which starts at PeakAt.
 	PeakQPS      float64    `json:"peakQps"`
 	PeakAt       *time.Time `json:"peakAt"`
@@ -103,6 +105,7 @@ type DNSPoint struct {
 	Local        uint64    `json:"local"`
 	Forwarded    uint64    `json:"forwarded"`
 	Blocked      uint64    `json:"blocked"`
+	SafeSearch   uint64    `json:"safeSearch"`
 	Other        uint64    `json:"other"`
 	NXDomain     uint64    `json:"nxdomain"`
 	ServFail     uint64    `json:"servfail"`
@@ -241,6 +244,8 @@ func Aggregate(list []Hour, from, to time.Time, bucket time.Duration, n int) Rep
 		p.Local += h.Sources["local"]
 		p.Forwarded += h.Sources["forwarder"]
 		p.Blocked += h.Sources["blocked"]
+		p.SafeSearch += h.Sources["safesearch"]
+		d.SafeSearch += h.Sources["safesearch"]
 		p.Other += h.Sources["refused"] + h.Sources["error"]
 		p.NXDomain += h.Rcodes["NXDOMAIN"]
 		p.ServFail += h.Rcodes["SERVFAIL"]

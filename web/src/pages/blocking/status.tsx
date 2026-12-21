@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { usePermissions } from "@/hooks/use-cluster"
 import { blockedPercent, fmtInt, formatUntil, pauseChoices, useAddRule, usePauseBlocking } from "@/lib/blocking"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** "actif" / "en pause jusqu'à 14:35" / "désactivé", with its tone. */
@@ -118,10 +119,11 @@ export function StatusCard() {
             </WriteGuard>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
           <Stat label="Requêtes vérifiées" value={s ? fmtInt.format(s.queries ?? 0) : "—"} />
           <Stat label="Requêtes bloquées" value={s ? fmtInt.format(s.blocked ?? 0) : "—"} />
           <Stat label="Part bloquée" value={blockedPercent(s)} className={(s?.blocked ?? 0) > 0 ? "text-destructive" : undefined} />
+          {(s?.rewritten ?? 0) > 0 && <Stat label={t("Recherches filtrées")} value={fmtInt.format(s?.rewritten ?? 0)} />}
           <Stat label="Domaines chargés" value={s ? fmtInt.format(s.domains ?? 0) : "—"} />
           <Stat label="Listes" value={s ? fmtInt.format(s.lists ?? 0) : "—"} />
         </div>

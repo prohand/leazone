@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation } from "@tanstack/react-query"
-import { Ban, CircleCheck, FlaskConical, Info, Loader2 } from "lucide-react"
+import { Ban, CircleCheck, CornerDownRight, FlaskConical, Info, Loader2 } from "lucide-react"
 import { api } from "@/api/client"
 import { Field, FormError } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { cleanDomain } from "@/lib/blocking"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { isIP } from "@/lib/net"
 import { cn } from "@/lib/utils"
 
@@ -100,13 +101,31 @@ export function CheckCard({ focus }: { focus?: boolean }) {
           >
             <p className={cn("flex items-center gap-2 font-semibold", r.blocked ? "text-destructive" : "text-success")}>
               {r.blocked ? <Ban className="size-4" /> : <CircleCheck className="size-4" />}
-              {r.blocked ? "Bloqué" : "Autorisé"}
+              {r.blocked ? "Bloqué" : r.rewrite ? t("Autorisé, version filtrée") : "Autorisé"}
               {r.reason && <span className="font-normal text-foreground">· {r.reason}</span>}
             </p>
             {r.matched && (
               <p className="text-muted-foreground">
                 Entrée trouvée : <span className="font-mono text-foreground">{r.matched}</span>
               </p>
+            )}
+            {r.rewrite && (
+              <p className="flex items-start gap-1.5 text-muted-foreground">
+                <CornerDownRight className="mt-0.5 size-3.5 shrink-0" />
+                <span>
+                  {t("Réponse remplacée par celle de")} <span className="font-mono break-all text-foreground">{r.rewrite}</span>
+                </span>
+              </p>
+            )}
+            {(r.other?.length ?? 0) > 0 && (
+              <div className="text-muted-foreground">
+                <p>{client.trim() ? t("Ces règles ne s'appliquent pas à ce client en ce moment :") : t("Ces règles s'appliquent à d'autres clients ou à d'autres heures (indiquez l'IP du client) :")}</p>
+                <ul className="list-disc pl-5">
+                  {r.other?.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+              </div>
             )}
             {r.policyActive === false && (
               <p className="flex items-center gap-1.5 text-muted-foreground">
