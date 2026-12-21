@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { scheduleLabel, targetKindLabel } from "@/lib/blocking"
 import { fieldError, formError } from "@/lib/errors"
@@ -60,10 +61,11 @@ export function PoliciesTab() {
   const [editing, setEditing] = React.useState<{ policy: BlockPolicy | null } | null>(null)
   const [deleting, setDeleting] = React.useState<BlockPolicy | null>(null)
 
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/blocking/policies/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success(t("Règle supprimée."))
+    mutationFn: (id: string) => api.deleteTracked("/blocking/policies/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Règle supprimée."), entry)
       void qc.invalidateQueries({ queryKey: qk.blockPolicies })
     },
   })

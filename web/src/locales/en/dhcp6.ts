@@ -92,4 +92,12 @@ export const dhcp6: Record<string, string> = {
   "Durée préférée": "Preferred lifetime",
   "Durée de validité": "Valid lifetime",
   "Attribution rapide": "Fast assignment",
+  // Audit log
+  "Étendue IPv6 créée": "IPv6 scope created",
+  "Étendue IPv6 modifiée": "IPv6 scope changed",
+  "Étendue IPv6 supprimée": "IPv6 scope deleted",
+  "Réservation IPv6 créée": "IPv6 reservation created",
+  "Réservation IPv6 modifiée": "IPv6 reservation changed",
+  "Réservation IPv6 supprimée": "IPv6 reservation deleted",
+  "Bail IPv6 libéré": "IPv6 lease released",
 }

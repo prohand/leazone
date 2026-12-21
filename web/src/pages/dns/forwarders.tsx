@@ -19,6 +19,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { WriteGuard } from "@/components/read-only"
 import { LoadError } from "@/components/form-field"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { formatLatency, forwarderTarget, protocolLabel } from "@/lib/dns"
 import { formatDateTime } from "@/lib/format"
@@ -189,10 +190,11 @@ export default function ForwardersPage() {
       api.put("/dns/forwarders/{id}", { params: { id: v.f.id ?? "" }, body: inputOf(v.f, v.patch) }),
     onSettled: refresh,
   })
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/dns/forwarders/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success(t("Redirecteur supprimé."))
+    mutationFn: (id: string) => api.deleteTracked("/dns/forwarders/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Redirecteur supprimé."), entry)
       refresh()
     },
   })

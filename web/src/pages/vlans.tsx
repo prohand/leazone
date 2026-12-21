@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { WriteGuard } from "@/components/read-only"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, countLabel, vlanLabel } from "@/lib/dhcp"
 import { fieldError, formError } from "@/lib/errors"
@@ -50,10 +51,11 @@ export default function VlansPage() {
     }
   }, [params, setParams, canConfig])
 
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/vlans/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success(t("Nom du VLAN supprimé."))
+    mutationFn: (id: string) => api.deleteTracked("/vlans/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Nom du VLAN supprimé."), entry)
       void qc.invalidateQueries({ queryKey: qk.vlans })
     },
   })

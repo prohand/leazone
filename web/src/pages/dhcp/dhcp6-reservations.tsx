@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useDiscardGuard } from "@/components/unsaved-changes"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
@@ -32,10 +33,11 @@ export function Reservations6() {
   const list = useQuery({ ...reservations6Query, enabled: some })
   const [editing, setEditing] = React.useState<{ r: Reservation6 | null } | null>(null)
   const [deleting, setDeleting] = React.useState<Reservation6 | null>(null)
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/dhcp/v6/reservations/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success(t("Réservation IPv6 supprimée."))
+    mutationFn: (id: string) => api.deleteTracked("/dhcp/v6/reservations/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Réservation IPv6 supprimée."), entry)
       void qc.invalidateQueries({ queryKey: qk.dhcp })
     },
   })

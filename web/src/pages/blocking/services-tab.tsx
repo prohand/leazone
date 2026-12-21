@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { scheduleLabel, targetKindLabel } from "@/lib/blocking"
 import { fieldError, formError } from "@/lib/errors"
@@ -182,10 +183,11 @@ export function ServicesTab() {
     global.mutate(next)
   }
 
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/blocking/services/rules/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success(t("Règle supprimée."))
+    mutationFn: (id: string) => api.deleteTracked("/blocking/services/rules/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Règle supprimée."), entry)
       void qc.invalidateQueries({ queryKey: qk.blockServices })
     },
   })

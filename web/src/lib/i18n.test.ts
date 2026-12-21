@@ -24,6 +24,14 @@ describe("traductions", () => {
     }
     expect(missing).toEqual([])
   })
+  it("chaque action du journal d'audit est traduite", () => {
+    // Given to t() from a table: not seen by the test above.
+    const files = import.meta.glob("../pages/logs/audit-tab.tsx", { query: "?raw", import: "default", eager: true }) as Record<string, string>
+    const table = /actionLabel: Record<string, string> = \{([\s\S]*?)\n\}/.exec(Object.values(files)[0])?.[1] ?? ""
+    const labels = [...table.matchAll(/: "((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`) as string)
+    expect(labels.length).toBeGreaterThan(100)
+    expect(labels.filter((l) => !(l in en))).toEqual([])
+  })
   it("aucun texte traduit deux fois différemment", () => {
     const files = import.meta.glob("../locales/en/*.ts", { eager: true }) as Record<string, Record<string, Record<string, string>>>
     const seen = new Map<string, string>()

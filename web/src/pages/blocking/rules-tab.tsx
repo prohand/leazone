@@ -1,7 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2, Plus, Trash2 } from "lucide-react"
-import { toast } from "sonner"
 import { api } from "@/api/client"
 import { blockRulesQuery, qk } from "@/api/queries"
 import type { BlockRule, BlockRuleKind } from "@/api/types"
@@ -13,6 +12,7 @@ import { WriteGuard } from "@/components/read-only"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { cleanDomain, useAddRule } from "@/lib/blocking"
 import { errorMessage, fieldError } from "@/lib/errors"
@@ -51,11 +51,12 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
     void qc.invalidateQueries({ queryKey: qk.blockRules })
     void qc.invalidateQueries({ queryKey: qk.blockingStatus })
   }
-  const deleteRule = (id: string) => api.delete("/blocking/rules/{id}", { params: { id } })
+  const undoToast = useUndoToast()
+  const deleteRule = (id: string) => api.deleteTracked("/blocking/rules/{id}", { params: { id } })
   const remove = useMutation({
     mutationFn: deleteRule,
-    onSuccess: () => {
-      toast.success(t("Domaine retiré."))
+    onSuccess: (entry) => {
+      undoToast(t("Domaine retiré."), entry)
       refresh()
     },
   })

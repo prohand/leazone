@@ -12,6 +12,7 @@ import { WriteGuard } from "@/components/read-only"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import { useUndoToast } from "@/components/undo-toast"
 import { safeUrl, usePermissions } from "@/hooks/use-cluster"
 import { fmtInt, formatLabel } from "@/lib/blocking"
 import { formatDateTime, formatRelative, LOCALE } from "@/lib/format"
@@ -41,10 +42,11 @@ export function ListsTab() {
     onSuccess: (_r, v) => toast.success(v.enabled ? t("Liste activée.") : t("Liste désactivée.")),
     onSettled: refreshAll,
   })
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/blocking/lists/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success(t("Liste supprimée."))
+    mutationFn: (id: string) => api.deleteTracked("/blocking/lists/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Liste supprimée."), entry)
       refreshAll()
     },
   })

@@ -2,7 +2,6 @@ import * as React from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Download, EyeOff, MonitorSmartphone, MoreHorizontal, Pencil, SearchCode } from "lucide-react"
-import { toast } from "sonner"
 import { api } from "@/api/client"
 import { inventoryQuery, qk } from "@/api/queries"
 import type { InventoryDevice } from "@/api/types"
@@ -20,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useUndoToast } from "@/components/undo-toast"
 import { useDebounced } from "@/hooks/use-debounced"
 import { usePermissions } from "@/hooks/use-cluster"
 import { clientPath } from "@/lib/clients"
@@ -133,10 +133,11 @@ export default function DevicesPage() {
 
   const [editing, setEditing] = React.useState<Device | null>(null)
   const [forgetting, setForgetting] = React.useState<Device | null>(null)
+  const undoToast = useUndoToast()
   const forget = useMutation({
-    mutationFn: (d: Device) => api.delete("/devices/{id}", { params: { id: d.id } }),
-    onSuccess: () => {
-      toast.success(t("Appareil oublié."))
+    mutationFn: (d: Device) => api.deleteTracked("/devices/{id}", { params: { id: d.id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Appareil oublié."), entry)
       void qc.invalidateQueries({ queryKey: qk.dhcp })
     },
   })

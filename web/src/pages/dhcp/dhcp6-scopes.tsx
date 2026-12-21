@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useDiscardGuard } from "@/components/unsaved-changes"
+import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, fmtInt } from "@/lib/dhcp"
 import { fieldError, formError } from "@/lib/errors"
@@ -65,10 +66,11 @@ export function Dhcp6Scopes() {
     },
     onSettled: refresh,
   })
+  const undoToast = useUndoToast()
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete("/dhcp/v6/scopes/{id}", { params: { id } }),
-    onSuccess: () => {
-      toast.success(t("Étendue IPv6 supprimée."))
+    mutationFn: (id: string) => api.deleteTracked("/dhcp/v6/scopes/{id}", { params: { id } }),
+    onSuccess: (entry) => {
+      undoToast(t("Étendue IPv6 supprimée."), entry)
       void refresh()
     },
   })
