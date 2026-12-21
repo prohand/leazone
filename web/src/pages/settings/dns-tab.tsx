@@ -74,7 +74,7 @@ function DnsStatusCard() {
   const listeners = s?.listeners ?? []
   const rate = hitRate(s?.cache?.hits, s?.cache?.misses)
   return (
-    <Card>
+    <Card data-testid="dns-status">
       <CardHeader>
         <CardTitle>État du serveur DNS</CardTitle>
         <CardDescription>

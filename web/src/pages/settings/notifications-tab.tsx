@@ -206,7 +206,7 @@ function NotificationsForm({ view }: { view: NotifyView }) {
 
   return (
     // noValidate: no native (English) bubbles, the server checks show French messages.
-    <form onSubmit={submit} noValidate className="space-y-6">
+    <form data-testid="notify-form" onSubmit={submit} noValidate className="space-y-6">
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

@@ -7,7 +7,7 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/s
 import { findNavItem } from "@/lib/nav"
 import { useTitleOverride } from "@/lib/page-title"
 import { AppSidebar } from "./app-sidebar"
-import { SelfSignedBanner } from "./auth-shell"
+import { SelfSignedBanner, SelfSignedButton } from "./auth-shell"
 import { CommandPaletteProvider, useCommandPalette } from "./command-palette"
 import { DnsLookupProvider } from "./dns-lookup"
 import { OfflineBanner } from "./offline-banner"
@@ -48,6 +48,7 @@ function TopBar() {
             {isMac ? "⌘" : "Ctrl"} K
           </kbd>
         </Button>
+        <SelfSignedButton />
         <ThemeToggle />
       </div>
     </header>
@@ -137,7 +138,7 @@ export function AppLayout() {
           <AppSidebar />
           <SidebarInset className="min-w-0">
             <OfflineBanner />
-            <SelfSignedBanner />
+            <SelfSignedBanner foldable />
             <ReadOnlyBanner />
             <TopBar />
             <main

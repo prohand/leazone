@@ -34,7 +34,7 @@ export function HttpsTab() {
   const tls = useQuery({ queryKey: qk.tls, queryFn: () => api.get("/settings/tls") })
   return (
     <div className="space-y-6">
-      <Card>
+      <Card data-testid="cert-current">
         <CardHeader>
           <CardTitle>Certificat actuel</CardTitle>
           <CardDescription>Certificat présenté par Leazone sur le port HTTPS.</CardDescription>

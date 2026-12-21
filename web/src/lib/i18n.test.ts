@@ -24,6 +24,17 @@ describe("traductions", () => {
     }
     expect(missing).toEqual([])
   })
+  it("aucun texte traduit deux fois différemment", () => {
+    const files = import.meta.glob("../locales/en/*.ts", { eager: true }) as Record<string, Record<string, Record<string, string>>>
+    const seen = new Map<string, string>()
+    for (const [file, mod] of Object.entries(files)) {
+      if (file.endsWith("/index.ts")) continue
+      for (const [fr, text] of Object.values(mod).flatMap((m) => Object.entries(m))) {
+        if (seen.has(fr)) expect(text, `${file} : ${fr}`).toBe(seen.get(fr))
+        seen.set(fr, text)
+      }
+    }
+  })
   it("chaque texte anglais garde les variables du français", () => {
     for (const [fr, text] of Object.entries(en)) {
       expect(vars(text), fr).toEqual(vars(fr))

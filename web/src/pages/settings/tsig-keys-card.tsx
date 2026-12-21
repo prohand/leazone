@@ -55,7 +55,7 @@ export function TsigKeysCard() {
 
   const items = list.data?.items ?? []
   return (
-    <Card>
+    <Card data-testid="tsig-card">
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
           <CardTitle>Clés TSIG</CardTitle>

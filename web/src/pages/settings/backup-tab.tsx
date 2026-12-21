@@ -447,7 +447,7 @@ function AutoBackupsCard() {
           <p className="text-sm text-muted-foreground">Aucune sauvegarde pour l'instant : la première sera faite dans la journée.</p>
         ) : (
           <div className="rounded-lg border">
-            <Table>
+            <Table stacked>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead>Fichier</TableHead>
@@ -461,10 +461,10 @@ function AutoBackupsCard() {
               <TableBody>
                 {items.map((b) => (
                   <TableRow key={b.name}>
-                    <TableCell className="font-mono text-xs">{b.name}</TableCell>
-                    <TableCell className="whitespace-nowrap">{formatDateTime(b.createdAt)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatSize(b.size)}</TableCell>
-                    <TableCell className="text-right">
+                    <TableCell label="Fichier" className="font-mono text-xs">{b.name}</TableCell>
+                    <TableCell label="Date" className="whitespace-nowrap">{formatDateTime(b.createdAt)}</TableCell>
+                    <TableCell label="Taille" className="text-right tabular-nums">{formatSize(b.size)}</TableCell>
+                    <TableCell label="Télécharger" className="text-right">
                       <Button
                         variant="ghost"
                         size="icon-sm"

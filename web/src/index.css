@@ -201,3 +201,50 @@ body[data-scroll-locked] {
   height: 1.5rem;
   min-height: 1.5rem;
 }
+
+/* Stacked tables on a phone: each row is a card, one line per cell. */
+@media (width < 40rem) {
+  [data-stacked] :is(thead, caption) {
+    display: none;
+  }
+  [data-stacked],
+  [data-stacked] tbody,
+  [data-stacked] tr {
+    display: block;
+    min-width: 0;
+  }
+  [data-stacked] tr {
+    padding: 0.5rem 0.25rem;
+  }
+  [data-stacked] td {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.75rem;
+    max-width: none;
+    height: auto;
+    padding: 0.2rem 0.5rem;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  [data-stacked] td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    width: 6.5rem;
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+  }
+  /* A value that is absent takes no line. */
+  [data-stacked] td[data-empty] {
+    display: none;
+  }
+}
+
+/* Setting found by the search of the settings page. */
+.setting-found {
+  border-radius: var(--radius-lg);
+  outline: 2px solid var(--ring);
+  outline-offset: 6px;
+}

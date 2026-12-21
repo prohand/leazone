@@ -1,20 +1,52 @@
 import type * as React from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ShieldAlert } from "lucide-react"
+import { ShieldAlert, X } from "lucide-react"
+import { Link } from "react-router"
 import { systemInfoQuery } from "@/api/queries"
+import { Button } from "@/components/ui/button"
+import { useDismissed } from "@/hooks/use-dismissed"
 import { Logo } from "./logo"
 import { ThemeToggle } from "./theme-toggle"
 import { t } from "@/lib/i18n"
 import { LanguageToggle } from "./language-toggle"
 
-export function SelfSignedBanner() {
+const BANNER_KEY = "leazone.selfSigned"
+
+/** Self-signed certificate: thin bar, folded into a button of the top bar (SelfSignedButton) when `foldable`. */
+export function SelfSignedBanner({ foldable = false }: { foldable?: boolean }) {
   const { data } = useQuery(systemInfoQuery)
-  if (!data?.selfSignedCertificate) return null
+  const [folded, fold] = useDismissed(BANNER_KEY)
+  if (!data?.selfSignedCertificate || (foldable && folded)) return null
   return (
-    <div role="alert" className="flex items-center justify-center gap-2 bg-red-600 px-4 py-2 text-center text-sm font-medium text-white dark:bg-red-700">
+    <div role="status" className="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-1.5 text-xs text-warning" data-testid="self-signed">
       <ShieldAlert className="size-4 shrink-0" />
-      {t("Certificat auto-signé : à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.")}
+      <p className="min-w-0 flex-1">
+        <span className="font-medium">{t("Certificat auto-signé")}</span>
+        <span className="hidden sm:inline"> {t(": à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.")}</span>
+        {foldable && (
+          <Link to="/settings?tab=https" className="ml-2 font-medium underline underline-offset-2">
+            {t("Remplacer")}
+          </Link>
+        )}
+      </p>
+      {foldable && (
+        <Button variant="ghost" size="icon-sm" className="-my-1 size-7" onClick={fold} aria-label={t("Replier")} title={t("Replier")}>
+          <X />
+        </Button>
+      )}
     </div>
+  )
+}
+
+/** What is left of the banner once folded: a button that unfolds it. */
+export function SelfSignedButton() {
+  const { data } = useQuery(systemInfoQuery)
+  const [folded, , unfold] = useDismissed(BANNER_KEY)
+  if (!data?.selfSignedCertificate || !folded) return null
+  return (
+    <Button variant="ghost" size="icon-sm" className="text-warning" onClick={unfold} aria-label={t("Certificat auto-signé")} title={t("Certificat auto-signé")}>
+      <ShieldAlert />
+    </Button>
   )
 }
 

@@ -205,7 +205,7 @@ export function AuditTab() {
       </div>
 
       <div className="rounded-lg border">
-        <Table>
+        <Table stacked>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>Date</TableHead>
@@ -266,30 +266,30 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
   const hasDetails = e.details && Object.keys(e.details).length > 0
   return (
     <TableRow>
-      <TableCell className="whitespace-nowrap">{formatDateTime(e.ts)}</TableCell>
-      <TableCell className="font-medium">{e.actor || "—"}</TableCell>
-      <TableCell>
+      <TableCell label="Date" className="whitespace-nowrap">{formatDateTime(e.ts)}</TableCell>
+      <TableCell label="Acteur" className="font-medium">{e.actor || "—"}</TableCell>
+      <TableCell label="Action">
         {e.action && actionLabel[e.action] ? (
-          <>
+          <div className="min-w-0">
             <span className="block">{actionLabel[e.action]}</span>
             <span className="block font-mono text-[11px] text-muted-foreground">{e.action}</span>
-          </>
+          </div>
         ) : (
           <span className="font-mono text-xs">{e.action || "—"}</span>
         )}
       </TableCell>
-      <TableCell className="max-w-48 truncate" title={e.target}>
+      <TableCell label="Cible" data-empty={e.target ? undefined : ""} className="max-w-48 truncate" title={e.target}>
         {e.target || "—"}
       </TableCell>
-      <TableCell className="font-mono text-xs">{e.ip || "—"}</TableCell>
-      <TableCell>
+      <TableCell label="Adresse IP" data-empty={e.ip ? undefined : ""} className="font-mono text-xs">{e.ip || "—"}</TableCell>
+      <TableCell label="Résultat">
         {e.result === "failure" ? (
           <Badge variant="destructive">Échec</Badge>
         ) : (
           <Badge variant="secondary">Succès</Badge>
         )}
       </TableCell>
-      <TableCell className="text-right">
+      <TableCell data-empty={hasDetails ? undefined : ""} label="Détails" className="text-right">
         {hasDetails && (
           <Popover>
             <PopoverTrigger asChild>

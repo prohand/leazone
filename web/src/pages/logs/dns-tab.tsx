@@ -153,7 +153,7 @@ export function DnsTab() {
       )}
 
       <div className={cn("rounded-lg border transition-opacity", logs.isPlaceholderData && "opacity-60")} data-testid="dns-log">
-        <Table>
+        <Table stacked>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>Heure</TableHead>
@@ -252,10 +252,10 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
   const canAllow = canRule && e.source === "blocked"
   return (
     <TableRow data-testid="dns-row">
-      <TableCell className="text-xs">
+      <TableCell label="Heure" className="text-xs">
         <TimeCell value={e.time} />
       </TableCell>
-      <TableCell className="text-xs whitespace-nowrap">
+      <TableCell label="Client" className="text-xs whitespace-nowrap">
         {e.client ? (
           <Link to={clientPath({ ip: e.client })} className="font-mono hover:underline" title="Fiche du client">
             {e.client}
@@ -269,31 +269,31 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
           </span>
         )}
       </TableCell>
-      <TableCell className="max-w-72 truncate font-mono text-xs" title={e.name}>
+      <TableCell label="Nom" className="max-w-72 truncate font-mono text-xs" title={e.name}>
         {e.name}
       </TableCell>
-      <TableCell className="text-xs">{e.type}</TableCell>
-      <TableCell>
+      <TableCell label="Type" className="text-xs">{e.type}</TableCell>
+      <TableCell label="Réponse">
         {e.rcode && (
           <Badge variant="outline" className={cn("font-mono text-[11px]", rcodeClass(e.rcode))}>
             {e.rcode}
           </Badge>
         )}
       </TableCell>
-      <TableCell>
+      <TableCell label="Source">
         {e.source && (
           <Badge variant="outline" className={dnsSourceClass[e.source]}>
             {dnsSourceLabel[e.source] ?? e.source}
           </Badge>
         )}
       </TableCell>
-      <TableCell className="text-right text-xs whitespace-nowrap tabular-nums">
+      <TableCell label="Latence" className="text-right text-xs whitespace-nowrap tabular-nums">
         {typeof e.latencyMs === "number" ? `${e.latencyMs.toLocaleString(LOCALE, { maximumFractionDigits: e.latencyMs < 10 ? 1 : 0 })} ms` : "—"}
       </TableCell>
-      <TableCell className="max-w-56 truncate font-mono text-xs text-muted-foreground" title={e.answer}>
+      <TableCell label="1re réponse" data-empty={e.answer ? undefined : ""} className="max-w-56 truncate font-mono text-xs text-muted-foreground" title={e.answer}>
         {e.answer || "—"}
       </TableCell>
-      <TableCell className="text-right">
+      <TableCell label="Actions" className="text-right">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon-sm" aria-label={`Actions pour ${e.name}`}>

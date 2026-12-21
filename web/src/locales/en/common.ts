@@ -1,9 +1,6 @@
-/*
- * English texts of the interface. Key: the French source text, as passed to
- * t() (lib/i18n). A missing key shows the French text.
- */
+/* Texts shared by several pages, and the pages without a file of their own. */
 
-export const en: Record<string, string> = {
+export const common: Record<string, string> = {
   " ({n} au total)": " ({n} in total)",
   " La réservation reste en place.": " The reservation stays in place.",
   " · désactivé": " · disabled",
@@ -59,7 +56,13 @@ export const en: Record<string, string> = {
   "Ce nœud est secondaire : configuration en lecture seule.": "This node is secondary: configuration is read-only.",
   "Ce nœud est secondaire : modifiez la configuration sur le primaire.": "This node is secondary: change the configuration on the primary.",
   "Certaines valeurs ne sont pas valides.": "Some values are not valid.",
-  "Certificat auto-signé : à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.": "Self-signed certificate: replace it before going to production. Passkeys will not work.",
+  "Certificat auto-signé": "Self-signed certificate",
+  ": à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.": "– replace it before going to production. Passkeys will not work.",
+  "{n} étape restante.": "{n} step left.",
+  "{n} étapes restantes.": "{n} steps left.",
+  "Replier": "Collapse",
+  "Remplacer": "Replace",
+  "Masquer « Bien démarrer »": "Hide “Getting started”",
   "Cette adresse n'existe pas.": "This address does not exist.",
   "cette fenêtre": "this window",
   "Cette passkey est déjà enregistrée sur cet appareil.": "This passkey is already registered on this device.",

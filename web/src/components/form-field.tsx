@@ -68,7 +68,7 @@ export function Field({
   else if (React.isValidElement<ControlProps>(children) && !wrapper) control = React.cloneElement(children, attrs(children.props))
   // max-w-3xl: on a wide screen, a field does not stretch over the whole page (hard to read).
   return (
-    <div className={cn("max-w-3xl space-y-2", className)}>
+    <div data-field="" className={cn("max-w-3xl space-y-2", className)}>
       <Label htmlFor={htmlFor}>{label}</Label>
       {control}
       {help && (

@@ -14,6 +14,7 @@ import {
   Timer,
   TriangleAlert,
   Activity,
+  X,
   type LucideIcon,
 } from "lucide-react"
 import { meQuery } from "@/api/queries"
@@ -26,8 +27,10 @@ import { QueryChart } from "@/components/query-chart"
 import { StatusDot } from "@/components/status-dot"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useDismissed } from "@/hooks/use-dismissed"
 import { useDashboard } from "@/hooks/use-dashboard"
 import { useCurrentUser } from "@/hooks/use-session"
 import { humanDuration } from "@/lib/dns"
@@ -56,7 +59,7 @@ export default function DashboardPage() {
   const blocks: Record<BlockId, React.ReactNode> = {
     kpis: (
       <>
-        <div className={cn("grid gap-4 sm:grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
+        <div className={cn("grid grid-cols-2 gap-3 sm:gap-4", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
           <Kpi title={t("Requêtes/s")} icon={Gauge} value={d ? formatRate(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} />
           <Kpi
             title={t("Requêtes 24 h")}
@@ -203,6 +206,7 @@ export default function DashboardPage() {
         </Alert>
       )}
       <ListenerAlert listeners={d?.setup?.dnsListeners} />
+      <GettingStarted dashboard={d} />
       <div className="space-y-6">
         {layout.order
           .filter((id) => !layout.hidden.includes(id))
@@ -215,8 +219,6 @@ export default function DashboardPage() {
       {layout.hidden.length === layout.order.length && (
         <p className="text-sm text-muted-foreground">{t("Tous les blocs sont cachés : utilisez « Personnaliser » pour en afficher.")}</p>
       )}
-
-      <GettingStarted dashboard={d} />
     </>
   )
 }
@@ -282,16 +284,16 @@ function Kpi({
   tone?: "warning"
 }) {
   const card = (
-    <Card className={cn("h-full gap-2 py-5", to && "transition-colors hover:bg-muted/40")}>
-      <CardHeader className="flex flex-row items-center justify-between px-5">
+    <Card className={cn("h-full gap-2 py-4 sm:py-5", to && "transition-colors hover:bg-muted/40")}>
+      <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 sm:px-5">
         <CardDescription className="text-sm font-medium">{title}</CardDescription>
         <Icon className="size-4 text-muted-foreground" />
       </CardHeader>
-      <CardContent className="px-5">
+      <CardContent className="px-4 sm:px-5">
         {value === undefined ? (
           <Skeleton className="h-9 w-20" />
         ) : (
-          <div className="text-3xl font-semibold tracking-tight" data-testid={`kpi-${title}`}>
+          <div className="text-2xl font-semibold tracking-tight sm:text-3xl" data-testid={`kpi-${title}`}>
             {value}
           </div>
         )}
@@ -634,6 +636,7 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
   const user = useCurrentUser()
   const me = useQuery(meQuery)
   const isAdmin = can(user?.role, "admin")
+  const [closed, close] = useDismissed("leazone.gettingStarted")
   if (!me.data || !dashboard) return null
 
   // Certificate, listeners and forwarders come with the live dashboard: a step done elsewhere is ticked at once.
@@ -654,16 +657,24 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
     adminStep(t("Ajouter un redirecteur (ex. : Quad9)"), forwarders, "/dns/forwarders?new=1"),
     adminStep(t("Créer une étendue DHCP"), scopes, "/dhcp/scopes?new=1"),
   ]
-  if (steps.every((s) => s.done)) return null
+  if (closed || steps.every((s) => s.done)) return null
+  const left = steps.filter((s) => !s.done).length
 
   return (
-    <Card className="mt-6">
+    <Card className="mb-6 gap-4" data-testid="getting-started">
       <CardHeader>
         <CardTitle>{user?.username ? t("Bien démarrer, {u}", { u: user.username }) : t("Bien démarrer")}</CardTitle>
-        <CardDescription>{t("Quelques étapes pour finir l'installation de Leazone.")}</CardDescription>
+        <CardDescription>
+          {t("Quelques étapes pour finir l'installation de Leazone.")} {t(left > 1 ? "{n} étapes restantes." : "{n} étape restante.", { n: left })}
+        </CardDescription>
+        <CardAction>
+          <Button variant="ghost" size="icon-sm" aria-label={t("Masquer « Bien démarrer »")} title={t("Masquer « Bien démarrer »")} onClick={close}>
+            <X />
+          </Button>
+        </CardAction>
       </CardHeader>
       <CardContent>
-        <ul className="divide-y rounded-lg border">
+        <ul className="grid gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
           {steps.map((s) => {
             const Icon = s.done ? CircleCheck : Circle
             const body = (
@@ -677,11 +688,11 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
             return (
               <li key={s.label}>
                 {s.to && !s.done ? (
-                  <Link to={s.to} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50">
+                  <Link to={s.to} className="-mx-2 flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-muted/50">
                     {body}
                   </Link>
                 ) : (
-                  <div className="flex items-center gap-3 px-4 py-3">{body}</div>
+                  <div className="flex items-center gap-3 py-2">{body}</div>
                 )}
               </li>
             )

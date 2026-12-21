@@ -1,5 +1,16 @@
 # Changements
 
+## 1.7.0
+
+### Interface
+
+- **Paramètres : menu à gauche et recherche.** Les 8 onglets deviennent des rubriques. La recherche trouve un réglage
+  par son nom ou un mot proche et l'affiche. Les anciens liens (`?tab=`) marchent toujours.
+- **Certificat auto-signé : bandeau discret**, que l'on peut replier en un bouton de la barre du haut.
+- **« Bien démarrer » en haut du tableau de bord** tant qu'il reste une étape, et il peut être masqué.
+- **Mobile** : chiffres clés sur deux colonnes ; journaux, redirecteurs et sauvegardes affichés en fiches au lieu de
+  tableaux coupés.
+
 ## 1.6.2
 
 Version de corrections : aucun réglage à changer. En HA, mettez à jour le témoin aussi.

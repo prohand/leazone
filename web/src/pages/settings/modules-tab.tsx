@@ -77,7 +77,7 @@ export function ModulesTab() {
   }
 
   return (
-    <Card>
+    <Card data-testid="modules-card">
       <CardHeader>
         <CardTitle>Modules</CardTitle>
         <CardDescription>
