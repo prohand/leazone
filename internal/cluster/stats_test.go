@@ -39,8 +39,20 @@ func TestPeerStats(t *testing.T) {
 	}
 	// A node without statistics answers an empty list; a peer that is down
 	// is reported, not fatal.
-	if got := n2.node.PeerStats(context.Background(), 3600, 7200); len(got) != 1 || got[0].Err != "" || len(got[0].Hours) != 0 {
-		t.Fatalf("n1 seen from n2: %+v", got)
+	// n2 may not have heard from n1 yet (n1 reached n2 first): wait for it.
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		got := n2.node.PeerStats(context.Background(), 3600, 7200)
+		if len(got) == 1 && got[0].Err == "" {
+			if len(got[0].Hours) != 0 {
+				t.Fatalf("n1 seen from n2: %+v", got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("n1 seen from n2: %+v", got)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	h.stop(n2)
 	deadline = time.Now().Add(10 * time.Second)

@@ -45,8 +45,16 @@ func TestServerLoopback(t *testing.T) {
 	if err != nil || rep.Type() != dhcpv6.MessageTypeReply || len(rep.Options.DNS()) != 1 {
 		t.Fatalf("reply: %v %v", rep, err)
 	}
-	if st := s.Status(); st.Answered != 1 || st.LastRequest == nil {
-		t.Fatalf("status: %+v", st)
+	// The server counts the reply just after sending it: the client can read
+	// the reply before the counter moves.
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		st := s.Status()
+		if st.Answered == 1 && st.LastRequest != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status: %+v", st)
+		}
 	}
 
 	// Turned off: the port is closed.
