@@ -222,7 +222,7 @@ function Leases4Page() {
         sortFn: (a, b) => (ipToInt(a.original.ip ?? "") ?? 0) - (ipToInt(b.original.ip ?? "") ?? 0),
         cell: ({ row }) => (
           <div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-x-1.5">
               <Link to={clientPath(row.original)} className="font-mono text-sm hover:underline" title={t("Fiche du client")}>
                 {row.original.ip}
               </Link>

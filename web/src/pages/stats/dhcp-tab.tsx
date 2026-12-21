@@ -154,7 +154,7 @@ function ScopeTable({
           <tr className="border-b">
             <th className="px-2 py-2 text-left font-medium">{t("Étendue")}</th>
             <th className="hidden px-2 py-2 text-left font-medium @xl:table-cell">VLAN</th>
-            <th className="px-2 py-2 text-right font-medium">{t("Utilisées")}</th>
+            <th className="px-1 py-2 text-right font-medium @lg:px-2">{t("Utilisées")}</th>
             <th className="w-[26%] px-2 py-2 text-left font-medium">{t("Maintenant")}</th>
             <th className="hidden px-2 py-2 text-right font-medium @lg:table-cell">{t("Maximum")}</th>
             <th className="hidden w-[18%] px-2 py-2 text-left font-medium @xl:table-cell">{t("Tendance")}</th>
@@ -182,7 +182,7 @@ function ScopeTable({
                   <div className="pl-4.5 font-mono text-xs text-muted-foreground">{sc.network}</div>
                 </td>
                 <td className="hidden px-2 py-2 @xl:table-cell">{sc.vlanId ? <Badge variant="outline">VLAN {sc.vlanId}</Badge> : <span className="text-muted-foreground">—</span>}</td>
-                <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
+                <td className="px-1 py-2 text-right whitespace-nowrap tabular-nums @lg:px-2">
                   {fmtInt.format(sc.used ?? 0)} / {fmtInt.format(sc.size ?? 0)}
                 </td>
                 <td className="px-2 py-2">

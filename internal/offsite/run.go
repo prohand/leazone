@@ -63,12 +63,12 @@ func (s *Service) use(ctx context.Context, f Fields, secret string, timeout time
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	done := make(chan error, 1)
 	go func() {
-		defer s.unlock(f.ID)
 		t, err := s.open(ctx, f, secret)
 		if err == nil {
 			err = fn(ctx, t)
 			t.close()
 		}
+		s.unlock(f.ID) // before the answer: the caller may start again at once
 		done <- err
 	}()
 	select {
