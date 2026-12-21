@@ -59,7 +59,7 @@ export const services: Record<string, string> = {
   "Heure de début requise.": "Start time required.",
   "Heure de fin requise.": "End time required.",
   "La fin doit différer du début.": "The end must differ from the start.",
-  "Type de cible": "Type of target",
+  "Type de cible": "Target type",
   "Interface": "Interface",
   "Réseau client": "Client network",
   "Chargement…": "Loading…",
