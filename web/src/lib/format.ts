@@ -1,7 +1,10 @@
-import { lang, t } from "./i18n"
+import { lang, t, tr } from "./i18n"
 
 /** Locale of every date and number shown in the interface. */
 export const LOCALE = lang === "en" ? "en-GB" : "fr-FR"
+
+/** Percent sign after a number: "12 %" in French, "12%" in English. */
+export const PCT = tr(" %", "%")
 
 const dateTime = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" })
 const dateOnly = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium" })

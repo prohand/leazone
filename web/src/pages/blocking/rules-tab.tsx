@@ -17,16 +17,17 @@ import { usePermissions } from "@/hooks/use-cluster"
 import { cleanDomain, useAddRule } from "@/lib/blocking"
 import { errorMessage, fieldError } from "@/lib/errors"
 import { formatDateTime, formatRelative } from "@/lib/format"
+import { t } from "@/lib/i18n"
 
 const text: Record<BlockRuleKind, { hint: string; empty: string; placeholder: string }> = {
   deny: {
-    hint: "Bloque aussi les sous-domaines. Utile pour un domaine absent des listes.",
-    empty: "Aucun domaine bloqué à la main.",
+    hint: t("Bloque aussi les sous-domaines. Utile pour un domaine absent des listes."),
+    empty: t("Aucun domaine bloqué à la main."),
     placeholder: "pub.example.com",
   },
   allow: {
-    hint: "La liste blanche gagne toujours : ces domaines (et leurs sous-domaines) ne sont jamais bloqués.",
-    empty: "Aucun domaine autorisé à la main.",
+    hint: t("La liste blanche gagne toujours : ces domaines (et leurs sous-domaines) ne sont jamais bloqués."),
+    empty: t("Aucun domaine autorisé à la main."),
     placeholder: "cdn.example.com",
   },
 }
@@ -43,7 +44,7 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
   const [comment, setComment] = React.useState("")
   const [error, setError] = React.useState<string>()
   const [deleting, setDeleting] = React.useState<BlockRule | null>(null)
-  const t = text[kind]
+  const texts = text[kind]
   const items = React.useMemo(() => (rules.data?.items ?? []).filter((r) => r.kind === kind), [rules.data, kind])
 
   const refresh = () => {
@@ -54,7 +55,7 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
   const remove = useMutation({
     mutationFn: deleteRule,
     onSuccess: () => {
-      toast.success("Domaine retiré.")
+      toast.success(t("Domaine retiré."))
       refresh()
     },
   })
@@ -62,8 +63,8 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const d = cleanDomain(domain)
-    if (!d) return setError("Nom de domaine non valide (ex. : example.com).")
-    if (items.some((r) => r.domain === d)) return setError("Ce domaine est déjà dans la liste.")
+    if (!d) return setError(t("Nom de domaine non valide (ex. : example.com)."))
+    if (items.some((r) => r.domain === d)) return setError(t("Ce domaine est déjà dans la liste."))
     setError(undefined)
     add.mutate(
       { domain: d, kind, comment: comment.trim() || undefined },
@@ -81,19 +82,19 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
     () => [
       {
         accessorKey: "domain",
-        header: ({ column }) => <SortHeader column={column} title="Domaine" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Domaine")} />,
         cell: ({ row }) => <span className="font-mono text-sm">{row.original.domain}</span>,
       },
       {
         accessorKey: "comment",
-        header: ({ column }) => <SortHeader column={column} title="Commentaire" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Commentaire")} />,
         cell: ({ row }) => <span className="text-sm text-muted-foreground">{row.original.comment || "—"}</span>,
       },
       {
         id: "createdAt",
         accessorFn: (r) => r.createdAt ?? "",
         enableGlobalFilter: false,
-        header: ({ column }) => <SortHeader column={column} title="Ajouté" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Ajouté")} />,
         cell: ({ row }) => (
           <span className="text-sm whitespace-nowrap" title={formatDateTime(row.original.createdAt)}>
             {formatRelative(row.original.createdAt)}
@@ -112,7 +113,7 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
                 variant="ghost"
                 size="icon-sm"
                 className="text-muted-foreground hover:text-destructive"
-                aria-label={`Retirer ${row.original.domain}`}
+                aria-label={t("Retirer {name}", { name: row.original.domain ?? "" })}
                 onClick={() => setDeleting(row.original)}
               >
                 <Trash2 />
@@ -131,13 +132,13 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
           <form onSubmit={submit} className="space-y-2 rounded-lg border p-4" data-testid={`rule-form-${kind}`}>
             <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
               <div className="space-y-2">
-                <Label htmlFor={`rule-domain-${kind}`}>Domaine</Label>
+                <Label htmlFor={`rule-domain-${kind}`}>{t("Domaine")}</Label>
                 <Input
                   id={`rule-domain-${kind}`}
                   autoCapitalize="none"
                   spellCheck={false}
                   className="font-mono"
-                  placeholder={t.placeholder}
+                  placeholder={texts.placeholder}
                   value={domain}
                   aria-invalid={!!error}
                   onChange={(e) => {
@@ -147,19 +148,19 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor={`rule-comment-${kind}`}>Commentaire (facultatif)</Label>
-                <Input id={`rule-comment-${kind}`} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Pourquoi ?" />
+                <Label htmlFor={`rule-comment-${kind}`}>{t("Commentaire (facultatif)")}</Label>
+                <Input id={`rule-comment-${kind}`} value={comment} onChange={(e) => setComment(e.target.value)} placeholder={t("Pourquoi ?")} />
               </div>
               <Button type="submit" disabled={add.isPending}>
-                {add.isPending ? <Loader2 className="animate-spin" /> : <Plus />} Ajouter
+                {add.isPending ? <Loader2 className="animate-spin" /> : <Plus />} {t("Ajouter")}
               </Button>
             </div>
             <FormError message={error} />
-            <p className="text-xs text-muted-foreground">{t.hint}</p>
+            <p className="text-xs text-muted-foreground">{texts.hint}</p>
           </form>
         </WriteGuard>
       ) : (
-        <p className="text-sm text-muted-foreground">{t.hint}</p>
+        <p className="text-sm text-muted-foreground">{texts.hint}</p>
       )}
       <DataTable
         columns={columns}
@@ -172,35 +173,35 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
         bulkActions={(selected, clear) => (
           <BulkDeleteButton
             items={selected}
-            label="Retirer"
-            title={(n) => `Retirer ${n} domaine${n > 1 ? "s" : ""} ?`}
+            label={t("Retirer")}
+            title={(n) => (n > 1 ? t("Retirer {n} domaines ?", { n }) : t("Retirer {n} domaine ?", { n }))}
             description={
               kind === "allow"
-                ? "Ils pourront de nouveau être bloqués s'ils sont dans une liste."
-                : "Ils ne seront plus bloqués, sauf s'ils sont dans une liste."
+                ? t("Ils pourront de nouveau être bloqués s'ils sont dans une liste.")
+                : t("Ils ne seront plus bloqués, sauf s'ils sont dans une liste.")
             }
             remove={(r) => deleteRule(r.id ?? "")}
-            summary={(n) => `${n} domaine${n > 1 ? "s" : ""} retiré${n > 1 ? "s" : ""}.`}
+            summary={(n) => (n > 1 ? t("{n} domaines retirés.", { n }) : t("{n} domaine retiré.", { n }))}
             onSettled={refresh}
             clear={clear}
           />
         )}
         getRowId={(r) => r.id ?? r.domain ?? ""}
-        searchPlaceholder="Rechercher un domaine…"
+        searchPlaceholder={t("Rechercher un domaine…")}
         initialSorting={[{ id: "domain", desc: false }]}
-        empty={t.empty}
+        empty={texts.empty}
       />
       {deleting && (
         <ConfirmDialog
           open={!!deleting}
           onOpenChange={(o) => !o && setDeleting(null)}
-          title={`Retirer ${deleting.domain} ?`}
+          title={t("Retirer {name} ?", { name: deleting.domain ?? "" })}
           description={
             kind === "allow"
-              ? "Il pourra de nouveau être bloqué s'il est dans une liste."
-              : "Il ne sera plus bloqué, sauf s'il est dans une liste."
+              ? t("Il pourra de nouveau être bloqué s'il est dans une liste.")
+              : t("Il ne sera plus bloqué, sauf s'il est dans une liste.")
           }
-          confirmLabel="Retirer"
+          confirmLabel={t("Retirer")}
           destructive
           onConfirm={() => remove.mutateAsync(deleting.id ?? "")}
         />

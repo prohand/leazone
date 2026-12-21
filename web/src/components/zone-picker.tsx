@@ -4,6 +4,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { LoadError } from "./form-field"
 import { BlockSpinner } from "./spinner"
+import { t } from "@/lib/i18n"
 
 /** Checkbox list of the DNS zones (ids in `value`). */
 export function ZonePicker({
@@ -21,7 +22,7 @@ export function ZonePicker({
   const items = zones.data?.items ?? []
   if (zones.isPending) return <BlockSpinner />
   if (zones.isError && !zones.data) return <LoadError error={zones.error} onRetry={() => void zones.refetch()} retrying={zones.isFetching} />
-  if (items.length === 0) return <p className="text-sm text-muted-foreground">Aucune zone DNS. Créez d'abord une zone.</p>
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucune zone DNS. Créez d'abord une zone.")}</p>
   const toggle = (zid: string, on: boolean) => onChange(on ? [...value, zid] : value.filter((v) => v !== zid))
   return (
     <div
@@ -49,5 +50,5 @@ export function ZonePicker({
 export function useZoneNames() {
   const zones = useQuery(zonesQuery)
   const byId = new Map((zones.data?.items ?? []).map((z) => [z.id ?? "", z.name ?? ""]))
-  return (ids: string[] | null | undefined) => (ids ?? []).map((id) => byId.get(id) ?? "zone supprimée")
+  return (ids: string[] | null | undefined) => (ids ?? []).map((id) => byId.get(id) ?? t("zone supprimée"))
 }

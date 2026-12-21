@@ -12,12 +12,12 @@ import { SettingsTab } from "./settings-tab"
 import { StatusCard, TopBlockedCard } from "./status"
 
 const tabs = [
-  { value: "lists", label: "Listes" },
-  { value: "deny", label: "Liste noire" },
-  { value: "allow", label: "Liste blanche" },
+  { value: "lists", label: t("Listes") },
+  { value: "deny", label: t("Liste noire") },
+  { value: "allow", label: t("Liste blanche") },
   { value: "services", label: t("Services") },
-  { value: "policies", label: "Où bloquer" },
-  { value: "settings", label: "Réglages" },
+  { value: "policies", label: t("Où bloquer") },
+  { value: "settings", label: t("Réglages") },
 ] as const
 type Tab = (typeof tabs)[number]["value"]
 
@@ -39,7 +39,7 @@ export default function BlockingPage() {
   return (
     <>
       <PageHeader
-        title="Blocage"
+        title={t("Blocage")}
         description={t("Bloque les publicités, les traqueurs et des services entiers (réseaux sociaux, jeux…), pour tout le réseau ou une partie.")}
       />
       <div className="space-y-6">

@@ -38,8 +38,8 @@ export function CheckCard({ focus }: { focus?: boolean }) {
     const n = cleanDomain(name)
     const c = client.trim()
     const errs: typeof errors = {}
-    if (!n) errs.name = "Nom de domaine non valide (ex. : ads.example.com)."
-    if (c && !isIP(c)) errs.client = "Adresse IP non valide."
+    if (!n) errs.name = t("Nom de domaine non valide (ex. : ads.example.com).")
+    if (c && !isIP(c)) errs.client = t("Adresse IP non valide.")
     setErrors(errs)
     if (Object.keys(errs).length || !n) return
     check.mutate({ name: n, client: c || undefined })
@@ -49,13 +49,13 @@ export function CheckCard({ focus }: { focus?: boolean }) {
   return (
     <Card ref={cardRef} className="gap-4" data-testid="check-card">
       <CardHeader>
-        <CardTitle>Tester un domaine</CardTitle>
-        <CardDescription>Savoir si un nom est bloqué, et pourquoi.</CardDescription>
+        <CardTitle>{t("Tester un domaine")}</CardTitle>
+        <CardDescription>{t("Savoir si un nom est bloqué, et pourquoi.")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <form onSubmit={submit} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-[1fr_11rem]">
-            <Field label="Domaine" htmlFor="check-name" error={errors.name}>
+            <Field label={t("Domaine")} htmlFor="check-name" error={errors.name}>
               <Input
                 id="check-name"
                 ref={nameRef}
@@ -70,7 +70,7 @@ export function CheckCard({ focus }: { focus?: boolean }) {
                 }}
               />
             </Field>
-            <Field label="IP du client (facultatif)" htmlFor="check-client" error={errors.client}>
+            <Field label={t("IP du client (facultatif)")} htmlFor="check-client" error={errors.client}>
               <Input
                 id="check-client"
                 autoCapitalize="none"
@@ -86,7 +86,7 @@ export function CheckCard({ focus }: { focus?: boolean }) {
             </Field>
           </div>
           <Button type="submit" variant="outline" disabled={check.isPending}>
-            {check.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />} Tester
+            {check.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />} {t("Tester")}
           </Button>
         </form>
         <FormError message={check.isError ? errorMessage(check.error) : undefined} />
@@ -101,12 +101,12 @@ export function CheckCard({ focus }: { focus?: boolean }) {
           >
             <p className={cn("flex items-center gap-2 font-semibold", r.blocked ? "text-destructive" : "text-success")}>
               {r.blocked ? <Ban className="size-4" /> : <CircleCheck className="size-4" />}
-              {r.blocked ? "Bloqué" : r.rewrite ? t("Autorisé, version filtrée") : "Autorisé"}
+              {r.blocked ? t("Bloqué") : r.rewrite ? t("Autorisé, version filtrée") : t("Autorisé")}
               {r.reason && <span className="font-normal text-foreground">· {r.reason}</span>}
             </p>
             {r.matched && (
               <p className="text-muted-foreground">
-                Entrée trouvée : <span className="font-mono text-foreground">{r.matched}</span>
+                {t("Entrée trouvée :")} <span className="font-mono text-foreground">{r.matched}</span>
               </p>
             )}
             {r.rewrite && (
@@ -129,7 +129,7 @@ export function CheckCard({ focus }: { focus?: boolean }) {
             )}
             {r.policyActive === false && (
               <p className="flex items-center gap-1.5 text-muted-foreground">
-                <Info className="size-3.5 shrink-0" /> Le blocage ne s'applique pas à ce client.
+                <Info className="size-3.5 shrink-0" /> {t("Le blocage ne s'applique pas à ce client.")}
               </p>
             )}
           </div>

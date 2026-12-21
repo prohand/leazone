@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { CopyButton } from "./copy-button"
+import { t } from "@/lib/i18n"
 
 /**
  * Displays a secret (temporary password, API token) that the server returns
@@ -46,10 +47,10 @@ export function SecretOnceDialog({
         </div>
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <TriangleAlert className="size-4 text-warning" />
-          Copiez-le maintenant : il ne sera plus affiché.
+          {t("Copiez-le maintenant : il ne sera plus affiché.")}
         </p>
         <DialogFooter>
-          <Button onClick={onClose}>J'ai copié</Button>
+          <Button onClick={onClose}>{t("J'ai copié")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

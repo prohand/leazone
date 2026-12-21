@@ -85,7 +85,7 @@ export function SortHeader<T extends object>({ column, title }: { column: Column
 
 /** Header of an action column, read by screen readers only. */
 export function ActionsHeader() {
-  return <span className="sr-only">Actions</span>
+  return <span className="sr-only">{t("Actions")}</span>
 }
 
 // Case and accent insensitive "contains".
@@ -162,7 +162,7 @@ export function DataTable<T extends object>({
   error,
   onRetry,
   retrying,
-  searchPlaceholder = "Rechercher…",
+  searchPlaceholder = t("Rechercher…"),
   toolbar,
   empty = t("Aucun élément."),
   emptyFiltered = t("Aucun résultat."),

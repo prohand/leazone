@@ -4,7 +4,7 @@ import type { Forwarder, ForwarderConfig } from "@/api/types"
 import { Sparkline } from "@/components/time-chart"
 import { forwarderTarget, protocolLabel } from "@/lib/dns"
 import { cn } from "@/lib/utils"
-import { LOCALE } from "@/lib/format"
+import { LOCALE, PCT } from "@/lib/format"
 import { t } from "@/lib/i18n"
 
 /*
@@ -25,7 +25,7 @@ export type ForwarderRow = {
   config?: ForwarderConfig | null
 }
 
-const pct = (v?: number | null) => (v === null || v === undefined ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })} %`)
+const pct = (v?: number | null) => (v === null || v === undefined ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: 1 })}${PCT}`)
 const ms = (v?: number | null) =>
   v === null || v === undefined || v <= 0 ? "—" : `${v.toLocaleString(LOCALE, { maximumFractionDigits: v < 10 ? 1 : 0 })} ms`
 

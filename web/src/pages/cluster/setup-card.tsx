@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { fieldError, toastError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 
 type WitnessKind = "none" | "container" | "ping"
 
@@ -78,10 +79,9 @@ export function CreateClusterCard() {
             <Network className="size-5 text-muted-foreground" />
           </div>
           <div className="space-y-1.5">
-            <CardTitle>Créer un cluster</CardTitle>
+            <CardTitle>{t("Créer un cluster")}</CardTitle>
             <CardDescription>
-              Avec deux serveurs (et de préférence un témoin), le DNS et le DHCP continuent de fonctionner si un serveur
-              tombe. La configuration est copiée automatiquement d'un serveur à l'autre.
+              {t("Avec deux serveurs (et de préférence un témoin), le DNS et le DHCP continuent de fonctionner si un serveur tombe. La configuration est copiée automatiquement d'un serveur à l'autre.")}
             </CardDescription>
           </div>
         </CardHeader>
@@ -89,27 +89,27 @@ export function CreateClusterCard() {
           {setup.fixedBy ? (
             <Alert>
               <TriangleAlert />
-              <AlertTitle>Réglé par le compose</AlertTitle>
+              <AlertTitle>{t("Réglé par le compose")}</AlertTitle>
               <AlertDescription>
-                <code>{setup.fixedBy}</code> est défini : retirez les variables <code>LEAZONE_CLUSTER_*</code>,{" "}
-                <code>LEAZONE_NODE_NAME</code>, <code>LEAZONE_WITNESS</code> et <code>LEAZONE_VIP*</code> du compose pour gérer
-                la haute disponibilité ici.
+                <code>{setup.fixedBy}</code> {t("est défini : retirez les variables")} <code>LEAZONE_CLUSTER_*</code>,{" "}
+                <code>LEAZONE_NODE_NAME</code>, <code>LEAZONE_WITNESS</code> {t("et")} <code>LEAZONE_VIP*</code>{" "}
+                {t("du compose pour gérer la haute disponibilité ici.")}
               </AlertDescription>
             </Alert>
           ) : (
             <>
               <ol className="mb-6 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
-                <li>Installez Leazone sur le second serveur, sans créer de compte.</li>
-                <li>Remplissez ce formulaire : Leazone donne le code d'adhésion et la clé du témoin.</li>
-                <li>Démarrez le témoin, puis activez le cluster sur ce serveur (redémarrage).</li>
+                <li>{t("Installez Leazone sur le second serveur, sans créer de compte.")}</li>
+                <li>{t("Remplissez ce formulaire : Leazone donne le code d'adhésion et la clé du témoin.")}</li>
+                <li>{t("Démarrez le témoin, puis activez le cluster sur ce serveur (redémarrage).")}</li>
                 <li>
-                  Sur la page de premier démarrage du second serveur, choisissez <strong>Rejoindre un cluster</strong> et
-                  collez le code.
+                  {t("Sur la page de premier démarrage du second serveur, choisissez")} <strong>{t("Rejoindre un cluster")}</strong>{" "}
+                  {t("et collez le code.")}
                 </li>
               </ol>
               <ClusterForm
                 setup={setup}
-                submitLabel="Créer le cluster"
+                submitLabel={t("Créer le cluster")}
                 onSubmit={async (req) => {
                   setCred(await api.post("/cluster/setup", { body: req }))
                 }}
@@ -120,7 +120,7 @@ export function CreateClusterCard() {
       </Card>
       <CredentialsDialog
         cred={cred}
-        intro="Le cluster est prêt mais pas encore actif. Démarrez d'abord le témoin, puis activez le cluster sur ce serveur."
+        intro={t("Le cluster est prêt mais pas encore actif. Démarrez d'abord le témoin, puis activez le cluster sur ce serveur.")}
         onClose={() => {
           setCred(null)
           void qc.invalidateQueries({ queryKey: qk.clusterSetup })
@@ -152,40 +152,39 @@ function PendingClusterCard() {
     <>
       <Card data-testid="cluster-pending">
         <CardHeader>
-          <CardTitle>Cluster prêt, pas encore actif</CardTitle>
-          <CardDescription>Il démarre au prochain redémarrage de ce serveur.</CardDescription>
+          <CardTitle>{t("Cluster prêt, pas encore actif")}</CardTitle>
+          <CardDescription>{t("Il démarre au prochain redémarrage de ce serveur.")}</CardDescription>
         </CardHeader>
         <CardContent>
           <ol className="list-decimal space-y-2 pl-5 text-sm">
-            <li>Démarrez le témoin avec sa clé (s'il y en a un, avec un conteneur).</li>
+            <li>{t("Démarrez le témoin avec sa clé (s'il y en a un, avec un conteneur).")}</li>
             <li>
-              Activez le cluster : ce serveur redémarre. Tant que le témoin ne répond pas, il reste isolé : configuration en
-              lecture seule et pas de nouvelle adresse DHCP.
+              {t("Activez le cluster : ce serveur redémarre. Tant que le témoin ne répond pas, il reste isolé : configuration en lecture seule et pas de nouvelle adresse DHCP.")}
             </li>
             <li>
-              Sur le second serveur : page de premier démarrage &gt; <strong>Rejoindre un cluster</strong>, avec le code
-              d'adhésion.
+              {t("Sur le second serveur : page de premier démarrage >")} <strong>{t("Rejoindre un cluster")}</strong>
+              {t(", avec le code d'adhésion.")}
             </li>
           </ol>
         </CardContent>
         <CardFooter className="flex-wrap justify-end gap-2">
           <Button variant="outline" onClick={() => setConfirm("cancel")}>
-            Annuler le cluster
+            {t("Annuler le cluster")}
           </Button>
           <Button variant="outline" onClick={showCodes} disabled={loading}>
-            {loading ? <Loader2 className="animate-spin" /> : <KeyRound />} Code d'adhésion et clé du témoin
+            {loading ? <Loader2 className="animate-spin" /> : <KeyRound />} {t("Code d'adhésion et clé du témoin")}
           </Button>
           <Button onClick={() => setConfirm("activate")}>
-            <Power /> Activer le cluster
+            <Power /> {t("Activer le cluster")}
           </Button>
         </CardFooter>
       </Card>
       <ConfirmDialog
         open={confirm === "activate"}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title="Activer le cluster ?"
-        description="Leazone redémarre en mode cluster (quelques secondes de coupure DNS et DHCP). Le témoin doit déjà tourner."
-        confirmLabel="Activer et redémarrer"
+        title={t("Activer le cluster ?")}
+        description={t("Leazone redémarre en mode cluster (quelques secondes de coupure DNS et DHCP). Le témoin doit déjà tourner.")}
+        confirmLabel={t("Activer et redémarrer")}
         onConfirm={async () => {
           try {
             await api.post("/system/restart")
@@ -200,9 +199,9 @@ function PendingClusterCard() {
         open={confirm === "cancel"}
         onOpenChange={(o) => !o && setConfirm(null)}
         destructive
-        title="Annuler le cluster ?"
-        description="Les réglages du cluster sont effacés. Ce serveur reste un nœud seul. Le code d'adhésion déjà donné ne servira plus."
-        confirmLabel="Annuler le cluster"
+        title={t("Annuler le cluster ?")}
+        description={t("Les réglages du cluster sont effacés. Ce serveur reste un nœud seul. Le code d'adhésion déjà donné ne servira plus.")}
+        confirmLabel={t("Annuler le cluster")}
         onConfirm={async () => {
           try {
             await api.delete("/cluster/setup")
@@ -213,7 +212,7 @@ function PendingClusterCard() {
           setRestarting(true)
         }}
       />
-      <CredentialsDialog cred={cred} intro="Pour le témoin et le second serveur." onClose={() => setCred(null)} />
+      <CredentialsDialog cred={cred} intro={t("Pour le témoin et le second serveur.")} onClose={() => setCred(null)} />
       {restarting && <RestartOverlay />}
     </>
   )
@@ -252,9 +251,9 @@ function ClusterForm({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     const errs: Record<string, string> = {}
-    if (!form.address) errs.address = "Choisissez l'adresse de ce serveur."
-    if (!form.peer.trim()) errs.peer = "Indiquez l'adresse IP du second serveur."
-    if (form.witnessKind !== "none" && !form.witnessIp.trim()) errs.witness = "Indiquez l'adresse IP."
+    if (!form.address) errs.address = t("Choisissez l'adresse de ce serveur.")
+    if (!form.peer.trim()) errs.peer = t("Indiquez l'adresse IP du second serveur.")
+    if (form.witnessKind !== "none" && !form.witnessIp.trim()) errs.witness = t("Indiquez l'adresse IP.")
     setErrors(errs)
     if (Object.keys(errs).length) return
     setBusy(true)
@@ -279,17 +278,17 @@ function ClusterForm({
   return (
     <form onSubmit={submit} noValidate className="space-y-6">
       <div className="grid gap-6 md:grid-cols-2">
-        <Field label="Nom de ce serveur" htmlFor="cl-name" help="Affiché dans la page Cluster." error={errors.nodeName || undefined}>
+        <Field label={t("Nom de ce serveur")} htmlFor="cl-name" help={t("Affiché dans la page Cluster.")} error={errors.nodeName || undefined}>
           <Input id="cl-name" spellCheck={false} value={form.nodeName} onChange={(e) => set("nodeName", e.target.value)} />
         </Field>
         <Field
-          label="Adresse de ce serveur"
-          help="Les deux serveurs se parlent sur le port TCP 7443 de cette adresse."
+          label={t("Adresse de ce serveur")}
+          help={t("Les deux serveurs se parlent sur le port TCP 7443 de cette adresse.")}
           error={errors.address || undefined}
         >
           <Select value={form.address} onValueChange={(v) => set("address", v)}>
-            <SelectTrigger className="w-full" aria-label="Adresse de ce serveur">
-              <SelectValue placeholder="Choisir…" />
+            <SelectTrigger className="w-full" aria-label={t("Adresse de ce serveur")}>
+              <SelectValue placeholder={t("Choisir…")} />
             </SelectTrigger>
             <SelectContent>
               {addrs.map((a) => (
@@ -300,16 +299,16 @@ function ClusterForm({
             </SelectContent>
           </Select>
         </Field>
-        <Field label="Adresse IP du second serveur" htmlFor="cl-peer" error={errors.peer || undefined}>
+        <Field label={t("Adresse IP du second serveur")} htmlFor="cl-peer" error={errors.peer || undefined}>
           <Input id="cl-peer" placeholder="192.168.1.3" spellCheck={false} value={form.peer} onChange={(e) => set("peer", e.target.value)} />
         </Field>
         <Field
-          label="IP virtuelle (facultatif)"
+          label={t("IP virtuelle (facultatif)")}
           htmlFor="cl-vip"
           help={
             setup.netAdmin
-              ? "Une adresse libre portée par le serveur primaire : les clients gardent la même IP de DNS après une bascule."
-              : "Demande la capability NET_ADMIN : ajoutez « - NET_ADMIN » sous cap_add dans le compose des deux serveurs."
+              ? t("Une adresse libre portée par le serveur primaire : les clients gardent la même IP de DNS après une bascule.")
+              : t("Demande la capability NET_ADMIN : ajoutez « - NET_ADMIN » sous cap_add dans le compose des deux serveurs.")
           }
           error={errors.vip || undefined}
         >
@@ -317,16 +316,16 @@ function ClusterForm({
         </Field>
       </div>
 
-      <Field label="Témoin" error={errors.witness || undefined}>
+      <Field label={t("Témoin")} error={errors.witness || undefined}>
         <div className="space-y-3">
           <RadioGroup value={form.witnessKind} onValueChange={(v) => set("witnessKind", v as WitnessKind)}>
-            <Choice value="container" id="w-container" label="Conteneur témoin sur une 3e machine (conseillé)" help="Petite VM, NAS, Raspberry Pi. Évite d'avoir deux primaires en même temps." />
-            <Choice value="ping" id="w-ping" label="Sans 3e machine : lien entre les deux serveurs + ping d'adresses toujours présentes" help="Les serveurs se surveillent entre eux. 1 à 3 adresses (passerelle, switch, NAS…) : un serveur dont aucune ne répond se met de côté. Limite : si seul le lien entre les deux serveurs coupe, les deux peuvent devenir primaires (le DHCP reste sûr, les modifications faites des deux côtés deviennent des conflits)." />
-            <Choice value="none" id="w-none" label="Pas de témoin" help="Déconseillé : en cas de coupure entre les deux serveurs, la bascule n'est pas automatique." />
+            <Choice value="container" id="w-container" label={t("Conteneur témoin sur une 3e machine (conseillé)")} help={t("Petite VM, NAS, Raspberry Pi. Évite d'avoir deux primaires en même temps.")} />
+            <Choice value="ping" id="w-ping" label={t("Sans 3e machine : lien entre les deux serveurs + ping d'adresses toujours présentes")} help={t("Les serveurs se surveillent entre eux. 1 à 3 adresses (passerelle, switch, NAS…) : un serveur dont aucune ne répond se met de côté. Limite : si seul le lien entre les deux serveurs coupe, les deux peuvent devenir primaires (le DHCP reste sûr, les modifications faites des deux côtés deviennent des conflits).")} />
+            <Choice value="none" id="w-none" label={t("Pas de témoin")} help={t("Déconseillé : en cas de coupure entre les deux serveurs, la bascule n'est pas automatique.")} />
           </RadioGroup>
           {form.witnessKind !== "none" && (
             <Input
-              aria-label={form.witnessKind === "ping" ? "Adresses IP à pinguer" : "Adresse IP du témoin"}
+              aria-label={form.witnessKind === "ping" ? t("Adresses IP à pinguer") : t("Adresse IP du témoin")}
               className="max-w-md"
               placeholder={form.witnessKind === "ping" ? "192.168.1.1, 192.168.1.254" : "192.168.1.4"}
               spellCheck={false}
@@ -338,10 +337,10 @@ function ClusterForm({
       </Field>
 
       {initial && (
-        <Field label="Rôle de départ" help="Le nœud qui devient primaire quand les deux démarrent ensemble." error={errors.preferredRole || undefined}>
+        <Field label={t("Rôle de départ")} help={t("Le nœud qui devient primaire quand les deux démarrent ensemble.")} error={errors.preferredRole || undefined}>
           <RadioGroup value={form.preferredRole} onValueChange={(v) => set("preferredRole", v as Form["preferredRole"])} className="flex gap-6">
-            <Choice value="primary" id="r-primary" label="Primaire" />
-            <Choice value="secondary" id="r-secondary" label="Secondaire" />
+            <Choice value="primary" id="r-primary" label={t("Primaire")} />
+            <Choice value="secondary" id="r-secondary" label={t("Secondaire")} />
           </RadioGroup>
         </Field>
       )}
@@ -349,7 +348,7 @@ function ClusterForm({
       <div className="flex justify-end gap-2">
         {onCancel && (
           <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-            Annuler
+            {t("Annuler")}
           </Button>
         )}
         <Button type="submit" disabled={busy}>
@@ -401,22 +400,21 @@ function CredentialsDialog({ cred, intro, onClose }: { cred: ClusterCredentials 
         className="sm:max-w-2xl"
       >
         <DialogHeader>
-          <DialogTitle>Code d'adhésion du second serveur</DialogTitle>
+          <DialogTitle>{t("Code d'adhésion du second serveur")}</DialogTitle>
           <DialogDescription>{intro}</DialogDescription>
         </DialogHeader>
         {cred && (
           <div className="space-y-5">
-            <Secret label="Témoin (conteneur) : sur sa machine, dans le dossier leazone" value={witnessCmd} />
-            <Secret label={`Second serveur (${cred.peer}) : page de premier démarrage > Rejoindre un cluster`} value={cred.joinCode} />
+            <Secret label={t("Témoin (conteneur) : sur sa machine, dans le dossier leazone")} value={witnessCmd} />
+            <Secret label={t("Second serveur ({ip}) : page de premier démarrage > Rejoindre un cluster", { ip: cred.peer })} value={cred.joinCode} />
             <p className="flex items-start gap-2 text-sm text-muted-foreground">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
-              Ce code contient la clé du cluster : ne le partagez pas. Vous pourrez l'afficher de nouveau depuis la page
-              Cluster.
+              {t("Ce code contient la clé du cluster : ne le partagez pas. Vous pourrez l'afficher de nouveau depuis la page Cluster.")}
             </p>
           </div>
         )}
         <DialogFooter>
-          <Button onClick={onClose}>J'ai copié</Button>
+          <Button onClick={onClose}>{t("J'ai copié")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -463,46 +461,46 @@ export function ClusterSetupCard() {
     <>
       <Card data-testid="cluster-setup">
         <CardHeader>
-          <CardTitle>Réglages de ce nœud</CardTitle>
+          <CardTitle>{t("Réglages de ce nœud")}</CardTitle>
           <CardDescription>
             {setup.mode === "env" ? (
               <>
-                Réglés par le compose (<code>{setup.fixedBy}</code>) : modifiables seulement à cet endroit.
+                {t("Réglés par le compose")} (<code>{setup.fixedBy}</code>){t(" : modifiables seulement à cet endroit.")}
               </>
             ) : (
-              "Adresses, témoin et IP virtuelle de ce serveur. Une modification redémarre Leazone sur ce nœud."
+              t("Adresses, témoin et IP virtuelle de ce serveur. Une modification redémarre Leazone sur ce nœud.")
             )}
           </CardDescription>
         </CardHeader>
         {s && (
           <CardContent>
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-              <dt className="text-muted-foreground">Ce serveur</dt>
+              <dt className="text-muted-foreground">{t("Ce serveur")}</dt>
               <dd className="font-mono">
                 {s.address}:{s.port}
               </dd>
-              <dt className="text-muted-foreground">Autre serveur</dt>
+              <dt className="text-muted-foreground">{t("Autre serveur")}</dt>
               <dd className="font-mono">
                 {s.peer}:{s.port}
               </dd>
-              <dt className="text-muted-foreground">Témoin</dt>
-              <dd className="font-mono">{s.witness || "aucun"}</dd>
-              <dt className="text-muted-foreground">IP virtuelle</dt>
-              <dd className="font-mono">{s.vip ? `${s.vip} (${s.vipInterface})` : "aucune"}</dd>
+              <dt className="text-muted-foreground">{t("Témoin")}</dt>
+              <dd className="font-mono">{s.witness || t("aucun")}</dd>
+              <dt className="text-muted-foreground">{t("IP virtuelle")}</dt>
+              <dd className="font-mono">{s.vip ? `${s.vip} (${s.vipInterface})` : t("aucune")}</dd>
             </dl>
           </CardContent>
         )}
         <CardFooter className="flex-wrap justify-end gap-2">
           <Button variant="outline" onClick={showCodes} disabled={loading}>
-            {loading ? <Loader2 className="animate-spin" /> : <KeyRound />} Code d'adhésion et clé du témoin
+            {loading ? <Loader2 className="animate-spin" /> : <KeyRound />} {t("Code d'adhésion et clé du témoin")}
           </Button>
           {setup.mode === "ui" && (
             <>
               <Button variant="outline" onClick={() => setEditing(true)}>
-                <Pencil /> Modifier
+                <Pencil /> {t("Modifier")}
               </Button>
               <Button variant="outline" className="text-destructive" onClick={() => setConfirmLeave(true)}>
-                <LogOut /> Quitter le cluster
+                <LogOut /> {t("Quitter le cluster")}
               </Button>
             </>
           )}
@@ -512,16 +510,16 @@ export function ClusterSetupCard() {
       <Dialog open={editing} onOpenChange={setEditing}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Modifier la haute disponibilité de ce nœud</DialogTitle>
+            <DialogTitle>{t("Modifier la haute disponibilité de ce nœud")}</DialogTitle>
             <DialogDescription>
-              Faites le même changement sur l'autre nœud (témoin, IP virtuelle, adresses). La clé du cluster ne change pas.
+              {t("Faites le même changement sur l'autre nœud (témoin, IP virtuelle, adresses). La clé du cluster ne change pas.")}
             </DialogDescription>
           </DialogHeader>
           {initial && (
             <ClusterForm
               setup={setup}
               initial={initial}
-              submitLabel="Enregistrer et redémarrer"
+              submitLabel={t("Enregistrer et redémarrer")}
               onCancel={() => setEditing(false)}
               onSubmit={async (req) => {
                 await api.put("/cluster/setup", { body: req })
@@ -537,9 +535,9 @@ export function ClusterSetupCard() {
         open={confirmLeave}
         onOpenChange={setConfirmLeave}
         destructive
-        title="Quitter le cluster ?"
-        description="Ce serveur redevient un nœud seul et garde sa configuration actuelle. L'autre nœud le verra comme arrêté : faites-lui quitter le cluster aussi, ou installez un nouveau second serveur."
-        confirmLabel="Quitter le cluster"
+        title={t("Quitter le cluster ?")}
+        description={t("Ce serveur redevient un nœud seul et garde sa configuration actuelle. L'autre nœud le verra comme arrêté : faites-lui quitter le cluster aussi, ou installez un nouveau second serveur.")}
+        confirmLabel={t("Quitter le cluster")}
         onConfirm={async () => {
           try {
             await api.delete("/cluster/setup")
@@ -552,7 +550,7 @@ export function ClusterSetupCard() {
       />
       <CredentialsDialog
         cred={cred}
-        intro="Pour réinstaller le second serveur ou le témoin."
+        intro={t("Pour réinstaller le second serveur ou le témoin.")}
         onClose={() => setCred(null)}
       />
       {restarting && <RestartOverlay />}

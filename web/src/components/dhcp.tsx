@@ -143,9 +143,9 @@ export function DhcpStatusBanner({ className }: { className?: string }) {
     return (
       <Alert className={cn("mb-4", className)}>
         <Info />
-        <AlertTitle>Le serveur DHCP attend une étendue active</AlertTitle>
+        <AlertTitle>{t("Le serveur DHCP attend une étendue active")}</AlertTitle>
         <AlertDescription>
-          <p>Il commence à écouter dès qu'une étendue est activée, en mode direct ou relais.</p>
+          <p>{t("Il commence à écouter dès qu'une étendue est activée, en mode direct ou relais.")}</p>
         </AlertDescription>
       </Alert>
     )
@@ -153,9 +153,9 @@ export function DhcpStatusBanner({ className }: { className?: string }) {
   return (
     <Alert variant="destructive" className={cn("mb-4", className)}>
       <TriangleAlert />
-      <AlertTitle>Le serveur DHCP n'écoute pas{s.port ? ` (port ${s.port})` : ""}</AlertTitle>
+      <AlertTitle>{t("Le serveur DHCP n'écoute pas")}{s.port ? ` (port ${s.port})` : ""}</AlertTitle>
       <AlertDescription>
-        <p>{s.error || "Aucune interface n'a le DHCP activé ou le port est déjà utilisé."}</p>
+        <p>{s.error || t("Aucune interface n'a le DHCP activé ou le port est déjà utilisé.")}</p>
       </AlertDescription>
     </Alert>
   )
@@ -173,7 +173,7 @@ export function ListInput({
   values,
   onChange,
   placeholder,
-  addLabel = "Ajouter",
+  addLabel = t("Ajouter"),
   errorAt,
   mono = true,
 }: {
@@ -226,7 +226,7 @@ export function ListInput({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Retirer"
+                aria-label={t("Retirer")}
                 className="text-muted-foreground hover:text-destructive"
                 onClick={() => onChange(values.filter((_, j) => j !== i))}
               >

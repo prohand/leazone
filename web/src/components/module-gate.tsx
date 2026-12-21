@@ -9,11 +9,12 @@ import { useCurrentUser } from "@/hooks/use-session"
 import { useModules, type ModuleName } from "@/lib/modules"
 import { findNavItem } from "@/lib/nav"
 import { errorMessage } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { can } from "@/lib/permissions"
 
 const moduleLabel: Record<ModuleName, string> = {
-  blocking: "Le blocage des publicités et traqueurs",
-  dnssec: "La signature DNSSEC des zones",
+  blocking: t("Le blocage des publicités et traqueurs"),
+  dnssec: t("La signature DNSSEC des zones"),
 }
 
 /**
@@ -31,15 +32,15 @@ export function RequireModule({ module, children }: { module: ModuleName; childr
   if (modules.error) {
     return (
       <>
-        <PageHeader title={item?.title ?? "Module"} />
+        <PageHeader title={item?.title ?? t("Module")} />
         <Card className="max-w-xl">
           <CardHeader>
-            <CardTitle>Impossible de lire l'état des modules</CardTitle>
+            <CardTitle>{t("Impossible de lire l'état des modules")}</CardTitle>
             <CardDescription className="text-destructive">{errorMessage(modules.error)}</CardDescription>
           </CardHeader>
           <CardContent>
             <Button variant="outline" onClick={modules.refetch}>
-              <RefreshCw /> Réessayer
+              <RefreshCw /> {t("Réessayer")}
             </Button>
           </CardContent>
         </Card>
@@ -48,22 +49,22 @@ export function RequireModule({ module, children }: { module: ModuleName; childr
   }
   return (
     <>
-      <PageHeader title={item?.title ?? "Module"} />
+      <PageHeader title={item?.title ?? t("Module")} />
       <Card className="max-w-xl" data-testid="module-off">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <PowerOff className="size-4 text-muted-foreground" /> Module désactivé
+            <PowerOff className="size-4 text-muted-foreground" /> {t("Module désactivé")}
           </CardTitle>
           <CardDescription>
-            {moduleLabel[module]} n'est pas activé sur ce serveur.
-            {isAdmin ? " Vous pouvez l'activer sans redémarrage." : " Demandez à un administrateur de l'activer."}
+            {moduleLabel[module]} {t("n'est pas activé sur ce serveur.")}{" "}
+            {isAdmin ? t("Vous pouvez l'activer sans redémarrage.") : t("Demandez à un administrateur de l'activer.")}
           </CardDescription>
         </CardHeader>
         {isAdmin && (
           <CardContent>
             <Button asChild variant="outline">
               <Link to="/settings?tab=modules">
-                <Settings /> Paramètres &gt; Modules
+                <Settings /> {t("Paramètres > Modules")}
               </Link>
             </Button>
           </CardContent>

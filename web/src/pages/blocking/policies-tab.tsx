@@ -40,11 +40,11 @@ const kindOrder: Record<BlockTargetKind, number> = { network: 0, vlan: 1, interf
 function EffectBadge({ enabled }: { enabled: boolean }) {
   return enabled ? (
     <Badge variant="outline" className="border-destructive/40 text-destructive">
-      Bloquer
+      {t("Bloquer")}
     </Badge>
   ) : (
     <Badge variant="outline" className="border-success/40 text-success">
-      Ne pas bloquer
+      {t("Ne pas bloquer")}
     </Badge>
   )
 }
@@ -63,7 +63,7 @@ export function PoliciesTab() {
   const remove = useMutation({
     mutationFn: (id: string) => api.delete("/blocking/policies/{id}", { params: { id } }),
     onSuccess: () => {
-      toast.success("Règle supprimée.")
+      toast.success(t("Règle supprimée."))
       void qc.invalidateQueries({ queryKey: qk.blockPolicies })
     },
   })
@@ -79,14 +79,13 @@ export function PoliciesTab() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <p className="flex max-w-2xl items-start gap-2 text-sm text-muted-foreground">
           <Info className="mt-0.5 size-4 shrink-0" />
-          La règle la plus précise gagne : réseau client, puis VLAN, puis interface. Sinon : réglage par défaut. Une règle
-          limitée à certaines heures ne compte qu'à ces heures (heure du serveur).{" "}
+          {t("La règle la plus précise gagne : réseau client, puis VLAN, puis interface. Sinon : réglage par défaut. Une règle limitée à certaines heures ne compte qu'à ces heures (heure du serveur).")}{" "}
           {t("Une cible « Ne pas bloquer » échappe aussi aux services bloqués pour une cible plus large.")}
         </p>
         {perms.allowed("config.write") && (
           <WriteGuard>
             <Button onClick={() => setEditing({ policy: null })} data-shortcut="new" aria-keyshortcuts="n">
-              <Plus /> Ajouter une règle
+              <Plus /> {t("Ajouter une règle")}
             </Button>
           </WriteGuard>
         )}
@@ -100,10 +99,10 @@ export function PoliciesTab() {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="text-xs text-muted-foreground">Cible</TableHead>
-                <TableHead className="text-xs text-muted-foreground">Blocage</TableHead>
-                <TableHead className="text-xs text-muted-foreground">Horaires</TableHead>
-                <TableHead className="text-xs text-muted-foreground">Commentaire</TableHead>
+                <TableHead className="text-xs text-muted-foreground">{t("Cible")}</TableHead>
+                <TableHead className="text-xs text-muted-foreground">{t("Blocage")}</TableHead>
+                <TableHead className="text-xs text-muted-foreground">{t("Horaires")}</TableHead>
+                <TableHead className="text-xs text-muted-foreground">{t("Commentaire")}</TableHead>
                 <TableHead className="w-0" />
               </TableRow>
             </TableHeader>
@@ -126,21 +125,21 @@ export function PoliciesTab() {
                         {scheduleLabel(p.schedule)}
                       </span>
                     ) : (
-                      <span className="text-muted-foreground">Toujours</span>
+                      <span className="text-muted-foreground">{t("Toujours")}</span>
                     )}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">{p.comment || "—"}</TableCell>
                   <TableCell>
                     {canEdit && (
                       <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon-sm" aria-label={`Modifier ${label(p)}`} onClick={() => setEditing({ policy: p })}>
+                        <Button variant="ghost" size="icon-sm" aria-label={t("Modifier {name}", { name: label(p) })} onClick={() => setEditing({ policy: p })}>
                           <Pencil />
                         </Button>
                         <Button
                           variant="ghost"
                           size="icon-sm"
                           className="text-muted-foreground hover:text-destructive"
-                          aria-label={`Supprimer ${label(p)}`}
+                          aria-label={t("Supprimer {name}", { name: label(p) })}
                           onClick={() => setDeleting(p)}
                         >
                           <Trash2 />
@@ -152,11 +151,11 @@ export function PoliciesTab() {
               ))}
               <TableRow className="bg-muted/30 hover:bg-muted/30" data-testid="policy-default">
                 <TableCell>
-                  <span className="text-sm font-medium">Partout ailleurs</span>
+                  <span className="text-sm font-medium">{t("Partout ailleurs")}</span>
                 </TableCell>
                 <TableCell>{settings.data ? <EffectBadge enabled={settings.data.defaultEnabled !== false} /> : "—"}</TableCell>
                 <TableCell />
-                <TableCell className="text-sm text-muted-foreground">Réglage par défaut (onglet Réglages)</TableCell>
+                <TableCell className="text-sm text-muted-foreground">{t("Réglage par défaut (onglet Réglages)")}</TableCell>
                 <TableCell />
               </TableRow>
             </TableBody>
@@ -173,9 +172,9 @@ export function PoliciesTab() {
         <ConfirmDialog
           open={!!deleting}
           onOpenChange={(o) => !o && setDeleting(null)}
-          title={`Supprimer la règle pour ${label(deleting)} ?`}
-          description="Cette cible suivra ensuite une règle moins précise, ou le réglage par défaut."
-          confirmLabel="Supprimer"
+          title={t("Supprimer la règle pour {name} ?", { name: label(deleting) })}
+          description={t("Cette cible suivra ensuite une règle moins précise, ou le réglage par défaut.")}
+          confirmLabel={t("Supprimer")}
           destructive
           onConfirm={() => remove.mutateAsync(deleting.id ?? "")}
         />
@@ -213,7 +212,7 @@ function PolicyDialog({
     meta: { silent: true },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.blockPolicies })
-      toast.success(policy ? "Règle modifiée." : "Règle ajoutée.")
+      toast.success(policy ? t("Règle modifiée.") : t("Règle ajoutée."))
       onOpenChange(false)
     },
   })
@@ -261,11 +260,11 @@ function PolicyDialog({
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>{policy ? "Modifier la règle" : "Où bloquer ?"}</DialogTitle>
-            <DialogDescription>Choisissez une cible puis si le blocage s'y applique.</DialogDescription>
+            <DialogTitle>{policy ? t("Modifier la règle") : t("Où bloquer ?")}</DialogTitle>
+            <DialogDescription>{t("Choisissez une cible puis si le blocage s'y applique.")}</DialogDescription>
           </DialogHeader>
           <TargetFields form={form} set={set} error={err("target")} />
-          <Field label="Blocage" error={err("enabled")}>
+          <Field label={t("Blocage")} error={err("enabled")}>
             <RadioGroup value={form.enabled} onValueChange={(v) => set({ enabled: v as Form["enabled"] })} className="grid-cols-2">
               {(["on", "off"] as const).map((v) => (
                 <Label
@@ -277,7 +276,7 @@ function PolicyDialog({
                   )}
                 >
                   <RadioGroupItem value={v} id={`pol-${v}`} />
-                  {v === "on" ? "Bloquer" : "Ne pas bloquer"}
+                  {v === "on" ? t("Bloquer") : t("Ne pas bloquer")}
                 </Label>
               ))}
             </RadioGroup>
@@ -288,17 +287,17 @@ function PolicyDialog({
             err={err}
             after={t("Hors de ces heures, la règle suivante (moins précise) ou le réglage par défaut s'applique.")}
           />
-          <Field label="Commentaire (facultatif)" htmlFor="pol-comment" error={err("comment")}>
-            <Input id="pol-comment" value={form.comment} onChange={(e) => set({ comment: e.target.value })} placeholder="Ex. : pas de blocage pour le bureau" />
+          <Field label={t("Commentaire (facultatif)")} htmlFor="pol-comment" error={err("comment")}>
+            <Input id="pol-comment" value={form.comment} onChange={(e) => set({ comment: e.target.value })} placeholder={t("Ex. : pas de blocage pour le bureau")} />
           </Field>
           <FormError message={formError(save.error, ["targetKind", "target", "enabled", "comment", "schedule.days", "schedule.from", "schedule.to"])} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Annuler
+              {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}
-              {policy ? "Enregistrer" : "Ajouter"}
+              {policy ? t("Enregistrer") : t("Ajouter")}
             </Button>
           </DialogFooter>
         </form>

@@ -1,6 +1,7 @@
 import type { HistoryChange, HistoryEntry } from "@/api/types"
 import { actionLabel } from "@/pages/logs/audit-tab"
 import { errorMessage } from "./errors"
+import { PCT } from "./format"
 import { t } from "./i18n"
 
 /* Labels of the configuration history (pages/history). */
@@ -239,7 +240,7 @@ export function formatValue(table: string, name: string, v: unknown): string {
   if (typeof v === "boolean" || (flags.has(name) && typeof v === "number")) return v ? t("oui") : t("non")
   if (typeof v === "number") {
     if (name === "lease_time") return duration(v)
-    if (name === "alert_threshold") return `${v} %`
+    if (name === "alert_threshold") return `${v}${PCT}`
     return String(v)
   }
   if (typeof v === "string") return words[`${table}.${name}.${v}`] ?? (v === "" ? t("vide") : v)

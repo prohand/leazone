@@ -15,6 +15,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { useWritable } from "@/hooks/use-cluster"
 import { fieldError, formError } from "@/lib/errors"
 import { formatDuration, LOCALE } from "@/lib/format"
+import { t } from "@/lib/i18n"
 
 type Form = {
   heartbeatMs: string
@@ -49,12 +50,12 @@ function validate(f: Form): Record<string, string> {
   const fc = int(f.failCount)
   const lease = int(f.leaseMs)
   const delay = int(f.failbackDelaySec)
-  if (!(hb >= 100 && hb <= 10000)) e.heartbeatMs = "Entre 100 et 10 000 ms."
-  if (!(fc >= 2 && fc <= 20)) e.failCount = "Entre 2 et 20."
-  if (!(lease >= 2000 && lease <= 60000)) e.leaseMs = "Entre 2 000 et 60 000 ms."
-  else if (hb > 0 && fc > 0 && lease < hb * fc) e.leaseMs = `Au moins la durée de détection (${hb * fc} ms).`
+  if (!(hb >= 100 && hb <= 10000)) e.heartbeatMs = t("Entre 100 et 10 000 ms.")
+  if (!(fc >= 2 && fc <= 20)) e.failCount = t("Entre 2 et 20.")
+  if (!(lease >= 2000 && lease <= 60000)) e.leaseMs = t("Entre 2 000 et 60 000 ms.")
+  else if (hb > 0 && fc > 0 && lease < hb * fc) e.leaseMs = t("Au moins la durée de détection ({n} ms).", { n: hb * fc })
   // The delay is only shown (and used) in automatic mode.
-  if (f.failbackMode === "auto" && !(delay >= 0 && delay <= 86400)) e.failbackDelaySec = "Entre 0 et 86 400 s (24 h)."
+  if (f.failbackMode === "auto" && !(delay >= 0 && delay <= 86400)) e.failbackDelaySec = t("Entre 0 et 86 400 s (24 h).")
   return e
 }
 
@@ -91,7 +92,7 @@ export function SettingsCard({ view, isAdmin }: { view: ClusterView; isAdmin: bo
       qc.setQueryData(qk.clusterSettings, s)
       void qc.invalidateQueries({ queryKey: qk.cluster })
       setDirty(false)
-      toast.success("Réglages du cluster enregistrés.")
+      toast.success(t("Réglages du cluster enregistrés."))
     },
     onError: (e) => setErrors(Object.fromEntries(fields.map((k) => [k, fieldError(e, k) ?? ""]))),
   })
@@ -125,10 +126,10 @@ export function SettingsCard({ view, isAdmin }: { view: ClusterView; isAdmin: bo
   const body = (
     <CardContent className="space-y-6">
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Intervalle du heartbeat (ms)" htmlFor="cl-hb" help="Entre 100 et 10 000. Défaut : 1 000." error={errors.heartbeatMs}>
+        <Field label={t("Intervalle du heartbeat (ms)")} htmlFor="cl-hb" help={t("Entre 100 et 10 000. Défaut : 1 000.")} error={errors.heartbeatMs}>
           <Input id="cl-hb" type="number" inputMode="numeric" min={100} max={10000} step={100} value={form.heartbeatMs} onChange={(e) => set("heartbeatMs", e.target.value)} />
         </Field>
-        <Field label="Nombre d'échecs avant bascule" htmlFor="cl-fc" help="Entre 2 et 20. Défaut : 3." error={errors.failCount}>
+        <Field label={t("Nombre d'échecs avant bascule")} htmlFor="cl-fc" help={t("Entre 2 et 20. Défaut : 3.")} error={errors.failCount}>
           <Input id="cl-fc" type="number" inputMode="numeric" min={2} max={20} value={form.failCount} onChange={(e) => set("failCount", e.target.value)} />
         </Field>
       </div>
@@ -136,47 +137,47 @@ export function SettingsCard({ view, isAdmin }: { view: ClusterView; isAdmin: bo
         <Timer className="size-4 shrink-0 text-muted-foreground" />
         {Number.isFinite(detection) ? (
           <span>
-            Détection de panne en <strong>~{secs(detection)} s</strong> (heartbeat × échecs).
+            {t("Détection de panne en")} <strong>~{secs(detection)} s</strong> {t("(heartbeat × échecs).")}
           </span>
         ) : (
-          <span className="text-muted-foreground">Détection de panne : —</span>
+          <span className="text-muted-foreground">{t("Détection de panne : —")}</span>
         )}
       </p>
       <Field
-        label="Durée du bail témoin (ms)"
+        label={t("Durée du bail témoin (ms)")}
         htmlFor="cl-lease"
-        help="Temps pendant lequel le témoin garde le primaire sans nouvelles. Au moins la durée de détection. Défaut : 6 000."
+        help={t("Temps pendant lequel le témoin garde le primaire sans nouvelles. Au moins la durée de détection. Défaut : 6 000.")}
         error={errors.leaseMs}
       >
         <Input id="cl-lease" type="number" inputMode="numeric" min={2000} max={60000} step={500} value={form.leaseMs} onChange={(e) => set("leaseMs", e.target.value)} />
       </Field>
 
-      <Field label="Retour du primaire d'origine" error={errors.failbackMode}>
+      <Field label={t("Retour du primaire d'origine")} error={errors.failbackMode}>
         <RadioGroup value={form.failbackMode} onValueChange={(v) => set("failbackMode", v as Form["failbackMode"])}>
-          <Choice value="auto" id="fb-auto" label="Automatique" help="Il reprend la main après le délai, une fois sa synchro vérifiée." />
-          <Choice value="manual" id="fb-manual" label="Manuel" help="Avec le bouton « Rebasculer »." />
+          <Choice value="auto" id="fb-auto" label={t("Automatique")} help={t("Il reprend la main après le délai, une fois sa synchro vérifiée.")} />
+          <Choice value="manual" id="fb-manual" label={t("Manuel")} help={t("Avec le bouton « Rebasculer ».")} />
         </RadioGroup>
       </Field>
       {form.failbackMode === "auto" && (
         <Field
-          label="Délai avant le retour (s)"
+          label={t("Délai avant le retour (s)")}
           htmlFor="cl-delay"
-          help={Number.isFinite(delay) && delay >= 0 ? `= ${formatDuration(delay)} de synchro sans erreur. Défaut : 300 (5 min).` : "Défaut : 300 (5 min)."}
+          help={Number.isFinite(delay) && delay >= 0 ? t("= {d} de synchro sans erreur. Défaut : 300 (5 min).", { d: formatDuration(delay) }) : t("Défaut : 300 (5 min).")}
           error={errors.failbackDelaySec}
         >
           <Input id="cl-delay" type="number" inputMode="numeric" min={0} max={86400} step={30} value={form.failbackDelaySec} onChange={(e) => set("failbackDelaySec", e.target.value)} />
         </Field>
       )}
 
-      <Field label="Mode DHCP" error={errors.dhcpMode}>
+      <Field label={t("Mode DHCP")} error={errors.dhcpMode}>
         <RadioGroup value={form.dhcpMode} onValueChange={(v) => set("dhcpMode", v as Form["dhcpMode"])}>
           <Choice
             value="load-balancing"
             id="dhcp-lb"
-            label="Répartition 50/50 par client"
-            help="Chaque nœud répond à la moitié des clients. Si un nœud tombe, l'autre sert tout le monde."
+            label={t("Répartition 50/50 par client")}
+            help={t("Chaque nœud répond à la moitié des clients. Si un nœud tombe, l'autre sert tout le monde.")}
           />
-          <Choice value="active-passive" id="dhcp-ap" label="Le primaire sert tout" help="Le secondaire ne répond qu'après une bascule." />
+          <Choice value="active-passive" id="dhcp-ap" label={t("Le primaire sert tout")} help={t("Le secondaire ne répond qu'après une bascule.")} />
         </RadioGroup>
       </Field>
       <FormError message={formError(save.error, fields as unknown as string[])} />
@@ -187,8 +188,8 @@ export function SettingsCard({ view, isAdmin }: { view: ClusterView; isAdmin: bo
     <form onSubmit={submit} noValidate>
       <Card className="gap-4" data-testid="cluster-settings">
         <CardHeader>
-          <CardTitle>Réglages</CardTitle>
-          <CardDescription>Détection des pannes, retour du primaire d'origine et partage du DHCP. Appliqués aux deux nœuds.</CardDescription>
+          <CardTitle>{t("Réglages")}</CardTitle>
+          <CardDescription>{t("Détection des pannes, retour du primaire d'origine et partage du DHCP. Appliqués aux deux nœuds.")}</CardDescription>
         </CardHeader>
         {isAdmin && <ReadOnlyNote className="px-6" />}
         <fieldset disabled={!isAdmin || !writable} className="min-w-0">
@@ -208,11 +209,11 @@ export function SettingsCard({ view, isAdmin }: { view: ClusterView; isAdmin: bo
                   save.reset()
                 }}
               >
-                Annuler
+                {t("Annuler")}
               </Button>
               <Button type="submit" disabled={save.isPending || !dirty}>
                 {save.isPending && <Loader2 className="animate-spin" />}
-                Enregistrer
+                {t("Enregistrer")}
               </Button>
             </WriteGuard>
           </CardFooter>

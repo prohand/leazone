@@ -43,7 +43,6 @@ import { cn } from "@/lib/utils"
 import type { ClusterRole } from "@/api/types"
 import { LOCALE } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { t as translate } from "@/lib/i18n"
 
 /* Dashboard of this node: live figures from the /events stream (polling as a fallback). */
 
@@ -351,26 +350,30 @@ function TopCard({
           <p className="text-sm text-muted-foreground">{t("Rien pour l'instant.")}</p>
         ) : (
           <ol className="-mx-2 space-y-0.5">
-            {list.map((t, i) => (
-              <li key={t.name ?? i}>
+            {list.map((x, i) => (
+              <li key={x.name ?? i}>
                 <Link
-                  to={linkOf(t)}
-                  aria-label={translate((t.count ?? 0) > 1 ? "{l} ({n} requêtes)" : "{l} ({n} requête)", { l: linkLabel(t), n: fmtInt.format(t.count ?? 0) })}
+                  to={linkOf(x)}
+                  aria-label={
+                    (x.count ?? 0) > 1
+                      ? t("{l} ({n} requêtes)", { l: linkLabel(x), n: fmtInt.format(x.count ?? 0) })
+                      : t("{l} ({n} requête)", { l: linkLabel(x), n: fmtInt.format(x.count ?? 0) })
+                  }
                   className="group flex items-center gap-2 rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
                   <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-baseline gap-2">
-                      <span className={cn("truncate", sub?.(t) && "max-w-[70%] shrink-0", mono && "font-mono text-xs")} title={t.name}>
-                        {t.name}
+                      <span className={cn("truncate", sub?.(x) && "max-w-[70%] shrink-0", mono && "font-mono text-xs")} title={x.name}>
+                        {x.name}
                       </span>
-                      {sub?.(t) && <span className="truncate text-xs text-muted-foreground">{sub(t)}</span>}
+                      {sub?.(x) && <span className="truncate text-xs text-muted-foreground">{sub(x)}</span>}
                     </span>
                     <span className="mt-0.5 block h-1 w-full rounded-full bg-muted" aria-hidden>
-                      <span className={cn("block h-1 rounded-full", barClass)} style={{ width: `${((t.count ?? 0) / max) * 100}%` }} />
+                      <span className={cn("block h-1 rounded-full", barClass)} style={{ width: `${((x.count ?? 0) / max) * 100}%` }} />
                     </span>
                   </span>
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmtInt.format(t.count ?? 0)}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmtInt.format(x.count ?? 0)}</span>
                 </Link>
               </li>
             ))}
@@ -532,19 +535,19 @@ function TypesCard({ items, total, loading }: { items?: TopCount[]; total: numbe
           <p className="text-sm text-muted-foreground">{t("Rien pour l'instant.")}</p>
         ) : (
           <ul className="-mx-2 space-y-0.5">
-            {list.map((t) => (
-              <li key={t.name}>
+            {list.map((x) => (
+              <li key={x.name}>
                 <Link
-                  to={`/logs?tab=dns&period=24h&type=${encodeURIComponent(t.name ?? "")}`}
-                  aria-label={translate("Voir les requêtes {n} ({c})", { n: t.name ?? "", c: fmtInt.format(t.count ?? 0) })}
+                  to={`/logs?tab=dns&period=24h&type=${encodeURIComponent(x.name ?? "")}`}
+                  aria-label={t("Voir les requêtes {n} ({c})", { n: x.name ?? "", c: fmtInt.format(x.count ?? 0) })}
                   className="flex items-center gap-3 rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
-                  <span className="w-14 shrink-0 font-mono text-xs">{t.name}</span>
+                  <span className="w-14 shrink-0 font-mono text-xs">{x.name}</span>
                   <span className="h-1.5 flex-1 rounded-full bg-muted" aria-hidden>
-                    <span className="block h-1.5 rounded-full bg-series-1" style={{ width: `${((t.count ?? 0) / max) * 100}%` }} />
+                    <span className="block h-1.5 rounded-full bg-series-1" style={{ width: `${((x.count ?? 0) / max) * 100}%` }} />
                   </span>
-                  <span className="w-14 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmtInt.format(t.count ?? 0)}</span>
-                  <span className="w-12 shrink-0 text-right text-xs tabular-nums">{total ? formatPct(((t.count ?? 0) / total) * 100) : "—"}</span>
+                  <span className="w-14 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmtInt.format(x.count ?? 0)}</span>
+                  <span className="w-12 shrink-0 text-right text-xs tabular-nums">{total ? formatPct(((x.count ?? 0) / total) * 100) : "—"}</span>
                 </Link>
               </li>
             ))}

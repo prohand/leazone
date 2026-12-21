@@ -216,7 +216,7 @@ export function TimeChart({
             height={height}
             role="img"
             tabIndex={0}
-            aria-label={`${label}. Flèches gauche et droite pour lire les valeurs.`}
+            aria-label={t("{l}. Flèches gauche et droite pour lire les valeurs.", { l: label })}
             className="block touch-pan-y rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             onPointerMove={(e) => setHover(indexAt(e.clientX, e.currentTarget.getBoundingClientRect()))}
             onPointerDown={(e) => setHover(indexAt(e.clientX, e.currentTarget.getBoundingClientRect()))}
@@ -327,7 +327,7 @@ export function TimeChart({
                       {s.label}
                     </th>
                   ))}
-                  {showTotal && <th className="px-3 py-1.5 text-right font-medium">Total</th>}
+                  {showTotal && <th className="px-3 py-1.5 text-right font-medium">{t("Total")}</th>}
                 </tr>
               </thead>
               <tbody>
