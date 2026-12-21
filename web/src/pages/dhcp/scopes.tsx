@@ -25,6 +25,7 @@ import { WriteGuard } from "@/components/read-only"
 import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, fmtInt, scopeInputOf } from "@/lib/dhcp"
+import { t } from "@/lib/i18n"
 import { Dhcp6Card } from "./dhcp6-card"
 import { Dhcp6Scopes } from "./dhcp6-scopes"
 import { ScopeDialog } from "./scope-dialog"
@@ -70,14 +71,14 @@ export default function ScopesPage() {
       const fresh = await api.get("/dhcp/scopes/{id}", { params: { id } })
       return api.put("/dhcp/scopes/{id}", { params: { id }, body: scopeInputOf(fresh, { enabled: v.enabled }) })
     },
-    onSuccess: (_, v) => toast.success(v.enabled ? `Étendue « ${v.s.name} » activée.` : `Étendue « ${v.s.name} » désactivée.`),
+    onSuccess: (_, v) => toast.success(v.enabled ? t("Étendue « {n} » activée.", { n: v.s.name ?? "" }) : t("Étendue « {n} » désactivée.", { n: v.s.name ?? "" })),
     onSettled: refresh,
   })
   const undoToast = useUndoToast()
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteTracked("/dhcp/scopes/{id}", { params: { id } }),
     onSuccess: (entry) => {
-      undoToast("Étendue supprimée.", entry)
+      undoToast(t("Étendue supprimée."), entry)
       refresh()
       void qc.invalidateQueries({ queryKey: qk.zones })
     },
@@ -90,19 +91,19 @@ export default function ScopesPage() {
     () => [
       {
         accessorKey: "name",
-        header: ({ column }) => <SortHeader column={column} title="Nom" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Nom")} />,
         cell: ({ row }) => (
           <div>
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-medium">{row.original.name}</span>
               {row.original.enabled === false && (
-                <Badge variant="outline" className="border-warning/50 text-warning" title="Leazone ne répond plus aux clients de ce réseau.">
-                  désactivée
+                <Badge variant="outline" className="border-warning/50 text-warning" title={t("Leazone ne répond plus aux clients de ce réseau.")}>
+                  {t("désactivée")}
                 </Badge>
               )}
               {row.original.knownClientsOnly && (
-                <Badge variant="outline" title="Seuls les appareils réservés reçoivent une adresse.">
-                  clients connus
+                <Badge variant="outline" title={t("Seuls les appareils réservés reçoivent une adresse.")}>
+                  {t("clients connus")}
                 </Badge>
               )}
             </div>
@@ -129,14 +130,14 @@ export default function ScopesPage() {
       },
       {
         accessorKey: "network",
-        header: "Réseau",
+        header: t("Réseau"),
         meta: { className: "hidden @lg:table-cell" },
         cell: ({ row }) => <span className="font-mono text-sm">{row.original.network}</span>,
       },
       {
         id: "range",
         accessorFn: (s) => `${s.rangeStart} ${s.rangeEnd}`,
-        header: "Plage",
+        header: t("Plage"),
         enableSorting: false,
         meta: { className: "hidden @4xl:table-cell" },
         cell: ({ row }) => (
@@ -151,7 +152,7 @@ export default function ScopesPage() {
       {
         id: "mode",
         accessorFn: (s) => s.mode ?? "none",
-        header: ({ column }) => <SortHeader column={column} title="Mode" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Mode")} />,
         enableGlobalFilter: false,
         meta: { className: "hidden @2xl:table-cell" },
         cell: ({ row }) => <ModeBadge mode={row.original.mode} />,
@@ -159,14 +160,14 @@ export default function ScopesPage() {
       {
         id: "usage",
         accessorFn: (s) => s.usage?.percent ?? 0,
-        header: ({ column }) => <SortHeader column={column} title="Remplissage" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Remplissage")} />,
         enableGlobalFilter: false,
         meta: { className: "hidden @md:table-cell" },
         cell: ({ row }) => (
           <Link
             to={`/dhcp/scopes/${encodeURIComponent(row.original.id ?? "")}/map`}
             className="block rounded-md hover:bg-muted/60"
-            title="Carte des adresses"
+            title={t("Carte des adresses")}
           >
             <ScopeUsageLine usage={row.original.usage} compact />
           </Link>
@@ -175,7 +176,7 @@ export default function ScopesPage() {
       {
         id: "active",
         accessorFn: (s) => s.usage?.activeLeases ?? 0,
-        header: ({ column }) => <SortHeader column={column} title="Baux actifs" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Baux actifs")} />,
         enableGlobalFilter: false,
         meta: { className: "hidden @3xl:table-cell" },
         cell: ({ getValue }) => <span className="tabular-nums">{fmtInt.format(getValue() as number)}</span>,
@@ -183,7 +184,7 @@ export default function ScopesPage() {
       {
         id: "enabled",
         accessorFn: (s) => (s.enabled === false ? 0 : 1),
-        header: ({ column }) => <SortHeader column={column} title="Activée" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Activée")} />,
         enableGlobalFilter: false,
         cell: ({ row }) => {
           const s = row.original
@@ -193,13 +194,13 @@ export default function ScopesPage() {
               disabled={pendingId === s.id}
               // Turning a scope off stops the DHCP of a whole network: ask first.
               onCheckedChange={(v) => (v ? mutateToggle({ s, enabled: true }) : setDisabling(s))}
-              aria-label={`Étendue ${s.name} activée`}
+              aria-label={t("Étendue {n} activée", { n: s.name ?? "" })}
             />
           ) : s.enabled === false ? (
-            <Badge variant="outline">non</Badge>
+            <Badge variant="outline">{t("non")}</Badge>
           ) : (
             <Badge variant="outline" className="border-success/40 text-success">
-              oui
+              {t("oui")}
             </Badge>
           )
         },
@@ -215,30 +216,30 @@ export default function ScopesPage() {
             <div className="flex justify-end">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label={`Actions pour ${s.name}`}>
+                  <Button variant="ghost" size="icon-sm" aria-label={t("Actions pour {n}", { n: s.name ?? "" })}>
                     <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-52">
                   {canConfig && (
                     <DropdownMenuItem onSelect={() => setEditing({ scope: s })}>
-                      <Pencil /> Modifier
+                      <Pencil /> {t("Modifier")}
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuItem onSelect={() => navigate(`/dhcp/scopes/${encodeURIComponent(s.id ?? "")}/map`)}>
-                    <Grid3x3 /> Carte des adresses
+                    <Grid3x3 /> {t("Carte des adresses")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => navigate(`/dhcp/leases?scope=${encodeURIComponent(s.id ?? "")}`)}>
-                    <Timer /> Voir les baux
+                    <Timer /> {t("Voir les baux")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => navigate(`/dhcp/reservations?scope=${encodeURIComponent(s.id ?? "")}`)}>
-                    <BookmarkCheck /> Réservations
+                    <BookmarkCheck /> {t("Réservations")}
                   </DropdownMenuItem>
                   {canConfig && (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(s)}>
-                        <Trash2 /> Supprimer
+                        <Trash2 /> {t("Supprimer")}
                       </DropdownMenuItem>
                     </>
                   )}
@@ -257,13 +258,13 @@ export default function ScopesPage() {
   return (
     <>
       <PageHeader
-        title="Étendues"
-        description="Une étendue = un réseau et la plage d'adresses que Leazone y distribue."
+        title={t("Étendues")}
+        description={t("Une étendue = un réseau et la plage d'adresses que Leazone y distribue.")}
         actions={
           perms.allowed("config.write") && (
             <WriteGuard>
               <Button onClick={() => setEditing({ scope: null })} data-shortcut="new" aria-keyshortcuts="n">
-                <Plus /> Nouvelle étendue
+                <Plus /> {t("Nouvelle étendue")}
               </Button>
             </WriteGuard>
           )
@@ -273,12 +274,12 @@ export default function ScopesPage() {
       {empty ? (
         <EmptyState
           icon={Network}
-          title="Aucune étendue"
-          description="Créez une étendue pour que Leazone donne des adresses IP aux appareils d'un réseau ou d'un VLAN."
+          title={t("Aucune étendue")}
+          description={t("Créez une étendue pour que Leazone donne des adresses IP aux appareils d'un réseau ou d'un VLAN.")}
           action={
             canConfig && (
               <Button onClick={() => setEditing({ scope: null })}>
-                <Plus /> Nouvelle étendue
+                <Plus /> {t("Nouvelle étendue")}
               </Button>
             )
           }
@@ -294,9 +295,9 @@ export default function ScopesPage() {
             onRetry={() => void list.refetch()}
             retrying={list.isFetching}
             getRowId={(s) => s.id ?? s.name ?? ""}
-            searchPlaceholder="Rechercher une étendue, un réseau…"
+            searchPlaceholder={t("Rechercher une étendue, un réseau…")}
             initialSorting={[{ id: "vlan", desc: false }]}
-            empty="Aucune étendue."
+            empty={t("Aucune étendue.")}
             onRowClick={(s) =>
               canConfig ? setEditing({ scope: s }) : navigate(`/dhcp/leases?scope=${encodeURIComponent(s.id ?? "")}`)
             }
@@ -316,14 +317,12 @@ export default function ScopesPage() {
         <ConfirmDialog
           open={!!deleting}
           onOpenChange={(o) => !o && setDeleting(null)}
-          title={`Supprimer l'étendue « ${deleting.name} » ?`}
-          description={
-            <>
-              Ses réservations et ses baux sont supprimés aussi ({activeLeasesLabel(deleting.usage?.activeLeases ?? 0)}). Les
-              clients perdront leur adresse au prochain renouvellement. Une confirmation d'identité est demandée.
-            </>
-          }
-          confirmLabel="Supprimer"
+          title={t("Supprimer l'étendue « {n} » ?", { n: deleting.name ?? "" })}
+          description={t(
+            "Ses réservations et ses baux sont supprimés aussi ({l}). Les clients perdront leur adresse au prochain renouvellement. Une confirmation d'identité est demandée.",
+            { l: activeLeasesLabel(deleting.usage?.activeLeases ?? 0) },
+          )}
+          confirmLabel={t("Supprimer")}
           destructive
           onConfirm={() => remove.mutateAsync(deleting.id ?? "")}
         />
@@ -332,14 +331,12 @@ export default function ScopesPage() {
         <ConfirmDialog
           open={!!disabling}
           onOpenChange={(o) => !o && setDisabling(null)}
-          title={`Désactiver l'étendue « ${disabling.name} » ?`}
-          description={
-            <>
-              Leazone ne répondra plus aux clients du réseau {disabling.network} : ils ne pourront plus obtenir ni renouveler
-              d'adresse ({activeLeasesLabel(disabling.usage?.activeLeases ?? 0)} en ce moment). Les réservations sont conservées.
-            </>
-          }
-          confirmLabel="Désactiver"
+          title={t("Désactiver l'étendue « {n} » ?", { n: disabling.name ?? "" })}
+          description={t(
+            "Leazone ne répondra plus aux clients du réseau {r} : ils ne pourront plus obtenir ni renouveler d'adresse ({l} en ce moment). Les réservations sont conservées.",
+            { r: disabling.network ?? "", l: activeLeasesLabel(disabling.usage?.activeLeases ?? 0) },
+          )}
+          confirmLabel={t("Désactiver")}
           destructive
           onConfirm={() => toggle.mutateAsync({ s: disabling, enabled: false })}
         />

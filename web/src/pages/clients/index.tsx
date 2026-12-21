@@ -35,7 +35,7 @@ import { dhcpEventClass, dhcpEventShort, dnsSourceClass, dnsSourceLabel, fmtInt,
 import { useModules } from "@/lib/modules"
 import { useCustomTitle } from "@/lib/page-title"
 import { cn } from "@/lib/utils"
-import { t } from "@/lib/i18n"
+import { t, tr } from "@/lib/i18n"
 import { DeviceDialog, RandomMacBadge, TagList } from "@/pages/devices/device-dialog"
 import { WakeButton } from "./wake-button"
 
@@ -114,14 +114,14 @@ export default function ClientPage() {
   const release = useMutation({
     mutationFn: (l: Lease) => api.delete("/dhcp/leases/{scope}/{ip}", { params: { scope: l.scopeId ?? "", ip: l.ip ?? "" } }),
     onSuccess: (_, l) => {
-      toast.success(`Bail ${l.ip} libéré.`)
+      toast.success(t("Bail {ip} libéré.", { ip: l.ip ?? "" }))
       refresh()
     },
   })
   const reserve = useMutation({
     mutationFn: (l: Lease) => api.post("/dhcp/leases/{scope}/{ip}/reserve", { params: { scope: l.scopeId ?? "", ip: l.ip ?? "" } }),
     onSuccess: (_, l) => {
-      toast.success(`${l.ip} est maintenant réservée.`)
+      toast.success(t("{ip} est maintenant réservée.", { ip: l.ip ?? "" }))
       refresh()
     },
   })
@@ -130,11 +130,11 @@ export default function ClientPage() {
     return (
       <EmptyState
         icon={CircleHelp}
-        title="Client inconnu"
-        description="L'adresse de cette page n'est ni une adresse MAC ni une IP."
+        title={t("Client inconnu")}
+        description={t("L'adresse de cette page n'est ni une adresse MAC ni une IP.")}
         action={
           <Button asChild variant="outline">
-            <Link to="/dhcp/leases">Voir les baux</Link>
+            <Link to="/dhcp/leases">{t("Voir les baux")}</Link>
           </Button>
         }
       />
@@ -152,17 +152,17 @@ export default function ClientPage() {
     <>
       <Button asChild variant="ghost" size="sm" className="mb-2 -ml-2 text-muted-foreground">
         <Link to="/dhcp/leases">
-          <ArrowLeft /> Baux
+          <ArrowLeft /> {t("Baux")}
         </Link>
       </Button>
       <PageHeader
         title={name || mac || ip || "Client"}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            {(lease ?? lease6) ? <LeaseStateBadge state={(lease ?? lease6).state} /> : <Badge variant="outline">sans bail</Badge>}
+            {(lease ?? lease6) ? <LeaseStateBadge state={(lease ?? lease6).state} /> : <Badge variant="outline">{t("sans bail")}</Badge>}
             {reservation && (
               <Badge variant="outline" className="border-brand/40 text-brand">
-                réservé
+                {t("réservé")}
               </Badge>
             )}
             {info?.randomMac && <RandomMacBadge />}
@@ -184,17 +184,17 @@ export default function ClientPage() {
             )}
             {lease && !reservation && lease.mac && perms.can("leases.write") && (
               <Button variant="outline" size="sm" disabled={reserve.isPending} onClick={() => reserve.mutate(lease)}>
-                <BookmarkPlus /> Réserver cette IP
+                <BookmarkPlus /> {t("Réserver cette IP")}
               </Button>
             )}
             {reservation && (
               <Button variant="outline" size="sm" onClick={() => navigate(`/dhcp/reservations?scope=${encodeURIComponent(reservation.scopeId)}`)}>
-                <BookmarkCheck /> Voir la réservation
+                <BookmarkCheck /> {t("Voir la réservation")}
               </Button>
             )}
             {lease && live && perms.can("leases.release") && (
               <Button variant="outline" size="sm" onClick={() => setReleasing(true)}>
-                <Unplug /> Libérer
+                <Unplug /> {t("Libérer")}
               </Button>
             )}
           </>
@@ -205,7 +205,7 @@ export default function ClientPage() {
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <MonitorSmartphone className="size-4" /> Appareil
+              <MonitorSmartphone className="size-4" /> {t("Appareil")}
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -213,21 +213,21 @@ export default function ClientPage() {
               <Field label="IP" value={ip} mono copy />
               <Field label="MAC" value={mac} mono copy />
               {info?.manufacturer && <Field label={t("Fabricant")} value={info.manufacturer} />}
-              {lease?.clientId && <Field label="Id. client" value={lease.clientId} mono />}
-              <Field label="Nom d'hôte" value={lease?.hostname || reservation?.hostname || lease6?.hostname} />
-              {lease?.dnsName && <Field label="Nom DNS" value={lease.dnsName.replace(/\.$/, "")} mono copy />}
+              {lease?.clientId && <Field label={t("Id. client")} value={lease.clientId} mono />}
+              <Field label={t("Nom d'hôte")} value={lease?.hostname || reservation?.hostname || lease6?.hostname} />
+              {lease?.dnsName && <Field label={t("Nom DNS")} value={lease.dnsName.replace(/\.$/, "")} mono copy />}
               {lease && (
                 <>
-                  <Field label="Bail depuis" value={formatDateTime(lease.starts)} />
-                  <Field label="Fin du bail" value={`${formatDateTime(lease.ends)} (${formatRelativeShort(lease.ends)})`} />
-                  <Field label="Arrivée" value={lease.giaddr ? `relais ${lease.giaddr}` : "directe"} />
+                  <Field label={t("Bail depuis")} value={formatDateTime(lease.starts)} />
+                  <Field label={t("Fin du bail")} value={`${formatDateTime(lease.ends)} (${formatRelativeShort(lease.ends)})`} />
+                  <Field label={t("Arrivée")} value={lease.giaddr ? t("relais {ip}", { ip: lease.giaddr }) : tr("directe", "direct")} />
                   {lease.circuitId && <Field label="Circuit-id" value={lease.circuitId} mono />}
                   {lease.remoteId && <Field label="Remote-id" value={lease.remoteId} mono />}
-                  {lease.servedBy && <Field label="Nœud" value={lease.servedBy} />}
+                  {lease.servedBy && <Field label={t("Nœud")} value={lease.servedBy} />}
                 </>
               )}
               {device.data?.firstSeen && (
-                <Field label="Premier bail" value={`${formatDateTime(device.data.firstSeen)} (${formatRelativeShort(device.data.firstSeen)})`} />
+                <Field label={t("Premier bail")} value={`${formatDateTime(device.data.firstSeen)} (${formatRelativeShort(device.data.firstSeen)})`} />
               )}
               {info?.lastSeen && <Field label={t("Dernière activité")} value={`${formatDateTime(info.lastSeen)} (${formatRelativeShort(info.lastSeen)})`} />}
               {reservation?.description && <Field label={t("Réservation")} value={reservation.description} />}
@@ -239,7 +239,7 @@ export default function ClientPage() {
             )}
             {!lease && !reservation && !lease6 && (
               <p className="mt-4 text-sm text-muted-foreground">
-                Aucun bail ni réservation pour ce client. Il a peut-être une IP fixe, ou son bail a expiré il y a plus de 24 h.
+                {t("Aucun bail ni réservation pour ce client. Il a peut-être une IP fixe, ou son bail a expiré il y a plus de 24 h.")}
               </p>
             )}
           </CardContent>
@@ -248,24 +248,26 @@ export default function ClientPage() {
         <Card className="lg:col-span-3">
           <CardHeader className="flex flex-row items-start justify-between gap-2">
             <div className="space-y-1.5">
-              <CardTitle className="text-base">Domaines les plus demandés</CardTitle>
-              <CardDescription>Sur ses {fmtInt.format(dnsItems.length)} dernières requêtes DNS (ce nœud).</CardDescription>
+              <CardTitle className="text-base">{t("Domaines les plus demandés")}</CardTitle>
+              <CardDescription>
+                {t("Sur ses {n} dernières requêtes DNS (ce nœud).", { n: fmtInt.format(dnsItems.length) })}
+              </CardDescription>
             </div>
             {ip && (
               <Button asChild variant="ghost" size="sm">
                 <Link to={`/logs?tab=dns&client=${encodeURIComponent(ip)}`}>
-                  <SearchCode /> Journal complet
+                  <SearchCode /> {t("Journal complet")}
                 </Link>
               </Button>
             )}
           </CardHeader>
           <CardContent>
             {dnsLogOff ? (
-              <p className="text-sm text-muted-foreground">Le journal des requêtes DNS est coupé (Journaux &gt; Réglages).</p>
+              <p className="text-sm text-muted-foreground">{t("Le journal des requêtes DNS est coupé (Journaux > Réglages).")}</p>
             ) : !ip ? (
-              <p className="text-sm text-muted-foreground">IP inconnue : pas de requêtes à montrer.</p>
+              <p className="text-sm text-muted-foreground">{t("IP inconnue : pas de requêtes à montrer.")}</p>
             ) : (
-              <BarList items={top} loading={dns.isPending} empty="Aucune requête récente de ce client." />
+              <BarList items={top} loading={dns.isPending} empty={t("Aucune requête récente de ce client.")} />
             )}
           </CardContent>
         </Card>
@@ -274,7 +276,7 @@ export default function ClientPage() {
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Card className="min-w-0">
           <CardHeader>
-            <CardTitle className="text-base">Dernières requêtes DNS</CardTitle>
+            <CardTitle className="text-base">{t("Dernières requêtes DNS")}</CardTitle>
           </CardHeader>
           <CardContent>
             <DnsMini items={dnsItems.slice(0, 15)} loading={!!ip && dns.isPending} />
@@ -282,11 +284,11 @@ export default function ClientPage() {
         </Card>
         <Card className="min-w-0">
           <CardHeader className="flex flex-row items-start justify-between gap-2">
-            <CardTitle className="text-base">Historique DHCP</CardTitle>
+            <CardTitle className="text-base">{t("Historique DHCP")}</CardTitle>
             {logKey && (
               <Button asChild variant="ghost" size="sm">
                 <Link to={`/logs?tab=dhcp&q=${encodeURIComponent(logKey)}`}>
-                  <History /> Tout voir
+                  <History /> {t("Tout voir")}
                 </Link>
               </Button>
             )}
@@ -299,12 +301,12 @@ export default function ClientPage() {
           <Card className="min-w-0">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
-                <ShieldBan className="size-4" /> Domaines bloqués
+                <ShieldBan className="size-4" /> {t("Domaines bloqués")}
               </CardTitle>
-              <CardDescription>Sur ses 100 derniers blocages.</CardDescription>
+              <CardDescription>{t("Sur ses 100 derniers blocages.")}</CardDescription>
             </CardHeader>
             <CardContent>
-              <BarList items={topBlocked} loading={blocked.isPending} empty="Rien de bloqué récemment." tone="warning" />
+              <BarList items={topBlocked} loading={blocked.isPending} empty={t("Rien de bloqué récemment.")} tone="warning" />
             </CardContent>
           </Card>
         )}
@@ -337,16 +339,16 @@ export default function ClientPage() {
         {mine.length > 1 && (
           <Card className="min-w-0">
             <CardHeader>
-              <CardTitle className="text-base">Autres baux (24 h)</CardTitle>
+              <CardTitle className="text-base">{t("Autres baux (24 h)")}</CardTitle>
             </CardHeader>
             <CardContent>
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>IP</TableHead>
-                    <TableHead>Étendue</TableHead>
-                    <TableHead>État</TableHead>
-                    <TableHead>Fin</TableHead>
+                    <TableHead>{t("Étendue")}</TableHead>
+                    <TableHead>{t("État")}</TableHead>
+                    <TableHead>{t("Fin")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -372,9 +374,9 @@ export default function ClientPage() {
         <ConfirmDialog
           open={releasing}
           onOpenChange={setReleasing}
-          title={`Libérer ${lease.ip} ?`}
-          description="À son prochain renouvellement, le client reçoit un refus et redemande une adresse."
-          confirmLabel="Libérer"
+          title={t("Libérer {ip} ?", { ip: lease.ip ?? "" })}
+          description={t("À son prochain renouvellement, le client reçoit un refus et redemande une adresse.")}
+          confirmLabel={t("Libérer")}
           destructive
           onConfirm={() => release.mutateAsync(lease)}
         />
@@ -391,14 +393,14 @@ function Field({ label, value, mono, copy }: { label: string; value?: string | n
         <span className="truncate" title={value ?? undefined}>
           {value || "—"}
         </span>
-        {copy && value && <CopyButton value={value} iconOnly variant="ghost" size="icon-sm" label={`Copier ${label}`} />}
+        {copy && value && <CopyButton value={value} iconOnly variant="ghost" size="icon-sm" label={t("Copier {n}", { n: label })} />}
       </dd>
     </>
   )
 }
 
 function BarList({ items, loading, empty, tone }: { items: [string, number][]; loading: boolean; empty: string; tone?: "warning" }) {
-  if (loading) return <p className="text-sm text-muted-foreground">Chargement…</p>
+  if (loading) return <p className="text-sm text-muted-foreground">{t("Chargement…")}</p>
   if (items.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>
   const max = items[0][1]
   return (
@@ -421,17 +423,17 @@ function BarList({ items, loading, empty, tone }: { items: [string, number][]; l
 }
 
 function DnsMini({ items, loading }: { items: DnsLogEntry[]; loading: boolean }) {
-  if (loading) return <p className="text-sm text-muted-foreground">Chargement…</p>
-  if (items.length === 0) return <p className="text-sm text-muted-foreground">Aucune requête.</p>
+  if (loading) return <p className="text-sm text-muted-foreground">{t("Chargement…")}</p>
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucune requête.")}</p>
   return (
     <Table>
       <TableBody>
         {items.map((e) => {
-          const t = logTime(e.time)
+          const at = logTime(e.time)
           return (
             <TableRow key={e.id}>
-              <TableCell className="w-16 text-xs whitespace-nowrap text-muted-foreground" title={t.title}>
-                {t.short}
+              <TableCell className="w-16 text-xs whitespace-nowrap text-muted-foreground" title={at.title}>
+                {at.short}
               </TableCell>
               <TableCell className="max-w-56 truncate font-mono text-xs" title={e.name}>
                 {e.name}
@@ -457,17 +459,17 @@ function DnsMini({ items, loading }: { items: DnsLogEntry[]; loading: boolean })
 }
 
 function DhcpMini({ items, loading }: { items: DhcpLogEntry[]; loading: boolean }) {
-  if (loading) return <p className="text-sm text-muted-foreground">Chargement…</p>
-  if (items.length === 0) return <p className="text-sm text-muted-foreground">Aucun événement.</p>
+  if (loading) return <p className="text-sm text-muted-foreground">{t("Chargement…")}</p>
+  if (items.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucun événement.")}</p>
   return (
     <Table>
       <TableBody>
         {items.map((e) => {
-          const t = logTime(e.time)
+          const at = logTime(e.time)
           return (
             <TableRow key={e.id}>
-              <TableCell className="w-16 text-xs whitespace-nowrap text-muted-foreground" title={t.title}>
-                {t.short}
+              <TableCell className="w-16 text-xs whitespace-nowrap text-muted-foreground" title={at.title}>
+                {at.short}
               </TableCell>
               <TableCell>
                 {e.event && (

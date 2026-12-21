@@ -20,6 +20,7 @@ import { clientPath } from "@/lib/clients"
 import { downloadCsv, fileDate } from "@/lib/csv"
 import { ipToInt } from "@/lib/dhcp"
 import { formatDateTime, formatRelative } from "@/lib/format"
+import { t, tr } from "@/lib/i18n"
 import { Reservations6 } from "./dhcp6-reservations"
 import { ReservationDialog } from "./reservation-dialog"
 import { ReservationImportDialog } from "./reservation-import-dialog"
@@ -69,7 +70,7 @@ export default function ReservationsPage() {
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteTracked("/dhcp/reservations/{id}", { params: { id } }),
     onSuccess: (entry) => {
-      undoToast("Réservation supprimée.", entry)
+      undoToast(t("Réservation supprimée."), entry)
       void qc.invalidateQueries({ queryKey: qk.dhcp })
       void qc.invalidateQueries({ queryKey: qk.vlans })
     },
@@ -94,16 +95,16 @@ export default function ReservationsPage() {
       {
         id: "client",
         accessorFn: (r) => `${r.mac ?? ""} ${r.clientId ?? ""}`,
-        header: "MAC / identifiant",
+        header: t("MAC / identifiant"),
         enableSorting: false,
         meta: { className: "hidden @lg:table-cell" },
         cell: ({ row }) =>
           row.original.mac ? (
-            <Link to={clientPath(row.original)} className="font-mono text-xs hover:underline" title="Fiche du client">
+            <Link to={clientPath(row.original)} className="font-mono text-xs hover:underline" title={t("Fiche du client")}>
               {row.original.mac}
             </Link>
           ) : (
-            <span className="font-mono text-xs" title="Identifiant client (option 61)">
+            <span className="font-mono text-xs" title={t("Identifiant client (option 61)")}>
               id {row.original.clientId}
             </span>
           ),
@@ -111,18 +112,18 @@ export default function ReservationsPage() {
       {
         id: "hostname",
         accessorFn: (r) => r.hostname ?? "",
-        header: ({ column }) => <SortHeader column={column} title="Nom d'hôte" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Nom d'hôte")} />,
         cell: ({ row }) => (
           <div className="flex flex-wrap items-center gap-1.5">
             {row.original.hostname || <span className="text-muted-foreground">—</span>}
             {hasBoot(row.original) && (
-              <Badge variant="outline" title="Démarrage réseau ou options propres à cet appareil">
+              <Badge variant="outline" title={t("Démarrage réseau ou options propres à cet appareil")}>
                 options
               </Badge>
             )}
             {disabledScopes.has(row.original.scopeId) && (
               <Badge variant="outline" className="border-warning/50 text-warning @2xl:hidden">
-                étendue désactivée
+                {t("étendue désactivée")}
               </Badge>
             )}
           </div>
@@ -131,14 +132,14 @@ export default function ReservationsPage() {
       {
         id: "scope",
         accessorFn: (r) => r.scopeName ?? "",
-        header: ({ column }) => <SortHeader column={column} title="Étendue" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Étendue")} />,
         meta: { className: "hidden @2xl:table-cell" },
         cell: ({ row }) => (
           <div className="flex flex-wrap items-center gap-1.5">
             {row.original.scopeName}
             {disabledScopes.has(row.original.scopeId) && (
-              <Badge variant="outline" className="border-warning/50 text-warning" title="L'étendue ne sert plus aucun client.">
-                désactivée
+              <Badge variant="outline" className="border-warning/50 text-warning" title={t("L'étendue ne sert plus aucun client.")}>
+                {t("désactivée")}
               </Badge>
             )}
           </div>
@@ -157,7 +158,7 @@ export default function ReservationsPage() {
       {
         id: "createdAt",
         accessorFn: (r) => (r.createdAt ? new Date(r.createdAt).getTime() : 0),
-        header: ({ column }) => <SortHeader column={column} title="Créée" />,
+        header: ({ column }) => <SortHeader column={column} title={t("Créée")} />,
         enableGlobalFilter: false,
         meta: { className: "hidden @4xl:table-cell" },
         cell: ({ row }) => (
@@ -175,13 +176,13 @@ export default function ReservationsPage() {
               enableGlobalFilter: false,
               cell: ({ row }) => (
                 <div className="flex justify-end gap-1">
-                  <Button variant="ghost" size="icon-sm" aria-label={`Modifier ${row.original.ip}`} onClick={() => setEditing({ r: row.original })}>
+                  <Button variant="ghost" size="icon-sm" aria-label={t("Modifier {n}", { n: row.original.ip ?? "" })} onClick={() => setEditing({ r: row.original })}>
                     <Pencil />
                   </Button>
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`Supprimer ${row.original.ip}`}
+                    aria-label={t("Supprimer {n}", { n: row.original.ip ?? "" })}
                     className="text-muted-foreground hover:text-destructive"
                     onClick={() => setDeleting(row.original)}
                   >
@@ -202,8 +203,8 @@ export default function ReservationsPage() {
   return (
     <>
       <PageHeader
-        title="Réservations"
-        description="Appareils qui reçoivent toujours la même adresse IP."
+        title={t("Réservations")}
+        description={t("Appareils qui reçoivent toujours la même adresse IP.")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -213,19 +214,19 @@ export default function ReservationsPage() {
                 exportReservations(list.data?.items ?? [], scopeItems, scope ? scopeItems.find((s) => s.id === scope)?.name : undefined)
               }
             >
-              <Download /> Exporter CSV
+              <Download /> {t("Exporter CSV")}
             </Button>
             {perms.allowed("leases.write") && (
               <WriteGuard>
                 <Button variant="outline" onClick={() => setImporting(true)}>
-                  <FileUp /> Importer CSV
+                  <FileUp /> {t("Importer CSV")}
                 </Button>
               </WriteGuard>
             )}
             {perms.allowed("leases.write") && (
               <WriteGuard>
                 <Button onClick={() => setEditing({ r: null })} data-shortcut="new" aria-keyshortcuts="n">
-                  <Plus /> Nouvelle réservation
+                  <Plus /> {t("Nouvelle réservation")}
                 </Button>
               </WriteGuard>
             )}
@@ -235,12 +236,12 @@ export default function ReservationsPage() {
       {empty ? (
         <EmptyState
           icon={BookmarkCheck}
-          title="Aucune réservation"
-          description="Réservez une adresse pour une imprimante, un NAS ou une caméra. Astuce : depuis la page Baux, « Convertir en réservation » le fait en un clic."
+          title={t("Aucune réservation")}
+          description={t("Réservez une adresse pour une imprimante, un NAS ou une caméra. Astuce : depuis la page Baux, « Convertir en réservation » le fait en un clic.")}
           action={
             canWrite && (
               <Button onClick={() => setEditing({ r: null })}>
-                <Plus /> Nouvelle réservation
+                <Plus /> {t("Nouvelle réservation")}
               </Button>
             )
           }
@@ -259,10 +260,10 @@ export default function ReservationsPage() {
             bulkActions={(selected, clear) => (
               <BulkDeleteButton
                 items={selected}
-                title={(n) => `Supprimer ${n} réservation${n > 1 ? "s" : ""} ?`}
-                description="Ces appareils pourront recevoir une autre adresse à leur prochain renouvellement."
+                title={(n) => tr(`Supprimer ${n} réservation${n > 1 ? "s" : ""} ?`, `Delete ${n} reservation${n === 1 ? "" : "s"}?`)}
+                description={t("Ces appareils pourront recevoir une autre adresse à leur prochain renouvellement.")}
                 remove={(r) => api.delete("/dhcp/reservations/{id}", { params: { id: r.id ?? "" } })}
-                summary={(n) => `${n} réservation${n > 1 ? "s" : ""} supprimée${n > 1 ? "s" : ""}.`}
+                summary={(n) => tr(`${n} réservation${n > 1 ? "s" : ""} supprimée${n > 1 ? "s" : ""}.`, `${n} reservation${n === 1 ? "" : "s"} deleted.`)}
                 onSettled={() => {
                   void qc.invalidateQueries({ queryKey: qk.dhcp })
                   void qc.invalidateQueries({ queryKey: qk.vlans })
@@ -271,9 +272,9 @@ export default function ReservationsPage() {
               />
             )}
             getRowId={(r) => r.id ?? `${r.scopeId}/${r.ip}`}
-            searchPlaceholder="IP, MAC, nom…"
+            searchPlaceholder={t("IP, MAC, nom…")}
             initialSorting={[{ id: "ip", desc: false }]}
-            empty="Aucune réservation dans cette étendue."
+            empty={t("Aucune réservation dans cette étendue.")}
             onRowClick={canWrite ? (r) => setEditing({ r }) : undefined}
             toolbar={
               <Select
@@ -290,12 +291,12 @@ export default function ReservationsPage() {
                   )
                 }
               >
-                <SelectTrigger className="w-48" aria-label="Filtrer par étendue">
+                <SelectTrigger className="w-48" aria-label={t("Filtrer par étendue")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Toutes les étendues</SelectItem>
-                  {scope && !scopeItems.some((s) => s.id === scope) && <SelectItem value={scope}>Étendue {scope}</SelectItem>}
+                  <SelectItem value="all">{t("Toutes les étendues")}</SelectItem>
+                  {scope && !scopeItems.some((s) => s.id === scope) && <SelectItem value={scope}>{t("Étendue {id}", { id: scope })}</SelectItem>}
                   {scopeItems.map((s) => (
                     <SelectItem key={s.id} value={s.id ?? ""}>
                       {s.name}
@@ -326,9 +327,11 @@ export default function ReservationsPage() {
         <ConfirmDialog
           open={!!deleting}
           onOpenChange={(o) => !o && setDeleting(null)}
-          title={`Supprimer la réservation de ${deleting.ip} ?`}
-          description={`${deleting.hostname || deleting.mac || deleting.clientId} pourra recevoir une autre adresse à son prochain renouvellement.`}
-          confirmLabel="Supprimer"
+          title={t("Supprimer la réservation de {ip} ?", { ip: deleting.ip ?? "" })}
+          description={t("{n} pourra recevoir une autre adresse à son prochain renouvellement.", {
+            n: deleting.hostname || deleting.mac || deleting.clientId || "",
+          })}
+          confirmLabel={t("Supprimer")}
           destructive
           onConfirm={() => remove.mutateAsync(deleting.id ?? "")}
         />

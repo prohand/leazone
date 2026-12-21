@@ -16,7 +16,7 @@ import { usePermissions } from "@/hooks/use-cluster"
 import { fieldError, formError } from "@/lib/errors"
 import { formatRelative } from "@/lib/format"
 import { countLabel, fmtInt } from "@/lib/dhcp"
-import { t } from "@/lib/i18n"
+import { t, tr } from "@/lib/i18n"
 import { useSyncedForm } from "@/lib/synced-form"
 
 /** "a, b c" -> ["a", "b", "c"] */
@@ -64,7 +64,7 @@ export function Dhcp6Card() {
     onSuccess: (v) => {
       qc.setQueryData(qk.dhcp6, v)
       setForm(toForm(v.settings))
-      toast.success(v.settings.enabled ? "DHCPv6 enregistré et actif." : "DHCPv6 enregistré (désactivé).")
+      toast.success(v.settings.enabled ? t("DHCPv6 enregistré et actif.") : t("DHCPv6 enregistré (désactivé)."))
     },
   })
 
@@ -100,26 +100,28 @@ export function Dhcp6Card() {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span className="flex items-center gap-2">
                 <StatusDot tone={st.listening ? "ok" : "error"} />
-                {st.listening ? `Écoute sur le port UDP ${st.port}` : "N'écoute pas"}
+                {st.listening ? t("Écoute sur le port UDP {p}", { p: st.port }) : t("N'écoute pas")}
               </span>
-              <span>{countLabel(st.answered, "réponse", "réponses")}</span>
+              <span>{countLabel(st.answered, t("réponse"), t("réponses"))}</span>
               {st.assigned > 0 && <span>{t("Réponses avec adresse : {n}", { n: fmtInt.format(st.assigned) })}</span>}
               {st.stateful > 0 && (
                 <span
                   className="text-muted-foreground"
                   title={t("Solicit, Request… : aucune étendue IPv6 pour ce réseau, ou client servi par l'autre nœud")}
                 >
-                  {countLabel(st.stateful, "demande d'adresse ignorée", "demandes d'adresse ignorées")}
+                  {countLabel(st.stateful, t("demande d'adresse ignorée"), t("demandes d'adresse ignorées"))}
                 </span>
               )}
-              <span className="text-muted-foreground">Dernière demande : {st.lastRequest ? formatRelative(st.lastRequest) : "aucune"}</span>
+              <span className="text-muted-foreground">
+                {t("Dernière demande : {d}", { d: st.lastRequest ? formatRelative(st.lastRequest) : t("aucune") })}
+              </span>
             </div>
             {st.error && <p className="text-destructive">{st.error}</p>}
             {(st.interfaces ?? [])
               .filter((i) => i.error)
               .map((i) => (
                 <p key={i.name} className="text-destructive">
-                  {i.name} : {i.error}
+                  {tr(`${i.name} : ${i.error}`, `${i.name}: ${i.error}`)}
                 </p>
               ))}
           </div>
@@ -127,9 +129,9 @@ export function Dhcp6Card() {
         <fieldset disabled={!canEdit || save.isPending} className="space-y-5">
           <label className="flex items-center gap-3">
             <Switch checked={form.enabled} onCheckedChange={(v) => setForm({ ...form, enabled: v })} />
-            <span className="text-sm font-medium">Activer le DHCPv6</span>
+            <span className="text-sm font-medium">{t("Activer le DHCPv6")}</span>
           </label>
-          <Field label="Interfaces servies" error={err("interfaces")}>
+          <Field label={t("Interfaces servies")} error={err("interfaces")}>
             <div className="flex flex-wrap gap-x-5 gap-y-2">
               {[...names].sort().map((n) => {
                 const s = ifState.get(n)
@@ -141,14 +143,14 @@ export function Dhcp6Card() {
                   </label>
                 )
               })}
-              {names.size === 0 && <span className="text-sm text-muted-foreground">Aucune interface.</span>}
+              {names.size === 0 && <span className="text-sm text-muted-foreground">{t("Aucune interface.")}</span>}
             </div>
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
-              label="Serveurs DNS"
+              label={t("Serveurs DNS")}
               htmlFor="dhcp6-dns"
-              help="Adresses IPv6 séparées par des virgules. Vide : les adresses IPv6 de ce serveur sur l'interface."
+              help={t("Adresses IPv6 séparées par des virgules. Vide : les adresses IPv6 de ce serveur sur l'interface.")}
               error={err("dnsServers")}
             >
               <Input
@@ -158,7 +160,7 @@ export function Dhcp6Card() {
                 onChange={(e) => setForm({ ...form, dnsServers: e.target.value })}
               />
             </Field>
-            <Field label="Domaines de recherche" htmlFor="dhcp6-domains" help="Séparés par des virgules." error={err("domains")}>
+            <Field label={t("Domaines de recherche")} htmlFor="dhcp6-domains" help={t("Séparés par des virgules.")} error={err("domains")}>
               <Input
                 id="dhcp6-domains"
                 value={form.domains}
@@ -167,9 +169,9 @@ export function Dhcp6Card() {
               />
             </Field>
             <Field
-              label="Rafraîchissement (heures)"
+              label={t("Rafraîchissement (heures)")}
               htmlFor="dhcp6-refresh"
-              help="Délai avant que les clients redemandent ces informations."
+              help={t("Délai avant que les clients redemandent ces informations.")}
               error={err("refreshHours")}
             >
               <Input
@@ -190,11 +192,11 @@ export function Dhcp6Card() {
           <WriteGuard>
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={!dirty || save.isPending} onClick={() => setForm(toForm(view.data.settings))}>
-                Annuler
+                {t("Annuler")}
               </Button>
               <Button disabled={!dirty || save.isPending} onClick={() => save.mutate(form)}>
                 {save.isPending && <Loader2 className="animate-spin" />}
-                Enregistrer
+                {t("Enregistrer")}
               </Button>
             </div>
           </WriteGuard>
