@@ -1,5 +1,5 @@
 import { Archive, Bell, Boxes, FileDown, Globe, KeyRound, type LucideIcon, Lock, Settings, ShieldCheck } from "lucide-react"
-import { t } from "@/lib/i18n"
+import { t, tr } from "@/lib/i18n"
 import { matchesSearch } from "@/lib/search"
 
 /*
@@ -17,10 +17,10 @@ export const settingSections: SettingSection[] = [
     icon: Settings,
     group: t("Serveur"),
     entries: [
-      { label: t("Adresse publique de l'interface"), target: "gen-url", keywords: "url domaine" },
+      { label: t("Adresse publique de l'interface"), target: "gen-url", keywords: tr("url domaine", "url domain") },
       { label: t("Reverse proxies de confiance"), target: "gen-proxies", keywords: "nginx traefik x-forwarded-for" },
       { label: t("Niveau des journaux"), target: "general-settings", keywords: "debug log" },
-      { label: t("Port de l'interface web"), target: "node-listen", keywords: "https 443 8443 écoute" },
+      { label: t("Port de l'interface web"), target: "node-listen", keywords: tr("https 443 8443 écoute", "https 443 8443 listen") },
       { label: t("Redémarrer Leazone"), target: "node-settings", keywords: "restart" },
       { label: t("Mises à jour de Leazone"), target: "update-card", keywords: "version" },
     ],
@@ -30,7 +30,7 @@ export const settingSections: SettingSection[] = [
     label: t("Modules"),
     icon: Boxes,
     group: t("Serveur"),
-    entries: [{ label: t("Activer le blocage ou DNSSEC"), target: "modules-card", keywords: "publicité module" }],
+    entries: [{ label: t("Activer le blocage ou DNSSEC"), target: "modules-card", keywords: tr("publicité module", "ads module") }],
   },
   {
     id: "notifications",
@@ -38,7 +38,7 @@ export const settingSections: SettingSection[] = [
     icon: Bell,
     group: t("Serveur"),
     entries: [
-      { label: t("Canaux d'alerte (e-mail, webhook…)"), target: "notify-form", keywords: "smtp mail syslog telegram ntfy discord alerte" },
+      { label: t("Canaux d'alerte (e-mail, webhook…)"), target: "notify-form", keywords: tr("smtp mail syslog telegram ntfy discord alerte", "smtp mail syslog telegram ntfy discord alert") },
       { label: t("Délai entre deux alertes"), target: "notify-cooldown" },
     ],
   },
@@ -49,10 +49,10 @@ export const settingSections: SettingSection[] = [
     group: t("Accès"),
     entries: [
       { label: t("Second facteur obligatoire (MFA)"), target: "mfa-all", keywords: "totp passkey 2fa" },
-      { label: t("Durée des sessions"), target: "max-h", keywords: "déconnexion inactivité" },
-      { label: t("Réseaux autorisés à ouvrir l'interface"), target: "networks", keywords: "ip liste pare-feu" },
-      { label: t("Domaine des passkeys"), target: "rpid", keywords: "webauthn rp id origine" },
-      { label: t("Durée du journal d'audit"), target: "audit-days", keywords: "rétention" },
+      { label: t("Durée des sessions"), target: "max-h", keywords: tr("déconnexion inactivité", "sign out logout inactivity") },
+      { label: t("Réseaux autorisés à ouvrir l'interface"), target: "networks", keywords: tr("ip liste pare-feu", "ip list firewall") },
+      { label: t("Domaine des passkeys"), target: "rpid", keywords: tr("webauthn rp id origine", "webauthn rp id origin") },
+      { label: t("Durée du journal d'audit"), target: "audit-days", keywords: tr("rétention", "retention") },
     ],
   },
   {
@@ -61,10 +61,10 @@ export const settingSections: SettingSection[] = [
     icon: KeyRound,
     group: t("Accès"),
     entries: [
-      { label: t("Fournisseur d'identité (OpenID Connect)"), target: "sso-issuer", keywords: "oidc authentik keycloak entra azure google sso émetteur" },
+      { label: t("Fournisseur d'identité (OpenID Connect)"), target: "sso-issuer", keywords: tr("oidc authentik keycloak entra azure google sso émetteur", "oidc authentik keycloak entra azure google sso issuer") },
       { label: t("Adresse de retour (redirect URI)"), target: "sso-redirect", keywords: "callback" },
-      { label: t("Création automatique des comptes"), target: "sso-create", keywords: "provisionnement" },
-      { label: t("Rôles selon les groupes"), target: "sso-sync", keywords: "claim droits groupe" },
+      { label: t("Création automatique des comptes"), target: "sso-create", keywords: tr("provisionnement", "provisioning") },
+      { label: t("Rôles selon les groupes"), target: "sso-sync", keywords: tr("claim droits groupe", "claim rights group") },
       { label: t("Second facteur chez le fournisseur"), target: "sso-mfa", keywords: "mfa 2fa acr amr" },
     ],
   },
@@ -74,9 +74,9 @@ export const settingSections: SettingSection[] = [
     icon: Lock,
     group: t("Accès"),
     entries: [
-      { label: t("Certificat actuel"), target: "cert-current", keywords: "tls empreinte expiration" },
+      { label: t("Certificat actuel"), target: "cert-current", keywords: tr("tls empreinte expiration", "tls fingerprint expiry") },
       { label: t("Certificat Let's Encrypt"), target: "acme-provider", keywords: "acme tls" },
-      { label: t("Importer un certificat (PEM)"), target: "cert-pem", keywords: "clé privée tls" },
+      { label: t("Importer un certificat (PEM)"), target: "cert-pem", keywords: tr("clé privée tls", "private key tls") },
     ],
   },
   {
@@ -86,8 +86,8 @@ export const settingSections: SettingSection[] = [
     group: t("Réseau"),
     entries: [
       { label: t("Taille et durée du cache"), target: "dns-cache-size", keywords: "ttl" },
-      { label: t("Résolution récursive"), target: "dns-recursive", keywords: "racine" },
-      { label: t("Réseaux autorisés à résoudre les noms externes"), target: "dns-recursion", keywords: "récursion" },
+      { label: t("Résolution récursive"), target: "dns-recursive", keywords: tr("racine", "root") },
+      { label: t("Réseaux autorisés à résoudre les noms externes"), target: "dns-recursion", keywords: tr("récursion", "recursion") },
       { label: t("Adresses d'écoute en plus"), target: "dns-extra", keywords: "port 53" },
       { label: t("Vider le cache DNS"), target: "dns-status", keywords: "flush" },
       { label: t("Clés TSIG (mises à jour dynamiques)"), target: "tsig-card", keywords: "rfc 2136 nsupdate" },
@@ -100,10 +100,10 @@ export const settingSections: SettingSection[] = [
     group: t("Données"),
     entries: [
       { label: t("Télécharger une sauvegarde"), target: "backup-card", keywords: "export" },
-      { label: t("Restaurer une sauvegarde"), target: "restore-card", keywords: "restauration" },
-      { label: t("Sauvegardes automatiques"), target: "auto-backups", keywords: "planifiée quotidienne" },
-      { label: t("Copies hors du serveur"), target: "backup-destinations", keywords: "s3 minio backblaze sftp nas smb nfs distante externe" },
-      { label: t("Durée de l'historique des modifications"), target: "history-days", keywords: "annuler rétention undo" },
+      { label: t("Restaurer une sauvegarde"), target: "restore-card", keywords: tr("restauration", "restore") },
+      { label: t("Sauvegardes automatiques"), target: "auto-backups", keywords: tr("planifiée quotidienne", "scheduled daily") },
+      { label: t("Copies hors du serveur"), target: "backup-destinations", keywords: tr("s3 minio backblaze sftp nas smb nfs distante externe", "s3 minio backblaze sftp nas smb nfs remote external") },
+      { label: t("Durée de l'historique des modifications"), target: "history-days", keywords: tr("annuler rétention undo", "undo retention") },
     ],
   },
   {

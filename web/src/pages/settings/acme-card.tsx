@@ -17,19 +17,20 @@ import { LoadError } from "@/components/form-field"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { useSyncedForm } from "@/lib/synced-form"
 
 const STEPS: { code: NonNullable<AcmeStatus["step"]>; title: string }[] = [
-  { code: "account", title: "Connexion au compte Let's Encrypt" },
-  { code: "order", title: "Commande du certificat" },
-  { code: "dns", title: "Enregistrement DNS du défi posé" },
-  { code: "propagation", title: "Attente de la publication DNS" },
-  { code: "validation", title: "Vérification par Let's Encrypt" },
-  { code: "issue", title: "Signature du certificat" },
+  { code: "account", title: t("Connexion au compte Let's Encrypt") },
+  { code: "order", title: t("Commande du certificat") },
+  { code: "dns", title: t("Enregistrement DNS du défi posé") },
+  { code: "propagation", title: t("Attente de la publication DNS") },
+  { code: "validation", title: t("Vérification par Let's Encrypt") },
+  { code: "issue", title: t("Signature du certificat") },
 ]
 
 const WAITS = [
-  { value: 0, label: "Selon le fournisseur (3 min, CSC : 20 min)" },
+  { value: 0, label: t("Selon le fournisseur (3 min, CSC : 20 min)") },
   { value: 60, label: "1 min" },
   { value: 180, label: "3 min" },
   { value: 300, label: "5 min" },
@@ -80,9 +81,7 @@ export function AcmeCard() {
           <ShieldCheck className="size-5" /> Let's Encrypt
         </CardTitle>
         <CardDescription>
-          Certificat reconnu par tous les navigateurs, obtenu avec le défi DNS : Leazone pose un enregistrement TXT chez
-          votre fournisseur DNS. Le serveur n'a pas besoin d'être joignable depuis Internet. Renouvellement automatique
-          30 jours avant l'échéance.
+          {t("Certificat reconnu par tous les navigateurs, obtenu avec le défi DNS : Leazone pose un enregistrement TXT chez votre fournisseur DNS. Le serveur n'a pas besoin d'être joignable depuis Internet. Renouvellement automatique 30 jours avant l'échéance.")}
         </CardDescription>
       </CardHeader>
       {acme.isPending ? (
@@ -117,10 +116,10 @@ function AcmeForm({ view }: { view: AcmeView }) {
   React.useEffect(() => {
     if (wasRunning.current && !running) {
       if (status.lastError) {
-        toast.error("Certificat Let's Encrypt non obtenu", { description: status.lastError })
+        toast.error(t("Certificat Let's Encrypt non obtenu"), { description: status.lastError })
       } else {
-        toast.success("Certificat Let's Encrypt obtenu.", {
-          description: "Rechargez la page pour utiliser le nouveau certificat.",
+        toast.success(t("Certificat Let's Encrypt obtenu."), {
+          description: t("Rechargez la page pour utiliser le nouveau certificat."),
         })
       }
       void qc.invalidateQueries({ queryKey: qk.tls })
@@ -168,7 +167,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
     onSuccess: (v) => {
       qc.setQueryData(qk.acme, v)
       wasRunning.current = true
-      toast.info("Demande envoyée à Let's Encrypt.", { description: "Comptez 1 à 5 minutes." })
+      toast.info(t("Demande envoyée à Let's Encrypt."), { description: t("Comptez 1 à 5 minutes.") })
     },
   })
 
@@ -178,8 +177,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
         <Alert>
           <Lock />
           <AlertDescription>
-            Le certificat est fourni par fichier dans /data/tls. Retirez ces fichiers et redémarrez Leazone pour utiliser
-            Let's Encrypt.
+            {t("Le certificat est fourni par fichier dans /data/tls. Retirez ces fichiers et redémarrez Leazone pour utiliser Let's Encrypt.")}
           </AlertDescription>
         </Alert>
       </CardContent>
@@ -194,10 +192,10 @@ function AcmeForm({ view }: { view: AcmeView }) {
       <CardContent className="space-y-6">
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
-            <Label htmlFor="acme-provider">Fournisseur DNS de la zone publique</Label>
+            <Label htmlFor="acme-provider">{t("Fournisseur DNS de la zone publique")}</Label>
             <Select value={form.provider} onValueChange={(v) => set({ provider: v, credentials: {} })} disabled={busy}>
               <SelectTrigger id="acme-provider" className="w-full">
-                <SelectValue placeholder="Choisir un fournisseur" />
+                <SelectValue placeholder={t("Choisir un fournisseur")} />
               </SelectTrigger>
               <SelectContent>
                 {providers.map((p) => (
@@ -211,15 +209,15 @@ function AcmeForm({ view }: { view: AcmeView }) {
             {fieldError(err, "provider") && <p className="text-sm text-destructive">{fieldError(err, "provider")}</p>}
           </div>
           <div className="space-y-2">
-            <Label htmlFor="acme-zone">Zone DNS</Label>
+            <Label htmlFor="acme-zone">{t("Zone DNS")}</Label>
             <Input
               id="acme-zone"
-              placeholder="exemple.fr"
+              placeholder={t("exemple.fr")}
               value={form.zone}
               disabled={busy}
               onChange={(e) => set({ zone: e.target.value })}
             />
-            <p className="text-xs text-muted-foreground">Le domaine géré chez le fournisseur (ex. exemple.fr).</p>
+            <p className="text-xs text-muted-foreground">{t("Le domaine géré chez le fournisseur (ex. exemple.fr).")}</p>
             {fieldError(err, "zone") && <p className="text-sm text-destructive">{fieldError(err, "zone")}</p>}
           </div>
         </div>
@@ -240,7 +238,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
                       disabled={busy}
                     >
                       <SelectTrigger id={id} className="w-full">
-                        <SelectValue placeholder="Choisir" />
+                        <SelectValue placeholder={t("Choisir")} />
                       </SelectTrigger>
                       <SelectContent>
                         {f.choices.map((c) => (
@@ -258,7 +256,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
                       spellCheck={false}
                       className="font-mono"
                       disabled={busy}
-                      placeholder={f.secret && keepSecrets ? "Enregistré : laisser vide pour le garder" : ""}
+                      placeholder={f.secret && keepSecrets ? t("Enregistré : laisser vide pour le garder") : ""}
                       value={form.credentials[name] ?? ""}
                       onChange={(e) => set({ credentials: { ...form.credentials, [name]: e.target.value } })}
                     />
@@ -272,26 +270,25 @@ function AcmeForm({ view }: { view: AcmeView }) {
 
         <div className="grid gap-4 *:min-w-0 md:grid-cols-2">
           <div className="space-y-2">
-            <Label htmlFor="acme-names">Noms du certificat</Label>
+            <Label htmlFor="acme-names">{t("Noms du certificat")}</Label>
             <Textarea
               id="acme-names"
               rows={3}
               spellCheck={false}
               className="font-mono text-sm"
-              placeholder="dhcpdns01.exemple.fr"
+              placeholder={t("dhcpdns01.exemple.fr")}
               value={form.names}
               disabled={busy}
               onChange={(e) => set({ names: e.target.value })}
             />
             <p className="text-xs text-muted-foreground">
-              Un nom par ligne, tous dans la zone (« *.exemple.fr » accepté). En haute disponibilité : le nom commun
-              (IP virtuelle) et, si besoin, celui de chaque nœud ; le certificat est copié sur l'autre nœud.
+              {t("Un nom par ligne, tous dans la zone (« *.exemple.fr » accepté). En haute disponibilité : le nom commun (IP virtuelle) et, si besoin, celui de chaque nœud ; le certificat est copié sur l'autre nœud.")}
             </p>
             {fieldError(err, "names") && <p className="text-sm text-destructive">{fieldError(err, "names")}</p>}
           </div>
           <div className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="acme-directory">Annuaire</Label>
+              <Label htmlFor="acme-directory">{t("Annuaire")}</Label>
               <Select
                 value={form.directory}
                 onValueChange={(v) => set({ directory: v as Form["directory"] })}
@@ -302,13 +299,13 @@ function AcmeForm({ view }: { view: AcmeView }) {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="production">Let's Encrypt</SelectItem>
-                  <SelectItem value="staging">Let's Encrypt « staging » (essai, certificat non reconnu)</SelectItem>
-                  <SelectItem value="custom">Autre annuaire ACME</SelectItem>
+                  <SelectItem value="staging">{t("Let's Encrypt « staging » (essai, certificat non reconnu)")}</SelectItem>
+                  <SelectItem value="custom">{t("Autre annuaire ACME")}</SelectItem>
                 </SelectContent>
               </Select>
               {form.directory === "custom" && (
                 <Input
-                  aria-label="Adresse de l'annuaire ACME"
+                  aria-label={t("Adresse de l'annuaire ACME")}
                   placeholder="https://…/directory"
                   value={form.customDirectory}
                   disabled={busy}
@@ -320,7 +317,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
               )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="acme-wait">Attente maximale de la publication DNS</Label>
+              <Label htmlFor="acme-wait">{t("Attente maximale de la publication DNS")}</Label>
               <Select value={String(form.maxWait)} onValueChange={(v) => set({ maxWait: Number(v) })} disabled={busy}>
                 <SelectTrigger id="acme-wait" className="w-full">
                   <SelectValue />
@@ -334,7 +331,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                Leazone vérifie lui-même que l'enregistrement est publié (port 53 sortant) : c'est un maximum.
+                {t("Leazone vérifie lui-même que l'enregistrement est publié (port 53 sortant) : c'est un maximum.")}
               </p>
             </div>
           </div>
@@ -347,12 +344,12 @@ function AcmeForm({ view }: { view: AcmeView }) {
           variant="outline"
           onClick={() => {
             issue.reset()
-            save.mutate(undefined, { onSuccess: () => toast.success("Réglages enregistrés.") })
+            save.mutate(undefined, { onSuccess: () => toast.success(t("Réglages enregistrés.")) })
           }}
           disabled={busy || !form.provider}
         >
           {save.isPending && !issue.isPending ? <Loader2 className="animate-spin" /> : <Save />}
-          Enregistrer
+          {t("Enregistrer")}
         </Button>
         <Button
           onClick={() => {
@@ -362,7 +359,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
           disabled={busy || !form.provider}
         >
           {issue.isPending || running ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
-          Obtenir le certificat
+          {t("Obtenir le certificat")}
         </Button>
       </CardFooter>
     </>
@@ -390,7 +387,7 @@ function Progress({ status }: { status: AcmeStatus }) {
   return (
     <div className="space-y-3 rounded-md border p-4">
       <p className="text-sm font-medium">
-        {running ? "Demande en cours" : failed ? "Dernière demande en échec" : "Dernière demande réussie"}
+        {running ? t("Demande en cours") : failed ? t("Dernière demande en échec") : t("Dernière demande réussie")}
         {!running && status.lastAttempt && (
           <span className="font-normal text-muted-foreground"> · {formatDateTime(status.lastAttempt)}</span>
         )}
@@ -415,7 +412,7 @@ function Progress({ status }: { status: AcmeStatus }) {
                   {s.title}
                   {here && status.stepInfo && <span className="text-muted-foreground"> · {status.stepInfo}</span>}
                   {here && running && left !== null && left > 0 && (
-                    <span className="text-muted-foreground"> · encore {left} s au plus</span>
+                    <span className="text-muted-foreground"> {t("· encore {n} s au plus", { n: left })}</span>
                   )}
                 </span>
               </li>
@@ -425,7 +422,7 @@ function Progress({ status }: { status: AcmeStatus }) {
       )}
       {failed && <p className="text-sm break-words text-destructive">{status.lastError}</p>}
       {status.lastSuccess && (
-        <p className="text-xs text-muted-foreground">Dernier certificat obtenu le {formatDateTime(status.lastSuccess)}.</p>
+        <p className="text-xs text-muted-foreground">{t("Dernier certificat obtenu le {d}.", { d: formatDateTime(status.lastSuccess) })}</p>
       )}
     </div>
   )

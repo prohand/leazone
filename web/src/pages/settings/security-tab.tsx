@@ -16,6 +16,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError, toastError } from "@/lib/errors"
+import { t } from "@/lib/i18n"
 import { isIPOrCidr } from "@/lib/net"
 import { useSyncedForm } from "@/lib/synced-form"
 
@@ -70,7 +71,7 @@ export function SecurityTab() {
       void qc.invalidateQueries({ queryKey: qk.systemInfo })
       // The accepted MFA methods change what /me offers (totpAllowed).
       void qc.invalidateQueries({ queryKey: qk.me, exact: true })
-      toast.success("Paramètres de sécurité enregistrés.")
+      toast.success(t("Paramètres de sécurité enregistrés."))
     },
     onError: (e) => {
       setErrors({
@@ -98,17 +99,17 @@ export function SecurityTab() {
     const errs: Record<string, string> = {}
     const maxH = Number(form.sessionMaxHours)
     const idle = Number(form.sessionIdleMinutes)
-    if (!Number.isInteger(maxH) || maxH < 1 || maxH > 720) errs.sessionMaxHours = "Entre 1 et 720 heures."
-    if (!Number.isInteger(idle) || idle < 5 || idle > 1440) errs.sessionIdleMinutes = "Entre 5 et 1440 minutes."
+    if (!Number.isInteger(maxH) || maxH < 1 || maxH > 720) errs.sessionMaxHours = t("Entre 1 et 720 heures.")
+    if (!Number.isInteger(idle) || idle < 5 || idle > 1440) errs.sessionIdleMinutes = t("Entre 5 et 1440 minutes.")
     const retention = Number(form.auditRetentionDays)
-    if (!Number.isInteger(retention) || retention < 30 || retention > 3650) errs.auditRetentionDays = "Entre 30 et 3650 jours."
+    if (!Number.isInteger(retention) || retention < 30 || retention > 3650) errs.auditRetentionDays = t("Entre 30 et 3650 jours.")
     const networks = form.networks
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean)
     // Same rule as the server (ParsePrefixOrAddr): a network or a single address.
     const bad = networks.filter((n) => !isIPOrCidr(n))
-    if (bad.length) errs.networks = `Réseau non valide : ${bad.join(", ")} (format attendu : 192.168.1.0/24 ou 192.168.1.10).`
+    if (bad.length) errs.networks = t("Réseau non valide : {list} (format attendu : 192.168.1.0/24 ou 192.168.1.10).", { list: bad.join(", ") })
     setErrors(errs)
     if (Object.keys(errs).length) return
     save.mutate({
@@ -133,38 +134,38 @@ export function SecurityTab() {
     <form onSubmit={submit} noValidate>
       <Card>
         <CardHeader>
-          <CardTitle>Sécurité</CardTitle>
-          <CardDescription>Double vérification, sessions et accès à l'interface.</CardDescription>
+          <CardTitle>{t("Sécurité")}</CardTitle>
+          <CardDescription>{t("Double vérification, sessions et accès à l'interface.")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-8">
           <div className="grid gap-8 md:grid-cols-2">
-            <Field label="MFA obligatoire pour">
+            <Field label={t("MFA obligatoire pour")}>
               <RadioGroup value={form.mfaRequiredFor} onValueChange={(v) => set("mfaRequiredFor", v as Form["mfaRequiredFor"])}>
-                <Choice value="all" id="mfa-all" label="Tous les comptes" help="Conseillé." />
-                <Choice value="admins" id="mfa-admins" label="Administrateurs seulement" />
+                <Choice value="all" id="mfa-all" label={t("Tous les comptes")} help={t("Conseillé.")} />
+                <Choice value="admins" id="mfa-admins" label={t("Administrateurs seulement")} />
               </RadioGroup>
             </Field>
-            <Field label="Méthodes autorisées">
+            <Field label={t("Méthodes autorisées")}>
               <RadioGroup value={form.mfaMethods} onValueChange={(v) => set("mfaMethods", v as Form["mfaMethods"])}>
-                <Choice value="passkey" id="m-passkey" label="Passkey seulement" help="Le plus sûr : résiste au hameçonnage." />
-                <Choice value="passkey_or_totp" id="m-both" label="Passkey ou application TOTP" />
+                <Choice value="passkey" id="m-passkey" label={t("Passkey seulement")} help={t("Le plus sûr : résiste au hameçonnage.")} />
+                <Choice value="passkey_or_totp" id="m-both" label={t("Passkey ou application TOTP")} />
               </RadioGroup>
             </Field>
           </div>
 
           <div className="grid gap-6 sm:grid-cols-2">
-            <Field label="Durée maximale d'une session (heures)" htmlFor="max-h" help={errors.sessionMaxHours ? undefined : "Entre 1 et 720."} error={errors.sessionMaxHours}>
+            <Field label={t("Durée maximale d'une session (heures)")} htmlFor="max-h" help={errors.sessionMaxHours ? undefined : t("Entre 1 et 720.")} error={errors.sessionMaxHours}>
               <Input id="max-h" type="number" inputMode="numeric" min={1} max={720} value={form.sessionMaxHours} onChange={(e) => set("sessionMaxHours", e.target.value)} />
             </Field>
-            <Field label="Déconnexion après inactivité (minutes)" htmlFor="idle" help={errors.sessionIdleMinutes ? undefined : "Entre 5 et 1440."} error={errors.sessionIdleMinutes}>
+            <Field label={t("Déconnexion après inactivité (minutes)")} htmlFor="idle" help={errors.sessionIdleMinutes ? undefined : t("Entre 5 et 1440.")} error={errors.sessionIdleMinutes}>
               <Input id="idle" type="number" inputMode="numeric" min={5} max={1440} value={form.sessionIdleMinutes} onChange={(e) => set("sessionIdleMinutes", e.target.value)} />
             </Field>
           </div>
 
           <Field
-            label="Réseaux autorisés pour l'interface"
+            label={t("Réseaux autorisés pour l'interface")}
             htmlFor="networks"
-            help="Un réseau par ligne (ex. : 192.168.1.0/24 ou fd00::/8). Laissez vide pour tout autoriser."
+            help={t("Un réseau par ligne (ex. : 192.168.1.0/24 ou fd00::/8). Laissez vide pour tout autoriser.")}
             error={errors.networks}
           >
             <Textarea
@@ -180,37 +181,36 @@ export function SecurityTab() {
           {hasNetworks && (
             <Alert variant="destructive">
               <TriangleAlert />
-              <AlertTitle>Attention à ne pas vous bloquer</AlertTitle>
+              <AlertTitle>{t("Attention à ne pas vous bloquer")}</AlertTitle>
               <AlertDescription>
-                Si votre adresse IP actuelle n'est pas dans ces réseaux, vous perdrez l'accès à l'interface dès
-                l'enregistrement. Derrière un proxy, vérifiez que le proxy est bien déclaré comme proxy de confiance.
+                {t("Si votre adresse IP actuelle n'est pas dans ces réseaux, vous perdrez l'accès à l'interface dès l'enregistrement. Derrière un proxy, vérifiez que le proxy est bien déclaré comme proxy de confiance.")}
               </AlertDescription>
             </Alert>
           )}
 
           <Field
-            label="RP ID WebAuthn"
+            label={t("RP ID WebAuthn")}
             htmlFor="rpid"
-            help="Nom de domaine utilisé par les passkeys (ex. : leazone.mondomaine.lan). Vide = nom d'hôte de l'URL publique. Un domaine parent (ex. : mondomaine.lan) exige l'adresse publique (onglet Général) ou la liste d'adresses ci-dessous. Le changer rend les passkeys existantes inutilisables : gardez un code de secours ou une application TOTP pour vous reconnecter, puis recréez votre passkey."
+            help={t("Nom de domaine utilisé par les passkeys (ex. : leazone.mondomaine.lan). Vide = nom d'hôte de l'URL publique. Un domaine parent (ex. : mondomaine.lan) exige l'adresse publique (onglet Général) ou la liste d'adresses ci-dessous. Le changer rend les passkeys existantes inutilisables : gardez un code de secours ou une application TOTP pour vous reconnecter, puis recréez votre passkey.")}
             error={errors.webauthnRpId}
           >
             <Input
               id="rpid"
               spellCheck={false}
               autoCapitalize="none"
-              placeholder="leazone.mondomaine.lan"
+              placeholder={t("leazone.mondomaine.lan")}
               value={form.webauthnRpId}
               onChange={(e) => set("webauthnRpId", e.target.value)}
             />
           </Field>
 
           <Field
-            label="Adresses des passkeys (haute disponibilité)"
+            label={t("Adresses des passkeys (haute disponibilité)")}
             htmlFor="rp-origins"
             help={
               errors.webauthnOrigins
                 ? undefined
-                : "Une adresse par ligne, toutes dans le domaine ci-dessus : chaque nœud et le nom de l'IP virtuelle (ex. : https://dns1.mondomaine.lan:8443). Une même passkey marche alors à chacune. L'adresse publique est ajoutée d'office. Vide = une seule adresse."
+                : t("Une adresse par ligne, toutes dans le domaine ci-dessus : chaque nœud et le nom de l'IP virtuelle (ex. : https://dns1.mondomaine.lan:8443). Une même passkey marche alors à chacune. L'adresse publique est ajoutée d'office. Vide = une seule adresse.")
             }
             error={errors.webauthnOrigins}
           >
@@ -220,16 +220,16 @@ export function SecurityTab() {
               spellCheck={false}
               autoCapitalize="none"
               className="font-mono text-sm"
-              placeholder={"https://dns1.mondomaine.lan:8443\nhttps://dns2.mondomaine.lan:8443"}
+              placeholder={t("https://dns1.mondomaine.lan:8443\nhttps://dns2.mondomaine.lan:8443")}
               value={form.webauthnOrigins}
               onChange={(e) => set("webauthnOrigins", e.target.value)}
             />
           </Field>
 
           <Field
-            label="Conservation du journal d'audit (jours)"
+            label={t("Conservation du journal d'audit (jours)")}
             htmlFor="audit-days"
-            help={errors.auditRetentionDays ? undefined : "Entre 30 et 3650. Les entrées plus anciennes sont supprimées automatiquement."}
+            help={errors.auditRetentionDays ? undefined : t("Entre 30 et 3650. Les entrées plus anciennes sont supprimées automatiquement.")}
             error={errors.auditRetentionDays}
           >
             <Input
@@ -254,11 +254,11 @@ export function SecurityTab() {
               setErrors({})
             }}
           >
-            Annuler
+            {t("Annuler")}
           </Button>
           <Button type="submit" disabled={!dirty || save.isPending}>
             {save.isPending && <Loader2 className="animate-spin" />}
-            Enregistrer
+            {t("Enregistrer")}
           </Button>
         </CardFooter>
       </Card>

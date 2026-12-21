@@ -411,7 +411,7 @@ function DestinationDialog({ item, onClose }: { item: BackupDestination | null; 
             <>
               <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
                 <Field label={t("Serveur")} htmlFor="bd-host" error={err("host")}>
-                  {input("host", { placeholder: "nas.maison.lan" })}
+                  {input("host", { placeholder: t("nas.maison.lan") })}
                 </Field>
                 <Field label={t("Port")} htmlFor="bd-port" error={err("port")}>
                   {input("port", { inputMode: "numeric" })}

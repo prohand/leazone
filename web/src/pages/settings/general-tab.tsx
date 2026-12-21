@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError, toastError } from "@/lib/errors"
+import { t, tr } from "@/lib/i18n"
 import { isIPOrCidr } from "@/lib/net"
 import { useSyncedForm } from "@/lib/synced-form"
 import { UpdateCard } from "./update-card"
@@ -23,7 +24,7 @@ import { UpdateCard } from "./update-card"
 /** Help text of a setting set by an environment variable or leazone.yaml. */
 export function fixedHelp(s: GeneralSettings | undefined, name: string): string | undefined {
   const src = s?.fixed?.[name]
-  return src ? `Réglé par ${src} : modifiable seulement à cet endroit.` : undefined
+  return src ? t("Réglé par {src} : modifiable seulement à cet endroit.", { src }) : undefined
 }
 
 type Form = { publicUrl: string; trustedProxies: string; logLevel: string }
@@ -59,7 +60,7 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
       setForm(toForm(s))
       // The public URL changes the passkey checks.
       void qc.invalidateQueries({ queryKey: qk.systemInfo })
-      toast.success("Paramètres enregistrés.")
+      toast.success(t("Paramètres enregistrés."))
     },
     onError: (e) => {
       setErrors({
@@ -81,13 +82,13 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
     e.preventDefault()
     const errs: Record<string, string> = {}
     const url = form.publicUrl.trim()
-    if (url && !/^https:\/\/[^/\s]+\/?$/.test(url)) errs.publicUrl = "Format attendu : https://leazone.mondomaine.lan"
+    if (url && !/^https:\/\/[^/\s]+\/?$/.test(url)) errs.publicUrl = t("Format attendu : https://leazone.mondomaine.lan")
     const proxies = form.trustedProxies
       .split(/[\r\n,]+/)
       .map((l) => l.trim())
       .filter(Boolean)
     const bad = proxies.filter((p) => !isIPOrCidr(p))
-    if (bad.length) errs.trustedProxies = `Adresse non valide : ${bad.join(", ")}`
+    if (bad.length) errs.trustedProxies = t("Adresse non valide : {list}", { list: bad.join(", ") })
     setErrors(errs)
     if (Object.keys(errs).length) return
     save.mutate({
@@ -101,22 +102,22 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
     <form onSubmit={submit} noValidate>
       <Card data-testid="general-settings">
         <CardHeader>
-          <CardTitle>Général</CardTitle>
-          <CardDescription>Communs à tous les nœuds d'un cluster. Appliqués tout de suite, sans redémarrage.</CardDescription>
+          <CardTitle>{t("Général")}</CardTitle>
+          <CardDescription>{t("Communs à tous les nœuds d'un cluster. Appliqués tout de suite, sans redémarrage.")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           <Field
-            label="Adresse publique de l'interface"
+            label={t("Adresse publique de l'interface")}
             htmlFor="gen-url"
             help={
               fixedUrl ??
-              "L'adresse tapée dans le navigateur, avec un nom de domaine (ex : https://leazone.mondomaine.lan). Nécessaire pour les passkeys, surtout derrière un reverse proxy. Vide : l'adresse utilisée par le navigateur."
+              t("L'adresse tapée dans le navigateur, avec un nom de domaine (ex : https://leazone.mondomaine.lan). Nécessaire pour les passkeys, surtout derrière un reverse proxy. Vide : l'adresse utilisée par le navigateur.")
             }
             error={errors.publicUrl || undefined}
           >
             <Input
               id="gen-url"
-              placeholder="https://leazone.mondomaine.lan"
+              placeholder={t("https://leazone.mondomaine.lan")}
               spellCheck={false}
               disabled={!!fixedUrl}
               value={form.publicUrl}
@@ -124,11 +125,11 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
             />
           </Field>
           <Field
-            label="Reverse proxies de confiance"
+            label={t("Reverse proxies de confiance")}
             htmlFor="gen-proxies"
             help={
               fixedProxies ??
-              "Une IP ou un réseau par ligne (ex : 127.0.0.1 si nginx tourne sur ce serveur). Seuls ces proxies peuvent donner l'IP du client (X-Forwarded-For). Vide : aucun."
+              t("Une IP ou un réseau par ligne (ex : 127.0.0.1 si nginx tourne sur ce serveur). Seuls ces proxies peuvent donner l'IP du client (X-Forwarded-For). Vide : aucun.")
             }
             error={errors.trustedProxies || undefined}
           >
@@ -142,16 +143,16 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
               onChange={(e) => setForm({ ...form, trustedProxies: e.target.value })}
             />
           </Field>
-          <Field label="Niveau des journaux" help={fixedLog ?? "« Débogage » est très bavard : seulement pour chercher un problème."} error={errors.logLevel || undefined}>
+          <Field label={t("Niveau des journaux")} help={fixedLog ?? t("« Débogage » est très bavard : seulement pour chercher un problème.")} error={errors.logLevel || undefined}>
             <Select value={form.logLevel} onValueChange={(v) => setForm({ ...form, logLevel: v })} disabled={!!fixedLog}>
-              <SelectTrigger className="w-56" aria-label="Niveau des journaux">
+              <SelectTrigger className="w-56" aria-label={t("Niveau des journaux")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="error">Erreurs seulement</SelectItem>
-                <SelectItem value="warn">Avertissements</SelectItem>
-                <SelectItem value="info">Normal</SelectItem>
-                <SelectItem value="debug">Débogage</SelectItem>
+                <SelectItem value="error">{t("Erreurs seulement")}</SelectItem>
+                <SelectItem value="warn">{t("Avertissements")}</SelectItem>
+                <SelectItem value="info">{t("Normal")}</SelectItem>
+                <SelectItem value="debug">{t("Débogage")}</SelectItem>
               </SelectContent>
             </Select>
           </Field>
@@ -166,11 +167,11 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
               setErrors({})
             }}
           >
-            Annuler
+            {t("Annuler")}
           </Button>
           <Button type="submit" disabled={!dirty || save.isPending}>
             {save.isPending && <Loader2 className="animate-spin" />}
-            Enregistrer
+            {t("Enregistrer")}
           </Button>
         </CardFooter>
       </Card>
@@ -232,16 +233,16 @@ function NodeCard({ settings }: { settings: GeneralSettings }) {
     <>
       <Card data-testid="node-settings">
         <CardHeader>
-          <CardTitle>Ce serveur ({settings.nodeName})</CardTitle>
-          <CardDescription>Réglages de ce nœud seulement. Leazone redémarre pour les appliquer (quelques secondes de coupure DNS et DHCP).</CardDescription>
+          <CardTitle>{t("Ce serveur ({name})", { name: settings.nodeName })}</CardTitle>
+          <CardDescription>{t("Réglages de ce nœud seulement. Leazone redémarre pour les appliquer (quelques secondes de coupure DNS et DHCP).")}</CardDescription>
         </CardHeader>
         <CardContent>
           <Field
-            label="Port de l'interface web"
+            label={t("Port de l'interface web")}
             htmlFor="node-listen"
             help={
               fixed ??
-              "Un port (8443 : toutes les adresses de l'hôte), ou une adresse et un port (ex : 127.0.0.1:8443 si seul nginx doit joindre Leazone)."
+              t("Un port (8443 : toutes les adresses de l'hôte), ou une adresse et un port (ex : 127.0.0.1:8443 si seul nginx doit joindre Leazone).")
             }
             error={error}
           >
@@ -260,32 +261,38 @@ function NodeCard({ settings }: { settings: GeneralSettings }) {
         </CardContent>
         <CardFooter className="flex-wrap justify-between gap-2">
           <Button type="button" variant="outline" onClick={() => setConfirm("restart")}>
-            <RotateCcw /> Redémarrer Leazone
+            <RotateCcw /> {t("Redémarrer Leazone")}
           </Button>
           <Button type="button" disabled={!dirty || !!fixed || !listen.trim()} onClick={() => setConfirm("listen")}>
-            Enregistrer et redémarrer
+            {t("Enregistrer et redémarrer")}
           </Button>
         </CardFooter>
       </Card>
       <ConfirmDialog
         open={confirm === "listen"}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title="Changer le port de l'interface ?"
+        title={t("Changer le port de l'interface ?")}
         description={
-          <>
-            Leazone redémarre et l'interface répond ensuite sur <strong>{listen.trim()}</strong>. Vérifiez que ce port est ouvert
-            dans le pare-feu. En cas d'erreur : <code>LEAZONE_HTTP_LISTEN</code> dans le compose reprend la main.
-          </>
+          tr(
+            <>
+              Leazone redémarre et l'interface répond ensuite sur <strong>{listen.trim()}</strong>. Vérifiez que ce port est ouvert
+              dans le pare-feu. En cas d'erreur : <code>LEAZONE_HTTP_LISTEN</code> dans le compose reprend la main.
+            </>,
+            <>
+              Leazone restarts, then the interface answers on <strong>{listen.trim()}</strong>. Check that this port is open in the
+              firewall. If something goes wrong, <code>LEAZONE_HTTP_LISTEN</code> in the compose file takes over.
+            </>,
+          )
         }
-        confirmLabel="Enregistrer et redémarrer"
+        confirmLabel={t("Enregistrer et redémarrer")}
         onConfirm={saveListen}
       />
       <ConfirmDialog
         open={confirm === "restart"}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title="Redémarrer Leazone ?"
-        description="Le DNS et le DHCP de ce serveur s'arrêtent quelques secondes."
-        confirmLabel="Redémarrer"
+        title={t("Redémarrer Leazone ?")}
+        description={t("Le DNS et le DHCP de ce serveur s'arrêtent quelques secondes.")}
+        confirmLabel={t("Redémarrer")}
         onConfirm={restart}
       />
       {restarting && <RestartOverlay nextUrl={restarting.nextUrl} />}

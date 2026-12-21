@@ -17,12 +17,13 @@ import { Textarea } from "@/components/ui/textarea"
 import { LoadError } from "@/components/form-field"
 import { fieldError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
+import { t, tr } from "@/lib/i18n"
 
 const sourceLabel: Record<NonNullable<TlsInfo["source"]>, string> = {
-  selfsigned: "Auto-signé",
-  import: "Importé depuis l'interface",
-  file: "Fichier (/data/tls)",
-  acme: "Let's Encrypt (renouvelé automatiquement)",
+  selfsigned: t("Auto-signé"),
+  import: t("Importé depuis l'interface"),
+  file: t("Fichier (/data/tls)"),
+  acme: t("Let's Encrypt (renouvelé automatiquement)"),
 }
 
 function daysLeft(notAfter?: string) {
@@ -36,8 +37,8 @@ export function HttpsTab() {
     <div className="space-y-6">
       <Card data-testid="cert-current">
         <CardHeader>
-          <CardTitle>Certificat actuel</CardTitle>
-          <CardDescription>Certificat présenté par Leazone sur le port HTTPS.</CardDescription>
+          <CardTitle>{t("Certificat actuel")}</CardTitle>
+          <CardDescription>{t("Certificat présenté par Leazone sur le port HTTPS.")}</CardDescription>
         </CardHeader>
         <CardContent>
           {tls.isPending ? (
@@ -63,20 +64,20 @@ function TlsDetails({ info }: { info: TlsInfo }) {
         <Alert variant="destructive">
           <ShieldAlert />
           <AlertDescription>
-            Certificat auto-signé : à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.
+            {t("Certificat auto-signé : à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.")}
           </AlertDescription>
         </Alert>
       )}
       <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[max-content_1fr]">
-        <dt className="text-muted-foreground">Source</dt>
+        <dt className="text-muted-foreground">{t("Source")}</dt>
         <dd>
           <Badge variant={info.source === "selfsigned" ? "destructive" : "secondary"}>
             {info.source ? sourceLabel[info.source] : "—"}
           </Badge>
         </dd>
-        <dt className="text-muted-foreground">Sujet</dt>
+        <dt className="text-muted-foreground">{t("Sujet")}</dt>
         <dd className="break-all">{info.subject || "—"}</dd>
-        <dt className="text-muted-foreground">Noms</dt>
+        <dt className="text-muted-foreground">{t("Noms")}</dt>
         <dd className="flex flex-wrap gap-1.5">
           {info.dnsNames?.length
             ? info.dnsNames.map((n) => (
@@ -86,23 +87,23 @@ function TlsDetails({ info }: { info: TlsInfo }) {
               ))
             : "—"}
         </dd>
-        <dt className="text-muted-foreground">Valide du</dt>
+        <dt className="text-muted-foreground">{t("Valide du")}</dt>
         <dd>{formatDateTime(info.notBefore)}</dd>
-        <dt className="text-muted-foreground">Expire le</dt>
+        <dt className="text-muted-foreground">{t("Expire le")}</dt>
         <dd className="flex flex-wrap items-center gap-2">
           {formatDateTime(info.notAfter)}
           {left !== null &&
             (left < 0 ? (
-              <Badge variant="destructive">Expiré</Badge>
+              <Badge variant="destructive">{t("Expiré")}</Badge>
             ) : left < 30 ? (
               <Badge variant="outline" className="text-warning">
-                Dans {left} jour{left > 1 ? "s" : ""}
+                {tr(`Dans ${left} jour${left > 1 ? "s" : ""}`, `In ${left} day${left === 1 ? "" : "s"}`)}
               </Badge>
             ) : (
-              <span className="text-muted-foreground">(dans {left} jours)</span>
+              <span className="text-muted-foreground">{t("(dans {n} jours)", { n: left })}</span>
             ))}
         </dd>
-        <dt className="text-muted-foreground">Empreinte SHA-256</dt>
+        <dt className="text-muted-foreground">{t("Empreinte SHA-256")}</dt>
         <dd className="flex items-start gap-2">
           <code className="font-mono text-xs break-all">{info.fingerprintSha256 || "—"}</code>
           {info.fingerprintSha256 && <CopyButton value={info.fingerprintSha256} iconOnly size="icon-sm" variant="ghost" />}
@@ -133,7 +134,7 @@ function PemField({
       <div className="flex items-center justify-between gap-2">
         <Label htmlFor={id}>{label}</Label>
         <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-          <FileKey /> Choisir un fichier
+          <FileKey /> {t("Choisir un fichier")}
         </Button>
         <input
           ref={fileRef}
@@ -174,7 +175,7 @@ function ImportCard() {
       void qc.invalidateQueries({ queryKey: qk.systemInfo })
       setCert("")
       setKey("")
-      toast.success("Certificat importé.", { description: "Rechargez la page pour utiliser le nouveau certificat." })
+      toast.success(t("Certificat importé."), { description: t("Rechargez la page pour utiliser le nouveau certificat.") })
     },
   })
 
@@ -183,24 +184,24 @@ function ImportCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Importer un certificat</CardTitle>
+        <CardTitle>{t("Importer un certificat")}</CardTitle>
         <CardDescription>
-          Format PEM. Le certificat est copié sur l'autre nœud en cas de haute disponibilité.
+          {t("Format PEM. Le certificat est copié sur l'autre nœud en cas de haute disponibilité.")}
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-6 lg:grid-cols-2">
         <PemField
           id="cert-pem"
-          label="Certificat"
-          help="Le certificat du serveur d'abord, puis les certificats intermédiaires."
+          label={t("Certificat")}
+          help={t("Le certificat du serveur d'abord, puis les certificats intermédiaires.")}
           value={cert}
           onChange={setCert}
           error={fieldError(upload.error, "certPem")}
         />
         <PemField
           id="key-pem"
-          label="Clé privée"
-          help="Clé non chiffrée (sans mot de passe). Elle est stockée chiffrée par Leazone."
+          label={t("Clé privée")}
+          help={t("Clé non chiffrée (sans mot de passe). Elle est stockée chiffrée par Leazone.")}
           value={key}
           onChange={setKey}
           error={fieldError(upload.error, "keyPem")}
@@ -209,7 +210,7 @@ function ImportCard() {
       <CardFooter className="justify-end border-t pt-6">
         <Button onClick={() => upload.mutate()} disabled={!valid || upload.isPending}>
           {upload.isPending ? <Loader2 className="animate-spin" /> : <Upload />}
-          Importer
+          {t("Importer")}
         </Button>
       </CardFooter>
     </Card>
