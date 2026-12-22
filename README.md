@@ -1357,7 +1357,7 @@ cd web && npm ci && npm run build && cd ..
 ```
 
 Traduction anglaise : les textes sont écrits en français dans le code et passent par `t("…")`
-(`web/src/lib/i18n.ts`) ; leur version anglaise est dans `web/src/locales/en.ts` (un texte absent reste en
+(`web/src/lib/i18n.ts`) ; leur version anglaise est dans `web/src/locales/en/` (un texte absent reste en
 français). Un test vérifie que chaque traduction garde les mêmes `{variables}`.
 
 Tests de l'interface (fonctions utiles, sans navigateur) :

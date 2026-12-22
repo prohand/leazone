@@ -1,5 +1,69 @@
 # Changements
 
+## 1.9.0
+
+Suite de la version de sécurité 1.8.0 : elle termine les corrections que celle-ci ne faisait qu'en partie. La base change de
+version (migrations 0018 à 0020), sans rien à faire. **En HA, mettez à jour les deux nœuds** : entre deux versions différentes, la
+configuration ne se copie plus et une partie des corrections ne s'applique pas.
+
+### À faire après la mise à jour
+
+- **Relais DHCP** : regardez *Journaux > DHCP*. Un relais noté *ignoré* envoie depuis une adresse que Leazone ne peut pas
+  vérifier. Ajoutez l'adresse indiquée (*agents relais supplémentaires* en IPv4, *Relais autorisés* en IPv6).
+- **Listes de blocage hébergées chez vous** : un nom public qui mène à une adresse interne est refusé. Utilisez l'adresse
+  IP, un nom local (`.lan`, `.home.arpa`…) ou un nom d'une zone de Leazone.
+- **Règles de blocage par VLAN** : vérifiez celles des clients qui passent par un routeur. Ils suivent maintenant
+  l'interface par laquelle le serveur leur répond. Une règle par réseau client est plus sûre.
+- **Témoin en conteneur** : mettez à jour les deux nœuds, puis l'image du témoin, et **seulement après** refaites ses commandes
+  avec la nouvelle clé (page *Cluster*, « Code d'adhésion et clé du témoin »). Un témoin en 1.8.0 refuse la nouvelle clé.
+  Sans cela il continue de marcher, et la page *Cluster* l'affiche « non protégé ».
+- **Sauvegardes** : si ce n'est pas déjà fait depuis la 1.8.0, refaites-en une avec un nouveau mot de passe, puis supprimez
+  les copies de la 1.7.1 et d'avant.
+
+### Ce qui change pour vous
+
+- **DHCP**
+  - Libérer ou refuser une adresse prend environ 2 secondes : Leazone vérifie que l'appareil n'y répond plus.
+  - Un client derrière un relais change de nom en redemandant son adresse, pas en la renouvelant.
+- **DNS**
+  - Outil de recherche : 4 recherches à la fois par utilisateur, jetons compris.
+  - Mode récursif : un nom sans domaine (`nas`) n'est plus demandé sur Internet, il « n'existe pas » s'il n'est dans aucune
+    zone locale.
+  - En HA, une mise à jour dynamique signée attend que l'autre nœud ait noté sa signature (1 seconde au plus).
+- **Journaux**
+  - Au-delà de 100 requêtes par seconde pour un client (3000 d'un coup), le surplus reçoit sa réponse mais n'est pas
+    journalisé.
+  - Disque presque plein : les journaux se mettent en pause pour garder la place des baux et de la configuration.
+  - Le nom d'un appareil IPv6 n'est affiché que si le réseau local le confirme.
+- **Alertes**
+  - Un envoi en échec est refait pendant plusieurs heures. L'état de chaque canal est affiché dans la page.
+  - Nouvelle alerte « Disque presque plein », activée d'office.
+  - L'adresse d'un webhook et le sujet ntfy ne sont plus réaffichés en entier, même pour un administrateur.
+- **SSO** : une identité dont le nom a été refusé ne peut pas en essayer un autre. Débloquez-la avec **Autoriser**
+  (*Paramètres > Connexion unique*).
+- **Vérifier une image** : la commande `cosign` du README n'accepte plus que les images publiées depuis `main`.
+- **Sauvegardes**
+  - Un fichier de Leazone 1.7.1 ou avant n'est restauré que si vous l'acceptez (case à cocher ou `--accept-old-format`).
+  - Restaurer sur une autre installation révoque les jetons d'API de la sauvegarde. Créez-en de nouveaux pour vos scripts, ou
+    gardez-les (case à cocher ou `--keep-tokens`).
+- **Cluster** : un changement perdu n'est réappliqué que si les deux nœuds ont la même version.
+
+### Sécurité
+
+- DNS : la casse des lettres des noms envoyés est tirée au hasard et vérifiée au retour, ce qui rend une fausse réponse bien
+  plus difficile. Chaque serveur d'Internet ne reçoit que la partie du nom dont il a besoin.
+- DNS : une mise à jour signée ne sert qu'une fois, même après un redémarrage ou une bascule.
+- DHCP : l'origine des requêtes relayées, des libérations et des refus d'adresse est vérifiée, aussi avec la MAC de la trame.
+- Statistiques : les calculs lourds sont limités et partagés entre les utilisateurs.
+- Publication : seule une version lancée depuis `main` est signée.
+- Cluster : un compte réinitialisé ferme aussi les sessions ouvertes sur un nœud coupé, dès que le lien revient, même si les
+  horloges ne sont pas à la même heure.
+- Cluster : le témoin installé avec la nouvelle clé ne répond qu'aux nœuds.
+
+### Corrections
+
+- Résumé d'une restauration : toutes les lignes ont un nom lisible.
+
 ## 1.8.0
 
 Version de sécurité : elle corrige les failles trouvées par une analyse de tout le code. La base change de version
