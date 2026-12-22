@@ -137,14 +137,14 @@ func TestPhase6Operations(t *testing.T) {
 	// ---- Restore on a new node ----
 	exec.Command("docker", "stop", "-t", "2", "leazone-it6a").Run()
 	c2 := startContainer(t, "leazone-it6b", "127.0.0.1:18451", env)
-	cmd := exec.Command("docker", "exec", "-i", "leazone-it6b", "/leazone", "restore", "-")
+	cmd := exec.Command("docker", "exec", "-i", "leazone-it6b", "/leazone", "restore", "-", "--keep-tokens")
 	cmd.Stdin = bytes.NewReader(backup)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("leazone restore: %v\n%s", err, out)
 	}
 	// The DNS of the new node answers with the restored zone and interface settings.
 	waitAnswer(t, "10.66.0.1", "nas.maison.lan", "10.66.0.10")
-	// The admin of the backup logs in with its TOTP; its API token works.
+	// The admin of the backup logs in with its TOTP; its API token, kept, works.
 	b := newAPI(t, c2)
 	var st struct {
 		State     string `json:"state"`

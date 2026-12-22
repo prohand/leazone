@@ -2893,8 +2893,10 @@ paths:
         With a backup of this installation, access removed since does not come back: API tokens revoked or deleted
         since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and
         recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones.
-        On another installation everything comes from the backup, and the API tokens that were active in it work
-        again: they are listed in tokens. Files of the first format (Leazone 1.7.1 and before) are still accepted.
+        On another installation everything comes from the backup, except that its API tokens are revoked (nothing
+        tells whether they were since): those that were active are listed in revokedTokens, or in tokens when
+        keepTokens leaves them active. A file of the first format (Leazone 1.7.1 and before) is refused, dry run
+        included (422 on acceptOldFormat), unless acceptOldFormat is true.
       requestBody:
         required: true
         content:
@@ -2906,6 +2908,8 @@ paths:
                 password: { type: string }
                 content: { type: string, description: "The file content (32 MB max)" }
                 dryRun: { type: boolean, default: false, description: "Check the file and the password, write nothing" }
+                keepTokens: { type: boolean, default: false, description: "Backup of another installation: leave its API tokens active, those revoked there since included" }
+                acceptOldFormat: { type: boolean, default: false, description: "Accept a file of the first format: someone who once had a backup of the installation and its password can have changed its content" }
       responses:
         "200":
           description: OK
@@ -5152,13 +5156,19 @@ components:
           items: { type: string }
         tokens:
           type: array
-          description: API tokens of the backup that work here (backup of another installation only), revoked there since or not.
-          items:
-            type: object
-            properties:
-              id: { type: string }
-              username: { type: string }
-              name: { type: string }
-              scope: { type: string, enum: [read, write] }
-              createdAt: { type: string, format: date-time }
-        oldFormat: { type: boolean, description: "File of the first format: its date, node and version are not protected against a change" }
+          description: API tokens of the backup that work here (backup of another installation, with keepTokens), revoked there since or not.
+          items: { $ref: "#/components/schemas/RestoredToken" }
+        revokedTokens:
+          type: array
+          description: API tokens active in the backup and revoked by the restore (backup of another installation, without keepTokens).
+          items: { $ref: "#/components/schemas/RestoredToken" }
+        oldFormat: { type: boolean, description: "File of the first format: its content, date, node and version may have been changed" }
+
+    RestoredToken:
+      type: object
+      properties:
+        id: { type: string }
+        username: { type: string }
+        name: { type: string }
+        scope: { type: string, enum: [read, write] }
+        createdAt: { type: string, format: date-time }

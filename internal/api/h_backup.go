@@ -43,6 +43,8 @@ func (s *Server) backupErr(w http.ResponseWriter, r *http.Request, err error) {
 		s.fail(w, r, auth.ErrValidation{"password": err.Error()})
 	case errors.Is(err, backup.ErrPassword):
 		s.fail(w, r, auth.ErrValidation{"password": err.Error()})
+	case errors.Is(err, backup.ErrOldFormat):
+		s.fail(w, r, auth.ErrValidation{"acceptOldFormat": err.Error()})
 	case errors.Is(err, backup.ErrFormat), errors.Is(err, backup.ErrNewerSchema), errors.Is(err, backup.ErrNoAdmin):
 		s.fail(w, r, auth.ErrValidation{"content": err.Error()})
 	default:
@@ -79,6 +81,9 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 		Content  string `json:"content"`
 		DryRun   bool   `json:"dryRun"`
+		// See backup.RestoreOptions.
+		KeepTokens      bool `json:"keepTokens"`
+		AcceptOldFormat bool `json:"acceptOldFormat"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBackup+4096))
 	dec.DisallowUnknownFields()
@@ -89,7 +94,8 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	// Restoring takes a while (Argon2id, many rows): do not stop half way
 	// if the browser goes away.
 	ctx := context.WithoutCancel(r.Context())
-	res, err := s.backup.Restore(ctx, []byte(in.Content), in.Password, in.DryRun)
+	res, err := s.backup.RestoreWith(ctx, []byte(in.Content), in.Password,
+		backup.RestoreOptions{DryRun: in.DryRun, KeepTokens: in.KeepTokens, AcceptOldFormat: in.AcceptOldFormat})
 	if err != nil {
 		s.backupErr(w, r, err)
 		return
@@ -100,7 +106,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		}
 		s.record(r, "backup.restore", res.Node, audit.Success, map[string]any{"createdAt": res.CreatedAt,
 			"version": res.Version, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys, "tsigScopes": res.TSIGScopes,
-			"settings": res.Settings, "transfers": res.Transfers, "tokens": res.Tokens, "oldFormat": res.OldFormat})
+			"settings": res.Settings, "transfers": res.Transfers, "tokens": res.Tokens, "revokedTokens": res.RevokedTokens, "oldFormat": res.OldFormat})
 	}
 	writeJSON(w, http.StatusOK, res)
 }

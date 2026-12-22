@@ -46,8 +46,10 @@ Commandes :
   backup [-o fichier] [--password-file f]
                                 Sauvegarde toute la config en YAML (sortie standard par défaut).
                                 Mot de passe : --password-file ou LEAZONE_BACKUP_PASSWORD_FILE
-  restore <fichier|-> [--dry-run] [--password-file f]
-                                Remplace la config par une sauvegarde (- = entrée standard)
+  restore <fichier|-> [--dry-run] [--password-file f] [--keep-tokens] [--accept-old-format]
+                                Remplace la config par une sauvegarde (- = entrée standard).
+                                --keep-tokens : laisse actifs les jetons d'API d'une autre installation.
+                                --accept-old-format : accepte un fichier de Leazone 1.7.1 ou avant
   migrate status                Affiche la version du schéma de la base
   migrate down --to N           Revient au schéma N (nœud arrêté)
   caps                          Affiche les capabilities Linux effectives
@@ -489,6 +491,8 @@ func restoreCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dry := fs.Bool("dry-run", false, "vérifie le fichier et le mot de passe sans rien écrire")
 	pwFile := fs.String("password-file", "", "fichier contenant le mot de passe")
+	keepTokens := fs.Bool("keep-tokens", false, "laisse actifs les jetons d'API d'une sauvegarde d'une autre installation")
+	oldFormat := fs.Bool("accept-old-format", false, "accepte un fichier de Leazone 1.7.1 ou avant, dont vous êtes sûr de la provenance")
 	// Accept flags before or after the file name.
 	flags, pos := splitFlags(fs, args)
 	if err := fs.Parse(flags); err != nil {
@@ -504,7 +508,7 @@ func restoreCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		file = pos[0]
 	}
 	if file == "" {
-		fmt.Fprintln(stderr, "usage : leazone restore <fichier|-> [--dry-run] [--password-file f]")
+		fmt.Fprintln(stderr, "usage : leazone restore <fichier|-> [--dry-run] [--password-file f] [--keep-tokens] [--accept-old-format]")
 		return 2
 	}
 	cfg, ok := loadConfig(stderr)
@@ -528,7 +532,7 @@ func restoreCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	req := control.Request{Cmd: "restore", Args: map[string]string{"content": string(data), "password": pw,
-		"dryRun": fmt.Sprint(*dry)}}
+		"dryRun": fmt.Sprint(*dry), "keepTokens": fmt.Sprint(*keepTokens), "acceptOldFormat": fmt.Sprint(*oldFormat)}}
 	resp, err := control.Call(cfg.ControlSocket, req, 5*time.Minute)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

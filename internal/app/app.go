@@ -885,7 +885,8 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 			defer done()
 		}
 		ctx = history.Begin(ctx, "cli (docker exec)", "")
-		res, err := n.backup.Restore(ctx, []byte(req.Args["content"]), pw, dry)
+		res, err := n.backup.RestoreWith(ctx, []byte(req.Args["content"]), pw, backup.RestoreOptions{DryRun: dry,
+			KeepTokens: req.Args["keepTokens"] == "true", AcceptOldFormat: req.Args["acceptOldFormat"] == "true"})
 		if err != nil {
 			return control.Response{Message: err.Error()}
 		}
@@ -899,7 +900,8 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		n.afterRestore(ctx)
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "backup.restore", Target: res.Node,
 			Details: map[string]any{"createdAt": res.CreatedAt, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys,
-				"tsigScopes": res.TSIGScopes, "settings": res.Settings, "transfers": res.Transfers, "tokens": res.Tokens, "oldFormat": res.OldFormat}})
+				"tsigScopes": res.TSIGScopes, "settings": res.Settings, "transfers": res.Transfers, "tokens": res.Tokens,
+				"revokedTokens": res.RevokedTokens, "oldFormat": res.OldFormat}})
 		if _, err := n.history.Record(ctx, history.ActionRestore, res.Node); err != nil {
 			n.log.Warn("history write failed", "err", err)
 		}

@@ -146,7 +146,8 @@ func TestRestoreKeepsRemovedAccessRemoved(t *testing.T) {
 }
 
 // A backup of another installation (no shared account, e.g. a new install)
-// is restored as is: that is the disaster recovery case.
+// has its accounts restored as they are (disaster
+// recovery), without their API tokens.
 func TestRestoreOnNewInstallKeepsBackupAccounts(t *testing.T) {
 	ctx := context.Background()
 	src := newService(t)
@@ -166,7 +167,7 @@ func TestRestoreOnNewInstallKeepsBackupAccounts(t *testing.T) {
 	if len(res.Users) != 0 {
 		t.Fatalf("new install: %+v", res.Users)
 	}
-	if u, ok := getUser(t, dst, "ops"); !ok || u.disabled != 0 || activeTokens(t, dst, "ops") != 1 {
+	if u, ok := getUser(t, dst, "ops"); !ok || u.disabled != 0 || activeTokens(t, dst, "ops") != 0 {
 		t.Fatalf("ops: %+v %v", u, ok)
 	}
 	if _, ok := getUser(t, dst, "fresh-admin"); ok {

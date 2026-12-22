@@ -220,9 +220,9 @@ func TestRestoreKeepsReducedDNSRights(t *testing.T) {
 	}
 }
 
-// On a new installation the tokens of the backup work, revoked since or not:
-// the result lists those that do.
-func TestRestoreListsTokensBroughtBack(t *testing.T) {
+// On a new installation the active tokens of the backup are revoked, unless
+// they are kept: the result lists them in both cases.
+func TestRestoreRevokesTokensOfAnotherInstallation(t *testing.T) {
 	ctx := context.Background()
 	src := newService(t)
 	addUser(t, src, "admin", "admin", "h", 100, 0)
@@ -237,18 +237,34 @@ func TestRestoreListsTokensBroughtBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dry := range []bool{true, false} {
-		res, err := newService(t).Restore(ctx, file, testPassword, dry)
-		if err != nil {
-			t.Fatal(err)
+	for _, keep := range []bool{false, true} {
+		dst := newService(t)
+		for _, dry := range []bool{true, false} {
+			res, err := dst.RestoreWith(ctx, file, testPassword, RestoreOptions{DryRun: dry, KeepTokens: keep})
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, other := res.RevokedTokens, res.Tokens
+			if keep {
+				list, other = other, list
+			}
+			if len(other) != 0 || len(list) != 1 || list[0].ID != "active" || list[0].Username != "admin" || list[0].Scope != "write" ||
+				!strings.Contains(res.Summary(), "jetons d'API") {
+				t.Fatalf("keep=%v dry=%v: %+v %q", keep, dry, res, res.Summary())
+			}
 		}
-		if len(res.Tokens) != 1 || res.Tokens[0].ID != "active" || res.Tokens[0].Username != "admin" || res.Tokens[0].Scope != "write" ||
-			!strings.Contains(res.Summary(), "jetons d'API") {
-			t.Fatalf("dry=%v: %+v %q", dry, res.Tokens, res.Summary())
+		// "disabled" would work again with its account enabled.
+		want := map[bool]string{false: "", true: "active disabled expired"}[keep]
+		if got := one(t, dst.DB, `SELECT COALESCE(group_concat(id, ' '), '') FROM (SELECT id FROM api_tokens WHERE revoked_at IS NULL ORDER BY id)`); got != want {
+			t.Fatalf("keep=%v: active tokens %q, want %q", keep, got, want)
 		}
 	}
-	if res, err := src.Restore(ctx, file, testPassword, true); err != nil || len(res.Tokens) != 0 {
+	// On the installation of the backup, those still active stay so.
+	if res, err := src.Restore(ctx, file, testPassword, false); err != nil || len(res.Tokens)+len(res.RevokedTokens) != 0 {
 		t.Fatalf("same installation: %+v %v", res, err)
+	}
+	if got := one(t, src.DB, `SELECT revoked_at IS NULL FROM api_tokens WHERE id = 'active'`); got != "1" {
+		t.Fatal("token of this installation revoked")
 	}
 }
 

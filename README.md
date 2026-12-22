@@ -800,8 +800,10 @@ réservations, noms des appareils, VLAN, blocage, clés DNSSEC, réglages) tient
 mot de passe** (Argon2id + AES-256-GCM). Seuls sa date, son nœud et sa version restent lisibles ; toute modification est
 détectée. Les baux DHCP et les journaux n'y sont pas (les clients renouvellent leurs adresses).
 
-Les fichiers faits par Leazone 1.7.1 ou avant se restaurent toujours, mais tout n'y est pas chiffré : comptes, empreintes
-de mots de passe, zones et réservations y sont lisibles. Supprimez les anciennes copies dont vous n'avez plus besoin.
+Les fichiers faits par Leazone 1.7.1 ou avant ne sont pas entièrement chiffrés : comptes, empreintes de mots de passe,
+zones et réservations y sont lisibles, et quelqu'un qui a déjà eu une sauvegarde et son mot de passe peut les modifier
+sans que cela se voie. Ils ne se restaurent donc que si vous l'acceptez (case à cocher, ou `--accept-old-format`) :
+seulement pour un fichier dont vous êtes sûr de la provenance. Supprimez les anciennes copies dont vous n'avez plus besoin.
 
 **Depuis l'interface** : *Paramètres > Sauvegarde* (admin, revérification passkey/TOTP).
 
@@ -865,7 +867,7 @@ docker exec -i leazone /leazone restore - < leazone-backup.yaml
 ```
 
 (`--password-file <fichier>` donne un autre mot de passe ; `--dry-run` vérifie le fichier et le mot de passe sans
-rien changer.)
+rien changer ; `--keep-tokens` et `--accept-old-format` : voir ci-dessous et ci-dessus.)
 
 Bon à savoir :
 
@@ -877,8 +879,9 @@ Bon à savoir :
   destinations des sauvegardes, droits des clés TSIG et droits de copie des zones (aucun pour une zone supprimée depuis).
   La vérification et le résultat listent ce qui diffère de la sauvegarde.
 - Sur une **installation neuve**, tout vient de la sauvegarde : reconnectez-vous avec son compte admin. Leazone ne peut
-  pas savoir ce qui a été retiré depuis : ses jetons d'API fonctionnent à nouveau et sont listés, révoquez ceux dont vous
-  ne voulez plus.
+  pas savoir ce qui a été retiré depuis : les jetons d'API de la sauvegarde sont listés et **révoqués**, créez-en de
+  nouveaux pour vos scripts. Pour les garder (y compris ceux révoqués entre-temps) : case à cocher après la vérification,
+  ou `--keep-tokens`.
 - Les passkeys restent valables si l'adresse de l'interface (adresse publique) est la même.
 - En HA, restaurez sur le **primaire** : le secondaire reprend tout seul la nouvelle configuration.
 - Une sauvegarde faite par une version plus récente est refusée (mettez Leazone à jour d'abord).

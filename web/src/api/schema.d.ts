@@ -7711,7 +7711,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the whole configuration with a backup (admin, step-up, primary only). All sessions (including the caller's) are revoked. The backup must contain an active admin.
-         * @description With a backup of this installation, access removed since does not come back: API tokens revoked or deleted since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones. On another installation everything comes from the backup, and the API tokens that were active in it work again: they are listed in tokens. Files of the first format (Leazone 1.7.1 and before) are still accepted.
+         * @description With a backup of this installation, access removed since does not come back: API tokens revoked or deleted since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones. On another installation everything comes from the backup, except that its API tokens are revoked (nothing tells whether they were since): those that were active are listed in revokedTokens, or in tokens when keepTokens leaves them active. A file of the first format (Leazone 1.7.1 and before) is refused, dry run included (422 on acceptOldFormat), unless acceptOldFormat is true.
          */
         post: {
             parameters: {
@@ -7731,6 +7731,16 @@ export interface paths {
                          * @default false
                          */
                         dryRun?: boolean;
+                        /**
+                         * @description Backup of another installation: leave its API tokens active, those revoked there since included
+                         * @default false
+                         */
+                        keepTokens?: boolean;
+                        /**
+                         * @description Accept a file of the first format: someone who once had a backup of the installation and its password can have changed its content
+                         * @default false
+                         */
+                        acceptOldFormat?: boolean;
                     };
                 };
             };
@@ -10337,18 +10347,21 @@ export interface components {
             settings?: ("sso" | "security" | "general" | "backup_destinations")[];
             /** @description Names of the zones whose transfer rule is not the one of the backup (current one kept, none for a zone deleted since). */
             transfers?: string[];
-            /** @description API tokens of the backup that work here (backup of another installation only), revoked there since or not. */
-            tokens?: {
-                id?: string;
-                username?: string;
-                name?: string;
-                /** @enum {string} */
-                scope?: "read" | "write";
-                /** Format: date-time */
-                createdAt?: string;
-            }[];
-            /** @description File of the first format: its date, node and version are not protected against a change */
+            /** @description API tokens of the backup that work here (backup of another installation, with keepTokens), revoked there since or not. */
+            tokens?: components["schemas"]["RestoredToken"][];
+            /** @description API tokens active in the backup and revoked by the restore (backup of another installation, without keepTokens). */
+            revokedTokens?: components["schemas"]["RestoredToken"][];
+            /** @description File of the first format: its content, date, node and version may have been changed */
             oldFormat?: boolean;
+        };
+        RestoredToken: {
+            id?: string;
+            username?: string;
+            name?: string;
+            /** @enum {string} */
+            scope?: "read" | "write";
+            /** Format: date-time */
+            createdAt?: string;
         };
     };
     responses: {
