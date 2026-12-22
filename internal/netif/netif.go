@@ -69,6 +69,16 @@ func List() ([]Interface, error) {
 	for _, l := range links {
 		byIndex[l.Attrs().Index] = l.Attrs().Name
 	}
+	// All the addresses at once: the kernel does not filter them by link, one
+	// listing per link reads them all each time.
+	all, err := netlink.AddrList(nil, netlink.FAMILY_ALL)
+	if err != nil {
+		return nil, err
+	}
+	addrs := map[int][]netlink.Addr{}
+	for _, ad := range all {
+		addrs[ad.LinkIndex] = append(addrs[ad.LinkIndex], ad)
+	}
 	out := make([]Interface, 0, len(links))
 	for _, l := range links {
 		a := l.Attrs()
@@ -98,11 +108,7 @@ func List() ([]Interface, error) {
 		if it.Parent == "" && a.MasterIndex != 0 {
 			it.Parent = byIndex[a.MasterIndex]
 		}
-		addrs, err := netlink.AddrList(l, netlink.FAMILY_ALL)
-		if err != nil {
-			return nil, err
-		}
-		for _, ad := range addrs {
+		for _, ad := range addrs[a.Index] {
 			ip, ok := netip.AddrFromSlice(ad.IP)
 			if !ok {
 				continue

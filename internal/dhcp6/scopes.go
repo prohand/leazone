@@ -400,8 +400,30 @@ func (c *ConfStore) Reservations(ctx context.Context, scopeID string) ([]*Reserv
 	return listReservations(ctx, c.DB, scopeID)
 }
 
+// ReservedHostname returns the host name of the reservation of ip in a scope
+// ("" if none).
+func (c *ConfStore) ReservedHostname(ctx context.Context, scopeID, ip string) (string, error) {
+	var h string
+	err := c.DB.QueryRowContext(ctx, `SELECT hostname FROM dhcp6_reservations WHERE scope_id = ? AND ip = ?`, scopeID, ip).Scan(&h)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return h, err
+}
+
+// ReservationsNamed lists the reservations with this host name in the scopes
+// that register names in domain.
+func (c *ConfStore) ReservationsNamed(ctx context.Context, domain, host string) ([]*Reservation, error) {
+	return queryReservations(ctx, c.DB, ` WHERE lower(r.hostname) = lower(?) AND lower(rtrim(s.ddns_domain, '.')) = lower(rtrim(?, '.'))`,
+		host, domain)
+}
+
 func listReservations(ctx context.Context, q querier, scopeID string) ([]*Reservation, error) {
-	rows, err := q.QueryContext(ctx, resQuery+` WHERE ? IN ('', r.scope_id)`, scopeID)
+	return queryReservations(ctx, q, ` WHERE ? IN ('', r.scope_id)`, scopeID)
+}
+
+func queryReservations(ctx context.Context, q querier, where string, args ...any) ([]*Reservation, error) {
+	rows, err := q.QueryContext(ctx, resQuery+where, args...)
 	if err != nil {
 		return nil, err
 	}

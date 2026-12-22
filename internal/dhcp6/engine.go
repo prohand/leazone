@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -90,6 +91,14 @@ func (s *scopeRT) excluded(lo uint64) bool {
 	return false
 }
 
+// reservedName is the host name of the reservation of ip ("" if none).
+func (s *scopeRT) reservedName(ip netip.Addr) string {
+	if r := s.reserved[ip]; r != nil {
+		return r.Hostname
+	}
+	return ""
+}
+
 func (s *scopeRT) reservationFor(l *Lease) *Reservation {
 	if r := s.byDUID[l.DUID]; r != nil && l.DUID != "" {
 		return r
@@ -116,6 +125,7 @@ type Engine struct {
 	OnEvent func(dhcpsrv.Event)
 
 	version atomic.Uint64
+	hooks   dhcpsrv.HookQueue // DNS registrations nobody waits for
 
 	mu      sync.Mutex
 	owns    func(scopeID string, ip uint32) bool
@@ -169,7 +179,9 @@ func (e *Engine) load(ctx context.Context) error {
 }
 
 // SetConfig replaces scopes and reservations. The leases of a scope that is
-// gone end (the database dropped them with it).
+// gone end (the database dropped them with it). Those whose DNS name changes
+// (reservation renamed, DNS settings of the scope) are registered again, in
+// the background.
 func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservation) {
 	rt := map[string]*scopeRT{}
 	ordered := make([]*scopeRT, 0, len(scopes))
@@ -223,6 +235,18 @@ func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservat
 		}
 		delete(e.leases, id)
 		e.version.Add(1)
+	}
+	for id, s := range rt {
+		old := e.scopes[id]
+		if old == nil {
+			continue
+		}
+		dns := old.DDNSEnabled != s.DDNSEnabled || s.DDNSEnabled && old.DDNSDomain != s.DDNSDomain
+		for ip, l := range e.leases[id] {
+			if l.State == StateBound && (dns || old.reservedName(ip) != s.reservedName(ip)) {
+				e.queueBound(*l)
+			}
+		}
 	}
 	e.scopes, e.ordered = rt, ordered
 	e.mu.Unlock()
@@ -409,6 +433,18 @@ func (e *Engine) lookup(s *scopeRT, c *Lease) *Lease {
 	return best
 }
 
+// knowMAC completes a client whose MAC address was not found this time (not
+// in its DUID, forgotten by the kernel, never seen by this node) with the one
+// of its lease: its reservation may depend on it.
+func (e *Engine) knowMAC(s *scopeRT, c *Lease) {
+	if c.MAC != "" {
+		return
+	}
+	if l := e.lookup(s, c); l != nil {
+		c.MAC = l.MAC
+	}
+}
+
 // pick chooses an address: reservation, current or last address, address
 // asked for, else a free address of the range. The search starts at a place
 // drawn from the client's identity: the same client is offered the same
@@ -500,6 +536,58 @@ func (e *Engine) callBound(ctx context.Context, sc *Scope, l Lease) {
 	}
 }
 
+// queueEnded removes the DNS records of a bound lease that ended, in the
+// background (e.mu held).
+func (e *Engine) queueEnded(h hookCall) {
+	if e.Hooks == nil {
+		return
+	}
+	e.hooks.Add(func(ctx context.Context) {
+		// Bound again since: the records are those of the new lease.
+		if _, bound := e.boundNow(h.l); !bound {
+			e.Hooks.Ended(ctx, h.sc, h.l)
+		}
+	})
+}
+
+// queueBound registers a bound lease in DNS, in the background, as it is
+// when its turn comes (e.mu held).
+func (e *Engine) queueBound(l Lease) {
+	if e.Hooks == nil {
+		return
+	}
+	e.hooks.Add(func(ctx context.Context) {
+		cur, bound := e.boundNow(l)
+		if !bound || cur.sc == nil {
+			return // whoever ended it removes the records
+		}
+		e.callBound(ctx, cur.sc, cur.l)
+		if _, bound = e.boundNow(cur.l); !bound {
+			e.Hooks.Ended(ctx, cur.sc, cur.l) // ended meanwhile
+		}
+	})
+}
+
+// boundNow returns the lease the client of l holds now on the same address,
+// and its scope. bound is false when it has none.
+func (e *Engine) boundNow(l Lease) (cur hookCall, bound bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c := e.leases[l.ScopeID][l.IP]
+	if c == nil || c.State != StateBound || !c.sameClient(&l) {
+		return hookCall{}, false
+	}
+	cur.l = *c
+	if s := e.scopes[l.ScopeID]; s != nil {
+		cur.sc = s.Scope
+	}
+	return cur, true
+}
+
+// WaitHooks returns once the DNS registrations queued so far are done (or
+// ctx ends): before the database is closed.
+func (e *Engine) WaitHooks(ctx context.Context) { e.hooks.Wait(ctx) }
+
 // TakeOutbox returns and clears the changes not yet sent to the other node.
 func (e *Engine) TakeOutbox() []Lease {
 	e.mu.Lock()
@@ -521,7 +609,13 @@ func (e *Engine) Requeue(list []Lease) {
 // ApplyRemote merges leases received from the other node: the most recent
 // change (hybrid logical clock, then node ID) wins. DNS follows.
 func (e *Engine) ApplyRemote(ctx context.Context, list []Lease) {
-	var ended, bound []hookCall
+	e.MergeRemote(ctx, list)
+	e.WaitHooks(ctx)
+}
+
+// MergeRemote is ApplyRemote without waiting for the DNS registration: it
+// goes on in the background, whatever becomes of ctx.
+func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 	now := e.Now()
 	e.mu.Lock()
 	for _, r := range list {
@@ -545,20 +639,16 @@ func (e *Engine) ApplyRemote(ctx context.Context, list []Lease) {
 		e.persist(&n)
 		switch {
 		case cur != nil && cur.State == StateBound && (!same || n.State != StateBound):
-			ended = append(ended, hookCall{s.Scope, *cur})
+			e.queueEnded(hookCall{s.Scope, *cur})
 			if isBound {
-				bound = append(bound, hookCall{s.Scope, n})
+				e.queueBound(n)
 			}
 		case isBound && (!same || cur.Hostname != n.Hostname || cur.MAC != n.MAC || n.DNSName == ""):
-			bound = append(bound, hookCall{s.Scope, n})
+			e.queueBound(n)
 		}
 	}
 	e.mu.Unlock()
 	e.w.Wait(ctx)
-	e.callEnded(ctx, ended)
-	for _, h := range bound {
-		e.callBound(ctx, h.sc, h.l)
-	}
 }
 
 // Leases returns a copy of all known leases.
@@ -578,6 +668,22 @@ func (e *Engine) Leases() []Lease {
 		return out[i].IP.Less(out[j].IP)
 	})
 	return out
+}
+
+// Holder returns a copy of the bound lease of the client key (see Lease.Key)
+// in a scope, nil if it has none.
+func (e *Engine) Holder(scopeID, key string) *Lease {
+	duid, iaid, _ := strings.Cut(key, "/")
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.Now()
+	for _, l := range e.leases[scopeID] {
+		if l.State == StateBound && l.DUID == duid && l.IAID == iaid && l.Active(now) {
+			c := *l
+			return &c
+		}
+	}
+	return nil
 }
 
 // Release ends a lease from the interface: at its next renewal the client

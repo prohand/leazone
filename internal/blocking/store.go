@@ -17,8 +17,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/miekg/dns"
+	"golang.org/x/net/idna"
 
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/ids"
@@ -320,20 +322,31 @@ func (s *Store) forgetListState(ctx context.Context, id string) error {
 
 // ---- rules ----
 
+// asciiDomain converts accented domains as browsers do before they ask the
+// DNS, "_" accepted.
+var asciiDomain = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.StrictDomainName(false))
+
 // NormalizeDomain lowercases a domain and checks its syntax ("*." and a
-// trailing dot are accepted and removed). Only letters, digits, "-", "_"
-// and non-ASCII characters: a web page ("<html>") served in place of a list
-// must not pass for domains.
+// trailing dot are accepted and removed). An accented domain is converted to
+// its DNS form ("xn--…"), the one of the queries. Only letters, digits, "-"
+// and "_": a web page ("<html>") served in place of a list must not pass for
+// domains.
 func NormalizeDomain(in string) (string, bool) {
 	d := strings.ToLower(strings.TrimSpace(in))
 	d = strings.TrimPrefix(d, "*.")
 	d = strings.TrimSuffix(d, ".")
+	if strings.ContainsFunc(d, func(r rune) bool { return r > unicode.MaxASCII }) {
+		var err error
+		if d, err = asciiDomain.ToASCII(d); err != nil {
+			return "", false
+		}
+	}
 	if d == "" || len(d) > 253 {
 		return "", false
 	}
 	for i := 0; i < len(d); i++ {
 		c := d[i]
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c >= 0x80) {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
 			return "", false
 		}
 	}

@@ -102,7 +102,7 @@ func (e *Engine) NextFreeIP(scopeID string) (ip netip.Addr, inRange, ok bool) {
 	}
 	free := func(u uint32) bool {
 		a := dhcpconf.FromU32(u)
-		if a == s.gateway || e.own[a] || e.fixed[a] || taken[a] || s.reserved[u] != nil || s.Excluded(a) {
+		if a == s.gateway || e.own[a] || e.fixed[a] || taken[a] || s.reserved[u] != nil || s.excluded(u) {
 			return false
 		}
 		l := e.leaseAt(s.ID, u)

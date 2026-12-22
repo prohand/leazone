@@ -306,8 +306,16 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		dhcpEngine.Pinger, hm.PingAvailable = p, true
 	}
 	names := &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, DHCP6: dhcpConf6, Reload: dm, Log: log}
-	names.Active, names.Shares = ddns.Holders(dhcpEngine.Leases, dhcpEngine6.Leases)
+	names.Active, names.Shares = ddns.EngineHolders(dhcpEngine, dhcpEngine6)
 	dhcpEngine.Hooks, dhcpEngine6.Hooks = names, ddns.V6{Updater: names}
+	// On the way out, the DNS records of the last lease changes received from
+	// the other node are written before the database is closed.
+	defer func() {
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		dhcpEngine.WaitHooks(c)
+		dhcpEngine6.WaitHooks(c)
+	}()
 	dhcpEngine.SetHostAddresses(hostAddresses(cfg))
 	dhcpEngine6.SetHostAddresses(hostAddresses(cfg))
 	if cfg.Clustered() {

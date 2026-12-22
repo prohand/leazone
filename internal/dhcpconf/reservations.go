@@ -247,13 +247,33 @@ func (s *Store) Reservations(ctx context.Context, scopeID string) ([]*Reservatio
 	return listReservations(ctx, s.db, scopeID)
 }
 
-func listReservations(ctx context.Context, db querier, scopeID string) ([]*Reservation, error) {
-	q := `SELECT ` + resCols + ` FROM dhcp_reservations r JOIN dhcp_scopes s ON s.id = r.scope_id`
-	var args []any
-	if scopeID != "" {
-		q += ` WHERE r.scope_id = ?`
-		args = append(args, scopeID)
+// ReservedHostname returns the host name of the reservation of ip in a scope
+// ("" if none).
+func (s *Store) ReservedHostname(ctx context.Context, scopeID, ip string) (string, error) {
+	var h string
+	err := s.db.QueryRowContext(ctx, `SELECT hostname FROM dhcp_reservations WHERE scope_id = ? AND ip = ?`, scopeID, ip).Scan(&h)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
 	}
+	return h, err
+}
+
+// ReservationsNamed lists the reservations with this host name in the scopes
+// that register names in domain.
+func (s *Store) ReservationsNamed(ctx context.Context, domain, host string) ([]*Reservation, error) {
+	return queryReservations(ctx, s.db, ` WHERE lower(r.hostname) = lower(?) AND lower(rtrim(s.ddns_domain, '.')) = lower(rtrim(?, '.'))`,
+		host, domain)
+}
+
+func listReservations(ctx context.Context, db querier, scopeID string) ([]*Reservation, error) {
+	if scopeID != "" {
+		return queryReservations(ctx, db, ` WHERE r.scope_id = ?`, scopeID)
+	}
+	return queryReservations(ctx, db, "")
+}
+
+func queryReservations(ctx context.Context, db querier, where string, args ...any) ([]*Reservation, error) {
+	q := `SELECT ` + resCols + ` FROM dhcp_reservations r JOIN dhcp_scopes s ON s.id = r.scope_id` + where
 	rows, err := db.QueryContext(ctx, q+` ORDER BY s.name, r.ip`, args...)
 	if err != nil {
 		return nil, err

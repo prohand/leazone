@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/prohand/leazone/internal/dhcpconf"
@@ -88,5 +89,25 @@ func TestZoneExportImported(t *testing.T) {
 	z, err := im.DNS.ZoneByName(context.Background(), "example.org")
 	if err != nil || z.RecordCount != 1 {
 		t.Fatalf("zone: %+v %v", z, err)
+	}
+}
+
+// Records of a type Leazone does not know are reported, in the preview too.
+func TestUnknownRecordsReported(t *testing.T) {
+	export := "$ORIGIN example.org.\n@ 3600 IN SOA ns1 admin 1 900 300 604800 900\nwww 3600 IN A 10.0.0.1\n" +
+		"app 3600 IN APP \"Split Horizon\" \"SplitHorizon.SimpleAddress\"\nal 3600 IN ALIAS www\n"
+	for _, dry := range []*bool{yes(), no()} {
+		im, url := newImporter(t, fakeAPI(export, nil))
+		rep, err := im.Run(context.Background(), Options{URL: url, Token: "t", DryRun: dry, Forwarders: no(), DHCP: no()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, it := range rep.Items {
+			found = found || it.Kind == "zone" && it.Action == "create" && strings.Contains(it.Detail, "2 non pris en charge")
+		}
+		if !found {
+			t.Fatalf("dry run %v: %+v", *dry, rep.Items)
+		}
 	}
 }

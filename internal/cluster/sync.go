@@ -520,7 +520,7 @@ func (n *Node) hLeases(r *http.Request) (any, int) {
 		}
 	}
 	list, unknown := n.knownScopes(list)
-	n.d.DHCP.ApplyRemote(r.Context(), list)
+	n.d.DHCP.MergeRemote(r.Context(), list) // the peer does not wait for our DNS
 	if len(unknown) > 0 {
 		// Our configuration is behind (scope not received or not loaded
 		// yet): the sender keeps the leases and sends them again.
@@ -580,31 +580,33 @@ func (n *Node) alivePeers() []*peer {
 
 // syncLeasesNow sends pending lease changes and waits for the peer (500 ms
 // max, including the wait for a shipment in progress: the lease then goes
-// with the next one). Called before each DHCPACK.
-func (n *Node) syncLeasesNow(ctx context.Context) {
+// with the next one). It reports whether the peer has them. Called before
+// each DHCPACK.
+func (n *Node) syncLeasesNow(ctx context.Context) bool {
 	cctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	n.shipLeases(cctx)
+	return n.shipLeases(cctx)
 }
 
-func (n *Node) shipLeases(ctx context.Context) {
+// shipLeases sends the pending changes; true when every peer has them.
+func (n *Node) shipLeases(ctx context.Context) bool {
 	select {
 	case n.shipSem <- struct{}{}:
 		defer func() { <-n.shipSem }()
 	case <-ctx.Done():
-		return
+		return false
 	}
 	peers := n.alivePeers()
 	if len(peers) == 0 {
 		// Peer down: keep the outbox (capped by the engine); the full
 		// exchange at its return also covers what was dropped.
-		return
+		return false
 	}
 	// Leases of a scope deleted here meanwhile are dropped: the peer would
 	// refuse them until it deletes the scope too.
 	list, _ := n.knownScopes(n.d.DHCP.TakeOutbox())
 	if len(list) == 0 {
-		return
+		return true // sent with a shipment already in progress
 	}
 	ups := make([]proto.LeaseUpdate, 0, len(list))
 	for _, l := range list {
@@ -613,9 +615,10 @@ func (n *Node) shipLeases(ctx context.Context) {
 	for _, p := range peers {
 		if err := n.post(ctx, p.addr+"/cluster/v1/leases", ups, nil); err != nil {
 			n.d.DHCP.Requeue(list)
-			return
+			return false
 		}
 	}
+	return true
 }
 
 func (n *Node) shipState(ctx context.Context) {

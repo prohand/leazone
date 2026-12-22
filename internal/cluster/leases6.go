@@ -39,7 +39,7 @@ func (n *Node) applyLeases6(ctx context.Context, ups []proto.LeaseUpdate6) []str
 		}
 	}
 	list, unknown := n.knownScopes6(list)
-	n.d.DHCP6.ApplyRemote(ctx, list)
+	n.d.DHCP6.MergeRemote(ctx, list) // the peer does not wait for our DNS
 	return unknown
 }
 

@@ -41,7 +41,7 @@ type cachedList struct {
 	mod    time.Time
 	size   int64
 	format string
-	parsed Parsed
+	parsed *hashedList
 }
 
 // NewManager builds a manager storing downloads under dataDir/blocklists.
@@ -109,7 +109,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 				missing = true
 				continue
 			}
-			c.Lists = append(c.Lists, NamedList{Name: l.Name, Parsed: p})
+			c.Lists = append(c.Lists, NamedList{Name: l.Name, hashed: p})
 		}
 	}
 	for id := range m.cache {
@@ -126,26 +126,27 @@ func (m *Manager) Reload(ctx context.Context) error {
 
 // parsed returns the parsed content of a downloaded list (cached by file
 // date, size and format).
-func (m *Manager) parsed(l *List) (Parsed, bool) {
+func (m *Manager) parsed(l *List) (*hashedList, bool) {
 	fi, err := os.Stat(m.file(l.ID))
 	if err != nil {
-		return Parsed{}, false
+		return nil, false
 	}
 	if c, ok := m.cache[l.ID]; ok && c.mod.Equal(fi.ModTime()) && c.size == fi.Size() && c.format == l.Format {
 		return c.parsed, true
 	}
 	f, err := os.Open(m.file(l.ID))
 	if err != nil {
-		return Parsed{}, false
+		return nil, false
 	}
 	defer f.Close()
 	p, err := Parse(f, l.Format)
 	if err != nil {
 		m.log.Warn("block list unreadable", "list", l.Name, "err", err)
-		return Parsed{}, false
+		return nil, false
 	}
-	m.cache[l.ID] = cachedList{mod: fi.ModTime(), size: fi.Size(), format: l.Format, parsed: p}
-	return p, true
+	h := p.hashed()
+	m.cache[l.ID] = cachedList{mod: fi.ModTime(), size: fi.Size(), format: l.Format, parsed: h}
+	return h, true
 }
 
 // Wake asks the background loop to download what is due now.
@@ -187,17 +188,10 @@ func (m *Manager) Refresh(ctx context.Context, all bool) ([]*List, error) {
 		if !all && m.recentFailure(l.ID) {
 			continue
 		}
-		n, err := m.download(ctx, l)
-		now := time.Now()
-		if err != nil {
-			m.log.Warn("block list download failed", "list", l.Name, "url", l.URL, "err", err)
-			m.noteFailure(l.ID)
-			_ = m.Store.SetListState(ctx, l.ID, nil, l.Entries, err.Error())
-			continue
+		tmp, n, err := m.download(ctx, l)
+		if m.downloaded(ctx, l, tmp, n, err) {
+			changed = true
 		}
-		m.log.Info("block list downloaded", "list", l.Name, "entries", n)
-		_ = m.Store.SetListState(ctx, l.ID, &now, n, "")
-		changed = true
 	}
 	if changed {
 		if err := m.Reload(ctx); err != nil {
@@ -205,6 +199,41 @@ func (m *Manager) Refresh(ctx context.Context, all bool) ([]*List, error) {
 		}
 	}
 	return m.Store.Lists(ctx)
+}
+
+// downloaded records the result of a download (tmp: the file received) and
+// reports whether the list has a new content.
+func (m *Manager) downloaded(ctx context.Context, l *List, tmp string, n int, err error) bool {
+	if tmp != "" {
+		defer os.Remove(tmp)
+	}
+	// Not at the same time as a reload, which makes a list due again when its
+	// address changed.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, cerr := m.Store.List(ctx, l.ID)
+	if cerr != nil {
+		return false // deleted meanwhile, or stopping
+	}
+	if cur.URL != l.URL || cur.Format != l.Format {
+		// Changed meanwhile: neither this content nor this failure is the one
+		// of the new address, to download now.
+		m.Wake()
+		return false
+	}
+	if err == nil {
+		err = os.Rename(tmp, m.file(l.ID))
+	}
+	if err != nil {
+		m.log.Warn("block list download failed", "list", l.Name, "url", l.URL, "err", err)
+		m.noteFailure(l.ID)
+		_ = m.Store.SetListState(ctx, l.ID, nil, l.Entries, err.Error())
+		return false
+	}
+	now := time.Now()
+	m.log.Info("block list downloaded", "list", l.Name, "entries", n)
+	_ = m.Store.SetListState(ctx, l.ID, &now, n, "")
+	return true
 }
 
 var failures sync.Map // list id -> time of the last failure
@@ -216,31 +245,36 @@ func (m *Manager) recentFailure(id string) bool {
 	return ok && time.Since(v.(time.Time)) < 15*time.Minute
 }
 
-// download fetches a list into its file and returns its entry count.
-func (m *Manager) download(ctx context.Context, l *List) (int, error) {
+// download fetches a list into a temporary file, for the caller to move or
+// remove, and returns its name ("" on error) and its entry count.
+func (m *Manager) download(ctx context.Context, l *List) (file string, entries int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.URL, nil)
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	req.Header.Set("User-Agent", "Leazone")
 	resp, err := m.Client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("téléchargement impossible : %w", err)
+		return "", 0, fmt.Errorf("téléchargement impossible : %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("le serveur a répondu %s", resp.Status)
+		return "", 0, fmt.Errorf("le serveur a répondu %s", resp.Status)
 	}
 	if err := os.MkdirAll(m.dir, 0o750); err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	tmp, err := os.CreateTemp(m.dir, l.ID+".*.tmp")
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() {
+		if err != nil {
+			os.Remove(tmp.Name())
+		}
+	}()
 	n, err := io.Copy(tmp, io.LimitReader(resp.Body, MaxListSize+1))
 	if err == nil && n > MaxListSize {
 		err = errors.New("liste trop grande (100 Mo maximum)")
@@ -249,24 +283,21 @@ func (m *Manager) download(ctx context.Context, l *List) (int, error) {
 		err = cerr
 	}
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	f, err := os.Open(tmp.Name())
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	p, err := Parse(f, l.Format)
 	f.Close()
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	if len(p.Deny)+len(p.Allow) == 0 {
-		return 0, errors.New("aucun domaine reconnu : vérifiez l'adresse et le format")
+		return "", 0, errors.New("aucun domaine reconnu : vérifiez l'adresse et le format")
 	}
-	if err := os.Rename(tmp.Name(), m.file(l.ID)); err != nil {
-		return 0, err
-	}
-	return len(p.Deny) + len(p.Allow), nil
+	return tmp.Name(), len(p.Deny) + len(p.Allow), nil
 }
 
 // Forget removes the downloaded file of a deleted list.
