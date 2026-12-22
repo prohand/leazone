@@ -114,13 +114,11 @@ func holders(find4 func(string) *dhcpsrv.Lease, find6 func(string) *dhcp6.Lease)
 		if l4 == nil || l6 == nil {
 			return false
 		}
-		if mac := l6.DeviceMAC(); mac != "" {
-			return mac == l4.MAC
-		}
-		// Unknown device. An IPv4 identifier made of the DUID (RFC 4361) lets
-		// the IPv4 lease in, not the other way round: any host can copy it, and
-		// more devices are found by their IPv4 name.
-		return owner == o4 && l4.ClientID == "ff:"+l6.IAID+":"+l6.DUID
+		// An IPv4 identifier made of the DUID (RFC 4361) proves nothing: any
+		// host can copy it. Without the MAC address of the IPv6 device, the
+		// name stays with the first of the two leases.
+		mac := l6.DeviceMAC()
+		return mac != "" && mac == l4.MAC
 	}
 	return active, shares
 }
