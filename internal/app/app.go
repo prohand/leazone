@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/vishvananda/netlink"
+
 	apispec "github.com/prohand/leazone/api"
 
 	"github.com/prohand/leazone/internal/api"
@@ -42,6 +44,7 @@ import (
 	"github.com/prohand/leazone/internal/dnssec"
 	"github.com/prohand/leazone/internal/dnssrv"
 	"github.com/prohand/leazone/internal/dnsupdate"
+	"github.com/prohand/leazone/internal/ethsrc"
 	"github.com/prohand/leazone/internal/history"
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/netif"
@@ -200,6 +203,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	// Dynamic updates (RFC 2136) signed with a TSIG key: applied on the
 	// primary only, like an API write.
 	dm.TSIG = dnsupdate.NewStore(n.db, n.box, dm.Store)
+	engine.SetSignatures(func(ctx context.Context, key, mac string, until time.Time) (bool, error) {
+		fresh, err := dm.TSIG.UseSignature(ctx, key, mac, until)
+		if cn := clusterNode.Load(); cn != nil && fresh {
+			cn.AfterState(ctx) // before the update is applied
+		}
+		return fresh, err
+	})
 	engine.SetUpdater(&dnsupdate.Handler{DNS: dm.Store, Keys: dm.TSIG, Log: log, BeginWrite: dm.BeginWrite,
 		AfterWrite: func(ctx context.Context) {
 			if node != nil {
@@ -219,6 +229,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	blockEngine := blocking.NewEngine()
 	engine.SetBlocker(blockEngine)
 	bm := blocking.NewManager(n.db, blockEngine, cfg.DataDir, log)
+	bm.LocalZone = func(ctx context.Context, host string) bool { return localDomain(ctx, dm.Store, host) }
 	setLocals := func(ifs []netif.Interface) {
 		m := map[netip.Addr]blocking.IfInfo{}
 		for _, it := range ifs {
@@ -230,6 +241,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	}
 	setLocals(watcher.Interfaces())
 	watcher.Subscribe(setLocals)
+	blockEngine.Route = func(a netip.Addr) string { return routeInterface(watcher.Interfaces(), a) }
 	if err := bm.Reload(ctx); err != nil {
 		return fmt.Errorf("blocage : %w", err)
 	}
@@ -305,6 +317,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	if p := dhcpsrv.NewPinger(log); p != nil {
 		dhcpEngine.Pinger, hm.PingAvailable = p, true
 	}
+	dhcpEngine.Who, dhcpEngine.Paths = ethsrc.Who, &dhcpsrv.Paths{Route: dhcpsrv.KernelRoute, Who: ethsrc.Who}
+	dhcpEngine6.Paths = &dhcpsrv.Paths{Route: dhcpsrv.KernelRoute}
 	names := &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, DHCP6: dhcpConf6, Reload: dm, Log: log}
 	names.Active, names.Shares = ddns.EngineHolders(dhcpEngine, dhcpEngine6)
 	dhcpEngine.Hooks, dhcpEngine6.Hooks = names, ddns.V6{Updater: names}
@@ -484,13 +498,58 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	go checker.Run(ctx)
 	go v6.Run(ctx, func(c context.Context) (dhcp6.Config, error) { return dhcp6.Load(c, n.db) })
 	go n.notify.Run(ctx, notify.SourcesOf(notify.Watched{DB: n.db, Cluster: node, DNS: dm, DHCP: dhcpEngine,
-		DHCPConf: dhcpConf, TLS: tm, Blocking: bm, Devices: known}))
+		DHCPConf: dhcpConf, TLS: tm, Blocking: bm, Devices: known, Disk: qlog.Paused}))
 	go n.housekeeping(ctx)
 	n.ready.Store(true)
 	log.Info("web interface ready", "listen", cfg.HTTPListen, "publicUrl", cfg.Public())
 	err = srv.ListenAndServe(ctx, ln)
 	log.Info("stopped")
 	return err
+}
+
+// routeInterface returns the interface the kernel uses to reach a ("" = none).
+func routeInterface(ifs []netif.Interface, a netip.Addr) string {
+	routes, err := netlink.RouteGet(a.AsSlice())
+	if err != nil || len(routes) == 0 {
+		return ""
+	}
+	for _, it := range ifs {
+		if it.Index == routes[0].LinkIndex {
+			return it.Name
+		}
+	}
+	return ""
+}
+
+// localDomain reports whether host is in a domain of the network: a zone of
+// Leazone, or a domain asked to a DNS server on a private address.
+func localDomain(ctx context.Context, conf *dnsconf.Store, host string) bool {
+	in := func(domain string) bool {
+		d := strings.ToLower(strings.Trim(domain, "."))
+		return d != "" && (host == d || strings.HasSuffix(host, "."+d))
+	}
+	if zones, err := conf.Zones(ctx); err == nil {
+		for _, z := range zones {
+			if in(z.Name) {
+				return true
+			}
+		}
+	}
+	if zones, err := conf.SecondaryZones(ctx); err == nil {
+		for _, z := range zones {
+			if in(z.Name) {
+				return true
+			}
+		}
+	}
+	if list, err := conf.Forwarders(ctx); err == nil {
+		for _, f := range list {
+			if a, err := netip.ParseAddr(f.Address); err == nil && f.Enabled && (a.IsPrivate() || a.IsLoopback()) && in(f.Domain) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hostAddresses lists the addresses DHCP must never hand out although they
@@ -826,7 +885,8 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 			defer done()
 		}
 		ctx = history.Begin(ctx, "cli (docker exec)", "")
-		res, err := n.backup.Restore(ctx, []byte(req.Args["content"]), pw, dry)
+		res, err := n.backup.RestoreWith(ctx, []byte(req.Args["content"]), pw, backup.RestoreOptions{DryRun: dry,
+			KeepTokens: req.Args["keepTokens"] == "true", AcceptOldFormat: req.Args["acceptOldFormat"] == "true"})
 		if err != nil {
 			return control.Response{Message: err.Error()}
 		}
@@ -840,7 +900,8 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		n.afterRestore(ctx)
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "backup.restore", Target: res.Node,
 			Details: map[string]any{"createdAt": res.CreatedAt, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys,
-				"tsigScopes": res.TSIGScopes, "settings": res.Settings, "transfers": res.Transfers, "tokens": res.Tokens, "oldFormat": res.OldFormat}})
+				"tsigScopes": res.TSIGScopes, "settings": res.Settings, "transfers": res.Transfers, "tokens": res.Tokens,
+				"revokedTokens": res.RevokedTokens, "oldFormat": res.OldFormat}})
 		if _, err := n.history.Record(ctx, history.ActionRestore, res.Node); err != nil {
 			n.log.Warn("history write failed", "err", err)
 		}

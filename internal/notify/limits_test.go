@@ -28,6 +28,7 @@ func TestNewDevicesLimited(t *testing.T) {
 			fresh = append(fresh, DeviceState{MAC: fmt.Sprintf("02:00:00:00:%02x:%02x", n/256, n%256)})
 		}
 		m.Check(ctx)
+		s.Wait()
 		*now = now.Add(30 * time.Second)
 	}
 	s.Wait()
@@ -49,30 +50,71 @@ func TestNewDevicesLimited(t *testing.T) {
 	}
 }
 
-func TestWebhookURLMasked(t *testing.T) {
-	s := newService(t)
-	ctx := context.Background()
-	const addr = "https://hooks.example/services/T0/B0/s3cret"
-	out, err := s.Save(ctx, Input{Channels: []ChannelInput{webhookInput(addr, "", "")}})
+// saved returns the channel as stored.
+func saved(t *testing.T, s *Service, i int) ChannelFields {
+	t.Helper()
+	c, err := s.load(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := out.Channels[0].ID
-	masked := out.Masked()
-	if masked.Channels[0].URL != "https://hooks.example/…" || out.Channels[0].URL != addr {
-		t.Fatalf("masked %q, view %q", masked.Channels[0].URL, out.Channels[0].URL)
+	return c.Channels[i].ChannelFields
+}
+
+// The address of a webhook and the topic of ntfy are never shown in full; sent
+// back as shown, the saved ones stay.
+func TestAddressesMasked(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	const addr, topic = "https://hooks.example/services/T0/B0/s3cret", "alertes-7f3kq"
+	ntfy := ChannelInput{ChannelFields: ChannelFields{Type: TypeNtfy, Enabled: true, Topic: topic}}
+	out, err := s.Save(ctx, Input{Channels: []ChannelInput{webhookInput(addr, "", ""), ntfy}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Sent back as read: the saved address stays.
-	in := webhookInput(masked.Channels[0].URL, "", "")
-	in.ID = id
-	if out, err = s.Save(ctx, Input{Channels: []ChannelInput{in}}); err != nil || out.Channels[0].URL != addr {
-		t.Fatalf("%v %+v", err, out)
+	check := func(out Settings) {
+		t.Helper()
+		w, n := out.Channels[0], out.Channels[1]
+		if w.URL != "https://hooks.example/…" || !w.Masked || n.Topic != "ale…" || !n.Masked || n.URL != "https://ntfy.sh" {
+			t.Fatalf("%+v", out.Channels)
+		}
+		if saved(t, s, 0).URL != addr || saved(t, s, 1).Topic != topic {
+			t.Fatalf("saved %+v %+v", saved(t, s, 0), saved(t, s, 1))
+		}
+	}
+	check(out)
+	back := func(out Settings) (in Input) {
+		for _, c := range out.Channels {
+			in.Channels = append(in.Channels, ChannelInput{ChannelFields: c.ChannelFields})
+		}
+		return in
+	}
+	in := back(out)
+	in.Channels[0].Name = "Autre nom"
+	if out, err = s.Save(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	check(out)
+
+	// The hidden topic does not follow to another server, and a masked value
+	// of nothing saved is refused.
+	in = back(out)
+	in.Channels[1].URL = "https://ntfy.example"
+	in.Channels = append(in.Channels, webhookInput("https://hooks.example/…", "", ""))
+	_, err = s.Save(ctx, in)
+	if v, _ := err.(ValidationError); v["channels.1.topic"] == "" || v["channels.2.url"] == "" || len(v) != 2 {
+		t.Fatalf("got %v", err)
 	}
 	for raw, want := range map[string]string{"http://nas:8080": "http://nas:8080", "http://nas:8080/": "http://nas:8080/",
 		"https://x.example/?token=a": "https://x.example/…"} {
 		if got := maskURL(raw); got != want {
 			t.Errorf("%s: %s", raw, got)
 		}
+	}
+	old := map[string]any{"after": map[string]any{"channels": []any{map[string]any{"type": "webhook", "url": addr}, map[string]any{"type": "ntfy", "topic": topic}}}}
+	MaskJSON(old)
+	MaskJSON(old)
+	if got := fmt.Sprint(old); strings.Contains(got, "s3cret") || strings.Contains(got, "7f3k") || !strings.Contains(got, "ale…") {
+		t.Fatal(got)
 	}
 }
 

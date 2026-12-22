@@ -75,6 +75,7 @@ export const actionLabel: Record<string, string> = {
   "recovery_codes.generate": "Codes de secours générés",
   "sso.link": "Compte lié au fournisseur d'identité",
   "sso.unlink": "Compte dissocié du fournisseur d'identité",
+  "sso.allow": "Identité autorisée à demander un compte",
   "token.create": "Jeton d'API créé",
   "token.revoke": "Jeton d'API révoqué",
   "settings.update": "Paramètres modifiés",

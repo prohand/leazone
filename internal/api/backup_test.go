@@ -89,6 +89,15 @@ func TestBackupRestore(t *testing.T) {
 		c.expect("POST", "/api/v1/restore", map[string]any{"password": pw, "content": tampered}, 422, TValidation)
 	}
 	c.expect("POST", "/api/v1/restore", map[string]any{"password": pw, "content": "hello: world"}, 422, TValidation)
+	// A file of the first format is refused before anything else, and says how
+	// to accept it.
+	old := "format: leazone-backup/1\ntables:\n  users: []\n"
+	for accept, field := range map[bool]string{false: "acceptOldFormat", true: "content"} {
+		var p struct{ Errors map[string]string }
+		if s := c.do("POST", "/api/v1/restore", map[string]any{"password": pw, "content": old, "acceptOldFormat": accept}, &p); s != 422 || p.Errors[field] == "" {
+			t.Errorf("old format, accepted=%v: %d %+v", accept, s, p)
+		}
+	}
 	var res struct {
 		DryRun bool
 		Node   string
@@ -132,7 +141,15 @@ func TestBackupRestore(t *testing.T) {
 	// logs in with the TOTP and recovery codes of the backup.
 	h2 := newHarness(t, nil)
 	c2, _, _ := adminWithSecret(t, h2)
-	if s := c2.do("POST", "/api/v1/restore", map[string]any{"password": pw, "content": file}, &res); s != 200 {
+	// Its API tokens would be revoked: they are kept only on request.
+	var tokens struct {
+		Tokens, RevokedTokens []struct{ Name string }
+	}
+	if s := c2.do("POST", "/api/v1/restore", map[string]any{"password": pw, "content": file, "dryRun": true}, &tokens); s != 200 ||
+		len(tokens.Tokens) != 0 || len(tokens.RevokedTokens) != 1 {
+		t.Fatalf("dry run on a new install: %d %+v", s, tokens)
+	}
+	if s := c2.do("POST", "/api/v1/restore", map[string]any{"password": pw, "content": file, "keepTokens": true}, &res); s != 200 {
 		t.Fatalf("restore on a new install: %d", s)
 	}
 	l := h2.client()
@@ -152,7 +169,7 @@ func TestBackupRestore(t *testing.T) {
 	// The session of the replaced admin account is gone; the restored admin works.
 	c2.expect("GET", "/api/v1/backups", nil, 401, TUnauthenticated)
 	l.expect("GET", "/api/v1/backups", nil, 200, "")
-	// The API token of the backup works on the new install (disaster recovery).
+	// The API token of the backup, kept, works on the new install.
 	tk2 := h2.client()
 	tk2.origin, tk2.token = "", token
 	tk2.expect("GET", "/api/v1/users", nil, 200, "")

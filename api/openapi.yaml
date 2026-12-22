@@ -340,7 +340,7 @@ paths:
       description: >
         Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`,
         `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason
-        of the refusal.
+        of the refusal (`name` when no account can be created: the audit log says why).
       security: []
       parameters:
         - { name: state, in: query, schema: { type: string } }
@@ -848,6 +848,14 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SsoSettings" }
         "422": { $ref: "#/components/responses/Problem" }
+  /settings/sso/refused/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Let a refused identity ask for an account again (admin, step-up required)
+      responses:
+        "204": { description: Done }
+        "404": { $ref: "#/components/responses/Problem" }
   /settings/sso/test:
     post:
       summary: Check the discovery document and the signing keys of a provider (admin, step-up required)
@@ -1176,7 +1184,7 @@ paths:
                   removed: { type: integer }
   /dns/lookup:
     post:
-      summary: Resolve a name like a client would (test tool)
+      summary: Resolve a name like a client would (test tool). At most 4 lookups at once for a user, all its tokens included (429 beyond).
       requestBody:
         required: true
         content:
@@ -1194,6 +1202,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LookupResult" }
+        "429": { $ref: "#/components/responses/Problem" }
   /dns/views:
     get:
       summary: Views of the DNS (split-horizon), networks whose clients get their own records
@@ -2743,7 +2752,8 @@ paths:
         Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the
         hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight
         in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query
-        log is on (otherwise names are kept 24 hours in memory only).
+        log is on (otherwise names are kept 24 hours in memory only). The same report is kept 5 seconds and
+        shared by the callers; 429 while too many are built.
       parameters:
         - { name: period, in: query, schema: { type: string, enum: ["24h", "7d", "30d", "90d"], default: "24h" } }
         - { name: utcOffset, in: query, description: "Minutes east of UTC (e.g. 60 for UTC+1), for daily buckets", schema: { type: integer, minimum: -840, maximum: 840, default: 0 } }
@@ -2883,8 +2893,10 @@ paths:
         With a backup of this installation, access removed since does not come back: API tokens revoked or deleted
         since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and
         recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones.
-        On another installation everything comes from the backup, and the API tokens that were active in it work
-        again: they are listed in tokens. Files of the first format (Leazone 1.7.1 and before) are still accepted.
+        On another installation everything comes from the backup, except that its API tokens are revoked (nothing
+        tells whether they were since): those that were active are listed in revokedTokens, or in tokens when
+        keepTokens leaves them active. A file of the first format (Leazone 1.7.1 and before) is refused, dry run
+        included (422 on acceptOldFormat), unless acceptOldFormat is true.
       requestBody:
         required: true
         content:
@@ -2896,6 +2908,8 @@ paths:
                 password: { type: string }
                 content: { type: string, description: "The file content (32 MB max)" }
                 dryRun: { type: boolean, default: false, description: "Check the file and the password, write nothing" }
+                keepTokens: { type: boolean, default: false, description: "Backup of another installation: leave its API tokens active, those revoked there since included" }
+                acceptOldFormat: { type: boolean, default: false, description: "Accept a file of the first format: someone who once had a backup of the installation and its password can have changed its content" }
       responses:
         "200":
           description: OK
@@ -3189,7 +3203,7 @@ components:
       required: [joinCode, witnessKey, peer]
       properties:
         joinCode: { type: string, description: "To paste on the other node (first start page). Contains the cluster key." }
-        witnessKey: { type: string }
+        witnessKey: { type: string, description: "For a witness and nodes newer than 1.8.0" }
         peer: { type: string }
 
     SessionState:
@@ -3369,11 +3383,25 @@ components:
       allOf:
         - $ref: "#/components/schemas/SsoCommon"
         - type: object
-          required: [secretSaved, redirectUri, linkedUsers]
+          required: [secretSaved, redirectUri, linkedUsers, refused]
           properties:
             secretSaved: { type: boolean }
             redirectUri: { type: string, description: "To register at the provider; empty without a public https:// address" }
             linkedUsers: { type: integer }
+            refused:
+              type: array
+              description: >-
+                Identities that get no account by themselves (autoCreate): the first user name they asked for was
+                taken, or they were unlinked from an account. Until they are allowed or linked.
+              items:
+                type: object
+                required: [id, label, username, reason, createdAt]
+                properties:
+                  id: { type: string }
+                  label: { type: string }
+                  username: { type: string, description: "Name asked for, or account it was linked to" }
+                  reason: { type: string, enum: [name, unlinked] }
+                  createdAt: { type: string, format: date-time }
 
     SecuritySettings:
       type: object
@@ -3474,9 +3502,9 @@ components:
         type: { type: string, enum: [webhook, ntfy, email, syslog] }
         name: { type: string, maxLength: 60 }
         enabled: { type: boolean }
-        url: { type: string, description: "webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. With an API token, the path and the query of a webhook address are replaced by \"…\"; sent back as such, the saved address is kept" }
+        url: { type: string, description: "webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. The path and the query of a saved address are always returned as \"…\"; sent back as such, the saved address is kept" }
         header: { type: string, description: "webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret)" }
-        topic: { type: string, description: "ntfy topic" }
+        topic: { type: string, description: "ntfy topic. A saved one is returned shortened (\"ale…\"); sent back as such for the same server, it is kept" }
         host: { type: string, description: "email: SMTP server; syslog: server" }
         port: { type: integer, description: "email: 587 (starttls), 465 (tls), 25 (none) by default; syslog: 514" }
         security: { type: string, enum: [starttls, tls, none], description: "email" }
@@ -3489,8 +3517,9 @@ components:
       allOf:
         - { $ref: "#/components/schemas/NotifyChannel" }
         - type: object
-          required: [secretSet]
+          required: [secretSet, masked]
           properties:
+            masked: { type: boolean, description: "The address or the topic is returned masked" }
             secretSet: { type: boolean, description: "A secret is saved (webhook header value, ntfy token, SMTP password); never returned" }
 
     NotifyChannelInput:
@@ -3522,17 +3551,33 @@ components:
       properties:
         type:
           type: string
-          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed, system.update, dhcp.device]
+          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed, system.disk, system.update, dhcp.device]
         title: { type: string }
         help: { type: string }
         resolves: { type: boolean, description: "A second message tells when the problem is over" }
 
+    NotifyChannelStatus:
+      type: object
+      description: >-
+        Deliveries of a channel since this node started. A message that failed is tried again after 1, 5, 15 and
+        30 minutes, then 1, 2 and 4 hours.
+      required: [id, waiting, nextTry, lost, lastSuccess, lastError, lastErrorAt]
+      properties:
+        id: { type: string }
+        waiting: { type: integer, description: "Messages to send (again), 50 at most" }
+        nextTry: { type: [string, "null"], format: date-time }
+        lost: { type: integer, description: "Messages given up" }
+        lastSuccess: { type: [string, "null"], format: date-time }
+        lastError: { type: string, description: "Why the last delivery failed (French), empty after a success" }
+        lastErrorAt: { type: [string, "null"], format: date-time }
+
     NotifyView:
       type: object
-      required: [settings, events]
+      required: [settings, events, status]
       properties:
         settings: { $ref: "#/components/schemas/NotifySettings" }
         events: { type: array, items: { $ref: "#/components/schemas/NotifyEventType" }, description: "Events, display order" }
+        status: { type: array, items: { $ref: "#/components/schemas/NotifyChannelStatus" }, description: "Deliveries of each channel, on this node" }
 
     AuditEntry:
       type: object
@@ -4117,7 +4162,7 @@ components:
         knownClientsOnly: { type: boolean, default: false, description: "Only clients with a reservation get an address; others are ignored (event \"ignored\")" }
         interface: { type: [string, "null"], description: "Direct mode: host interface in this network (e.g. eno1.20)" }
         relay: { type: boolean, description: "Relay mode: accept requests relayed with a giaddr in this network" }
-        relayAgents: { type: array, items: { type: string }, description: "Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address." }
+        relayAgents: { type: array, items: { type: string }, description: "Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from neither giaddr, the gateway nor the router this host uses to reach giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address." }
         ddnsEnabled: { type: boolean, default: true }
         ddnsDomain: { type: string, description: "Zone for automatic A records, e.g. invites.lan (created if missing)" }
         pingCheck: { type: boolean, default: false }
@@ -4168,7 +4213,7 @@ components:
         dnsServers: { type: array, items: { type: string }, description: "IPv6 DNS servers given (8 at most). Empty: this node's global or ULA IPv6 addresses on the receiving interface" }
         domains: { type: array, items: { type: string }, description: "DNS search list (6 at most)" }
         refreshHours: { type: integer, minimum: 1, maximum: 168, description: "Information refresh time (option 32), 24 by default" }
-        relays: { type: array, items: { type: string }, description: "IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and one with another private address is accepted. Kept when left out" }
+        relays: { type: array, items: { type: string }, description: "IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and any other is refused. Kept when left out" }
 
     DHCP6Status:
       type: object
@@ -4425,6 +4470,8 @@ components:
             error: { type: string }
             epoch: { type: integer }
             primary: { type: string }
+            protected: { type: [boolean, "null"], description: "The witness container serves only the nodes, not everyone who has its key. Null until it has answered this node (a secondary does not ask it anything)" }
+            version: { type: string, description: "Version of the witness container, empty up to 1.8.0 or when unknown" }
         gaps:
           type: array
           items:
@@ -4963,7 +5010,8 @@ components:
           type: string
           description: >
             Name given to the device, else host name of the client's active DHCP lease (now, not at the time of
-            the query). Absent when there is neither.
+            the query). Absent when there is neither. For an IPv6 address
+            made from a MAC address (EUI-64), only when the neighbor table of the node confirms it.
         name: { type: string }
         type: { type: string, description: "Type asked by the client (QTYPE)" }
         rcode: { type: string }
@@ -5002,7 +5050,12 @@ components:
         dhcpEntries: { type: integer }
         sizeBytes: { type: integer }
         oldest: { type: [string, "null"], format: date-time }
-        dropped: { type: integer, description: "Entries not written (too many at once) since start" }
+        dropped: { type: integer, description: "Entries not written since start: too many at once, client over its limit, low disk space" }
+        limited: { type: integer, description: "Part of dropped: DNS queries of clients over the limit (100 per second and 3000 in a row; 1000 and 30000 for an IPv4 /24 or an IPv6 /64). The client is still answered" }
+        limitedClient: { type: string, description: "Last client over the limit" }
+        limitedAt: { type: [string, "null"], format: date-time }
+        paused: { type: boolean, description: "Nothing is written: too little space left on the data disk. Resumes by itself" }
+        freeBytes: { type: integer, description: "Space left on the data disk (0 = unknown)" }
 
     BackupDestinationFields:
       type: object
@@ -5105,13 +5158,19 @@ components:
           items: { type: string }
         tokens:
           type: array
-          description: API tokens of the backup that work here (backup of another installation only), revoked there since or not.
-          items:
-            type: object
-            properties:
-              id: { type: string }
-              username: { type: string }
-              name: { type: string }
-              scope: { type: string, enum: [read, write] }
-              createdAt: { type: string, format: date-time }
-        oldFormat: { type: boolean, description: "File of the first format: its date, node and version are not protected against a change" }
+          description: API tokens of the backup that work here (backup of another installation, with keepTokens), revoked there since or not.
+          items: { $ref: "#/components/schemas/RestoredToken" }
+        revokedTokens:
+          type: array
+          description: API tokens active in the backup and revoked by the restore (backup of another installation, without keepTokens).
+          items: { $ref: "#/components/schemas/RestoredToken" }
+        oldFormat: { type: boolean, description: "File of the first format: its content, date, node and version may have been changed" }
+
+    RestoredToken:
+      type: object
+      properties:
+        id: { type: string }
+        username: { type: string }
+        name: { type: string }
+        scope: { type: string, enum: [read, write] }
+        createdAt: { type: string, format: date-time }

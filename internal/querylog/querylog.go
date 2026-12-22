@@ -2,7 +2,9 @@
 // node in their own SQLite file (/data/logs.db). It is not replicated:
 // each node logs what it served. Writes are batched in the background and
 // dropped (and counted) when the server is too busy, so logging never
-// slows down DNS or DHCP. Old entries go away by age and by size.
+// slows down DNS or DHCP. Old entries go away by age and by size; a client
+// that asks too much is only logged in part, and nothing is logged while the
+// disk is nearly full (see limits.go).
 package querylog
 
 import (
@@ -150,6 +152,8 @@ type Log struct {
 	dhcpCh   chan DHCPEntry
 	dropped  atomic.Uint64
 	cleaned  atomic.Int64 // size after the last cleanup
+	clients  *clientLimit
+	space    space
 	wg       sync.WaitGroup
 }
 
@@ -191,7 +195,9 @@ func Open(path string, log *slog.Logger) (*Log, error) {
 		return nil, fmt.Errorf("logs.db: %w", err)
 	}
 	ro.SetMaxOpenConns(maxReads)
-	l := &Log{db: db, ro: ro, path: path, log: log, Now: time.Now, dnsCh: make(chan DNSEntry, 20000), dhcpCh: make(chan DHCPEntry, 2000)}
+	l := &Log{db: db, ro: ro, path: path, log: log, Now: time.Now, dnsCh: make(chan DNSEntry, 20000), dhcpCh: make(chan DHCPEntry, 2000),
+		clients: newClientLimit()}
+	l.space.read = freeSpace
 	st := DefaultSettings()
 	l.settings.Store(&st)
 	return l, nil
@@ -227,6 +233,14 @@ func (l *Log) AddDNS(e DNSEntry) {
 	if !l.settings.Load().DNSQueries {
 		return
 	}
+	if l.space.low.Load() {
+		l.dropped.Add(1)
+		return
+	}
+	if !l.clients.allow(e.Client, e.Time) {
+		l.dropped.Add(1)
+		return
+	}
 	select {
 	case l.dnsCh <- e:
 	default:
@@ -237,6 +251,10 @@ func (l *Log) AddDNS(e DNSEntry) {
 // AddDHCP queues a DHCP event (never blocks).
 func (l *Log) AddDHCP(e DHCPEntry) {
 	if !l.settings.Load().DHCPEvents {
+		return
+	}
+	if l.space.low.Load() {
+		l.dropped.Add(1)
 		return
 	}
 	select {
@@ -276,6 +294,11 @@ func (l *Log) Run(ctx context.Context) {
 		if l.outgrown() {
 			l.Cleanup(ctx)
 		}
+		if l.checkSpace(true) {
+			l.dropped.Add(uint64(len(dnsBuf) + len(dhcpBuf)))
+			dnsBuf, dhcpBuf = dnsBuf[:0], dhcpBuf[:0]
+			return
+		}
 		if err := l.write(dnsBuf, dhcpBuf); err != nil {
 			l.log.Warn("log write failed", "err", err)
 			l.dropped.Add(uint64(len(dnsBuf) + len(dhcpBuf)))
@@ -283,6 +306,7 @@ func (l *Log) Run(ctx context.Context) {
 		l.emptyWAL(maxWAL)
 		dnsBuf, dhcpBuf = dnsBuf[:0], dhcpBuf[:0]
 	}
+	l.checkSpace(true)
 	l.Cleanup(ctx)
 	for {
 		select {
@@ -312,6 +336,7 @@ func (l *Log) Run(ctx context.Context) {
 				write()
 			}
 		case <-flush.C:
+			l.checkSpace(false)
 			write()
 		case <-clean.C:
 			write()
@@ -551,7 +576,17 @@ type Status struct {
 	DHCPEntries int64      `json:"dhcpEntries"`
 	SizeBytes   int64      `json:"sizeBytes"`
 	Oldest      *time.Time `json:"oldest"`
-	Dropped     uint64     `json:"dropped"`
+	// Dropped counts the entries not written since start, whatever the reason.
+	Dropped uint64 `json:"dropped"`
+	// Limited is the part of them that comes from clients over their limit;
+	// LimitedClient is the last one, at LimitedAt.
+	Limited       uint64     `json:"limited"`
+	LimitedClient string     `json:"limitedClient"`
+	LimitedAt     *time.Time `json:"limitedAt"`
+	// Paused: nothing is written because the disk is nearly full.
+	Paused bool `json:"paused"`
+	// FreeBytes is the space left on the disk (0: unknown).
+	FreeBytes int64 `json:"freeBytes"`
 }
 
 // Dropped is the number of entries not written since start.
@@ -585,6 +620,8 @@ func (l *Log) Status(ctx context.Context) (Status, error) {
 		s.SizeBytes += fi.Size()
 	}
 	s.Dropped = l.dropped.Load()
+	s.Limited, s.LimitedClient, s.LimitedAt = l.clients.status()
+	s.Paused, s.FreeBytes = l.Paused()
 	return s, nil
 }
 

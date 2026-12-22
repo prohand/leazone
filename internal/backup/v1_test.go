@@ -115,8 +115,8 @@ func needsQuotes(s string) bool {
 	return s != strings.TrimSpace(s) || strings.ContainsAny(s, "\n\r\t")
 }
 
-// A file of Leazone 1.7.1 still restores, awkward strings included, and is
-// reported as such.
+// A file of Leazone 1.7.1 restores only when it is accepted, awkward strings
+// included, and is reported as such.
 func TestRestoreV1(t *testing.T) {
 	ctx := context.Background()
 	s := newService(t)
@@ -129,13 +129,21 @@ func TestRestoreV1(t *testing.T) {
 	file := createV1(t, s, testPassword)
 	for _, dst := range []*Service{s, newService(t)} {
 		dst.DB.Exec(`UPDATE block_policies SET comment = 'changed'`)
-		if _, err := dst.Restore(ctx, file, "un autre mot de passe", true); !errors.Is(err, ErrPassword) {
+		if _, err := dst.RestoreWith(ctx, file, "un autre mot de passe", RestoreOptions{DryRun: true, AcceptOldFormat: true}); !errors.Is(err, ErrPassword) {
 			t.Fatalf("wrong password: %v", err)
 		}
-		if _, err := dst.Restore(ctx, []byte(strings.Replace(string(file), "network", "natwork", 1)), testPassword, true); !errors.Is(err, ErrPassword) {
+		if _, err := dst.RestoreWith(ctx, []byte(strings.Replace(string(file), "network", "natwork", 1)), testPassword, RestoreOptions{DryRun: true, AcceptOldFormat: true}); !errors.Is(err, ErrPassword) {
 			t.Fatalf("changed table: %v", err)
 		}
-		res, err := dst.Restore(ctx, file, testPassword, false)
+		for _, dry := range []bool{true, false} {
+			if _, err := dst.Restore(ctx, file, testPassword, dry); !errors.Is(err, ErrOldFormat) {
+				t.Fatalf("old format not accepted, dry=%v: %v", dry, err)
+			}
+		}
+		if got := one(t, dst.DB, `SELECT COUNT(*) FROM block_policies WHERE comment <> 'changed'`); got != "0" {
+			t.Fatal("a refused file was restored")
+		}
+		res, err := dst.RestoreWith(ctx, file, testPassword, RestoreOptions{AcceptOldFormat: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,14 +173,15 @@ func TestV1Bounds(t *testing.T) {
 		"rare breaks": "x:\n" + strings.Repeat("  - a\u2028", 2<<20),
 	} {
 		start := time.Now()
-		if _, err := s.Restore(ctx, []byte(head+"\ntables:\n  "+body), testPassword, true); !errors.Is(err, ErrFormat) {
+		if _, err := s.RestoreWith(ctx, []byte(head+"\ntables:\n  "+body), testPassword, RestoreOptions{DryRun: true, AcceptOldFormat: true}); !errors.Is(err, ErrFormat) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if d := time.Since(start); d > 2*time.Second {
 			t.Errorf("%s: refused after %v", name, d)
 		}
 	}
-	res, err := s.Restore(ctx, []byte(strings.Replace(file, "node: old", `node: "o\x1b]0;pwned\x07ld"`, 1)), testPassword, true)
+	res, err := s.RestoreWith(ctx, []byte(strings.Replace(file, "node: old", `node: "o\x1b]0;pwned\x07ld"`, 1)), testPassword,
+		RestoreOptions{DryRun: true, AcceptOldFormat: true})
 	if err != nil {
 		t.Fatal(err)
 	}

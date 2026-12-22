@@ -161,6 +161,9 @@ type Engine struct {
 	Sync func(ctx context.Context) bool
 	// OnEvent, when set, receives each event (logs). It must not block.
 	OnEvent func(dhcpsrv.Event)
+	// Paths to the networks of the scopes (nil: the interface a relayed
+	// message comes in on is not checked).
+	Paths *dhcpsrv.Paths
 
 	version atomic.Uint64
 	hooks   dhcpsrv.HookQueue // DNS registrations nobody waits for
@@ -305,6 +308,13 @@ func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservat
 	e.gen++
 	e.enabled.Store(slices.ContainsFunc(ordered, func(s *scopeRT) bool { return s.Enabled }))
 	e.mu.Unlock()
+	var keys []netip.Addr
+	for _, s := range ordered {
+		if s.Enabled {
+			keys = append(keys, s.pathKey())
+		}
+	}
+	e.Paths.Watch(keys)
 	e.callEnded(ctx, ended)
 }
 
@@ -321,6 +331,7 @@ func (e *Engine) SetInterfaces(list []netif.Interface) {
 	e.ifaces, e.own = m, own
 	e.resetFree()
 	e.mu.Unlock()
+	e.Paths.Refresh()
 }
 
 // SetHostAddresses sets other addresses never given: virtual IP, nodes.

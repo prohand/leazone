@@ -20,6 +20,7 @@ import (
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 
+	"github.com/prohand/leazone/internal/ethsrc"
 	"github.com/prohand/leazone/internal/ratelimit"
 )
 
@@ -34,6 +35,7 @@ type Server struct {
 	mu      sync.Mutex
 	pc      *ipv4.PacketConn
 	conn    net.PacketConn
+	frames  *ethsrc.Reader // nil: the MAC addresses of the senders are unknown
 	lastErr string
 
 	// Flood protection: requests handled at once (beyond, packets are
@@ -158,8 +160,7 @@ func (s *Server) Ensure(ctx context.Context) {
 		s.lastErr = ""
 		s.log.Info("DHCP listening", "port", s.Port)
 	case !want && s.pc != nil:
-		s.conn.Close()
-		s.pc, s.conn = nil, nil
+		s.closeLocked()
 		s.log.Info("DHCP stopped (no active scope)")
 	}
 }
@@ -175,21 +176,27 @@ func (s *Server) open(ctx context.Context) error {
 		}
 		return serr
 	}}
+	frames, frErr := ethsrc.Open(s.Port, false) // before the UDP socket
 	conn, err := lc.ListenPacket(ctx, "udp4", ":"+strconv.Itoa(s.Port))
 	if err != nil {
+		frames.Close()
 		return err
 	}
 	pc := ipv4.NewPacketConn(conn)
 	if err := pc.SetControlMessage(ipv4.FlagInterface|ipv4.FlagDst, true); err != nil {
 		conn.Close()
+		frames.Close()
 		return err
 	}
-	s.pc, s.conn = pc, conn
-	go s.loop(pc)
+	if frErr != nil {
+		s.log.Warn("DHCP: machines that send the requests unknown, forged releases and refusals less well filtered: add the NET_RAW capability", "err", frErr)
+	}
+	s.pc, s.conn, s.frames = pc, conn, frames
+	go s.loop(pc, frames)
 	return nil
 }
 
-func (s *Server) loop(pc *ipv4.PacketConn) {
+func (s *Server) loop(pc *ipv4.PacketConn, frames *ethsrc.Reader) {
 	buf := make([]byte, 4096)
 	for {
 		n, cm, from, err := pc.ReadFrom(buf)
@@ -200,10 +207,7 @@ func (s *Server) loop(pc *ipv4.PacketConn) {
 			s.log.Warn("DHCP read", "err", err)
 			continue
 		}
-		msg, err := dhcpv4.FromBytes(append([]byte(nil), buf[:n]...))
-		if err != nil {
-			continue
-		}
+		msg, badMsg := dhcpv4.FromBytes(append([]byte(nil), buf[:n]...))
 		p := Packet{Msg: msg}
 		if u, ok := from.(*net.UDPAddr); ok {
 			if a, ok := netip.AddrFromSlice(u.IP.To4()); ok {
@@ -215,6 +219,10 @@ func (s *Server) loop(pc *ipv4.PacketConn) {
 			if d, ok := netip.AddrFromSlice(cm.Dst.To4()); ok {
 				p.Dst = d
 			}
+		}
+		p.FrameMAC, p.Hidden = frames.Take(p.IfIndex, p.Src, buf[:n])
+		if badMsg != nil {
+			continue
 		}
 		link, client := s.Engine.origin(p)
 		if !s.admitFrom(p, link, client) {
@@ -261,9 +269,14 @@ func (s *Server) answer(pc *ipv4.PacketConn, p Packet) {
 func (s *Server) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closeLocked()
+}
+
+func (s *Server) closeLocked() {
 	if s.conn != nil {
 		s.conn.Close()
-		s.pc, s.conn = nil, nil
+		s.frames.Close()
+		s.pc, s.conn, s.frames = nil, nil, nil
 	}
 }
 

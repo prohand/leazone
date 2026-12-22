@@ -20,6 +20,7 @@ import (
 	"golang.org/x/net/ipv6"
 
 	"github.com/prohand/leazone/internal/dhcpsrv"
+	"github.com/prohand/leazone/internal/ethsrc"
 	"github.com/prohand/leazone/internal/ratelimit"
 )
 
@@ -67,7 +68,7 @@ type Server struct {
 	cfg      Config
 	pc       *ipv6.PacketConn
 	conn     net.PacketConn
-	senders  *senders // nil: the MAC addresses of the clients are unknown
+	senders  *ethsrc.Reader // nil: the MAC addresses of the clients are unknown
 	listenEr string
 	joined   map[string]int // name -> index (multicast group joined)
 	present  map[int]bool   // indexes of the configured interfaces on this node
@@ -154,12 +155,11 @@ func (s *Server) Apply(cfg Config) {
 		return
 	}
 	if s.pc == nil {
-		// Before the UDP socket: it must see every packet that one gets.
-		snd, sndErr := openSenders(s.Port)
+		snd, sndErr := ethsrc.Open(s.Port, true) // before the UDP socket
 		opened := false
 		defer func() {
 			if !opened {
-				snd.close()
+				snd.Close()
 			}
 		}()
 		conn, err := net.ListenPacket("udp6", net.JoinHostPort("::", strconv.Itoa(s.Port)))
@@ -237,7 +237,7 @@ func (s *Server) closeLocked() {
 			s.Log.Info("DHCPv6 server stopped")
 		}
 	}
-	s.senders.close()
+	s.senders.Close()
 	s.conn, s.pc, s.senders, s.listenEr = nil, nil, nil, ""
 	s.joined, s.ifErr, s.present = map[string]int{}, map[string]string{}, map[int]bool{}
 }
@@ -358,7 +358,7 @@ func (s *Server) handle(pc *ipv6.PacketConn, data []byte, cm *ipv6.ControlMessag
 	s.mu.Lock()
 	snd := s.senders
 	s.mu.Unlock()
-	mac := snd.take(cm.IfIndex, from, data)
+	mac, _ := snd.Take(cm.IfIndex, from, data)
 	relayed := len(data) > 0 && dhcpv6.MessageType(data[0]) == dhcpv6.MessageTypeRelayForward
 	limit, all := s.limit, s.ifaceLimit
 	switch {

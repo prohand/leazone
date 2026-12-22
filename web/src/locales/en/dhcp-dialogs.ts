@@ -92,8 +92,8 @@ export const dhcpDialogs: Record<string, string> = {
     "{name} has no address in {net}: give it an IP of this network on the host, otherwise clients will get nothing.",
   "Le DHCP est désactivé sur {name}. Activez-le dans": "DHCP is disabled on {name}. Enable it in",
   "Le routeur du VLAN relaie les demandes vers Leazone (ip helper-address).": "The router of the VLAN relays the requests to Leazone (ip helper-address).",
-  "Facultatif : relais de confiance. Ajoutez un relais dont l'adresse (giaddr) est hors du réseau de l'étendue, ou qui envoie depuis une autre adresse que giaddr en étant sur un réseau servi en direct. Les options 82.5 et 118 ne sont suivies que pour ces relais.":
-    "Optional: trusted relays. Add a relay whose address (giaddr) is outside the network of the scope, or one that sends from an address other than giaddr while being on a network served directly. Options 82.5 and 118 are only followed for these relays.",
+  "Facultatif : relais de confiance. Ajoutez un relais dont l'adresse (giaddr) est hors du réseau de l'étendue, ou l'adresse depuis laquelle il envoie si Journaux > DHCP le dit refusé. Les options 82.5 et 118 ne sont suivies que pour ces relais.":
+    "Optional: trusted relays. Add a relay whose address (giaddr) is outside the network of the scope, or the address it sends from if Logs > DHCP says that it is refused. Options 82.5 and 118 are only followed for these relays.",
   "Ajouter un agent relais": "Add a relay agent",
   "Sans mode direct ni relais, l'étendue ne sert aucun client.": "Without direct mode or a relay, the scope serves no client.",
 

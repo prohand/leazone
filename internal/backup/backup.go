@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
 	"github.com/prohand/leazone/internal/version"
@@ -35,6 +36,9 @@ var (
 	ErrNewerSchema = errors.New("sauvegarde faite par une version plus récente de Leazone : mettez Leazone à jour d'abord")
 	ErrShort       = fmt.Errorf("mot de passe trop court (%d caractères minimum)", MinPassword)
 	ErrNoAdmin     = errors.New("la sauvegarde ne contient aucun administrateur actif : restauration refusée")
+	ErrOldFormat   = errors.New("fichier de l'ancien format (Leazone 1.7.1 ou avant) : quelqu'un qui a déjà eu une sauvegarde de cette installation et " +
+		"son mot de passe a pu en modifier le contenu (comptes, mots de passe) sans que cela se voie. Restauration refusée, sauf si vous " +
+		"êtes sûr de la provenance de ce fichier et l'acceptez : case à cocher de la page Sauvegarde, acceptOldFormat (API) ou --accept-old-format (ligne de commande)")
 )
 
 // Service makes and restores backups.
@@ -122,9 +126,12 @@ type Result struct {
 	// Transfers names the zones whose right to be copied is not the one of
 	// the backup: the current one, or none for a zone deleted since.
 	Transfers []string `json:"transfers"`
-	// Tokens lists the API tokens of the backup that work again here: only
-	// on another installation than the one of the backup, which cannot tell
-	// whether they were revoked since.
+	// RevokedTokens lists the API tokens of the backup that were active and
+	// that the restore revokes: on another installation than the one of the
+	// backup, nothing tells whether they were revoked since.
+	RevokedTokens []Token `json:"revokedTokens"`
+	// Tokens lists them instead when they are kept (RestoreOptions.KeepTokens):
+	// they work again here.
 	Tokens []Token `json:"tokens"`
 	// OldFormat: the date, node and version come from a file whose header is
 	// not protected (made by Leazone 1.7.1 or before).
@@ -133,7 +140,7 @@ type Result struct {
 	KeyChanged bool `json:"-"`
 }
 
-// Token is an API token brought back by a restore.
+// Token is an API token that was active in a backup.
 type Token struct {
 	ID        string    `json:"id"`
 	Username  string    `json:"username"`
@@ -195,20 +202,44 @@ func (r *Result) Summary() string {
 	if len(r.Transfers) > 0 {
 		out = append(out, "zones dont le droit de copie n'est pas celui de la sauvegarde (droit actuel gardé, aucun pour une zone supprimée depuis) : "+strings.Join(r.Transfers, ", "))
 	}
-	if len(r.Tokens) > 0 {
+	tokenNames := func(list []Token) string {
 		var names []string
-		for _, t := range r.Tokens {
+		for _, t := range list {
 			names = append(names, t.Name+" ("+t.Username+")")
 		}
-		out = append(out, "jetons d'API de la sauvegarde actifs sur cette installation, à révoquer s'ils l'avaient été depuis : "+strings.Join(names, ", "))
+		return strings.Join(names, ", ")
+	}
+	if len(r.RevokedTokens) > 0 {
+		out = append(out, "jetons d'API de la sauvegarde révoqués, car elle vient d'une autre installation (créez-en de nouveaux, ou gardez-les : --keep-tokens) : "+tokenNames(r.RevokedTokens))
+	}
+	if len(r.Tokens) > 0 {
+		out = append(out, "jetons d'API de la sauvegarde actifs sur cette installation, à révoquer s'ils l'avaient été depuis : "+tokenNames(r.Tokens))
 	}
 	if r.OldFormat {
-		out = append(out, "ancien format de sauvegarde : la date, le nœud et la version affichés ne sont pas protégés contre une modification du fichier")
+		out = append(out, "ancien format de sauvegarde : son contenu a pu être modifié par quelqu'un qui a déjà eu une sauvegarde et son mot de passe, vérifiez les comptes ; "+
+			"la date, le nœud et la version affichés ne sont pas protégés non plus")
 	}
 	return strings.Join(out, " ; ")
 }
 
-// Restore replaces the configuration with the backup (dryRun: check only).
+// RestoreOptions are the choices of a restore; the zero value is the safe one.
+type RestoreOptions struct {
+	// DryRun only checks: nothing is written.
+	DryRun bool
+	// KeepTokens leaves the API tokens of a backup of another installation
+	// active (Result.Tokens), instead of revoking them.
+	KeepTokens bool
+	// AcceptOldFormat takes a file of the first format, whose content is not
+	// protected against someone who once had the data key.
+	AcceptOldFormat bool
+}
+
+// Restore is RestoreWith the safe options.
+func (s *Service) Restore(ctx context.Context, data []byte, password string, dryRun bool) (*Result, error) {
+	return s.RestoreWith(ctx, data, password, RestoreOptions{DryRun: dryRun})
+}
+
+// RestoreWith replaces the configuration with the backup (or checks it only).
 // After a real restore the caller reloads every service.
 //
 // A backup is an old copy of the credentials, so the restore must not bring
@@ -228,16 +259,19 @@ func (r *Result) Summary() string {
 //     (revoked or deleted since the backup) stay revoked, and SSO links that
 //     were removed here are dropped.
 //
-// On a new installation (none of this is known) everything in the backup
-// works again: this is the disaster recovery case. The active API tokens are
-// listed (Result.Tokens), for the administrator to revoke.
-func (s *Service) Restore(ctx context.Context, data []byte, password string, dryRun bool) (*Result, error) {
+// On a new installation (none of this is known) the accounts of the backup
+// work again: this is the disaster recovery case. Its API tokens are revoked,
+// unless opt.KeepTokens.
+func (s *Service) RestoreWith(ctx context.Context, data []byte, password string, opt RestoreOptions) (*Result, error) {
+	if !opt.AcceptOldFormat && isV1(data) {
+		return nil, ErrOldFormat
+	}
 	f, dek, err := s.Open(ctx, data, password)
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{DryRun: dryRun, CreatedAt: f.CreatedAt, Version: f.Version, Node: f.Node, Tables: map[string]int{},
-		TSIGKeys: []string{}, TSIGScopes: []string{}, Settings: []string{}, Transfers: []string{}, Tokens: []Token{},
+	res := &Result{DryRun: opt.DryRun, CreatedAt: f.CreatedAt, Version: f.Version, Node: f.Node, Tables: map[string]int{},
+		TSIGKeys: []string{}, TSIGScopes: []string{}, Settings: []string{}, Transfers: []string{}, RevokedTokens: []Token{}, Tokens: []Token{},
 		OldFormat: f.Format == formatV1, KeyChanged: !hmac.Equal(dek, s.Box.Key())}
 	known := map[string]bool{}
 	for _, n := range s.Repl.ConfigTableNames() {
@@ -267,8 +301,16 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 		if err := s.keepLocal(ctx, f.Tables, local, dek, res); err != nil {
 			return nil, err
 		}
+	} else if list := activeTokensOf(f.Tables, s.now()); opt.KeepTokens {
+		res.Tokens = list
 	} else {
-		res.Tokens = activeTokensOf(f.Tables, s.now())
+		res.RevokedTokens = list
+		// The others too (account disabled): it may be enabled again.
+		for _, t := range f.Tables["api_tokens"] {
+			if t["revoked_at"] == nil {
+				t["revoked_at"] = s.now().UnixMilli()
+			}
+		}
 	}
 	for n := range known {
 		res.Tables[n] = len(f.Tables[n])
@@ -277,7 +319,7 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 	if !hasActiveAdmin(f.Tables["users"]) {
 		return nil, ErrNoAdmin
 	}
-	if dryRun {
+	if opt.DryRun {
 		// Run the restore and roll it back: the check fails exactly when
 		// the restore would (UNIQUE values moved between rows, foreign keys).
 		if err := s.Repl.CheckRestore(ctx, f.Tables, func(tx *sql.Tx) error {
@@ -505,6 +547,10 @@ func localFactors(ctx context.Context, db *store.DB) (*factors, error) {
 func dropRevokedAccess(ctx context.Context, tx *sql.Tx, local *factors, now time.Time) error {
 	ms := now.UnixMilli()
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL`, ms); err != nil {
+		return err
+	}
+	// Those of a node cut off, unknown here, end when it is back.
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET sessions_gen = ?, sessions_kept = ''`, ids.New()); err != nil {
 		return err
 	}
 	tokens, err := tx.QueryContext(ctx, `SELECT id, user_id FROM api_tokens WHERE revoked_at IS NULL`)

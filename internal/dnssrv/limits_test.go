@@ -42,6 +42,66 @@ func TestLookupToolSlots(t *testing.T) {
 	}
 }
 
+// One user only has a few lookups at once, those it gave up included; the
+// others still have theirs.
+func TestLookupToolPerUser(t *testing.T) {
+	e := New(quiet, 0)
+	e.Load(nil, nil, []*dnsconf.Forwarder{fwd("f", "", "udp", "127.0.0.1", startUDPTCP(t, slowNames{}))}, dnsconf.DefaultSettings())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	for i := range maxToolLookupsUser + 3 {
+		go func() {
+			_, err := e.LookupAs(ctx, "bob", fmt.Sprintf("slow%d.example", i), dns.TypeA, netip.Addr{})
+			done <- err
+		}()
+	}
+	for range 3 { // refused at once
+		if err := <-done; err != ErrUserLookups {
+			t.Errorf("over the limit: %v", err)
+		}
+	}
+	other := func() error {
+		_, err := e.LookupAs(context.Background(), "alice", "www.example", dns.TypeA, netip.Addr{})
+		return err
+	}
+	if err := other(); err != nil {
+		t.Errorf("another user refused: %v", err)
+	}
+	if r, err := e.LookupAs(ctx, "bob", "www.example", dns.TypeA, netip.Addr{}); err != nil || r.Source != SourceCache {
+		t.Errorf("answer of the cache: %v %+v", err, r)
+	}
+	// The request goes away, the resolution goes on: it still counts.
+	cancel()
+	for range maxToolLookupsUser {
+		if err := <-done; err != nil {
+			t.Errorf("lookup given up: %v", err)
+		}
+	}
+	if _, err := e.LookupAs(context.Background(), "bob", "new.example", dns.TypeA, netip.Addr{}); err != ErrUserLookups {
+		t.Errorf("lookups given up not counted: %v", err)
+	}
+	for i := 0; ; i++ {
+		_, err := e.LookupAs(context.Background(), "bob", "new.example", dns.TypeA, netip.Addr{})
+		if err == nil {
+			break
+		}
+		if i > 200 {
+			t.Fatalf("slots not given back: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(e.perUser) != 0 || len(e.lookups) != 0 {
+		t.Errorf("slots kept: %v, %d", e.perUser, len(e.lookups))
+	}
+	// All of them taken, by nobody in particular.
+	for range maxToolLookups {
+		e.lookups <- struct{}{}
+	}
+	if _, err := e.LookupAs(context.Background(), "alice", "other.example", dns.TypeA, netip.Addr{}); err != ErrLookups {
+		t.Errorf("no slot left: %v", err)
+	}
+}
+
 // The addresses of one IPv6 network cannot take every slot, and the last ones
 // are for the clients with few queries.
 func TestRecursionSlotsShared(t *testing.T) {

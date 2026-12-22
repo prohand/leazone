@@ -115,6 +115,12 @@ export const clusterPages: Record<string, string> = {
   "Dernière réponse": "Last answer",
   "Connaît": "Knows",
   " · primaire {name}": " · primary {name}",
+  "Témoin non protégé : quelqu'un qui a une copie de sa clé peut bloquer le rôle de primaire.":
+    "Witness not protected: someone who has a copy of its key can block the primary role.",
+  "Quand les deux nœuds sont à jour, refaites sur la machine du témoin les commandes affichées par « Code d'adhésion et clé du témoin » : la nouvelle clé réserve le témoin aux nœuds.":
+    "Once both nodes are up to date, run again on the witness machine the commands shown by “Join code and witness key”: the new key makes the witness serve the nodes only.",
+  "Mettez à jour les deux nœuds, puis le témoin (docker compose -f compose/witness.yml pull). Refaites ensuite sur sa machine les commandes affichées par « Code d'adhésion et clé du témoin » : la nouvelle clé réserve le témoin aux nœuds.":
+    "Update both nodes, then the witness (docker compose -f compose/witness.yml pull). Then run again on its machine the commands shown by “Join code and witness key”: the new key makes the witness serve the nodes only.",
   "Protection partielle : si seul le lien entre les deux nœuds est coupé, les deux peuvent devenir primaires. Préférez le conteneur témoin.":
     "Partial protection: if only the link between the two nodes is down, both may become primary. Prefer the witness container.",
   "Pas de bascule automatique : utilisez « Promouvoir ce nœud » si le primaire est perdu.":

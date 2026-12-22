@@ -753,7 +753,7 @@ export interface paths {
         };
         /**
          * Answer of the identity provider (opened by the browser, not by API clients)
-         * @description Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`, `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason of the refusal.
+         * @description Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`, `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason of the refusal (`name` when no account can be created: the audit log says why).
          */
         get: {
             parameters: {
@@ -2149,6 +2149,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/sso/refused/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Let a refused identity ask for an account again (admin, step-up required) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Done */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/sso/test": {
         parameters: {
             query?: never;
@@ -2950,7 +2989,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolve a name like a client would (test tool) */
+        /** Resolve a name like a client would (test tool). At most 4 lookups at once for a user, all its tokens included (429 beyond). */
         post: {
             parameters: {
                 query?: never;
@@ -2979,6 +3018,7 @@ export interface paths {
                         "application/json": components["schemas"]["LookupResult"];
                     };
                 };
+                429: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7303,7 +7343,7 @@ export interface paths {
         };
         /**
          * Statistics of this node over a period (any role)
-         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only).
+         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only). The same report is kept 5 seconds and shared by the callers; 429 while too many are built.
          */
         get: {
             parameters: {
@@ -7671,7 +7711,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the whole configuration with a backup (admin, step-up, primary only). All sessions (including the caller's) are revoked. The backup must contain an active admin.
-         * @description With a backup of this installation, access removed since does not come back: API tokens revoked or deleted since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones. On another installation everything comes from the backup, and the API tokens that were active in it work again: they are listed in tokens. Files of the first format (Leazone 1.7.1 and before) are still accepted.
+         * @description With a backup of this installation, access removed since does not come back: API tokens revoked or deleted since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones. On another installation everything comes from the backup, except that its API tokens are revoked (nothing tells whether they were since): those that were active are listed in revokedTokens, or in tokens when keepTokens leaves them active. A file of the first format (Leazone 1.7.1 and before) is refused, dry run included (422 on acceptOldFormat), unless acceptOldFormat is true.
          */
         post: {
             parameters: {
@@ -7691,6 +7731,16 @@ export interface paths {
                          * @default false
                          */
                         dryRun?: boolean;
+                        /**
+                         * @description Backup of another installation: leave its API tokens active, those revoked there since included
+                         * @default false
+                         */
+                        keepTokens?: boolean;
+                        /**
+                         * @description Accept a file of the first format: someone who once had a backup of the installation and its password can have changed its content
+                         * @default false
+                         */
+                        acceptOldFormat?: boolean;
                     };
                 };
             };
@@ -8222,6 +8272,7 @@ export interface components {
         ClusterCredentials: {
             /** @description To paste on the other node (first start page). Contains the cluster key. */
             joinCode: string;
+            /** @description For a witness and nodes newer than 1.8.0 */
             witnessKey: string;
             peer: string;
         };
@@ -8393,6 +8444,17 @@ export interface components {
             /** @description To register at the provider; empty without a public https:// address */
             redirectUri: string;
             linkedUsers: number;
+            /** @description Identities that get no account by themselves (autoCreate): the first user name they asked for was taken, or they were unlinked from an account. Until they are allowed or linked. */
+            refused: {
+                id: string;
+                label: string;
+                /** @description Name asked for, or account it was linked to */
+                username: string;
+                /** @enum {string} */
+                reason: "name" | "unlinked";
+                /** Format: date-time */
+                createdAt: string;
+            }[];
         };
         SecuritySettings: {
             /** @enum {string} */
@@ -8506,11 +8568,11 @@ export interface components {
             type: "webhook" | "ntfy" | "email" | "syslog";
             name: string;
             enabled: boolean;
-            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. With an API token, the path and the query of a webhook address are replaced by "…"; sent back as such, the saved address is kept */
+            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. The path and the query of a saved address are always returned as "…"; sent back as such, the saved address is kept */
             url?: string;
             /** @description webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret) */
             header?: string;
-            /** @description ntfy topic */
+            /** @description ntfy topic. A saved one is returned shortened ("ale…"); sent back as such for the same server, it is kept */
             topic?: string;
             /** @description email: SMTP server; syslog: server */
             host?: string;
@@ -8533,6 +8595,8 @@ export interface components {
             protocol?: "udp" | "tcp";
         };
         NotifyChannelView: components["schemas"]["NotifyChannel"] & {
+            /** @description The address or the topic is returned masked */
+            masked: boolean;
             /** @description A secret is saved (webhook header value, ntfy token, SMTP password); never returned */
             secretSet: boolean;
         };
@@ -8564,16 +8628,34 @@ export interface components {
         };
         NotifyEventType: {
             /** @enum {string} */
-            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.update" | "dhcp.device";
+            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.disk" | "system.update" | "dhcp.device";
             title: string;
             help: string;
             /** @description A second message tells when the problem is over */
             resolves: boolean;
         };
+        /** @description Deliveries of a channel since this node started. A message that failed is tried again after 1, 5, 15 and 30 minutes, then 1, 2 and 4 hours. */
+        NotifyChannelStatus: {
+            id: string;
+            /** @description Messages to send (again), 50 at most */
+            waiting: number;
+            /** Format: date-time */
+            nextTry: string | null;
+            /** @description Messages given up */
+            lost: number;
+            /** Format: date-time */
+            lastSuccess: string | null;
+            /** @description Why the last delivery failed (French), empty after a success */
+            lastError: string;
+            /** Format: date-time */
+            lastErrorAt: string | null;
+        };
         NotifyView: {
             settings: components["schemas"]["NotifySettings"];
             /** @description Events, display order */
             events: components["schemas"]["NotifyEventType"][];
+            /** @description Deliveries of each channel, on this node */
+            status: components["schemas"]["NotifyChannelStatus"][];
         };
         AuditEntry: {
             id?: string;
@@ -9225,7 +9307,7 @@ export interface components {
             interface?: string | null;
             /** @description Relay mode: accept requests relayed with a giaddr in this network */
             relay?: boolean;
-            /** @description Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address. */
+            /** @description Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from neither giaddr, the gateway nor the router this host uses to reach giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address. */
             relayAgents?: string[];
             /** @default true */
             ddnsEnabled?: boolean;
@@ -9281,7 +9363,7 @@ export interface components {
             domains: string[];
             /** @description Information refresh time (option 32), 24 by default */
             refreshHours: number;
-            /** @description IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and one with another private address is accepted. Kept when left out */
+            /** @description IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and any other is refused. Kept when left out */
             relays?: string[];
         };
         DHCP6Status: {
@@ -9573,6 +9655,10 @@ export interface components {
                 error?: string;
                 epoch?: number;
                 primary?: string;
+                /** @description The witness container serves only the nodes, not everyone who has its key. Null until it has answered this node (a secondary does not ask it anything) */
+                protected?: boolean | null;
+                /** @description Version of the witness container, empty up to 1.8.0 or when unknown */
+                version?: string;
             };
             gaps?: {
                 /** @enum {string} */
@@ -10097,7 +10183,7 @@ export interface components {
             /** Format: date-time */
             time?: string;
             client?: string;
-            /** @description Name given to the device, else host name of the client's active DHCP lease (now, not at the time of the query). Absent when there is neither. */
+            /** @description Name given to the device, else host name of the client's active DHCP lease (now, not at the time of the query). Absent when there is neither. For an IPv6 address made from a MAC address (EUI-64), only when the neighbor table of the node confirms it. */
             clientName?: string;
             name?: string;
             /** @description Type asked by the client (QTYPE) */
@@ -10147,8 +10233,18 @@ export interface components {
             sizeBytes?: number;
             /** Format: date-time */
             oldest?: string | null;
-            /** @description Entries not written (too many at once) since start */
+            /** @description Entries not written since start: too many at once, client over its limit, low disk space */
             dropped?: number;
+            /** @description Part of dropped: DNS queries of clients over the limit (100 per second and 3000 in a row; 1000 and 30000 for an IPv4 /24 or an IPv6 /64). The client is still answered */
+            limited?: number;
+            /** @description Last client over the limit */
+            limitedClient?: string;
+            /** Format: date-time */
+            limitedAt?: string | null;
+            /** @description Nothing is written: too little space left on the data disk. Resumes by itself */
+            paused?: boolean;
+            /** @description Space left on the data disk (0 = unknown) */
+            freeBytes?: number;
         };
         /** @description Only the fields of the type are used and kept. */
         BackupDestinationFields: {
@@ -10256,18 +10352,21 @@ export interface components {
             settings?: ("sso" | "security" | "general" | "backup_destinations")[];
             /** @description Names of the zones whose transfer rule is not the one of the backup (current one kept, none for a zone deleted since). */
             transfers?: string[];
-            /** @description API tokens of the backup that work here (backup of another installation only), revoked there since or not. */
-            tokens?: {
-                id?: string;
-                username?: string;
-                name?: string;
-                /** @enum {string} */
-                scope?: "read" | "write";
-                /** Format: date-time */
-                createdAt?: string;
-            }[];
-            /** @description File of the first format: its date, node and version are not protected against a change */
+            /** @description API tokens of the backup that work here (backup of another installation, with keepTokens), revoked there since or not. */
+            tokens?: components["schemas"]["RestoredToken"][];
+            /** @description API tokens active in the backup and revoked by the restore (backup of another installation, without keepTokens). */
+            revokedTokens?: components["schemas"]["RestoredToken"][];
+            /** @description File of the first format: its content, date, node and version may have been changed */
             oldFormat?: boolean;
+        };
+        RestoredToken: {
+            id?: string;
+            username?: string;
+            name?: string;
+            /** @enum {string} */
+            scope?: "read" | "write";
+            /** Format: date-time */
+            createdAt?: string;
         };
     };
     responses: {

@@ -39,7 +39,7 @@ var ConfigTables = []struct {
 	Name   string
 	Filter string // SQL on NEW/OLD, "" = all rows
 }{
-	{"settings", ""}, {"users", ""}, {"webauthn_credentials", ""}, {"totp", ""}, {"recovery_codes", ""}, {"sso_links", ""},
+	{"settings", ""}, {"users", ""}, {"webauthn_credentials", ""}, {"totp", ""}, {"recovery_codes", ""}, {"sso_links", ""}, {"sso_refusals", ""},
 	{"api_tokens", ""}, {"certificates", ""}, {"zones", ""}, {"dns_views", ""}, {"records", "source = 'manual'"}, {"secondary_zones", ""}, {"forwarders", ""},
 	{"interface_settings", ""}, {"vlans", ""}, {"dhcp_scopes", ""}, {"dhcp_reservations", ""},
 	{"dhcp6_scopes", ""}, {"dhcp6_reservations", ""}, {"devices", ""}, {"epochs", ""},
@@ -56,7 +56,7 @@ var ConfigTables = []struct {
 var localColumns = map[string][]string{"api_tokens": {"last_used_at"}}
 
 // StateTables are merged between nodes (no single source of truth).
-var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery_usage", "login_guard", "audit_log", "user_activity", "history"}
+var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery_usage", "login_guard", "audit_log", "user_activity", "history", "tsig_used"}
 
 type column struct {
 	name string
@@ -1126,6 +1126,18 @@ func (s *Store) Outbox(ctx context.Context, limit int) ([]int64, []proto.StateRo
 
 const maxOutboxBatch = 4 << 20
 
+// LastOutbox returns the id of the last pending state row, 0 if none.
+func (s *Store) LastOutbox(ctx context.Context) (id int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM state_outbox`).Scan(&id)
+	return id, err
+}
+
+// OutboxPending reports whether a state row up to id is still to be sent.
+func (s *Store) OutboxPending(ctx context.Context, id int64) (pending bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM state_outbox WHERE id <= ?)`, id).Scan(&pending)
+	return pending, err
+}
+
 // AckOutbox removes sent rows.
 func (s *Store) AckOutbox(ctx context.Context, upTo int64) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM state_outbox WHERE id <= ?`, upTo)
@@ -1147,10 +1159,10 @@ func (s *Store) TrimOutbox(ctx context.Context, keep int) error {
 }
 
 // unionTables keep every row ever seen on either node: a used TOTP
-// counter or recovery code must never become usable again, so their
+// counter, recovery code or signature of a DNS update must never become usable again, so their
 // deletions are never carried (anti-replay): the reset that made one may be
 // lost, and the code valid again on the other node.
-var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true}
+var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true, "tsig_used": true}
 
 // rowTime is the column that dates a state row, to order it against a
 // deletion (a row written after the deletion wins). Tables without one:
@@ -1421,13 +1433,15 @@ func intOf(v any) (int64, bool) {
 }
 
 // merge rules: column -> "max" (keep the larger), "keep" (never overwrite
-// a non-null value), default: take the incoming value.
+// a non-null value), "first" (never overwrite a text: an empty one comes from
+// a node that did not know the column), default: take the incoming value.
 var mergeRules = map[string]map[string]string{
-	"sessions":       {"last_seen_at": "max", "revoked_at": "keep", "elevated_until": "max"},
+	"sessions":       {"last_seen_at": "max", "revoked_at": "keep", "elevated_until": "max", "user_gen": "first"},
 	"webauthn_usage": {"sign_count": "max", "last_used_at": "max"},
 	"totp_usage":     {"last_counter": "max"},
 	"login_guard":    {"failures": "max", "locked_until": "max", "updated_at": "max"},
 	"user_activity":  {"last_login_at": "max"},
+	"tsig_used":      {"expires_at": "max"},
 }
 
 // localDeletes are the state tables whose deletions are not replicated.
@@ -1513,10 +1527,14 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 }
 
 // acceptSession checks a session sent by the peer. One deleted here never
-// comes back. One unknown on the primary, opened on the peer before the last
-// change of its account (password, role, second factors reset, deactivation),
-// missed the revocation that came with it: it is kept revoked, and sent back
-// so.
+// comes back. One unknown on the primary, opened on the peer without knowing
+// the last reset of its account (password, role, second factors,
+// deactivation), missed the revocation that came with it: it is kept revoked,
+// and sent back so.
+//
+// Each reset numbers the account (users.sessions_gen) and a session carries
+// the number its node knew (user_gen): the clocks do not matter. They are only
+// compared for an account not reset since the numbers exist.
 func (s *Store) acceptSession(ctx context.Context, tx *sql.Tx, row map[string]any) (bool, error) {
 	var gone, known, primary bool
 	id := row["id_hash"]
@@ -1528,12 +1546,23 @@ func (s *Store) acceptSession(ctx context.Context, tx *sql.Tx, row map[string]an
 		return true, nil
 	}
 	var changed int64
-	err := tx.QueryRowContext(ctx, `SELECT max(password_changed_at, updated_at) FROM users WHERE id = ?`, row["user_id"]).Scan(&changed)
+	var gen, kept string
+	err := tx.QueryRowContext(ctx, `SELECT sessions_gen, sessions_kept, max(password_changed_at, updated_at) FROM users WHERE id = ?`, row["user_id"]).
+		Scan(&gen, &kept, &changed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil // removed with the orphans
 	}
-	if created, ok := intOf(row["created_at"]); err != nil || ok && created >= changed {
-		return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	opened, _ := row["user_gen"].(string) // absent: older version
+	created, dated := intOf(row["created_at"])
+	switch {
+	case kept != "" && row["public_id"] == kept:
+		return true, nil
+	case opened != gen:
+	case gen != "" || dated && created >= changed:
+		return true, nil
 	}
 	row["revoked_at"] = time.Now().UnixMilli()
 	b, err := json.Marshal(row)
@@ -1626,6 +1655,8 @@ func (s *Store) mergeUpsert(ctx context.Context, tx *sql.Tx, t *table, row map[s
 				c.name, c.name, t.name, c.name, t.name, c.name, c.name, t.name, c.name, c.name))
 		case "keep":
 			sets = append(sets, fmt.Sprintf("%s = COALESCE(%s.%s, excluded.%s)", c.name, t.name, c.name, c.name))
+		case "first":
+			sets = append(sets, fmt.Sprintf("%s = CASE WHEN %s.%s = '' THEN excluded.%s ELSE %s.%s END", c.name, t.name, c.name, c.name, t.name, c.name))
 		default:
 			sets = append(sets, c.name+" = excluded."+c.name)
 		}

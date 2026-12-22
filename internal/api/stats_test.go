@@ -125,3 +125,67 @@ func TestStatsRange(t *testing.T) {
 		t.Fatalf("90d west: %v", to)
 	}
 }
+
+// Two builds at most run at once, all users together; the same report serves
+// those who ask for it at the same time and just after, until a purge.
+func TestStatsShared(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	if _, err := h.auth.CreateUser(t.Context(), "lecteur", auth.RoleReadonly, adminPass); err != nil {
+		t.Fatal(err)
+	}
+	ro := h.client()
+	ro.login("lecteur", adminPass)
+	h.stats.Record(stats.Query{Time: time.Now(), Client: "192.168.20.5", Name: "a.example.", Source: "cache"})
+
+	var leave []func()
+	for range 2 {
+		l, err := statsBuilds.enter(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		leave = append(leave, l)
+	}
+	type resp struct{ DNS struct{ Queries uint64 } }
+	got := make(chan uint64, 2)
+	for _, cl := range []*testClient{c, ro} {
+		go func() {
+			var r resp
+			if s := cl.do("GET", "/api/v1/stats", nil, &r); s != 200 {
+				t.Errorf("stats: %d", s)
+			}
+			got <- r.DNS.Queries
+		}()
+	}
+	select {
+	case <-got:
+		t.Error("a third build runs at the same time")
+	case <-time.After(150 * time.Millisecond):
+	}
+	h.stats.Record(stats.Query{Time: time.Now(), Client: "192.168.20.5", Name: "a.example.", Source: "cache"})
+	for _, l := range leave {
+		l()
+	}
+	if a, b := <-got, <-got; a != 2 || b != 2 {
+		t.Fatalf("got %d and %d queries", a, b)
+	}
+	count := func(q string) uint64 {
+		t.Helper()
+		var r resp
+		if s := ro.do("GET", "/api/v1/stats"+q, nil, &r); s != 200 {
+			t.Fatalf("stats: %d", s)
+		}
+		return r.DNS.Queries
+	}
+	h.stats.Record(stats.Query{Time: time.Now(), Client: "192.168.20.5", Name: "a.example.", Source: "cache"})
+	if n := count("?utcOffset=60"); n != 2 {
+		t.Fatalf("not shared: %d queries", n)
+	}
+	if n := count("?period=7d"); n != 3 {
+		t.Fatalf("another period: %d queries", n)
+	}
+	h.srv.reports.forget()
+	if n := count(""); n != 3 {
+		t.Fatalf("after a purge: %d queries", n)
+	}
+}

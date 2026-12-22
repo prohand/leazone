@@ -88,10 +88,16 @@ jobs:
       - name: Phase 1 integration test (image, non-root, read-only, capabilities)
         run: test/integration/phase1.sh
       # Needs root (network namespaces); a skipped test counts as a failure.
-      - name: DHCPv6 on a real link
+      - name: DHCP on a real link
         run: |
-          sudo -E env "PATH=$PATH" go test -count=1 -v -run '^(TestRealLink|TestSendersOnLink)$' ./internal/dhcp6 | tee /tmp/link.log
-          test "$(grep -c '^--- PASS' /tmp/link.log)" = 2
+          sudo -E env "PATH=$PATH" go test -count=1 -v -run '^(TestRealLink|TestSendersOnLink|TestServerOnLink)$' ./internal/dhcp6 ./internal/ethsrc ./internal/dhcpsrv | tee /tmp/link.log
+          test "$(grep -c '^--- PASS' /tmp/link.log)" = 3
+      # The Internet may fail: reported, not blocking.
+      - name: Recursive resolution from the real root servers
+        continue-on-error: true
+        env:
+          LEAZONE_LIVE_DNS: "1"
+        run: go test -count=1 -v -run '^TestLiveResolution$' ./internal/dnssrv
       - name: Independent DNSSEC validator image (BIND delv)
         run: docker build -t lz-delv -f test/integration/delv.Dockerfile test/integration
       - name: Docker scenarios (DNS, DHCP multi-VLAN, HA, modules, logs, backup)

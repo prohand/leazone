@@ -79,7 +79,9 @@ export const logsPages: Record<string, string> = {
   "sur {n} Mo au plus": "of {n} MB at most",
   "Plus ancienne": "Oldest",
   "Perdues": "Lost",
-  "trop d'entrées d'un coup depuis le démarrage": "too many entries at once since the start",
+  "non écrites depuis le démarrage": "not written since the start",
+  "Journaux suspendus : il ne reste que {n} Mo sur le disque des données. Libérez de la place ; ils reprennent seuls.": "Logs paused: only {n} MB left on the data disk. Free some space; they resume by themselves.",
+  "Un client pose trop de questions : {n} n'ont pas été journalisées depuis le démarrage. Dernier concerné : {client}, le {date}. Il reçoit toujours ses réponses.": "A client asks too many questions: {n} were not logged since the start. Last one: {client}, on {date}. It still gets its answers.",
   "aucune depuis le démarrage": "none since the start",
   "Vider les journaux de ce nœud ?": "Clear the logs of this node?",
   "Toutes les requêtes DNS et tous les événements DHCP enregistrés sur ce nœud sont effacés. Le journal d'audit est gardé. L'autre nœud garde ses propres journaux.":

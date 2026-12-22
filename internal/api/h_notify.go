@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -33,11 +34,17 @@ func (s *Server) withNotify(h http.HandlerFunc) http.HandlerFunc {
 type notifyView struct {
 	Settings notify.Settings    `json:"settings"`
 	Events   []notify.EventType `json:"events"`
+	// Status: the deliveries of each channel, on this node.
+	Status []notify.ChannelStatus `json:"status"`
 }
 
 func (s *Server) notifyView(r *http.Request) (notifyView, error) {
 	set, err := s.notify.Settings(r.Context())
-	return notifyView{Settings: set, Events: notify.EventTypes}, err
+	if err != nil {
+		return notifyView{}, err
+	}
+	st, err := s.notify.Status(r.Context())
+	return notifyView{Settings: set, Events: notify.EventTypes, Status: st}, err
 }
 
 func (s *Server) getNotify(w http.ResponseWriter, r *http.Request) {
@@ -45,11 +52,6 @@ func (s *Server) getNotify(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, r, err)
 		return
-	}
-	// A webhook address is often a secret by itself. An API token never
-	// changes these settings (step-up): it does not need it.
-	if p := current(r); p == nil || p.Token != nil {
-		v.Settings = v.Settings.Masked()
 	}
 	writeJSON(w, http.StatusOK, v)
 }
@@ -71,10 +73,33 @@ func (s *Server) putNotify(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// The views carry no secret (only whether one is set) once the webhook
-	// addresses are masked.
-	s.record(r, "settings.update", "notifications", audit.Success, map[string]any{"before": before.Masked(), "after": out.Masked()})
-	writeJSON(w, http.StatusOK, notifyView{Settings: out, Events: notify.EventTypes})
+	// The views carry no secret (only whether one is set).
+	s.record(r, "settings.update", "notifications", audit.Success, map[string]any{"before": before, "after": out})
+	v, err := s.notifyView(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// maskNotifyRow masks the addresses in a row of the settings of the
+// notifications (JSON whose "value" is JSON).
+func maskNotifyRow(row string) string {
+	var m map[string]any
+	if json.Unmarshal([]byte(row), &m) != nil {
+		return row
+	}
+	v, _ := m["value"].(string)
+	var in any
+	if json.Unmarshal([]byte(v), &in) != nil {
+		return row
+	}
+	notify.MaskJSON(in)
+	b, _ := json.Marshal(in)
+	m["value"] = string(b)
+	b, _ = json.Marshal(m)
+	return string(b)
 }
 
 func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) {

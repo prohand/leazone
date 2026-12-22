@@ -219,6 +219,7 @@ func TestWebhookAndCooldown(t *testing.T) {
 	}
 	// Back within the cooldown: held, then sent once the cooldown is over
 	// if it is still there.
+	s.Wait()
 	now = now.Add(10 * time.Minute)
 	s.Raise(ctx, ev)
 	s.Resolve(ctx, ev) // not sent: its problem was not
@@ -227,6 +228,7 @@ func TestWebhookAndCooldown(t *testing.T) {
 	if len(h.got()) != 2 {
 		t.Fatalf("within the cooldown: %d", len(h.got()))
 	}
+	s.Wait()
 	now = now.Add(21 * time.Minute)
 	s.Raise(ctx, ev)
 	s.Wait()

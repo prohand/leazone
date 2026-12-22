@@ -109,8 +109,10 @@ func (m *Manager) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			m.Engine.Sweep(ctx)
+			m.Engine.Paths.Refresh()
 			if m.Engine6 != nil {
 				m.Engine6.Sweep(ctx)
+				m.Engine6.Paths.Refresh()
 			}
 			m.Server.Ensure(ctx)
 		}

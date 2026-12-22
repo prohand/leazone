@@ -295,7 +295,12 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	writeJSON(w, http.StatusOK, s.dns.Engine.Lookup(ctx, strings.TrimSpace(in.Name), qtype, client))
+	res, err := s.dns.Engine.LookupAs(ctx, gateKey(r), strings.TrimSpace(in.Name), qtype, client)
+	if err != nil {
+		writeProblem(w, Problem{Type: TRateLimited, Status: http.StatusTooManyRequests, Detail: err.Error(), RetryAfter: 5})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // ---- views ----

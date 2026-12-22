@@ -283,6 +283,8 @@ export const settingsPages: Record<string, string> = {
   "passkeys": "passkeys",
   "codes de secours": "recovery codes",
   "liaisons SSO": "SSO links",
+  "identités SSO sans compte": "SSO identities without an account",
+  "zones secondaires": "secondary zones",
   "jetons d'API": "API tokens",
   "zones": "zones",
   "enregistrements": "records",
@@ -295,6 +297,7 @@ export const settingsPages: Record<string, string> = {
   "règles de blocage": "blocking rules",
   "où bloquer": "where to block",
   "clés DNSSEC": "DNSSEC keys",
+  "clés TSIG": "TSIG keys",
   "certificats": "certificates",
   "réglages": "settings",
   "journal d'audit": "audit log",
@@ -307,10 +310,17 @@ export const settingsPages: Record<string, string> = {
   "Clé TSIG {name} : droits actuels gardés.": "TSIG key {name}: current rights kept.",
   "Réglages actuels gardés : {list}.": "Current settings kept: {list}.",
   "Droits de copie de zones : actuels gardés, aucun pour une zone supprimée depuis ({list}).": "Zone copy rights: current ones kept, none for a zone deleted since ({list}).",
-  "Ces jetons d'API de la sauvegarde fonctionneront ici, même révoqués depuis sur l'ancienne installation. Révoquez ensuite ceux dont vous ne voulez plus : {list}.":
-    "These API tokens of the backup will work here, even if revoked since on the old installation. Then revoke those you no longer want: {list}.",
-  "Ancien format de sauvegarde : la date, le nœud et la version affichés ne sont pas protégés contre une modification du fichier.":
-    "Old backup format: the date, node and version shown are not protected against a change of the file.",
+  "Cette sauvegarde vient d'une autre installation : ses jetons d'API sont révoqués, car Leazone ne peut pas savoir s'ils l'ont été depuis. Créez-en de nouveaux après la restauration : {list}.":
+    "This backup comes from another installation: its API tokens are revoked, because Leazone cannot know whether they were revoked since. Create new ones after the restore: {list}.",
+  "Garder ces jetons actifs (ceux révoqués depuis la sauvegarde fonctionneront à nouveau)":
+    "Keep these tokens active (those revoked since the backup will work again)",
+  "Ancien format de sauvegarde : son contenu, sa date, son nœud et sa version ont pu être modifiés. Après la restauration, vérifiez les comptes.":
+    "Old backup format: its content, date, node and version may have been changed. After the restore, check the accounts.",
+  "Fichier de l'ancien format (Leazone 1.7.1 ou avant). Quelqu'un qui a déjà eu une sauvegarde de cette installation et son mot de passe a pu en modifier le contenu, par exemple le mot de passe d'un compte, sans que cela se voie. Leazone 1.8 et suivants n'écrivent plus ce format : une copie récente qui l'a encore est suspecte.":
+    "File of the old format (Leazone 1.7.1 or before). Someone who once had a backup of this installation and its password may have changed its content, for example the password of an account, without a trace. Leazone 1.8 and later no longer write this format: a recent copy that still has it is suspicious.",
+  "Je suis sûr de la provenance de ce fichier : accepter l'ancien format pour cette restauration":
+    "I am sure where this file comes from: accept the old format for this restore",
+  "Cochez la case pour utiliser ce fichier.": "Tick the box to use this file.",
   "À vérifier": "To check",
   "seconds facteurs": "second factors",
   "connexion SSO": "SSO login",
@@ -331,8 +341,8 @@ export const settingsPages: Record<string, string> = {
   "Remplacer toute la configuration…": "Replace the whole configuration…",
   "Vérifier le fichier": "Check the file",
   "Restaurer": "Restore",
-  "Remplace toute la configuration par celle du fichier et ferme toutes les sessions. Sur l'installation d'où vient la sauvegarde, les accès retirés depuis ne reviennent pas ; passkeys, TOTP et réglages d'accès actuels sont gardés. Le fichier est d'abord vérifié, rien n'est changé avant votre confirmation.":
-    "Replaces the whole configuration with the one of the file and closes all sessions. On the installation the backup comes from, access removed since does not come back; current passkeys, TOTP and access settings are kept. The file is checked first, nothing changes before you confirm.",
+  "Remplace toute la configuration par celle du fichier et ferme toutes les sessions. Sur l'installation d'où vient la sauvegarde, les accès retirés depuis ne reviennent pas ; passkeys, TOTP et réglages d'accès actuels sont gardés. Sur une autre, les jetons d'API de la sauvegarde sont révoqués, sauf si vous les gardez. Le fichier est d'abord vérifié, rien n'est changé avant votre confirmation.":
+    "Replaces the whole configuration with the one of the file and closes all sessions. On the installation the backup comes from, access removed since does not come back; current passkeys, TOTP and access settings are kept. On another one, the API tokens of the backup are revoked, unless you keep them. The file is checked first, nothing changes before you confirm.",
   "Remplacer toute la configuration ?": "Replace the whole configuration?",
   "Remplacer toute la configuration": "Replace the whole configuration",
   "Zones, enregistrements, étendues, réservations, redirecteurs, utilisateurs et réglages actuels sont remplacés par ceux de la sauvegarde du {d}. Cette action ne peut pas être annulée : téléchargez d'abord une sauvegarde de la configuration actuelle si besoin.":
@@ -403,4 +413,10 @@ export const settingsPages: Record<string, string> = {
   "Mot de passe (facultatif)": "Password (optional)",
   "Laissez vide pour générer un mot de passe temporaire.": "Leave empty to generate a temporary password.",
   "Créer": "Create",
+  "La fin est cachée : elle suffit souvent pour envoyer. Laissez tel quel pour la garder, ou saisissez une nouvelle valeur complète.": "The end is hidden: it is often enough to send. Leave as is to keep it, or type a complete new value.",
+  "Dernier échec le {date} : {error}": "Last failure on {date}: {error}",
+  "{n} message(s) en attente, prochain essai le {date}.": "{n} message(s) waiting, next try on {date}.",
+  "{n} message(s) en attente.": "{n} message(s) waiting.",
+  "{n} message(s) abandonné(s) depuis le démarrage.": "{n} message(s) given up since the start.",
+  "Dernier envoi réussi le {date}.": "Last successful delivery on {date}.",
 }

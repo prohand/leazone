@@ -9,10 +9,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -588,9 +590,8 @@ func TestSSOAutoCreateAndRoles(t *testing.T) {
 	// The name of an existing account is never taken over.
 	h.user("paul", auth.RoleReadonly)
 	p.claims["groups"], p.claims["preferred_username"] = []string{"leazone-ops"}, "Paul@corp.example"
-	h.expectPage(c.ssoLogin(p), "/login?sso=username_taken")
-	p.claims["preferred_username"] = "é à"
-	h.expectPage(c.ssoLogin(p), "/login?sso=bad_username")
+	h.expectPage(c.ssoLogin(p), "/login?sso=name")
+	h.allowSSO(admin)
 
 	p.claims["preferred_username"] = "Marie@corp.example"
 	h.expectPage(c.ssoLogin(p), "/")
@@ -634,6 +635,83 @@ func TestSSOAutoCreateAndRoles(t *testing.T) {
 	h.expectPage(c.ssoLogin(p), "/login?sso=disabled")
 	if u, _ = h.auth.GetUser(ctx, u.ID); !u.Disabled || u.Role != auth.RoleReadonly {
 		t.Fatalf("disabled account changed: %+v", u)
+	}
+}
+
+// allowSSO removes the refusals as an administrator does, and returns them.
+func (h *harness) allowSSO(admin *testClient) []auth.SSORefusal {
+	h.t.Helper()
+	var v struct{ Refused []auth.SSORefusal }
+	admin.do("GET", "/api/v1/settings/sso", nil, &v)
+	for _, r := range v.Refused {
+		if s := admin.do("DELETE", "/api/v1/settings/sso/refused/"+r.ID, nil, nil); s != 204 {
+			h.t.Fatalf("allow %s: %d", r.Label, s)
+		}
+	}
+	return v.Refused
+}
+
+// The automatic creation does not tell which user names exist: one identity
+// asks for one name, and every refusal reads the same.
+func TestSSONameAskedOnce(t *testing.T) {
+	h, p, admin := ssoHarness(t)
+	ctx := context.Background()
+	admin.saveSSO(p.settings(map[string]any{"autoCreate": true, "defaultRole": "readonly"}))
+	h.user("paul", auth.RoleReadonly)
+	login := func(name, page string) {
+		t.Helper()
+		// The lock of the failed attempts is not what is tested.
+		if _, err := h.srv.db.Exec(`DELETE FROM login_guard`); err != nil {
+			t.Fatal(err)
+		}
+		p.claims["preferred_username"] = name
+		h.expectPage(h.client().ssoLogin(p), page)
+	}
+	login("é à", "/login?sso=name") // tells nothing: corrected at the provider, it works
+	login("paul", "/login?sso=name")
+	login("free-name", "/login?sso=name")
+	login("é à", "/login?sso=name")
+	login("paul", "/login?sso=name")
+	if _, err := h.auth.GetUserByName(ctx, "free-name"); err == nil {
+		t.Fatal("account created with another name")
+	}
+	var reasons []string
+	for _, e := range h.audited("auth.login.failure") {
+		reasons = append(reasons, fmt.Sprint(e.Details["reason"]))
+	}
+	slices.Sort(reasons)
+	if got := strings.Join(slices.Compact(reasons), " "); got != "bad_username other_name username_taken" {
+		t.Fatalf("audit log: %s", got)
+	}
+	// Another identity is not concerned.
+	sub := p.sub
+	p.sub = "someone-else"
+	login("lea", "/")
+	p.sub = sub
+
+	if r := h.allowSSO(admin); len(r) != 1 || r[0].Username != "paul" || r[0].Reason != auth.RefusedName {
+		t.Fatalf("refused: %+v", r)
+	}
+	login("marie", "/")
+
+	// Unlinked, the identity gets no second account, under any name.
+	u, err := h.auth.GetUserByName(ctx, "marie")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.auth.ResetPassword(ctx, u.ID, "user password 123", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.auth.UnlinkSSO(ctx, u.ID, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	login("marie2", "/login?sso=not_linked")
+	login("marie", "/login?sso=not_linked")
+	// Linked again, it works as before.
+	h.link(p, "marie")
+	login("marie2", "/")
+	if r := h.allowSSO(admin); len(r) != 0 {
+		t.Fatalf("refused: %+v", r)
 	}
 }
 

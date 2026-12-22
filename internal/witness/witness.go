@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +49,8 @@ type Witness struct {
 	path string
 	log  *slog.Logger
 	now  func() time.Time // monotonic clock in production
+	// protected: only the nodes are served (see pki.WitnessServer).
+	protected bool
 
 	mu      sync.Mutex
 	st      persisted
@@ -120,7 +124,8 @@ func leaseOf(ms int64) time.Duration {
 
 func (w *Witness) resp(granted bool, reason string) proto.LeaseResponse {
 	return proto.LeaseResponse{Granted: granted, Epoch: w.st.Epoch, PrimaryID: w.st.PrimaryID, PrimaryName: w.st.PrimaryName,
-		Committed: w.st.Committed, CommittedEpoch: w.st.CommittedEpoch, Reason: reason}
+		Committed: w.st.Committed, CommittedEpoch: w.st.CommittedEpoch, Reason: reason,
+		Protected: w.protected, Version: version.Version}
 }
 
 // raise records (lastEpoch, seq) as committed when it is further than the
@@ -308,17 +313,50 @@ func ResolveKey(witnessKey, clusterKey string) (key string, legacy bool, err err
 	return "", false, errors.New("LEAZONE_WITNESS_KEY_FILE est requis pour le témoin (clé obtenue sur un nœud avec : leazone cluster witness-key)")
 }
 
-// Run serves the witness on listen (mutual TLS with the witness CA, derived
-// from the witness key: the witness cannot act as a node).
+// Server is the HTTPS server of the witness (mutual TLS, see
+// pki.WitnessServer), to serve with ServeTLS(ln, "", "").
+func (w *Witness) Server(witnessKey string) (*http.Server, error) {
+	cfg, protected, err := pki.WitnessServer(witnessKey)
+	if err != nil {
+		return nil, err
+	}
+	w.protected = protected
+	srv := &http.Server{Handler: w.Handler(), TLSConfig: cfg, ReadHeaderTimeout: 5 * time.Second}
+	if protected {
+		srv.ErrorLog = stdlog.New(&refusals{log: w.log}, "", 0)
+	} else {
+		srv.ErrorLog = slog.NewLogLogger(w.log.Handler(), slog.LevelDebug)
+	}
+	return srv, nil
+}
+
+// refusals logs the errors of the server, with a warning (every 10 minutes at
+// most) for a client whose certificate is refused: a node of 1.8.0 or before,
+// or someone who has the witness key.
+type refusals struct {
+	log  *slog.Logger
+	mu   sync.Mutex
+	last time.Time
+}
+
+func (r *refusals) Write(b []byte) (int, error) {
+	msg := strings.TrimSpace(string(b))
+	r.mu.Lock()
+	warn := strings.Contains(msg, "certificate") && (r.last.IsZero() || time.Since(r.last) > 10*time.Minute)
+	if warn {
+		r.last = time.Now()
+	}
+	r.mu.Unlock()
+	if warn {
+		r.log.Warn("client refusé : il n'a pas de certificat de nœud. Un nœud en version 1.8.0 ou avant doit être mis à jour", "err", msg)
+	} else {
+		r.log.Debug(msg)
+	}
+	return len(b), nil
+}
+
+// Run serves the witness on listen.
 func Run(ctx context.Context, listen, dataDir, witnessKey string, log *slog.Logger) error {
-	ca, err := pki.WitnessCA(witnessKey)
-	if err != nil {
-		return err
-	}
-	cert, err := ca.Issue(pki.WitnessName)
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return err
 	}
@@ -326,12 +364,19 @@ func Run(ctx context.Context, listen, dataDir, witnessKey string, log *slog.Logg
 	if err != nil {
 		return err
 	}
+	srv, err := w.Server(witnessKey)
+	if err != nil {
+		return err
+	}
+	if !w.protected {
+		log.Warn("SÉCURITÉ : cette clé témoin a l'ancien format. Quelqu'un qui en a une copie peut bloquer le rôle de primaire. " +
+			"Quand les deux nœuds sont à jour, remplacez-la par celle de la page Cluster (bouton « Code d'adhésion et clé du témoin ») ou de " +
+			"« leazone cluster witness-key », puis recréez le conteneur du témoin (voir le README).")
+	}
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: w.Handler(), TLSConfig: ca.ServerConfig(cert, pki.AnyNode), ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

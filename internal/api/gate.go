@@ -62,7 +62,8 @@ func (g *gate) enter(ctx context.Context, key string) (leave func(), err error) 
 }
 
 var (
-	importGate = newGate(2) // zone files being read
-	statsGate  = newGate(2) // statistics built for one user: up to 180 days of hours each
-	logGate    = newGate(2) // log searches of one user: each may read the whole table
+	importGate  = newGate(2) // zone files being read
+	statsGate   = newGate(2) // statistics built for one user: up to 180 days of hours each
+	statsBuilds = newGate(2) // the same for all users together (one key)
+	logGate     = newGate(2) // log searches of one user: each may read the whole table
 )

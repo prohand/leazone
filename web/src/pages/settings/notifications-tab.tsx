@@ -4,7 +4,7 @@ import { Bell, Loader2, Mail, Plus, ScrollText, Send, Smartphone, Trash2, Webhoo
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
-import type { NotifyChannelInput, NotifyChannelType, NotifyChannelView, NotifyView } from "@/api/types"
+import type { NotifyChannelInput, NotifyChannelStatus, NotifyChannelType, NotifyChannelView, NotifyView } from "@/api/types"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { HelpTip } from "@/components/help-tip"
 import { BlockSpinner } from "@/components/spinner"
@@ -25,9 +25,11 @@ import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError, formError, toastError } from "@/lib/errors"
+import { formatDateTime } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
 import { parsePort } from "@/lib/net"
 import { useSyncedForm } from "@/lib/synced-form"
+import { cn } from "@/lib/utils"
 
 const MAX_CHANNELS = 10
 
@@ -59,6 +61,8 @@ type ChannelForm = {
   secret: string
   secretSet: boolean
   clearSecret: boolean
+  /** A saved address or topic is shown masked. */
+  masked: boolean
 }
 
 type Form = { channels: ChannelForm[]; events: Record<string, boolean>; cooldown: string }
@@ -85,13 +89,14 @@ function channelForm(c: NotifyChannelView): ChannelForm {
     protocol: c.protocol ?? "udp",
     secret: "",
     secretSet: !!c.secretSet,
+    masked: !!c.masked,
     clearSecret: false,
   }
 }
 
 function emptyChannel(type: NotifyChannelType): ChannelForm {
   return {
-    ...channelForm({ id: "", type, name: typeInfo(type).title, enabled: true, secretSet: false }),
+    ...channelForm({ id: "", type, name: typeInfo(type).title, enabled: true, secretSet: false, masked: false }),
     key: newKey(),
     url: type === "ntfy" ? "https://ntfy.sh" : "",
   }
@@ -148,7 +153,7 @@ const portError = (c: ChannelForm) =>
 const savedShape = (c: ChannelForm) => JSON.stringify({ ...c, key: "" })
 
 export function NotificationsTab() {
-  const q = useQuery({ queryKey: qk.notifications, queryFn: () => api.get("/settings/notifications") })
+  const q = useQuery({ queryKey: qk.notifications, queryFn: () => api.get("/settings/notifications"), refetchInterval: 30_000 })
   if (q.isPending) return <BlockSpinner />
   if (q.isLoadingError) return <LoadError error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
   return <NotificationsForm view={q.data} />
@@ -227,6 +232,7 @@ function NotificationsForm({ view }: { view: NotifyView }) {
               <ChannelCard
                 key={c.key}
                 c={c}
+                status={(view.status ?? []).find((s) => s.id === c.id)}
                 index={i}
                 error={(f) => (f === "port" && showPorts && portError(c)) || channelFieldErr(i, f)}
                 onChange={(patch) => setChannel(c.key, patch)}
@@ -338,8 +344,34 @@ function NotificationsForm({ view }: { view: NotifyView }) {
   )
 }
 
+/** What the hidden part of a saved address needs from the user. */
+const maskedHelp = () => t("La fin est cachée : elle suffit souvent pour envoyer. Laissez tel quel pour la garder, ou saisissez une nouvelle valeur complète.")
+
+/** Deliveries of a channel on this node: failures, retries and losses. */
+function ChannelDeliveries({ s }: { s: NotifyChannelStatus }) {
+  const bad = s.waiting > 0 || s.lost > 0 || s.lastError !== ""
+  if (!bad && !s.lastSuccess) return null
+  return (
+    <div className={cn("space-y-0.5 text-xs", bad ? "text-warning" : "text-muted-foreground")} data-testid="notify-status">
+      {s.lastError !== "" && s.lastErrorAt && (
+        <p className="break-words">{t("Dernier échec le {date} : {error}", { date: formatDateTime(s.lastErrorAt), error: s.lastError })}</p>
+      )}
+      {s.waiting > 0 && (
+        <p>
+          {s.nextTry
+            ? t("{n} message(s) en attente, prochain essai le {date}.", { n: s.waiting, date: formatDateTime(s.nextTry) })
+            : t("{n} message(s) en attente.", { n: s.waiting })}
+        </p>
+      )}
+      {s.lost > 0 && <p>{t("{n} message(s) abandonné(s) depuis le démarrage.", { n: s.lost })}</p>}
+      {s.lastSuccess && <p className="text-muted-foreground">{t("Dernier envoi réussi le {date}.", { date: formatDateTime(s.lastSuccess) })}</p>}
+    </div>
+  )
+}
+
 function ChannelCard({
   c,
+  status,
   index,
   error,
   onChange,
@@ -349,6 +381,7 @@ function ChannelCard({
   onTest,
 }: {
   c: ChannelForm
+  status?: NotifyChannelStatus
   index: number
   error: (field: string) => string | undefined
   onChange: (patch: Partial<ChannelForm>) => void
@@ -421,6 +454,7 @@ function ChannelCard({
           <Trash2 />
         </Button>
       </div>
+      {status && <ChannelDeliveries s={status} />}
 
       <div className="grid gap-4 md:grid-cols-2">
         <Field label={t("Nom")} htmlFor={id("name")} help={t("Pour le reconnaître dans la liste.")} error={error("name")}>
@@ -429,7 +463,7 @@ function ChannelCard({
 
         {c.type === "webhook" && (
           <>
-            <Field label={t("Adresse")} htmlFor={id("url")} help={t("Le message est envoyé en JSON (POST).")} error={error("url")}>
+            <Field label={t("Adresse")} htmlFor={id("url")} help={c.masked && c.url.endsWith("…") ? maskedHelp() : t("Le message est envoyé en JSON (POST).")} error={error("url")}>
               <Input
                 id={id("url")}
                 spellCheck={false}
@@ -473,7 +507,11 @@ function ChannelCard({
             <Field
               label={tr("Sujet", "Topic")}
               htmlFor={id("topic")}
-              help={t("Le même que dans l'application. Sur ntfy.sh, choisissez un nom difficile à deviner.")}
+              help={
+                c.masked && c.topic.endsWith("…")
+                  ? maskedHelp()
+                  : t("Le même que dans l'application. Sur ntfy.sh, choisissez un nom difficile à deviner.")
+              }
               error={error("topic")}
             >
               <Input

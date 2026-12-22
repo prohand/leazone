@@ -32,11 +32,14 @@ type Watched struct {
 	Blocking *blocking.Manager
 	// Devices remembers the devices seen (new device alert).
 	Devices *devices.Store
+	// Disk tells whether the disk of the data is nearly full, and the space
+	// left on it.
+	Disk func() (low bool, free int64)
 }
 
 // SourcesOf builds the sources of the monitor from the components.
 func SourcesOf(w Watched) Sources {
-	var src Sources
+	src := Sources{Disk: w.Disk}
 	if w.Cluster != nil {
 		src.Cluster = func() ClusterState {
 			h := w.Cluster.Health()

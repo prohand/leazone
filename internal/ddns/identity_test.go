@@ -63,11 +63,20 @@ func TestIPv4NameHeldByUnknownIPv6(t *testing.T) {
 	if n := u.Updater.Bound(ctx, sc4, b.add4(sc4, "10.0.10.101", "02:00:00:00:00:66", "", "nas")); n != "" {
 		t.Fatalf("name taken: %q", n)
 	}
-	// Same device: the IPv4 identifier is made of its DUID.
+	// The IPv4 identifier made of its DUID may be a copy.
 	l4 := b.add4(sc4, "10.0.10.102", "02:00:00:00:00:01", "ff:00:00:00:01:00:04:01", "nas")
+	if n := u.Updater.Bound(ctx, sc4, l4); n != "" {
+		t.Fatalf("name taken with a copied DUID: %q", n)
+	}
+	b.v6[0].MAC = "02:00:00:00:00:02" // another device, seen since
+	if n := u.Updater.Bound(ctx, sc4, l4); n != "" {
+		t.Fatalf("name taken with a copied DUID: %q", n)
+	}
+	b.v6[0].MAC = l4.MAC // the same one
 	if n := u.Updater.Bound(ctx, sc4, l4); n != "nas.lan." {
 		t.Fatalf("same device: %q", n)
 	}
+	b.v6[0].MAC = ""
 	// Registered by an earlier version.
 	l4.ClientID, b.v4[len(b.v4)-1].ClientID = "", ""
 	z, err := u.DNS.ZoneByName(ctx, "lan")
@@ -111,5 +120,27 @@ func TestReservedNameForItsDeviceOnly(t *testing.T) {
 		if n := u.Bound(ctx, sc6, b.add6(sc6, "fd00:10::1001", duid, "", "other")); n != want {
 			t.Errorf("DUID %s: got %q", duid, n)
 		}
+	}
+}
+
+// A reservation gives its name whatever is known of the IPv6 device that has
+// it, and a device with an identifier made of its DUID keeps its own.
+func TestReservedNameHeldByUnknownIPv6(t *testing.T) {
+	u, sc4, sc6, b := setup6(t)
+	ctx := context.Background()
+	u.Bound(ctx, sc6, b.add6(sc6, "fd00:10::1001", "00:04:01", "", "nas"))
+	if _, err := u.DHCP.CreateReservation(ctx, dhcpconf.ReservationInput{ScopeID: sc4.ID, IP: "10.0.10.101", MAC: "02:00:00:00:00:01", Hostname: "nas"}); err != nil {
+		t.Fatal(err)
+	}
+	l4 := b.add4(sc4, "10.0.10.101", "02:00:00:00:00:01", "ff:00:00:00:01:00:04:01", "x")
+	if n := u.Updater.Bound(ctx, sc4, l4); n != "nas.lan." {
+		t.Fatalf("reservation: %q", n)
+	}
+	// First in IPv4, then in IPv6: its renewals keep the name.
+	l4 = b.add4(sc4, "10.0.10.102", "02:00:00:00:00:02", "ff:00:00:00:01:00:04:02", "tv")
+	u.Updater.Bound(ctx, sc4, l4)
+	u.Bound(ctx, sc6, b.add6(sc6, "fd00:10::1002", "00:04:02", "", "tv"))
+	if n := u.Updater.Bound(ctx, sc4, l4); n != "tv.lan." {
+		t.Fatalf("name lost: %q", n)
 	}
 }

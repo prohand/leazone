@@ -13,9 +13,9 @@ import (
 // authenticated, so:
 //   - when the administrator lists the relays, only those count;
 //   - without a list, a sender on a network of this host must be a router (the
-//     kernel knows it from its neighbor advertisements), one inside the
-//     network of a scope only speaks for that network, and one with another
-//     private address is believed;
+//     kernel knows it from its neighbor advertisements), and one inside the
+//     network of a scope only speaks for that network. Any other sender is
+//     refused, private address or not: it could be any machine routed to us;
 //   - of the relays a message came through, the nearest to us that names a
 //     network we serve wins: what it carries was written by its client.
 
@@ -86,22 +86,36 @@ func (e *Engine) relayTrust(a netip.Addr, ifIndex int, direct bool) trust {
 			}
 		}
 	}
-	switch {
-	case scope != nil:
-		if _, lo := split(a); lo >= scope.from && lo <= scope.to && !scope.excluded(lo) {
+	if scope == nil {
+		return refused
+	}
+	if _, lo := split(a); lo >= scope.from && lo <= scope.to && !scope.excluded(lo) {
+		return refused
+	}
+	if direct && e.Paths != nil && e.servesClients(ifIndex) {
+		// A client of this interface may have written the address of the relay
+		// of another network, unless the way to it is there.
+		if p, ok := e.Paths.To(scope.pathKey()); !ok || p.IfIndex != ifIndex {
 			return refused
 		}
-		return onlyItsNet
-	case a.IsPrivate():
-		return believed
-	case !direct:
-		for _, it := range e.ifaces {
-			if onLink(it, a) {
-				return believed
+	}
+	return onlyItsNet
+}
+
+// pathKey is the address that stands for the network of a scope in e.Paths.
+func (s *scopeRT) pathKey() netip.Addr { return s.prefix.Masked().Addr().Next() }
+
+// servesClients reports whether an interface is on the network of a scope
+// (e.mu held).
+func (e *Engine) servesClients(ifIndex int) bool {
+	for _, a := range e.ifaces[ifIndex].Addresses {
+		for _, s := range e.ordered {
+			if s.Enabled && s.prefix.Contains(a.Prefix.Addr().WithZone("")) {
+				return true
 			}
 		}
 	}
-	return refused
+	return false
 }
 
 func onLink(it netif.Interface, a netip.Addr) bool {

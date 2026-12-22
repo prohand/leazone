@@ -111,6 +111,30 @@ func (n *Node) AfterWrite(ctx context.Context) {
 	n.log().Warn("configuration change not yet replicated (the other node is down or late)", "seq", seq)
 }
 
+// AfterState waits until the state rows just written are on the other node, if
+// it answers (1 s max: they are sent again later).
+func (n *Node) AfterState(ctx context.Context) {
+	upTo, err := n.d.Repl.LastOutbox(ctx)
+	for end := time.Now().Add(time.Second); err == nil && len(n.alivePeers()) > 0; {
+		var pending bool
+		if pending, err = n.d.Repl.OutboxPending(ctx, upTo); err != nil || !pending {
+			break
+		}
+		if time.Now().After(end) {
+			n.log().Warn("signature of a DNS update not yet sent to the other node, will retry")
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if err != nil {
+		n.log().Warn("state not sent to the other node", "err", err)
+	}
+}
+
 // ReachablePrimary returns the name of the other node when it is primary and
 // answers ("" otherwise).
 func (n *Node) ReachablePrimary() string {
@@ -182,6 +206,10 @@ type WitnessView struct {
 	Error     string     `json:"error"`
 	Epoch     uint64     `json:"epoch"`
 	Primary   string     `json:"primary"`
+	// Protected: see proto.LeaseResponse. Null while the witness container
+	// has not answered this node (a secondary does not ask it anything).
+	Protected *bool  `json:"protected"`
+	Version   string `json:"version"`
 }
 
 // VIPView describes the virtual IP.
@@ -256,7 +284,8 @@ func (n *Node) Status(ctx context.Context) View {
 	}
 	sort.SliceStable(v.Nodes, func(i, j int) bool { return v.Nodes[i].Name < v.Nodes[j].Name })
 	v.Witness = WitnessView{Mode: n.witnessM, Address: n.d.Config.Witness, Reachable: n.witness.reachable,
-		LastOK: tp(n.witness.lastOK), Error: n.witness.lastErr, Epoch: n.witness.state.Epoch, Primary: n.witness.state.PrimaryName}
+		LastOK: tp(n.witness.lastOK), Error: n.witness.lastErr, Epoch: n.witness.state.Epoch, Primary: n.witness.state.PrimaryName,
+		Protected: n.witness.protected, Version: n.witness.state.Version}
 	if n.d.VIP != nil {
 		held, verr := n.d.VIP.Status()
 		v.VIP = &VIPView{Address: n.d.VIP.Prefix.String(), Interface: n.d.VIP.Interface, HeldHere: held, Error: verr}
@@ -353,6 +382,23 @@ func (n *Node) Conflicts(ctx context.Context) ([]repl.Conflict, error) {
 	return list, err
 }
 
+// reapplyAddr is the address of the primary for the lost changes of this node.
+// It is the primary that keeps the accounts and rights removed since (see
+// repl.applyLost): one of another version, which may not, is refused here,
+// whatever it would answer.
+func (n *Node) reapplyAddr() (string, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	p := n.livePrimary()
+	if p == nil {
+		return "", errors.New("aucun primaire joignable")
+	}
+	if !p.compat.config {
+		return "", errors.New("le primaire n'a pas la même version que ce nœud : mettez les deux nœuds à jour, puis réappliquez")
+	}
+	return p.addr, nil
+}
+
 // Reapply applies a conflict on the primary (forwarded when needed).
 func (n *Node) Reapply(ctx context.Context, id string) error {
 	list, err := n.d.Repl.Conflicts(ctx)
@@ -384,13 +430,11 @@ func (n *Node) Reapply(ctx context.Context, id string) error {
 		n.d.ConfigApplied(ctx) // reload DNS/DHCP with the re-applied change
 		return nil
 	}
-	n.mu.Lock()
-	primary := n.livePrimary()
-	n.mu.Unlock()
-	if primary == nil {
-		return errors.New("aucun primaire joignable")
+	primary, err := n.reapplyAddr()
+	if err != nil {
+		return err
 	}
-	if err := n.post(ctx, primary.addr+"/cluster/v1/reapply", c.Change(), nil); err != nil {
+	if err := n.post(ctx, primary+"/cluster/v1/reapply", c.Change(), nil); err != nil {
 		return err
 	}
 	return n.d.Repl.MarkReapplied(ctx, []string{id}) // done on the primary
@@ -420,11 +464,9 @@ func (n *Node) ReapplyAll(ctx context.Context) (int, error) {
 		n.d.ConfigApplied(ctx) // reload DNS/DHCP with the re-applied changes
 		return k, nil
 	}
-	n.mu.Lock()
-	primary := n.livePrimary()
-	n.mu.Unlock()
-	if primary == nil {
-		return 0, errors.New("aucun primaire joignable")
+	primary, err := n.reapplyAddr()
+	if err != nil {
+		return 0, err
 	}
 	changes := make([]proto.Change, 0, len(list))
 	ids := make([]string, 0, len(list))
@@ -434,7 +476,7 @@ func (n *Node) ReapplyAll(ctx context.Context) (int, error) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if _, err := n.doLong(cctx, http.MethodPost, primary.addr+"/cluster/v1/reapply-batch", changes, nil); err != nil {
+	if _, err := n.doLong(cctx, http.MethodPost, primary+"/cluster/v1/reapply-batch", changes, nil); err != nil {
 		return 0, err
 	}
 	if err := n.d.Repl.MarkReapplied(ctx, ids); err != nil {

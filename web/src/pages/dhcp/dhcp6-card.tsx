@@ -189,7 +189,7 @@ export function Dhcp6Card() {
             <Field
               label={t("Relais autorisés (facultatif)")}
               htmlFor="dhcp6-relays"
-              help={t("Adresses IPv6 de vos relais DHCPv6, séparées par des virgules. Tous les autres sont alors ignorés. Conseillé si vous utilisez un relais.")}
+              help={t("Adresses IPv6 de vos relais DHCPv6, séparées par des virgules. Tous les autres sont alors ignorés. Nécessaire pour un relais qui n'est ni sur un réseau de l'hôte, ni dans celui d'une étendue.")}
               error={err("relays")}
             >
               <Input

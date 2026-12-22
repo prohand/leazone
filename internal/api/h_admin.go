@@ -12,6 +12,7 @@ import (
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/ids"
+	"github.com/prohand/leazone/internal/notify"
 	"github.com/prohand/leazone/internal/tlsmgr"
 )
 
@@ -333,6 +334,11 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	if items == nil {
 		items = []audit.Entry{}
+	}
+	for _, e := range items {
+		if e.Action == "settings.update" && e.Target == "notifications" {
+			notify.MaskJSON(e.Details) // written in full before version 1.8
+		}
 	}
 	var nc *string
 	if next != "" {

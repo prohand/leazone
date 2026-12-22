@@ -209,6 +209,56 @@ func TestStateMerge(t *testing.T) {
 	}
 }
 
+// The signatures of the DNS updates reach the other node, which keeps them
+// whatever is purged here. A node of an older version ignores them.
+func TestUsedSignaturesShared(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	_, old := node(t)
+	delete(old.state, "tsig_used")
+	a.ClearOutbox(ctx)
+	exec(t, adb, `INSERT INTO tsig_used(id, expires_at) VALUES ('h1', 1000), ('h2', 2000)`)
+	exec(t, bdb, `INSERT INTO tsig_used(id, expires_at) VALUES ('h2', 3000)`)
+	exec(t, adb, `DELETE FROM tsig_used WHERE id = 'h1'`)
+	last, err := a.LastOutbox(ctx)
+	if err != nil || last == 0 {
+		t.Fatalf("last row: %d %v", last, err)
+	}
+	upTo, rows, _ := a.Outbox(ctx, 100)
+	if len(rows) != 2 {
+		t.Fatalf("outbox: %+v", rows)
+	}
+	for _, s := range []*Store{old, b} {
+		if err := s.ApplyState(ctx, rows); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count(bdb, `SELECT COUNT(*) FROM tsig_used WHERE id = 'h1' AND expires_at = 1000 OR id = 'h2' AND expires_at = 3000`) != 2 {
+		t.Fatal("signatures not merged")
+	}
+	if p, err := a.OutboxPending(ctx, last); err != nil || !p {
+		t.Fatalf("not sent yet: %v %v", p, err)
+	}
+	_ = a.AckOutbox(ctx, upTo[len(upTo)-1])
+	if p, err := a.OutboxPending(ctx, last); err != nil || p {
+		t.Fatalf("sent: %v %v", p, err)
+	}
+	// Full exchange, both ways.
+	full, err := b.FullState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []*Store{old, a} {
+		if err := s.ApplyFullState(ctx, full); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count(adb, `SELECT COUNT(*) FROM tsig_used`) != 2 {
+		t.Fatal("signature lost by the full exchange")
+	}
+}
+
 // Downgrading the schema must not leave replication triggers that name
 // dropped tables or columns (every later write would fail).
 func TestMigrateDownWithTriggers(t *testing.T) {

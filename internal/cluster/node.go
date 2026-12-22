@@ -153,7 +153,8 @@ type Node struct {
 	cert tls.Certificate // "node:<id>", node CA
 	kek  []byte          // wraps the data key in snapshots
 	// client talks to the peers (node CA, server must be "node:<id>");
-	// wclient talks to the witness (witness CA, server must be "witness").
+	// wclient talks to the witness (witness CA, server must be "witness"),
+	// with the certificate it asks for (see pki).
 	client   *http.Client
 	wclient  *http.Client
 	started  time.Time
@@ -205,6 +206,7 @@ type witnessState struct {
 	lastOK    time.Time // last successful renew (we sent it at this time)
 	lastErr   string
 	state     proto.WitnessState
+	protected *bool // proto.LeaseResponse.Protected; nil: no answer yet
 }
 
 // New prepares a node; Start runs it.
@@ -232,13 +234,15 @@ func New(d Deps) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	wtls := wca.ClientConfig(cert, pki.OnlyWitness)
+	wtls.Certificates = append(wtls.Certificates, wcert)
 	n := &Node{d: d, ca: ca, cert: cert, kek: keys.KEK(), started: time.Now(), role: proto.RoleJoining, peers: map[string]*peer{},
 		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1), shipSem6: make(chan struct{}, 1)}
 	def := DefaultSettings()
 	n.settings.Store(&def)
 	n.client = &http.Client{Transport: &http.Transport{DialTLSContext: ca.Dialer(cert, pki.AnyNode), Proxy: nil,
 		MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second}
-	n.wclient = &http.Client{Transport: &http.Transport{TLSClientConfig: wca.ClientConfig(wcert, pki.OnlyWitness), Proxy: nil, DisableCompression: true,
+	n.wclient = &http.Client{Transport: &http.Transport{TLSClientConfig: wtls, Proxy: nil, DisableCompression: true,
 		MaxIdleConnsPerHost: 2, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second}
 	for _, a := range d.Config.Peers {
 		if a == d.Config.ClusterAddr {

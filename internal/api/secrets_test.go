@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/devices"
 )
@@ -69,8 +70,8 @@ func TestDoHURLNotDisclosed(t *testing.T) {
 	}
 }
 
-// A name deduced from the MAC address written in an IPv6 address gives way to
-// what the network shows.
+// The MAC address written in an IPv6 address gives the name of a device only
+// when the network confirms it.
 func TestNameFromIPv6Address(t *testing.T) {
 	h := newHarness(t, nil)
 	if _, err := h.srv.devices.SetLabel(context.Background(), "b8:27:eb:01:02:03", devices.Label{Name: "Camera"}); err != nil {
@@ -86,7 +87,7 @@ func TestNameFromIPv6Address(t *testing.T) {
 	for _, tc := range []struct {
 		macs []string
 		want string
-	}{{nil, "Camera"}, {[]string{"b8:27:eb:01:02:03"}, "Camera"}, {[]string{"02:00:00:00:00:66"}, ""}} {
+	}{{nil, ""}, {[]string{"b8:27:eb:01:02:03"}, "Camera"}, {[]string{"02:00:00:00:00:66"}, ""}} {
 		neighbors = func() map[netip.Addr][]string { return map[netip.Addr][]string{a: tc.macs} }
 		if got := h.srv.hostNames(context.Background(), map[string]bool{ip: true})[ip]; got != tc.want {
 			t.Errorf("neighbor %v: %q, want %q", tc.macs, got, tc.want)
@@ -94,28 +95,89 @@ func TestNameFromIPv6Address(t *testing.T) {
 	}
 }
 
-// An API token and the audit log get the server of a webhook, not its whole
-// address, which is often all it takes to post.
+// Nobody reads the whole address of a webhook, which is often all it takes to
+// post: not an API token, not a session, not the audit log.
 func TestWebhookURLNotDisclosed(t *testing.T) {
+	const addr = "https://hooks.example/T0/s3cret-path"
 	h := newHarness(t, nil)
 	c := adminClient(t, h)
 	var tok struct{ Token string }
 	c.do("POST", "/api/v1/me/tokens", map[string]any{"name": "r", "scope": "read"}, &tok)
 	tc := h.client()
 	tc.origin, tc.token = "", tok.Token
-	in := map[string]any{"channels": []map[string]any{{"type": "webhook", "name": "Chat", "enabled": true, "url": "https://hooks.example/T0/s3cret-path"}}}
-	if s := c.do("PUT", "/api/v1/settings/notifications", in, nil); s != 200 {
-		t.Fatalf("save: %d", s)
-	}
-	for who, client := range map[string]*testClient{"session": c, "token": tc} {
-		var raw json.RawMessage
-		if s := client.do("GET", "/api/v1/settings/notifications", nil, &raw); s != 200 || strings.Contains(string(raw), "s3cret-path") != (who == "session") {
-			t.Fatalf("%s: %d %s", who, s, raw)
+	in := map[string]any{"channels": []map[string]any{{"type": "webhook", "name": "Chat", "enabled": true, "url": addr}}}
+	var raw json.RawMessage
+	check := func(who string, status int) {
+		t.Helper()
+		if status != 200 || strings.Contains(string(raw), "s3cret-path") || !strings.Contains(string(raw), "hooks.example") {
+			t.Fatalf("%s: %d %s", who, status, raw)
 		}
 	}
-	var raw json.RawMessage
-	c.do("GET", "/api/v1/audit", nil, &raw)
-	if strings.Contains(string(raw), "s3cret-path") || !strings.Contains(string(raw), "hooks.example") {
-		t.Fatalf("audit log: %s", raw)
+	check("save", c.do("PUT", "/api/v1/settings/notifications", in, &raw))
+	check("token", tc.do("GET", "/api/v1/settings/notifications", nil, &raw))
+	check("session", c.do("GET", "/api/v1/settings/notifications", nil, &raw))
+
+	// The form sent back as it was read keeps the address.
+	var v struct{ Settings map[string]any }
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() (out string) {
+		t.Helper()
+		if err := h.srv.db.QueryRow(`SELECT value FROM settings WHERE key = 'notify'`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	ch := v.Settings["channels"].([]any)[0].(map[string]any)
+	delete(ch, "secretSet")
+	delete(ch, "masked")
+	if s := c.do("PUT", "/api/v1/settings/notifications", v.Settings, nil); s != 200 {
+		t.Fatalf("save again: %d", s)
+	}
+	if !strings.Contains(stored(), addr) {
+		t.Fatalf("address lost: %s", stored())
+	}
+
+	// What an earlier version wrote in full is masked when read.
+	h.audit.Record(context.Background(), audit.Entry{Actor: "admin", Action: "settings.update", Target: "notifications", Result: audit.Success,
+		Details: map[string]any{"after": map[string]any{"channels": []any{map[string]any{"type": "webhook", "url": addr}}}}})
+	check("audit log", c.do("GET", "/api/v1/audit", nil, &raw))
+	row, _ := json.Marshal(map[string]any{"key": "notify", "value": stored()})
+	if got := maskNotifyRow(string(row)); strings.Contains(got, "s3cret-path") || !strings.Contains(got, "hooks.example") {
+		t.Fatalf("cluster conflict: %s", got)
+	}
+}
+
+// The page of the devices does not add such an address to the device either.
+func TestInventoryIPv6Address(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	const mac = "b8:27:eb:01:02:03"
+	if _, err := h.srv.devices.SetLabel(ctx, mac, devices.Label{Name: "Camera"}); err != nil {
+		t.Fatal(err)
+	}
+	a := netip.MustParseAddr("2001:db8::ba27:ebff:fe01:203")
+	h.srv.activity.Touch(a, time.Now())
+	old := neighbors
+	defer func() { neighbors = old }()
+	for _, confirmed := range []bool{false, true} {
+		neighbors = func() map[netip.Addr][]string {
+			if confirmed {
+				return map[netip.Addr][]string{a: {mac}}
+			}
+			return nil
+		}
+		items, err := h.srv.inventory(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		active := map[string]bool{}
+		for _, it := range items {
+			active[it.ID] = it.Active
+		}
+		if active[mac] != confirmed || active[a.String()] == confirmed {
+			t.Errorf("confirmed=%v: %v", confirmed, active)
+		}
 	}
 }

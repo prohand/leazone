@@ -168,6 +168,7 @@ export type ClusterCredentials = S["ClusterCredentials"]
 // ---- Notifications (alerts to the administrators) ----
 export type NotifyView = S["NotifyView"]
 export type NotifyChannelView = S["NotifyChannelView"]
+export type NotifyChannelStatus = S["NotifyChannelStatus"]
 export type NotifyChannelInput = S["NotifyChannelInput"]
 export type NotifyEventType = S["NotifyEventType"]
 export type NotifyChannelType = S["NotifyChannel"]["type"]

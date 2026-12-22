@@ -23,7 +23,8 @@ import (
  * returns their answer (RFC 1034 §5.3.3, simplified).
  *
  * Protections against cache poisoning and loops:
- *   - random query id and source port (one socket per query), question checked;
+ *   - random query id, source port (one socket per query) and case of the
+ *     letters of the name, question checked;
  *   - only the records inside the zone of the server asked are kept
  *     (bailiwick); a CNAME leaving it is resolved again from its own zone;
  *   - glue is only taken for name servers inside the zone being left;
@@ -31,6 +32,10 @@ import (
  *     asked: any domain could make Leazone probe the local network;
  *   - limits on referrals, CNAME hops, nested name server lookups, queries
  *     and time for one resolution.
+ *
+ * The servers of a zone are only asked the part of the name they need to give
+ * the referral (QNAME minimisation, RFC 9156): the root sees "com.", not the
+ * host asked for. See minimise.go.
  */
 
 const (
@@ -80,8 +85,9 @@ type iterator struct {
 	// own tells the addresses this server listens on (nil: none).
 	own func(netip.Addr) bool
 
-	mu   sync.Mutex
-	cuts map[string]zoneCut
+	mu    sync.Mutex
+	cuts  map[string]zoneCut
+	inner map[string]time.Time // names that are no zone cut, until then
 }
 
 type zoneCut struct {
@@ -90,7 +96,7 @@ type zoneCut struct {
 }
 
 func newIterator() *iterator {
-	it := &iterator{port: 53, exchange: exchangeUDP, cuts: map[string]zoneCut{}}
+	it := &iterator{port: 53, exchange: exchangeUDP, cuts: map[string]zoneCut{}, inner: map[string]time.Time{}}
 	for _, s := range rootHints {
 		it.roots = append(it.roots, netip.MustParseAddr(s))
 	}
@@ -101,18 +107,13 @@ func newIterator() *iterator {
 // port), then over TCP when the answer is truncated.
 func exchangeUDP(ctx context.Context, m *dns.Msg, server netip.AddrPort) (*dns.Msg, error) {
 	c := &dns.Client{Net: "udp", Timeout: iterTryTimeout, UDPSize: ednsSize}
-	r, err := exchangeUDPOnce(ctx, c, m, server.String())
-	if err == nil && r.Truncated {
-		c.Net = "tcp"
-		r, _, err = c.ExchangeContext(ctx, m, server.String())
-	}
-	return r, err
+	return exchangeDatagram(ctx, c, m, server.String(), 0, nil)
 }
 
 // flush forgets the learned zone cuts.
 func (it *iterator) flush() {
 	it.mu.Lock()
-	it.cuts = map[string]zoneCut{}
+	it.cuts, it.inner = map[string]zoneCut{}, map[string]time.Time{}
 	it.mu.Unlock()
 }
 
@@ -124,6 +125,11 @@ func (it *iterator) forget(name string) {
 	for z := range it.cuts {
 		if dns.IsSubDomain(z, name) || dns.IsSubDomain(name, z) {
 			delete(it.cuts, z)
+		}
+	}
+	for n := range it.inner {
+		if dns.IsSubDomain(n, name) || dns.IsSubDomain(name, n) {
+			delete(it.inner, n)
 		}
 	}
 }
@@ -275,8 +281,15 @@ func (it *iterator) query(ctx context.Context, b *run, q dns.Question, do bool, 
 	zone, servers := it.closest(q.Name, q.Qtype == dns.TypeDS)
 	var failed error // the first servers given up
 	retries := 0
-	for step := 0; step < maxReferrals; step++ {
-		r, err := it.ask(ctx, b, zone, servers, q, do)
+	short := 0 // queries for a part of the name
+	for step := 0; step < maxReferrals+short; step++ {
+		part := dns.Question{Name: it.nextName(q.Name, zone, short), Qtype: dns.TypeA, Qclass: q.Qclass}
+		if part.Name == q.Name {
+			part = q
+		} else {
+			short++
+		}
+		r, full, err := it.ask(ctx, b, zone, servers, part, q, do)
 		if err != nil {
 			if errors.Is(err, errQueryBudget) {
 				return nil, err
@@ -295,12 +308,13 @@ func (it *iterator) query(ctx context.Context, b *run, q dns.Question, do bool, 
 		r.Answer = inZone(r.Answer, zone)
 		r.Ns = inZone(r.Ns, zone)
 		r.Extra = nil
-		if r.Rcode == dns.RcodeNameError || len(r.Answer) > 0 {
-			return r, nil
-		}
 		child, nsNames, ttl := referral(r.Ns, zone, q.Name)
-		if child == "" {
-			return r, nil // NODATA
+		if r.Rcode == dns.RcodeNameError || len(r.Answer) > 0 || child == "" { // or NODATA
+			if full || r.Rcode == dns.RcodeNameError && len(r.Answer) == 0 && wellRun(zone) {
+				return r, nil // nothing exists below a name that does not
+			}
+			it.notCut(part.Name)
+			continue
 		}
 		addrs := it.glue(b, extra, zone, nsNames)
 		if alive := b.alive(child, addrs); len(alive) > 0 {
@@ -493,9 +507,11 @@ func shuffled[T any](list []T) []T {
 	return out
 }
 
-// ask sends q to the servers of zone (IPv4 first, random order) until one
-// gives a usable answer.
-func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []netip.Addr, q dns.Question, do bool) (*dns.Msg, error) {
+// ask sends part, a query for the end of the name of q or q itself, to the
+// servers of zone (IPv4 first, random order) until one gives a usable answer.
+// Once one failed to answer a part, q is sent instead, unless zone is well
+// run. full tells that the answer is the one to q.
+func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []netip.Addr, part, q dns.Question, do bool) (r *dns.Msg, full bool, err error) {
 	var v4, v6 []netip.Addr
 	for _, a := range b.alive(zone, servers) {
 		if a.Is4() {
@@ -507,7 +523,8 @@ func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []neti
 	order := append(shuffled(v4), shuffled(v6)...)
 	var lastErr error
 	tries := 0
-	for _, a := range order {
+	for i := 0; i < len(order); {
+		a := order[i]
 		if tries >= iterServerTries {
 			break
 		}
@@ -515,47 +532,67 @@ func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []neti
 			break
 		}
 		if err := b.take(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		tries++
 		b.dead[zoneServer{zone, a}] = true // until it gives a usable answer
-		m := new(dns.Msg)
-		m.SetQuestion(q.Name, q.Qtype)
-		m.Question[0].Qclass = q.Qclass
-		m.RecursionDesired = false
-		m.SetEdns0(ednsSize, do)
-		tctx, cancel := context.WithTimeout(ctx, iterTryTimeout)
-		r, err := it.exchange(tctx, m, netip.AddrPortFrom(a, it.port))
-		cancel()
-		if err != nil {
-			lastErr = fmt.Errorf("%s : %s", a, humanError(err))
-			if errors.Is(err, syscall.ENETUNREACH) {
-				// Nothing was sent (host without IPv4): not a try, or the
-				// IPv6 servers would never have theirs.
-				b.giveBack()
-				tries--
+		r, err := it.askServer(ctx, zone, a, part, q.Name, do)
+		if err == nil {
+			delete(b.dead, zoneServer{zone, a})
+			return r, part == q, nil
+		}
+		lastErr = fmt.Errorf("%s : %s", a, humanError(err))
+		if errors.Is(err, syscall.ENETUNREACH) {
+			// Nothing was sent (host without IPv4): not a try, or the
+			// IPv6 servers would never have theirs.
+			b.giveBack()
+			i++
+			continue
+		}
+		if part != q && !wellRun(zone) {
+			part = q
+			if errors.Is(err, errBadAnswer) {
+				continue // the same server may answer the whole question
 			}
-			continue
+			order = append(order, a) // idem, after the others: it is slow or dead
 		}
-		if r.Id != m.Id || len(r.Question) != 1 || !strings.EqualFold(r.Question[0].Name, q.Name) || r.Question[0].Qtype != q.Qtype {
-			lastErr = fmt.Errorf("%s : réponse à une autre question", a)
-			continue
-		}
-		if r.Rcode != dns.RcodeSuccess && r.Rcode != dns.RcodeNameError {
-			lastErr = fmt.Errorf("%s : %s", a, dns.RcodeToString[r.Rcode])
-			continue
-		}
-		if lame(r, zone, q.Name) {
-			lastErr = fmt.Errorf("%s : ce serveur ne sert pas la zone", a)
-			continue
-		}
-		delete(b.dead, zoneServer{zone, a})
-		return r, nil
+		i++
+		tries++
 	}
 	if lastErr == nil {
 		lastErr = context.DeadlineExceeded
 	}
-	return nil, fmt.Errorf("serveurs %s : %w", zoneLabel(zone), lastErr)
+	return nil, false, fmt.Errorf("serveurs %s : %w", zoneLabel(zone), lastErr)
+}
+
+// errBadAnswer is an answer of a server that is of no use.
+var errBadAnswer = errors.New("réponse inutilisable")
+
+type badAnswer string
+
+func (b badAnswer) Error() string        { return string(b) }
+func (b badAnswer) Is(target error) bool { return target == errBadAnswer }
+
+// askServer sends q to one server of zone; name is the whole name to resolve.
+func (it *iterator) askServer(ctx context.Context, zone string, a netip.Addr, q dns.Question, name string, do bool) (*dns.Msg, error) {
+	m := new(dns.Msg)
+	m.SetQuestion(q.Name, q.Qtype)
+	m.Question[0].Qclass = q.Qclass
+	m.RecursionDesired = false
+	m.SetEdns0(ednsSize, do)
+	ctx, cancel := context.WithTimeout(ctx, iterTryTimeout)
+	defer cancel()
+	r, err := it.exchange(ctx, m, netip.AddrPortFrom(a, it.port))
+	switch {
+	case err != nil:
+		return nil, err
+	case r.Id != m.Id || len(r.Question) != 1 || !strings.EqualFold(r.Question[0].Name, q.Name) || r.Question[0].Qtype != q.Qtype:
+		return nil, badAnswer("réponse à une autre question")
+	case r.Rcode != dns.RcodeSuccess && r.Rcode != dns.RcodeNameError:
+		return nil, badAnswer(dns.RcodeToString[r.Rcode])
+	case lame(r, zone, name):
+		return nil, badAnswer("ce serveur ne sert pas la zone")
+	}
+	return r, nil
 }
 
 // lame reports an answer of a server that does not serve zone: not

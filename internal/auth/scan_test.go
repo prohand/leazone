@@ -249,3 +249,37 @@ func TestFirstFactorEndsOtherSetups(t *testing.T) {
 		t.Fatalf("other setup still open: %v", err)
 	}
 }
+
+// The refused identities are bounded: the refused names leave first.
+func TestSSORefusalsBounded(t *testing.T) {
+	s, _ := newTestService(t)
+	ctx := context.Background()
+	if err := s.db.PutSetting(ctx, SSOKey, SSOSettings{Issuer: "https://idp"}); err != nil {
+		t.Fatal(err)
+	}
+	u := mustUser(t, s, "bob", RoleOperator)
+	id := &SSOIdentity{Issuer: "https://idp", Subject: "bob", Name: "bob"}
+	if err := s.LinkSSO(ctx, u.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnlinkSSO(ctx, u.ID, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO sso_refusals(id, issuer, subject, username, reason, created_at) SELECT 'r' || i, 'https://idp', 's' || i, 'x', 'name', ? + i FROM n`,
+		maxRefusals, s.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	other := &SSOIdentity{Issuer: "https://idp", Subject: "last", Name: "bob"}
+	if _, err := s.CreateSSOUser(ctx, other, RoleReadonly); err == nil {
+		t.Fatal("taken name accepted")
+	}
+	list, err := s.SSORefusals(ctx)
+	if err != nil || len(list) != maxRefusals {
+		t.Fatalf("%d kept, %v", len(list), err)
+	}
+	var serr *SSOError
+	if _, err := s.CreateSSOUser(ctx, id, RoleReadonly); !errors.As(err, &serr) || serr.Code != SSOUnlinked || serr.Public() != SSONotLinked {
+		t.Fatalf("unlinked identity: %v", err)
+	}
+}

@@ -405,7 +405,7 @@ func (s *Service) CreateSSOSession(ctx context.Context, userID string, level Lev
 // SessionByHash returns a live, complete session by the hash of its cookie
 // value (the provider's answer comes without the SameSite=Strict cookie).
 func (s *Service) SessionByHash(ctx context.Context, hash string) (*Session, error) {
-	se, err := scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id_hash = ? AND revoked_at IS NULL`, hash))
+	se, err := scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id_hash = ? AND `+liveSession, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoSession
 	}
@@ -517,7 +517,118 @@ func insertLink(ctx context.Context, tx *sql.Tx, userID string, id *SSOIdentity,
 		}
 		return ErrSSOLinkedElsewhere
 	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM sso_refusals WHERE issuer = ? AND subject = ?`, id.Issuer, id.Subject)
 	return err
+}
+
+// dropLink removes the link of an account. Its identity gets no other account
+// by itself (see SSORefusal).
+func dropLink(ctx context.Context, tx *sql.Tx, userID string, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sso_refusals(id, issuer, subject, label, username, reason, created_at)
+		SELECT lower(hex(randomblob(16))), l.issuer, l.subject, l.label, u.username, ?, ? FROM sso_links l JOIN users u ON u.id = l.user_id
+		WHERE l.user_id = ?
+		ON CONFLICT(issuer, subject) DO UPDATE SET label = excluded.label, username = excluded.username, reason = excluded.reason, created_at = excluded.created_at`,
+		RefusedUnlinked, now.UnixMilli(), userID); err != nil {
+		return err
+	}
+	if err := trimRefusals(ctx, tx); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM sso_links WHERE user_id = ?`, userID)
+	return err
+}
+
+// Reasons of SSORefusal.
+const (
+	RefusedName     = "name"     // the user name it asked for was taken
+	RefusedUnlinked = "unlinked" // it was unlinked from an account
+)
+
+// maxRefusals bounds the refused identities kept.
+const maxRefusals = 1000
+
+// SSORefusal is an identity of the provider that gets no account by itself
+// until an administrator removes the refusal or it is linked to an account. A
+// refused user name tells that the account exists: an identity asks for one
+// name only, else its owner could change it at the provider to try others.
+type SSORefusal struct {
+	ID        string    `json:"id"`
+	Label     string    `json:"label"`
+	Username  string    `json:"username"` // name asked, or account it was linked to
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// trimRefusals drops the oldest refusals over the limit.
+func trimRefusals(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM sso_refusals WHERE id IN
+		(SELECT id FROM sso_refusals ORDER BY reason = 'unlinked' DESC, created_at DESC, id LIMIT -1 OFFSET ?)`, maxRefusals)
+	return err
+}
+
+// SSORefusals returns the refused identities of the current provider, the
+// latest first.
+func (s *Service) SSORefusals(ctx context.Context) ([]SSORefusal, error) {
+	st, err := s.SSO(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, label, username, reason, created_at FROM sso_refusals WHERE issuer = ?
+		ORDER BY created_at DESC, id`, st.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SSORefusal{}
+	for rows.Next() {
+		var r SSORefusal
+		var at int64
+		if err := rows.Scan(&r.ID, &r.Label, &r.Username, &r.Reason, &at); err != nil {
+			return nil, err
+		}
+		r.CreatedAt = time.UnixMilli(at)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// DeleteSSORefusal lets a refused identity ask for an account again.
+func (s *Service) DeleteSSORefusal(ctx context.Context, id string) (*SSORefusal, error) {
+	r := SSORefusal{ID: id}
+	err := s.db.QueryRowContext(ctx, `DELETE FROM sso_refusals WHERE id = ? RETURNING label, username, reason`, id).Scan(&r.Label, &r.Username, &r.Reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	return &r, err
+}
+
+// checkRefusal tells whether an identity may get an account named name
+// ("" = its user name is not usable). A taken name is remembered.
+func (s *Service) checkRefusal(ctx context.Context, tx *sql.Tx, id *SSOIdentity, name string) (*SSOError, error) {
+	var asked, reason string
+	err := tx.QueryRowContext(ctx, `SELECT username, reason FROM sso_refusals WHERE issuer = ? AND subject = ?`, id.Issuer, id.Subject).Scan(&asked, &reason)
+	switch {
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	case err == nil && reason == RefusedUnlinked:
+		return ssoErr(SSOUnlinked, "identité dissociée du compte « %s »", asked), nil
+	case err == nil && name != asked:
+		return ssoErr(SSOOtherName, "nom « %s » demandé après un refus pour « %s »", id.Name, asked), nil
+	case name == "":
+		return ssoErr(SSOBadUsername, "%s", id.Name), nil
+	}
+	var taken bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE username = ?)`, name).Scan(&taken); err != nil || !taken {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sso_refusals(id, issuer, subject, label, username, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(issuer, subject) DO NOTHING`, ids.New(), id.Issuer, id.Subject, id.Label, name, RefusedName, s.Now().UnixMilli()); err != nil {
+		return nil, err
+	}
+	return ssoErr(SSOUsernameTaken, "%s", name), trimRefusals(ctx, tx)
 }
 
 // LinkSSO links an identity to an account. A link to a former provider is
@@ -553,13 +664,17 @@ func (s *Service) UnlinkSSO(ctx context.Context, userID string, own bool, except
 		}
 	}
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM sso_links WHERE user_id = ?`, userID)
-		if err != nil {
+		var linked bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sso_links WHERE user_id = ?)`, userID).Scan(&linked); err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		if !linked {
 			return store.ErrNotFound
 		}
+		if err := dropLink(ctx, tx, userID, s.Now()); err != nil {
+			return err
+		}
+		var err error
 		now := s.Now().UnixMilli()
 		if _, err = tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND created_via != '' AND revoked_at IS NULL`,
 			now, userID); err != nil {
@@ -575,27 +690,36 @@ func (s *Service) UnlinkSSO(ctx context.Context, userID string, own bool, except
 func SSOIdentityKey(id *SSOIdentity) string { return "sso:" + hashToken(id.Issuer+" "+id.Subject) }
 
 // CreateSSOUser creates the account of an identity seen for the first time,
-// without password. An existing user name is refused, never taken over.
+// without password. An existing user name is refused, never taken over, and
+// the identity cannot ask for another (*SSOError, see SSORefusal).
 func (s *Service) CreateSSOUser(ctx context.Context, id *SSOIdentity, role Role) (*User, error) {
 	if !role.Valid() {
 		return nil, ErrValidation{"role": "rôle inconnu"}
 	}
 	name, ok := id.username()
 	if !ok {
-		return nil, &SSOError{Code: SSOBadUsername, Detail: id.Name}
+		name = ""
 	}
 	now := s.Now()
 	u := &User{ID: ids.New(), Username: name, Role: role, Handle: randomBytes(32), CreatedAt: now, UpdatedAt: now, PasswordChangedAt: now}
-	return u, s.db.Tx(ctx, func(tx *sql.Tx) error {
+	var refused *SSOError
+	err := s.db.Tx(ctx, func(tx *sql.Tx) (err error) {
+		if refused, err = s.checkRefusal(ctx, tx, id, name); err != nil || refused != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO users(`+userInsertCols+`) VALUES (?, ?, ?, '', ?, 0, ?, ?, ?)`,
 			u.ID, u.Username, u.Role, u.Handle, now.UnixMilli(), now.UnixMilli(), now.UnixMilli()); err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") {
-				return ErrUserExists
-			}
 			return err
 		}
 		return insertLink(ctx, tx, u.ID, id, now)
 	})
+	if err != nil {
+		return nil, err
+	}
+	if refused != nil {
+		return nil, refused
+	}
+	return u, nil
 }
 
 // ---- step-up ----

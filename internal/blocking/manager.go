@@ -35,6 +35,9 @@ type Manager struct {
 	dir    string
 	log    *slog.Logger
 	Client *http.Client
+	// LocalZone tells whether a host name is in a domain of the network (a
+	// zone of Leazone): such a list may be on an internal address. nil: no.
+	LocalZone func(ctx context.Context, host string) bool
 
 	mu     sync.Mutex // serializes reloads
 	dlMu   sync.Mutex // serializes downloads
@@ -264,11 +267,16 @@ func (m *Manager) recentFailure(id string) bool {
 // download fetches a list into a temporary file, for the caller to move or
 // remove, and returns its name ("" on error) and its entry count.
 func (m *Manager) download(ctx context.Context, l *List) (file string, entries int, err error) {
-	ctx, cancel := context.WithTimeout(context.WithValue(ctx, hopsKey{}, &hops{}), 2*time.Minute)
+	h := &hops{}
+	ctx, cancel := context.WithTimeout(context.WithValue(ctx, hopsKey{}, h), 2*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.URL, nil)
 	if err != nil {
 		return "", 0, err
+	}
+	h.local = localName(hostOf(req.URL), func(host string) bool { return m.LocalZone != nil && m.LocalZone(ctx, host) })
+	if err := h.request(req, true, false); err != nil {
+		return "", 0, fmt.Errorf("téléchargement impossible : %w", err)
 	}
 	req.Header.Set("User-Agent", "Leazone")
 	resp, err := m.Client.Do(req)

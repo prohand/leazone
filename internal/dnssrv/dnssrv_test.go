@@ -119,6 +119,7 @@ func (h *upstreamHandler) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 
 func startUDPTCP(t *testing.T, h dns.Handler) int {
 	t.Helper()
+	h = anyCase(h)
 	var pc net.PacketConn
 	var ln net.Listener
 	var port int
@@ -142,6 +143,32 @@ func startUDPTCP(t *testing.T, h dns.Handler) int {
 	go st.ActivateAndServe()
 	t.Cleanup(func() { su.Shutdown(); st.Shutdown() })
 	return port
+}
+
+// anyCase makes h a server as they are: it finds the names whatever the case of
+// their letters, and gives the question back as it came.
+func anyCase(h dns.Handler) dns.Handler {
+	return dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		if len(r.Question) != 1 {
+			h.ServeDNS(w, r)
+			return
+		}
+		name := r.Question[0].Name
+		r.Question[0].Name = strings.ToLower(name)
+		h.ServeDNS(caseWriter{w, name}, r)
+	})
+}
+
+type caseWriter struct {
+	dns.ResponseWriter
+	name string
+}
+
+func (w caseWriter) WriteMsg(m *dns.Msg) error {
+	if len(m.Question) == 1 && strings.EqualFold(m.Question[0].Name, w.name) {
+		m.Question = []dns.Question{{Name: w.name, Qtype: m.Question[0].Qtype, Qclass: m.Question[0].Qclass}}
+	}
+	return w.ResponseWriter.WriteMsg(m)
 }
 
 func fwd(id, domain, proto, addr string, port int) *dnsconf.Forwarder {

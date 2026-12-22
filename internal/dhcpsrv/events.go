@@ -89,18 +89,25 @@ func (e *Engine) emit(p Packet, r *Reply, ignored string) {
 		default:
 			return
 		}
-	case mt == dhcpv4.MessageTypeRelease:
+	case ignored == "" && mt == dhcpv4.MessageTypeRelease:
 		ev.Kind, ev.IP = "release", ipOf(m.ClientIPAddr).String()
-	case mt == dhcpv4.MessageTypeDecline:
+	case ignored == "" && mt == dhcpv4.MessageTypeDecline:
 		ev.Kind, ev.IP = "decline", ipOf(m.RequestedIPAddress()).String()
 		ev.Detail = "le client a détecté un conflit d'adresse"
-	case (s == nil || ignored != "") && (mt == dhcpv4.MessageTypeDiscover || mt == dhcpv4.MessageTypeRequest):
+	case ignored != "" && (mt == dhcpv4.MessageTypeRelease || mt == dhcpv4.MessageTypeDecline),
+		(s == nil || ignored != "") && (mt == dhcpv4.MessageTypeDiscover || mt == dhcpv4.MessageTypeRequest):
 		// Explain why a client gets nothing, at most once a minute per MAC.
 		if last, ok := e.ignored.Load(ev.MAC); ok && ev.Time.Sub(last.(time.Time)) < ignoredEvery {
 			return
 		}
 		e.ignored.Store(ev.MAC, ev.Time)
 		ev.Kind = "ignored"
+		switch mt {
+		case dhcpv4.MessageTypeRelease:
+			ev.IP = ipOf(m.ClientIPAddr).String()
+		case dhcpv4.MessageTypeDecline:
+			ev.IP = ipOf(m.RequestedIPAddress()).String()
+		}
 		if ignored != "" {
 			ev.Detail = ignored
 		} else if ev.Relay != "" {

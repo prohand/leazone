@@ -140,8 +140,13 @@ func (s *Service) revokeUnprotectedSessions(ctx context.Context, sec SecuritySet
 		// Every level: a session waiting for the second factor would end
 		// with a recovery code on an account without an accepted factor.
 		now := s.Now().UnixMilli()
-		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL
-			AND NOT (? AND login_via = ?)`, now, u.ID, trusted, ViaSSOMFA); err != nil {
+		if !trusted {
+			err = s.db.Tx(ctx, func(tx *sql.Tx) error { return s.endSessions(ctx, tx, u.ID, "") })
+		} else {
+			_, err = s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND login_via != ?`,
+				now, u.ID, ViaSSOMFA)
+		}
+		if err != nil {
 			return err
 		}
 		if !required || trusted {
@@ -360,7 +365,7 @@ func (s *Service) UpdateUser(ctx context.Context, id string, role *Role, disable
 			return err
 		}
 		if newDisabled || newRole != u.Role {
-			if _, err = tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, now, id); err != nil {
+			if err := s.endSessions(ctx, tx, id, ""); err != nil {
 				return err
 			}
 		}
@@ -449,13 +454,11 @@ func (s *Service) setPassword(ctx context.Context, userID, password, exceptSessi
 			return err
 		}
 		if unlink && u.HasPassword() {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM sso_links WHERE user_id = ?`, userID); err != nil {
+			if err := dropLink(ctx, tx, userID, s.Now()); err != nil {
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND public_id != ? AND revoked_at IS NULL`,
-			now, userID, exceptSession)
-		return err
+		return s.endSessions(ctx, tx, userID, exceptSession)
 	})
 }
 
@@ -478,12 +481,9 @@ func (s *Service) ResetMFAExcept(ctx context.Context, userID, exceptPublicID str
 			now, userID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND public_id != ? AND revoked_at IS NULL`,
-			now, userID, exceptPublicID); err != nil {
+		if err := s.endSessions(ctx, tx, userID, exceptPublicID); err != nil {
 			return err
 		}
-		// Dates the reset for the sessions opened on a node cut off (see
-		// repl.acceptSession).
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET updated_at = ? WHERE id = ?`, now, userID); err != nil {
 			return err
 		}
@@ -498,13 +498,16 @@ func (s *Service) ResetMFAExcept(ctx context.Context, userID, exceptPublicID str
 			`DELETE FROM totp_usage WHERE user_id = ?`,
 			`DELETE FROM recovery_usage WHERE code_id IN (SELECT id FROM recovery_codes WHERE user_id = ?)`,
 			`DELETE FROM recovery_codes WHERE user_id = ?`,
-			`DELETE FROM sso_links WHERE user_id = ? AND user_id IN (SELECT id FROM users WHERE password_hash != '')`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, userID); err != nil {
 				return err
 			}
 		}
-		return nil
+		var password bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash != '')`, userID).Scan(&password); err != nil || !password {
+			return err
+		}
+		return dropLink(ctx, tx, userID, s.Now())
 	})
 }
 

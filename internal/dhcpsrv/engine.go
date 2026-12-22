@@ -74,6 +74,11 @@ type Engine struct {
 	w      *leaseWriter
 	Hooks  Hooks
 	Pinger Pinger
+	// Who asks a link which machines have an address (nil: not asked).
+	Who func(ctx context.Context, ifIndex int, ip netip.Addr) []string
+	// Paths to the relayed networks (nil: unknown, only the relays whose
+	// address is in the configuration are accepted).
+	Paths  *Paths
 	Now    func() time.Time
 	NodeID string
 
@@ -95,6 +100,7 @@ type Engine struct {
 
 	outbox map[outKey]Lease // last change of each address
 	hooks  HookQueue        // DNS registrations nobody waits for
+	checks checks           // addresses said to be free, checked before they are
 
 	mu      sync.Mutex
 	hlc     int64 // highest lease clock seen (local or from the peer)
@@ -193,6 +199,7 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 		ordered = append(ordered, s)
 	}
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
+	defer e.Paths.Watch(pathKeys(ordered)) // after e.mu
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for id, s := range rt {
@@ -348,6 +355,7 @@ func (e *Engine) SetInterfaces(list []netif.Interface, enabled map[string]bool) 
 	e.ifaces, e.dhcpOn, e.own = m, enabled, own
 	e.resetFree()
 	e.mu.Unlock()
+	e.Paths.Refresh()
 }
 
 // EnabledInterfaces lists interface names with DHCP enabled.
@@ -479,7 +487,7 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 			}
 			nl := r
 			if cur != nil && cur.sameClient(r.MAC, r.ClientID) && r.State == StateBound {
-				nl.DNSName = cur.DNSName // DNS names are derived locally
+				nl.DNSName, nl.via = cur.DNSName, cur.via // DNS names are derived locally
 			} else {
 				nl.DNSName = ""
 			}

@@ -248,6 +248,8 @@ Protections contre les abus (sans réglage) :
   jamais limité ;
 - au plus 1000 requêtes récursives en cours (100 par client, 500 par réseau IPv6 /64), au-delà SERVFAIL ; les 250
   dernières places sont réservées aux clients qui ont moins de 10 requêtes en attente ;
+- l'outil de recherche DNS de l'interface a ses 20 places à lui, 4 au plus par utilisateur (jetons compris), au-delà
+  réponse 429 ;
 - au plus 512 connexions TCP pour les *réseaux autorisés* et 256 pour les autres clients (32 par adresse) ; quand toutes
   sont prises, une nouvelle connexion remplace la plus longtemps inactive ;
 - une requête sans le bit RD (récursion demandée) ne reçoit que les noms des zones locales, sinon REFUSED.
@@ -326,7 +328,8 @@ send
 END
 ```
 
-- Une mise à jour sans signature, avec une mauvaise clé, une heure décalée de plus de 5 min ou rejouée est refusée.
+- Une mise à jour sans signature, avec une mauvaise clé, une heure décalée de plus de 5 min ou rejouée est refusée. Les
+  signatures déjà utilisées sont gardées dans la base et envoyées à l'autre nœud avant que la mise à jour soit appliquée.
   Celles signées avant le démarrage de Leazone, ou avant que ce nœud devienne primaire, le sont aussi : si l'horloge du
   client retarde, ses mises à jour sont refusées pendant ce retard (5 min au plus) après un redémarrage.
 - Seuls les enregistrements ajoutés à la main peuvent changer ; jamais ceux du DHCP, ni le SOA ou les NS de la zone.
@@ -364,13 +367,16 @@ les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur
 - Les redirecteurs **globaux** sont alors ignorés ; les **conditionnels** restent utilisés.
 - Le serveur doit pouvoir sortir en **UDP et TCP 53** vers Internet (pare-feu, box).
 - Requêtes en clair (pas de DoT/DoH vers les serveurs des domaines) : c'est le fonctionnement normal du DNS.
-- Protections : identifiant et port source au hasard, seules les données de la zone du serveur interrogé sont
-  gardées, limites de délégations, de CNAME et de requêtes par nom, 8 s maximum par résolution.
+- Protections : identifiant, port source et casse des lettres du nom au hasard, seules les données de la zone du serveur
+  interrogé sont gardées, limites de délégations, de CNAME et de requêtes par nom, 8 s maximum par résolution.
+- Chaque serveur ne reçoit que la partie du nom dont il a besoin (RFC 9156) : la racine voit `com`, pas `www.exemple.com`.
 - Fonctionne avec la validation DNSSEC (module DNSSEC). Une délégation dans une zone locale reste une simple
   référence (les serveurs racine ne la connaissent pas).
 - *Vider le cache* (tout) oublie aussi les délégations apprises.
 - Les noms privés (inverses des adresses privées, `.local`, `.internal`, `home.arpa`…) ne sortent pas : sans zone locale
   ni redirecteur conditionnel, Leazone répond qu'ils n'existent pas.
+- Un nom sans domaine (`nas`, `imprimante`) n'est pas demandé non plus à la racine, sauf pour les types d'un domaine de
+  premier niveau (NS, SOA, DS, DNSKEY…).
 - Un domaine public délégué à un serveur de noms à une **adresse privée** n'est pas résolu (n'importe quel domaine pourrait
   sinon faire interroger votre réseau) : ajoutez un redirecteur conditionnel vers ce serveur.
 
@@ -419,17 +425,25 @@ En HA, mettez les **deux** nœuds en `helper-address`.
   *agents relais supplémentaires* listent cette adresse. Une requête relayée envoyée depuis un réseau servi en
   direct est ignorée (un poste qui forgerait giaddr) : si votre relais est sur un réseau servi en direct et envoie
   depuis une autre adresse que giaddr, ajoutez cette adresse aux *agents relais supplémentaires* de l'étendue.
-- Tant que cette liste est vide, un relais peut aussi envoyer depuis un réseau que Leazone ne sert pas (son lien montant).
-  Une machine de ce réseau pourrait donc se faire passer pour lui : **listez l'adresse d'envoi de vos relais**. Seuls
-  giaddr, la passerelle de l'étendue et les adresses listées sont alors acceptés ; un relais refusé apparaît dans
-  *Journaux > DHCP* (événement *ignoré*) avec l'adresse à ajouter. Exception : un relais dont giaddr lui-même est
-  listé (adresse hors du réseau de l'étendue) peut encore envoyer depuis un réseau non servi.
+- Tant que cette liste est vide, une requête relayée doit venir de giaddr, de la passerelle de l'étendue ou du **routeur
+  par lequel l'hôte joint le réseau du relais** (table de routage : `ip route get <giaddr>`). Un relais qui envoie depuis
+  une autre adresse est refusé : il apparaît dans *Journaux > DHCP* (événement *ignoré*) avec l'adresse à ajouter aux
+  *agents relais supplémentaires*. Avec une liste, seuls giaddr, la passerelle et les adresses listées sont acceptés
+  (et ce routeur, si giaddr lui-même est listé).
 - Les options de choix du réseau (82.5 *link selection*, 118 *subnet selection*) ne sont prises en compte que si le
   relais est listé dans les *agents relais supplémentaires* de l'étendue qu'elles désignent ; sinon elles sont ignorées
   (un client pourrait les forger).
-- L'interface d'arrivée d'une requête relayée n'est pas contrôlée (un relais sur un autre réseau routé arrive par
-  n'importe quelle interface) : filtrez UDP 67 sur l'interface WAN avec le pare-feu de l'hôte, et gardez le filtre des
-  adresses sources falsifiées du noyau (`net.ipv4.conf.*.rp_filter`, 1 ou 2) actif.
+- Une requête relayée reçue sur une interface où des clients sont servis en direct est refusée, sauf si la route vers le
+  relais passe par là ou si le relais est listé. Avec `NET_RAW`, Leazone connaît aussi la machine qui envoie chaque
+  paquet (MAC de la trame) : une fois le routeur du relais reconnu, une autre machine qui écrit son adresse est refusée.
+  Pas de contrôle de MAC si le routeur n'envoie pas avec la MAC à laquelle il répond (paires HSRP ou VRRP). Filtrez
+  tout de même UDP 67 sur l'interface WAN avec le pare-feu de l'hôte, et gardez le filtre des adresses sources
+  falsifiées du noyau (`net.ipv4.conf.*.rp_filter`, 1 ou 2) actif.
+- Une libération ou un refus d'adresse (DECLINE) est un simple paquet, que n'importe qui peut écrire au nom d'un autre.
+  Avec `NET_RAW`, il doit venir de la machine qui a pris le bail (un répéteur Wi-Fi est reconnu), et le bail est gardé
+  si l'appareil répond encore à son adresse (ARP, ou ping derrière un relais) : une libération prend donc environ
+  2 secondes. Un message refusé est signalé dans *Journaux > DHCP* (*ignoré*), le bail court alors jusqu'à sa fin.
+  Un client relayé change de nom en redemandant son adresse par le relais, pas en renouvelant.
 - Protection contre les inondations : 64 requêtes traitées à la fois (32 par réseau, 48 par interface), 10 requêtes
   d'affilée puis 1/s par adresse MAC, 200/s par interface ou réseau relayé, 1000/s en tout par interface. Au-delà, les
   paquets sont ignorés (les clients réessaient).
@@ -483,7 +497,7 @@ une adresse dans ce réseau, ou recevoir les demandes d'un relais.
 - Clients directs : seules les demandes multicast depuis une adresse lien-local sont acceptées.
 - **Relais** : un relais n'est pas authentifié. Sur un réseau de l'hôte, seul un routeur est accepté (la première demande
   peut attendre quelques secondes) ; dans le réseau d'une étendue, il ne sert que ce réseau et son adresse doit être
-  hors de la plage ; sinon son adresse doit être privée. Pour n'accepter que les vôtres (conseillé), ou pour un relais
+  hors de la plage ; tout autre relais est refusé tant qu'il n'est pas listé. Pour n'accepter que les vôtres (conseillé), ou pour un relais
   refusé, donnez leurs adresses dans *Relais autorisés* (carte *IPv6 (DHCPv6)*). Un relais refusé est signalé dans *Journaux > DHCP*.
 - *Libérer* un bail : l'appareil peut garder l'adresse jusqu'à son prochain renouvellement.
 
@@ -535,7 +549,8 @@ appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais 
 
 - Donnez un **nom**, une **note** et des **étiquettes** à un appareil (ici ou depuis sa fiche). Le nom remplace le nom
   d'hôte dans les baux, le journal DNS, les statistiques et le tableau de bord ; le DNS n'est pas modifié. Ces textes
-  sont dans la sauvegarde et partagés entre les deux nœuds.
+  sont dans la sauvegarde et partagés entre les deux nœuds. Une IPv6 qui contient une adresse MAC ne prend le nom de
+  l'appareil que si le réseau local le confirme (table des voisins) : derrière un routeur, l'adresse est affichée seule.
 - Filtres par état, VLAN et étiquette, recherche, export CSV. **Oublier** retire un appareil absent : il est annoncé
   comme nouveau s'il revient.
 - **MAC aléatoire** : adresse privée choisie par le téléphone ou l'ordinateur. Elle n'a pas de fabricant et peut
@@ -596,7 +611,8 @@ Les pages *Blocage* et *DNSSEC* n'apparaissent que si le module est actif.
 3. **Où bloquer** : par réseau client (ex : `192.168.30.0/24`), par VLAN ou par interface.
    La règle la plus précise gagne (réseau, puis VLAN, puis interface), sinon le réglage par défaut.
    Le VLAN et l'interface sont ceux du réseau de l'adresse du client. Pour un client derrière un routeur, ce sont ceux de
-   l'adresse de Leazone qu'il interroge : préférez alors une règle par réseau client.
+   l'interface par laquelle le serveur lui répond (sa table de routage), quelle que soit l'adresse de Leazone interrogée :
+   préférez alors une règle par réseau client.
    Une règle peut être **limitée à certaines heures** (ex : VLAN des enfants bloqué de 21 h à 7 h, tous les jours),
    à l'heure du serveur (variable `TZ`). Hors de ces heures, la règle suivante ou le réglage par défaut s'applique.
 4. **Réponse** : `NXDOMAIN` (défaut) ou adresse nulle `0.0.0.0` / `::`. La réponse porte le code EDE « Blocked ».
@@ -608,7 +624,10 @@ En HA, chaque nœud télécharge les listes lui-même (seul l'abonnement est ré
 
 > Le conteneur télécharge les listes : il lui faut un accès HTTPS sortant (proxy : `HTTPS_PROXY` est respecté).
 > Une liste a au plus 100 Mo et 5 millions de domaines (12 millions pour toutes les listes). Elle peut venir d'un serveur
-> de votre réseau, mais une redirection d'un serveur d'Internet vers une adresse interne est refusée.
+> de votre réseau si son adresse le dit : une adresse IP, un nom local (`nas`, `.lan`, `.local`, `.internal`,
+> `.home.arpa`…) ou un nom d'une zone de Leazone. Un nom public qui mène à une adresse interne est refusé, comme une
+> redirection d'un serveur d'Internet vers une adresse interne (derrière un proxy, une redirection vers un serveur dont le
+> nom ne peut pas être vérifié l'est aussi).
 
 ### Blocage par service et recherche sécurisée
 
@@ -719,18 +738,27 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 - Stockés dans `/data/logs.db`, **par nœud** (non synchronisés).
 - Rétention réglable : 7 jours et 500 Mo par défaut ; les plus anciens partent en premier.
 - Journalisation DNS désactivable (vie privée, ou très gros trafic). Sous forte charge, des entrées peuvent être
-  sautées plutôt que de ralentir le DNS : le compteur « non écrites » l'indique.
+  sautées plutôt que de ralentir le DNS : le compteur « Perdues » l'indique.
+- Un client qui pose plus de 100 questions par seconde (3000 d'un coup) reçoit ses réponses, mais le surplus n'est pas
+  journalisé : il ne remplit pas le journal à la place des autres. La page le nomme.
+- Quand il reste moins de 128 Mo (ou 10 % d'un petit disque) sur le disque des données, les journaux sont suspendus et
+  reprennent seuls dès qu'il y a de la place. La page l'affiche et une alerte part (*Notifications*).
 
 ### Alertes (*Paramètres > Notifications*)
 
 Canaux : **webhook** (JSON, compatible Slack/Mattermost/Discord), **ntfy**, **e-mail** (SMTP) et **syslog**
 (RFC 5424, UDP ou TCP), plusieurs à la fois, avec un bouton **Tester**. Événements : bascule HA, changement de rôle,
 autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat bientôt expiré, liste de
-blocage pas à jour, sauvegarde en échec, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
+blocage pas à jour, sauvegarde en échec, disque presque plein, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
 désactivé au départ). Un message « résolu » suit quand le problème disparaît ; la même alerte
 n'est pas renvoyée avant 30 min (réglable). Au plus 10 messages par heure pour les nouveaux appareils : les suivants
-sont regroupés. Les mots de passe et jetons des canaux sont chiffrés et jamais réaffichés ; un jeton d'API et le
-journal d'audit ne voient que le serveur d'une adresse de webhook.
+sont regroupés (un message toutes les 2 h au-delà de 30 dans la journée). Les mots de passe et jetons des canaux sont chiffrés et
+jamais réaffichés ; d'une adresse de webhook, seul le serveur est réaffiché, et d'un sujet ntfy, le début. Laissez-les tels
+quels pour les garder.
+
+Un envoi refusé ou sans réponse est refait après 1, 5, 15 et 30 min, puis 1, 2 et 4 h, seulement sur le canal en échec, les
+alertes critiques d'abord. L'état de chaque canal (dernier échec, messages en attente ou abandonnés) est affiché dans la
+page. Un redémarrage de Leazone oublie les messages en attente.
 
 ### Prometheus
 
@@ -772,8 +800,10 @@ réservations, noms des appareils, VLAN, blocage, clés DNSSEC, réglages) tient
 mot de passe** (Argon2id + AES-256-GCM). Seuls sa date, son nœud et sa version restent lisibles ; toute modification est
 détectée. Les baux DHCP et les journaux n'y sont pas (les clients renouvellent leurs adresses).
 
-Les fichiers faits par Leazone 1.7.1 ou avant se restaurent toujours, mais tout n'y est pas chiffré : comptes, empreintes
-de mots de passe, zones et réservations y sont lisibles. Supprimez les anciennes copies dont vous n'avez plus besoin.
+Les fichiers faits par Leazone 1.7.1 ou avant ne sont pas entièrement chiffrés : comptes, empreintes de mots de passe,
+zones et réservations y sont lisibles, et quelqu'un qui a déjà eu une sauvegarde et son mot de passe peut les modifier
+sans que cela se voie. Ils ne se restaurent donc que si vous l'acceptez (case à cocher, ou `--accept-old-format`) :
+seulement pour un fichier dont vous êtes sûr de la provenance. Supprimez les anciennes copies dont vous n'avez plus besoin.
 
 **Depuis l'interface** : *Paramètres > Sauvegarde* (admin, revérification passkey/TOTP).
 
@@ -837,7 +867,7 @@ docker exec -i leazone /leazone restore - < leazone-backup.yaml
 ```
 
 (`--password-file <fichier>` donne un autre mot de passe ; `--dry-run` vérifie le fichier et le mot de passe sans
-rien changer.)
+rien changer ; `--keep-tokens` et `--accept-old-format` : voir ci-dessous et ci-dessus.)
 
 Bon à savoir :
 
@@ -849,8 +879,9 @@ Bon à savoir :
   destinations des sauvegardes, droits des clés TSIG et droits de copie des zones (aucun pour une zone supprimée depuis).
   La vérification et le résultat listent ce qui diffère de la sauvegarde.
 - Sur une **installation neuve**, tout vient de la sauvegarde : reconnectez-vous avec son compte admin. Leazone ne peut
-  pas savoir ce qui a été retiré depuis : ses jetons d'API fonctionnent à nouveau et sont listés, révoquez ceux dont vous
-  ne voulez plus.
+  pas savoir ce qui a été retiré depuis : les jetons d'API de la sauvegarde sont listés et **révoqués**, créez-en de
+  nouveaux pour vos scripts. Pour les garder (y compris ceux révoqués entre-temps) : case à cocher après la vérification,
+  ou `--keep-tokens`.
 - Les passkeys restent valables si l'adresse de l'interface (adresse publique) est la même.
 - En HA, restaurez sur le **primaire** : le secondaire reprend tout seul la nouvelle configuration.
 - Une sauvegarde faite par une version plus récente est refusée (mettez Leazone à jour d'abord).
@@ -916,11 +947,11 @@ créée par Leazone et ne quitte jamais les nœuds en clair.
    chown 1000 compose/secrets/witness_key 2>/dev/null || sudo chown 1000 compose/secrets/witness_key
    ```
    ```bash
-   docker compose -f compose/witness.yml up -d
+   docker compose -f compose/witness.yml up -d --force-recreate
    ```
    (les lignes exactes, avec la clé, sont dans la fenêtre de l'étape 2 ; bouton *Code d'adhésion et clé du témoin* pour
    les revoir). Seul l'utilisateur du conteneur (1000, ou `LEAZONE_UID`) peut lire ce fichier : avec cette clé, un
-   compte de la machine pourrait bloquer le rôle de primaire. Un fichier créé par une version antérieure était lisible
+   compte de la machine pourrait se faire passer pour le témoin. Un fichier créé par une version antérieure était lisible
    par tous : refaites la commande.
 4. **Hôte 1, *Activer le cluster*** : Leazone redémarre en mode cluster et devient primaire dès que le témoin répond.
 5. **Hôte 2, page de premier démarrage > *Rejoindre un cluster*** : code d'installation (de `docker logs leazone`
@@ -966,6 +997,16 @@ Le témoin ne reçoit **pas** la clé de cluster mais une clé dérivée à sens
 Cluster, ou `leazone cluster witness-key` ; fichier `compose/secrets/witness_key`). Avec elle, il peut accorder le rôle de primaire, mais ni se faire passer pour un nœud,
 ni lire la configuration ou les secrets répliqués. Chaque nœud ne parle qu'en son nom : son identité est celle de
 son certificat.
+
+La clé donnée au témoin contient aussi la clé **publique** des nœuds : il ne répond qu'à eux, et une copie de sa clé ne
+suffit pas pour demander ou bloquer le rôle de primaire. Celui qui contrôle la machine du témoin, ou qui répond à son
+adresse avec sa clé, peut toujours refuser ce rôle : c'est l'arbitre. Protégez cette machine comme les nœuds.
+
+**Témoin installé en version 1.8.0 ou avant** : sa clé n'a pas cette partie. Il continue de fonctionner, mais la page
+Cluster du primaire l'affiche « non protégé ». Mettez à jour les deux nœuds, puis le témoin
+(`docker compose -f compose/witness.yml pull`), et refaites sur sa machine les commandes de l'étape 3 avec la nouvelle clé.
+Pas avant : un témoin en 1.8.0 refuse la nouvelle clé, et un témoin qui l'a refuse un nœud en 1.8.0 (aussi en cas de
+retour à cette version : remettez alors l'ancienne clé, la partie avant le point).
 
 La clé de cluster est étirée par Argon2id (64 Mio, une fois au démarrage). Créée par l'interface, elle fait 32 octets
 aléatoires ; elle est rangée dans la base de chaque nœud, chiffrée par sa clé maître (`/data/keys`). Le code
@@ -1077,7 +1118,9 @@ doit partir de cette adresse.
 
 - **Comptes** : un compte existant n'est jamais relié par son nom ou son e-mail. La création automatique est désactivée
   par défaut ; activée, le rôle vient des groupes, et un nom déjà pris est refusé. Un compte créé ainsi n'a pas de mot de
-  passe (« Réinitialiser le mot de passe » lui en donne un).
+  passe (« Réinitialiser le mot de passe » lui en donne un). La page ne dit pas pourquoi un nom est refusé (le journal
+  d'audit, si), et la même identité ne peut pas en essayer un autre. Une identité dissociée de son compte n'en reçoit pas
+  un second. Dans les deux cas, liez-la depuis *Mon compte*, ou cliquez sur **Autoriser** dans la page des réglages SSO.
 - **Retirer un accès** : désactivez le compte dans Leazone (ses sessions se ferment, ses jetons d'API ne marchent plus).
   Le retirer seulement chez le fournisseur bloque les prochaines connexions, pas les sessions ni les jetons existants. Avec
   la création automatique, un compte supprimé serait créé à nouveau à la connexion suivante.
@@ -1173,19 +1216,14 @@ Images publiées : `ghcr.io/prohand/leazone` pour amd64 et arm64 (Raspberry Pi 4
 par GitHub Actions). Vérifier avant de déployer :
 
 ```bash
-cosign verify ghcr.io/prohand/leazone:1.2.3 --certificate-identity-regexp '^https://github.com/prohand/leazone/.github/workflows/release.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify ghcr.io/prohand/leazone:1.2.3 --certificate-identity https://github.com/prohand/leazone/.github/workflows/release.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Cette vérification n'accepte que les images signées par le workflow de publication lancé depuis `main` ou depuis un
-tag de version. Elle ne dit pas que le commit du tag est dans `main` : le contrôle fait par le workflow vient du fichier
-du commit marqué. Pour n'accepter que les publications lancées depuis `main` (*Run workflow*), remplacez
-`(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)` par `heads/main`.
+Cette vérification n'accepte que les images publiées depuis `main`. Une image construite depuis une autre branche ou un tag
+porte une autre identité et est refusée, même si elle est signée.
 
-> **À régler sur GitHub par qui publie le projet** : *Settings > Rules > Rulesets > New tag ruleset*, cible `v*`, avec
-> *Restrict creations*, *Restrict updates* et *Restrict deletions*, et seulement les responsables des publications dans
-> *Bypass list*. Sans cette règle, un compte qui peut pousser un tag peut faire signer une image qui n'est pas passée par `main`.
-> Avec elle, publiez en poussant le tag : lancé à la main, le workflow ne peut plus le créer lui-même (l'image est publiée,
-> mais l'étape *Tag and GitHub release* échoue tant qu'un responsable n'a pas créé le tag).
+> **Pour qui publie le projet** : *Actions > Release > Run workflow*, branche `main`. Le workflow crée le tag lui-même ;
+> pousser un tag ne publie rien. Protégez `main` (*Settings > Rules > Rulesets*) : qui peut y pousser peut publier.
 
 Pour suivre les correctifs sans changer de version mineure, mettez `LEAZONE_IMAGE=ghcr.io/prohand/leazone:1.2` dans `compose/.env`.
 
@@ -1264,8 +1302,8 @@ désactivez la validation.
   `sudo ss -lunp | grep ':67 '`, puis arrêtez ce service.
 - Mode direct : l'étendue doit avoir son *Interface*, **et** le DHCP doit être activé sur cette interface (*Interfaces*).
 - Mode relais : *Relais* activé sur l'étendue, et l'adresse du relais (giaddr) dans le réseau de l'étendue
-  (sinon ajoutez-la dans *agents relais supplémentaires*). Si le relais est sur un réseau servi en direct et envoie
-  depuis une autre adresse que giaddr, ajoutez aussi cette adresse source. Le pare-feu de l'hôte doit laisser passer UDP 67.
+  (sinon ajoutez-la dans *agents relais supplémentaires*). Si le relais envoie depuis une autre adresse que giaddr et
+  que *Journaux > DHCP* le dit refusé, ajoutez aussi l'adresse indiquée. Le pare-feu de l'hôte doit laisser passer UDP 67.
 - Le conteneur doit être en `network_mode: host` pour recevoir les broadcasts.
 
 **Le DNS ne répond pas aux clients d'un autre réseau**
@@ -1319,7 +1357,7 @@ cd web && npm ci && npm run build && cd ..
 ```
 
 Traduction anglaise : les textes sont écrits en français dans le code et passent par `t("…")`
-(`web/src/lib/i18n.ts`) ; leur version anglaise est dans `web/src/locales/en.ts` (un texte absent reste en
+(`web/src/lib/i18n.ts`) ; leur version anglaise est dans `web/src/locales/en/` (un texte absent reste en
 français). Un test vérifie que chaque traduction garde les mêmes `{variables}`.
 
 Tests de l'interface (fonctions utiles, sans navigateur) :

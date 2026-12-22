@@ -29,9 +29,10 @@ import (
 // with the data, and nothing else is read before the data is.
 const Format = "leazone-backup/2"
 
-// formatV1 is the format of Leazone 1.7.1 and before, still restored. Its
-// tables are in clear, only their HMAC (keyed by the data key) protects them:
-// the date, node and version of the header are not authenticated.
+// formatV1 is the format of Leazone 1.7.1 and before, restored only when the
+// administrator accepts it (ErrOldFormat). Its tables are in clear, only their
+// HMAC (keyed by the data key, which never changes) protects them; the date,
+// node and version of the header are not authenticated.
 const formatV1 = "leazone-backup/1"
 
 // KDF parameters (stored in the file so they can evolve).
@@ -244,6 +245,16 @@ func decode(data []byte, password string) (*File, []byte, error) {
 		return nil, nil, ErrFormat
 	}
 	return &File{header: h, Tables: normalizeTables(p.Tables)}, p.DataKey, nil
+}
+
+// isV1 reports whether decode would read data as a file of the first format.
+func isV1(data []byte) bool {
+	if _, _, ok := split(data, "data", maxHeader); ok {
+		return false
+	}
+	head, _, ok := split(data, "tables", maxHeaderV1)
+	var h header
+	return ok && yaml.Unmarshal(head, &h) == nil && h.Format == formatV1
 }
 
 // decodeV1 reads a file of the first format (tables in clear).

@@ -12,6 +12,7 @@ import { Field, FormError, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
@@ -186,8 +187,10 @@ const tableLabels: [string, string][] = [
   ["totp", "TOTP"],
   ["recovery_codes", t("codes de secours")],
   ["sso_links", t("liaisons SSO")],
+  ["sso_refusals", t("identités SSO sans compte")],
   ["api_tokens", t("jetons d'API")],
   ["zones", t("zones")],
+  ["secondary_zones", t("zones secondaires")],
   ["records", t("enregistrements")],
   ["forwarders", t("redirecteurs")],
   ["dhcp_scopes", t("étendues")],
@@ -203,6 +206,7 @@ const tableLabels: [string, string][] = [
   ["block_rules", t("règles de blocage")],
   ["block_policies", t("où bloquer")],
   ["dnssec_keys", t("clés DNSSEC")],
+  ["tsig_keys", t("clés TSIG")],
   ["certificates", t("certificats")],
   ["settings", t("réglages")],
   ["audit_log", t("journal d'audit")],
@@ -240,18 +244,15 @@ function restoreNotes(r: RestoreResult): string[] {
   return out
 }
 
-/** What the administrator should look at before (and after) a restore. */
+/** What the administrator should look at before a restore. */
 function restoreWarnings(r: RestoreResult): string[] {
   const out: string[] = []
-  if (r.tokens?.length)
-    out.push(
-      t("Ces jetons d'API de la sauvegarde fonctionneront ici, même révoqués depuis sur l'ancienne installation. Révoquez ensuite ceux dont vous ne voulez plus : {list}.", {
-        list: r.tokens.map((k) => `${k.name} (${k.username})`).join(", "),
-      }),
-    )
-  if (r.oldFormat) out.push(t("Ancien format de sauvegarde : la date, le nœud et la version affichés ne sont pas protégés contre une modification du fichier."))
+  if (r.oldFormat) out.push(t("Ancien format de sauvegarde : son contenu, sa date, son nœud et sa version ont pu être modifiés. Après la restauration, vérifiez les comptes."))
   return out
 }
+
+/** A file of Leazone 1.7.1 or before: its header, in clear, comes first. */
+const isOldFormat = (content: string) => /^format:\s*["']?leazone-backup\/1["']?\s*$/m.test(content.slice(0, 4096))
 
 function RestoreCard() {
   const qc = useQueryClient()
@@ -261,16 +262,19 @@ function RestoreCard() {
   const [fileError, setFileError] = React.useState("")
   const [password, setPassword] = React.useState("")
   const [confirming, setConfirming] = React.useState(false)
+  const [acceptOldFormat, setAcceptOldFormat] = React.useState(false)
+  const [keepTokens, setKeepTokens] = React.useState(false)
 
   const check = useMutation({
-    mutationFn: (v: { content: string; password: string }) => api.post("/restore", { body: { ...v, dryRun: true } }),
+    mutationFn: (v: { content: string; password: string; acceptOldFormat: boolean }) => api.post("/restore", { body: { ...v, dryRun: true } }),
     meta: { silent: true },
   })
   // Read from the mutation, not copied to a state: after check.reset() (other
   // file, other password), the answer of an earlier check is ignored.
   const checked: RestoreResult | null = check.isSuccess ? (check.data ?? {}) : null
   const restore = useMutation({
-    mutationFn: (v: { content: string; password: string }) => api.post("/restore", { body: { ...v, dryRun: false } }),
+    mutationFn: (v: { content: string; password: string; acceptOldFormat: boolean; keepTokens: boolean }) =>
+      api.post("/restore", { body: { ...v, dryRun: false } }),
     meta: { silent: true },
     onSuccess: () => {
       toast.success(t("Configuration restaurée."), {
@@ -288,30 +292,39 @@ function RestoreCard() {
   const reset = () => {
     check.reset()
     restore.reset()
+    setKeepTokens(false)
+  }
+  // Another file: accepted or not again.
+  const pick = (f: typeof file) => {
+    setAcceptOldFormat(false)
+    setFile(f)
   }
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     reset()
     setFileError("")
     // Not the previous file while the new one is read.
-    setFile(null)
+    pick(null)
     const f = e.target.files?.[0]
     if (!f) return
     if (f.size > MAX_FILE) {
       setFileError(t("Fichier trop gros (32 Mo au plus)."))
       return
     }
-    setFile({ name: f.name, size: f.size, content: await f.text() })
+    pick({ name: f.name, size: f.size, content: await f.text() })
   }
 
   const submitCheck = (e: React.FormEvent) => {
     e.preventDefault()
     if (!file) return setFileError(t("Choisissez un fichier de sauvegarde."))
     if (!password) return
-    check.mutate({ content: file.content, password })
+    check.mutate({ content: file.content, password, acceptOldFormat })
   }
 
   const err = check.error ?? restore.error
+  const formatError = fieldError(err, "acceptOldFormat")
+  const oldFormat = !!file && (isOldFormat(file.content) || !!formatError || acceptOldFormat)
+  const tokens = checked?.revokedTokens ?? []
   const tables = sortedTables(checked?.tables)
   const notes = checked ? restoreNotes(checked) : []
   const warnings = checked ? restoreWarnings(checked) : []
@@ -328,7 +341,7 @@ function RestoreCard() {
               onPick={(f) => {
                 reset()
                 setFileError("")
-                setFile(f)
+                pick(f)
                 if (fileRef.current) fileRef.current.value = ""
               }}
             />
@@ -359,7 +372,27 @@ function RestoreCard() {
           />
         </Field>
       </div>
-      <FormError message={formError(err, ["password"])} />
+      {oldFormat && (
+        <div className="space-y-2 rounded-lg border border-warning/50 p-3 text-sm" data-testid="restore-old-format">
+          <p className="flex items-start gap-1.5">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
+            {t("Fichier de l'ancien format (Leazone 1.7.1 ou avant). Quelqu'un qui a déjà eu une sauvegarde de cette installation et son mot de passe a pu en modifier le contenu, par exemple le mot de passe d'un compte, sans que cela se voie. Leazone 1.8 et suivants n'écrivent plus ce format : une copie récente qui l'a encore est suspecte.")}
+          </p>
+          <label className="flex items-start gap-2">
+            <Checkbox
+              className="mt-0.5"
+              checked={acceptOldFormat}
+              onCheckedChange={(v) => {
+                reset()
+                setAcceptOldFormat(v === true)
+              }}
+            />
+            {t("Je suis sûr de la provenance de ce fichier : accepter l'ancien format pour cette restauration")}
+          </label>
+          {formatError && <p className="text-destructive">{t("Cochez la case pour utiliser ce fichier.")}</p>}
+        </div>
+      )}
+      <FormError message={formError(err, ["password", "acceptOldFormat"])} />
 
       {checked ? (
         <div className="space-y-3 rounded-lg border bg-muted/30 p-4" data-testid="restore-summary">
@@ -418,6 +451,19 @@ function RestoreCard() {
               </ul>
             </div>
           )}
+          {tokens.length > 0 && (
+            <div className="space-y-2 text-sm" data-testid="restore-tokens">
+              <p>
+                {t("Cette sauvegarde vient d'une autre installation : ses jetons d'API sont révoqués, car Leazone ne peut pas savoir s'ils l'ont été depuis. Créez-en de nouveaux après la restauration : {list}.", {
+                  list: tokens.map((k) => `${k.name} (${k.username})`).join(", "),
+                })}
+              </p>
+              <label className="flex items-start gap-2">
+                <Checkbox className="mt-0.5" checked={keepTokens} onCheckedChange={(v) => setKeepTokens(v === true)} />
+                {t("Garder ces jetons actifs (ceux révoqués depuis la sauvegarde fonctionneront à nouveau)")}
+              </label>
+            </div>
+          )}
           <div className="flex flex-wrap justify-end gap-2 pt-1">
             <Button type="button" variant="outline" onClick={reset}>
               {t("Annuler")}
@@ -445,7 +491,7 @@ function RestoreCard() {
           <RotateCcw className="size-5 text-muted-foreground" /> {t("Restaurer")}
         </CardTitle>
         <CardDescription>
-          {t("Remplace toute la configuration par celle du fichier et ferme toutes les sessions. Sur l'installation d'où vient la sauvegarde, les accès retirés depuis ne reviennent pas ; passkeys, TOTP et réglages d'accès actuels sont gardés. Le fichier est d'abord vérifié, rien n'est changé avant votre confirmation.")}
+          {t("Remplace toute la configuration par celle du fichier et ferme toutes les sessions. Sur l'installation d'où vient la sauvegarde, les accès retirés depuis ne reviennent pas ; passkeys, TOTP et réglages d'accès actuels sont gardés. Sur une autre, les jetons d'API de la sauvegarde sont révoqués, sauf si vous les gardez. Le fichier est d'abord vérifié, rien n'est changé avant votre confirmation.")}
         </CardDescription>
       </CardHeader>
       <CardContent>{perms.can("admin") ? body : <WriteGuard block>{body}</WriteGuard>}</CardContent>
@@ -460,7 +506,7 @@ function RestoreCard() {
         }
         confirmLabel={t("Remplacer toute la configuration")}
         destructive
-        onConfirm={() => (file ? restore.mutateAsync({ content: file.content, password }) : undefined)}
+        onConfirm={() => (file ? restore.mutateAsync({ content: file.content, password, acceptOldFormat, keepTokens }) : undefined)}
       />
     </Card>
   )

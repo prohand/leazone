@@ -59,8 +59,8 @@ export const dhcpPages: Record<string, string> = {
   "Séparés par des virgules.": "Separated by commas.",
   "Délai avant que les clients redemandent ces informations.": "Time before the clients ask for this information again.",
   "Relais autorisés (facultatif)": "Allowed relays (optional)",
-  "Adresses IPv6 de vos relais DHCPv6, séparées par des virgules. Tous les autres sont alors ignorés. Conseillé si vous utilisez un relais.":
-    "IPv6 addresses of your DHCPv6 relays, separated by commas. All others are then ignored. Recommended if you use a relay.",
+  "Adresses IPv6 de vos relais DHCPv6, séparées par des virgules. Tous les autres sont alors ignorés. Nécessaire pour un relais qui n'est ni sur un réseau de l'hôte, ni dans celui d'une étendue.":
+    "IPv6 addresses of your DHCPv6 relays, separated by commas. All others are then ignored. Needed for a relay that is neither on a network of the host nor in the one of a scope.",
   // Client page
   "{ip} est maintenant réservée.": "{ip} is now reserved.",
   "Client inconnu": "Unknown client",

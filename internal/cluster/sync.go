@@ -120,7 +120,8 @@ func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseReques
 	} else {
 		n.witness.reachable = true
 		n.witness.state = proto.WitnessState{Epoch: resp.Epoch, PrimaryID: resp.PrimaryID, PrimaryName: resp.PrimaryName,
-			Committed: resp.Committed, LeaseActive: true, Time: time.Now()}
+			Committed: resp.Committed, LeaseActive: true, Version: clip(resp.Version), Time: time.Now()}
+		n.witness.protected = &resp.Protected
 	}
 	n.mu.Unlock()
 	return resp, err

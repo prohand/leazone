@@ -269,6 +269,24 @@ var neighbors = func() map[netip.Addr][]string {
 	return out
 }
 
+// confirmedMAC returns the MAC address written in an IPv6 address (EUI-64), ""
+// when the network does not confirm it: a host writes what it wants there.
+// Behind a router nothing can tell. seen is the neighbor table, read when
+// first needed.
+func confirmedMAC(a netip.Addr, seen *map[netip.Addr][]string) string {
+	mac := devices.MACOf(a)
+	if mac == "" {
+		return ""
+	}
+	if *seen == nil {
+		*seen = neighbors()
+	}
+	if !slices.Contains((*seen)[a], mac) {
+		return ""
+	}
+	return mac
+}
+
 // hostNames maps the wanted IP addresses to the name of the device: the one
 // given by a user (page Appareils), else the host name of its active DHCP
 // lease. Addresses without a name are left out.
@@ -279,21 +297,10 @@ func (s *Server) hostNames(ctx context.Context, want map[string]bool) map[string
 	}
 	names := s.deviceNames(ctx)
 	var seen map[netip.Addr][]string
-	guessed := map[string]bool{} // named after the MAC address written in the IP
 	for ip := range want {
 		n := names[ip]
 		if a, err := netip.ParseAddr(ip); n == "" && err == nil {
-			// The MAC address written in an IPv6 address is only what the host
-			// chose to write: not when the network shows another one.
-			if mac := devices.MACOf(a); names[mac] != "" {
-				if seen == nil {
-					seen = neighbors()
-				}
-				if macs := seen[a]; len(macs) == 0 || slices.Contains(macs, mac) {
-					n = names[mac]
-					guessed[ip] = n != ""
-				}
-			}
+			n = names[confirmedMAC(a, &seen)]
 		}
 		if n != "" {
 			out[ip] = n
@@ -304,9 +311,6 @@ func (s *Server) hostNames(ctx context.Context, want map[string]bool) map[string
 	}
 	now := time.Now()
 	lease := func(ip, mac, hostname string) {
-		if guessed[ip] && mac != "" {
-			delete(out, ip) // the lease tells the MAC address
-		}
 		if n := cmp.Or(names[mac], out[ip], hostname); want[ip] && n != "" {
 			out[ip] = n
 		}
@@ -585,6 +589,7 @@ func (s *Server) purgeLogs(w http.ResponseWriter, r *http.Request) {
 		// The statistics in memory would save the names again.
 		s.stats.ForgetNames()
 	}
+	s.reports.forget()
 	s.record(r, "logs.purge", s.cfg.NodeName, audit.Success, nil)
 	s.logStatus(w, r)
 }

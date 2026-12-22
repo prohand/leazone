@@ -437,7 +437,11 @@ func credentials(key string, c *Cluster) (Credentials, error) {
 	if err != nil {
 		return Credentials{}, err
 	}
-	return Credentials{JoinCode: joinPrefix + base64.RawURLEncoding.EncodeToString(b), WitnessKey: keys.WitnessKey(),
+	wk, err := keys.WitnessInstallKey()
+	if err != nil {
+		return Credentials{}, err
+	}
+	return Credentials{JoinCode: joinPrefix + base64.RawURLEncoding.EncodeToString(b), WitnessKey: wk,
 		Peer: c.Peer}, nil
 }
 

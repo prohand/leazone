@@ -84,6 +84,10 @@ type LeaseResponse struct {
 	// CommittedEpoch is the epoch of the committed change (0 if unknown).
 	CommittedEpoch uint64 `json:"committedEpoch,omitempty"`
 	Reason         string `json:"reason"`
+	// Protected: the witness only serves nodes, not everyone who has its key
+	// (see pki.WitnessServer). Version is "" up to 1.8.0.
+	Protected bool   `json:"protected,omitempty"`
+	Version   string `json:"version,omitempty"`
 }
 
 // WitnessState is the public state of the witness.

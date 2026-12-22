@@ -19,6 +19,7 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError, formError, toastError } from "@/lib/errors"
+import { formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { roleLabel } from "@/lib/permissions"
 import { useSyncedForm } from "@/lib/synced-form"
@@ -54,7 +55,63 @@ export function SsoCard() {
   const q = useQuery({ queryKey: qk.ssoSettings, queryFn: () => api.get("/settings/sso") })
   if (q.isPending) return <BlockSpinner />
   if (q.isLoadingError) return <LoadError error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
-  return <SsoForm view={q.data} />
+  return (
+    <div className="space-y-6">
+      <SsoForm view={q.data} />
+      <RefusedCard view={q.data} />
+    </div>
+  )
+}
+
+/** Identities that get no account by themselves, until an administrator allows them. */
+function RefusedCard({ view }: { view: SsoSettings }) {
+  const qc = useQueryClient()
+  const allow = useMutation({
+    mutationFn: (r: SsoSettings["refused"][number]) => api.delete("/settings/sso/refused/{id}", { params: { id: r.id } }),
+    onSuccess: (_, r) => {
+      toast.success(t("{name} peut à nouveau demander un compte.", { name: r.label || r.username }))
+      return qc.invalidateQueries({ queryKey: qk.ssoSettings })
+    },
+  })
+  if (!view.autoCreate || view.refused.length === 0) return null
+  return (
+    <Card data-testid="sso-refused">
+      <CardHeader>
+        <CardTitle>{t("Identités sans compte automatique")}</CardTitle>
+        <CardDescription>
+          {t("Leazone ne leur crée pas de compte à la connexion : le premier nom demandé était déjà pris, ou l'identité a été dissociée de son compte. « Autoriser » leur permet d'en demander un à nouveau. Lier l'identité depuis « Mon compte » suffit aussi.")}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="max-h-96 divide-y overflow-y-auto">
+          {view.refused.map((r) => (
+            <li key={r.id} className="flex items-center gap-3 py-2 text-sm">
+              <div className="min-w-0 flex-1 break-words">
+                <p className="font-medium">{r.label || t("Identité sans nom")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {r.reason === "unlinked"
+                    ? t("Dissociée du compte {name}", { name: r.username })
+                    : t("Nom demandé, déjà pris : {name}", { name: r.username })}
+                  {" · "}
+                  {formatDateTime(r.createdAt)}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-label={t("Autoriser {name}", { name: r.label || r.username })}
+                disabled={allow.isPending}
+                onClick={() => allow.mutate(r)}
+              >
+                {t("Autoriser")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  )
 }
 
 /** Switch with its name and an explanation next to it. */
