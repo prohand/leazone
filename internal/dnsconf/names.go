@@ -79,8 +79,8 @@ func ReverseZone(p netip.Prefix) (string, error) {
 // checkHostname validates a domain name (LDH labels, underscores allowed for
 // SRV/TXT owner names, optional "*" first label when wildcard is true).
 func checkHostname(n string, wildcard bool) error {
-	if len(n) > 253 {
-		return fmt.Errorf("nom trop long (253 caractères max)")
+	if len(n) > maxName {
+		return fmt.Errorf("nom trop long (%d caractères max)", maxName)
 	}
 	labels := strings.Split(n, ".")
 	for i, l := range labels {
@@ -127,7 +127,21 @@ func RelativeName(in, zone string) (string, error) {
 	if strings.Contains(in, "*") && !strings.HasPrefix(in, "*") {
 		return "", fmt.Errorf("le joker * doit être le premier label")
 	}
+	if !nameFits(in, zone) {
+		return "", fmt.Errorf("nom trop long avec la zone %s (%d caractères max)", zone, maxName)
+	}
 	return in, nil
+}
+
+// maxName is the longest domain name, without its final dot (255 octets on
+// the wire).
+const maxName = 253
+
+// nameFits reports whether a relative name is still a valid name once
+// completed with the zone. A longer one cannot be sent: it would stop the
+// transfers of the zone and break its NSEC3 chain.
+func nameFits(rel, zone string) bool {
+	return rel == "@" || len(rel)+1+len(zone) <= maxName
 }
 
 // FQDN returns the absolute owner name of a relative name in a zone.
@@ -160,6 +174,9 @@ func HostTarget(in, zone string) (string, error) {
 	}
 	if in == zone || strings.HasSuffix(in, "."+zone) {
 		return dns.Fqdn(in), nil
+	}
+	if !nameFits(in, zone) {
+		return "", fmt.Errorf("nom trop long avec la zone %s (%d caractères max)", zone, maxName)
 	}
 	return dns.Fqdn(in + "." + zone), nil
 }

@@ -330,6 +330,9 @@ END
   Celles signées avant le démarrage de Leazone, ou avant que ce nœud devienne primaire, le sont aussi : si l'horloge du
   client retarde, ses mises à jour sont refusées pendant ce retard (5 min au plus) après un redémarrage.
 - Seuls les enregistrements ajoutés à la main peuvent changer ; jamais ceux du DHCP, ni le SOA ou les NS de la zone.
+- Une clé limitée à des noms ne peut pas ajouter d'enregistrement **NS** (qui déléguerait tous les noms en dessous), sauf si
+  le type NS est coché dans la clé.
+- Un nom garde au plus 500 enregistrements, une zone 100 000 (aussi à la main, par l'API et à l'import).
 - En HA, seul le primaire accepte les mises à jour (le secondaire répond REFUSED).
 - Variante par l'API : un **jeton d'API limité à des zones** (*Mon compte > Jetons*) ne peut lire et modifier que
   les enregistrements de ces zones.
