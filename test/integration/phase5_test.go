@@ -46,7 +46,7 @@ func TestPhase5Modules(t *testing.T) {
 		m.SetReply(r)
 		q := r.Question[0]
 		switch {
-		case q.Name == "cloaked.example.org.":
+		case strings.EqualFold(q.Name, "cloaked.example.org."): // asked in random case
 			m.Answer = []dns.RR{&dns.CNAME{Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 60},
 				Target: "metrics.tracker.example.net."}}
 		case q.Qtype == dns.TypeA:

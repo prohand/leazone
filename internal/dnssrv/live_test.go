@@ -19,8 +19,11 @@ func TestLiveResolution(t *testing.T) {
 		t.Skip("LEAZONE_LIVE_DNS not set")
 	}
 	e := New(quiet, 0)
+	e.SetDNSSEC(DNSSECConfig{Validate: true}) // before Load, which reads it
 	e.Load(nil, nil, nil, dnsconf.Settings{Recursive: true, RecursionNetworks: []string{"127.0.0.0/8"}, CacheSize: 10000})
-	e.SetDNSSEC(DNSSECConfig{Validate: true})
+	if e.validator.Load() == nil {
+		t.Fatal("answers are not validated")
+	}
 	local := netip.MustParseAddr("127.0.0.1")
 	type want struct {
 		name  string
@@ -40,10 +43,11 @@ func TestLiveResolution(t *testing.T) {
 		"time.windows.com", "www.nasa.gov", "www.ripe.net"} {
 		list = append(list, want{n, dns.TypeA, "NOERROR"})
 	}
+	ptr6, _ := dns.ReverseAddr("2606:4700:4700::1111")
 	list = append(list, want{"www.google.com", dns.TypeAAAA, "NOERROR"}, want{"gmail.com", dns.TypeMX, "NOERROR"},
 		want{"fr", dns.TypeNS, "NOERROR"}, want{"org", dns.TypeDS, "NOERROR"}, want{"cloudflare.com", dns.TypeDNSKEY, "NOERROR"},
 		want{"1.1.1.1.in-addr.arpa", dns.TypePTR, "NOERROR"}, want{"8.8.8.8.in-addr.arpa", dns.TypePTR, "NOERROR"},
-		want{"1.1.1.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.7.4.0.6.0.0.6.2.ip6.arpa", dns.TypePTR, "NOERROR"},
+		want{ptr6, dns.TypePTR, "NOERROR"},
 		want{"nonexistent-leazone-test.com", dns.TypeA, "NXDOMAIN"}, want{"a.b.nonexistent-leazone-test.fr", dns.TypeA, "NXDOMAIN"},
 		want{"nas", dns.TypeA, "NXDOMAIN"}, want{"www.dnssec-failed.org", dns.TypeA, "SERVFAIL"})
 
@@ -68,6 +72,9 @@ func TestLiveResolution(t *testing.T) {
 	for i, r := range failed {
 		if r != "" {
 			bad++
+			if list[i].rcode != "NOERROR" { // a wrong refusal is a nuisance, a wrong answer a flaw
+				t.Errorf("%s: %s, want %s", list[i].name, r, list[i].rcode)
+			}
 			t.Logf("%s %s: %s, want %s", list[i].name, dns.TypeToString[list[i].qtype], r, list[i].rcode)
 		}
 	}
