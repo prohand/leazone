@@ -2,6 +2,7 @@ package dnsmgr
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -19,6 +20,26 @@ import (
 func TestRetryDelay(t *testing.T) {
 	if retryDelay(1) != reloadRetryMin || retryDelay(2) != 2*reloadRetryMin || retryDelay(100) != reloadRetryMax {
 		t.Fatalf("retry delays: %v %v %v", retryDelay(1), retryDelay(2), retryDelay(100))
+	}
+}
+
+// The first look at the role after a promotion moves the limit of the update
+// signatures to that moment, the next ones do not.
+func TestNoteRole(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m := New(nil, dnssrv.New(log, 0), noIfaces{}, log)
+	if m.noteRole() {
+		t.Fatal("no cluster")
+	}
+	err := errors.New("secondary")
+	m.BeginWrite = func() (func(), error) { return func() {}, err }
+	for i, c := range []struct {
+		err  error
+		told bool
+	}{{nil, false}, {err, true}, {err, true}, {nil, true}, {nil, false}} {
+		if err = c.err; m.noteRole() != c.told {
+			t.Fatalf("step %d: want %v", i, c.told)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -203,6 +204,44 @@ func TestLeaseHooksSetBeforeStart(t *testing.T) {
 	}
 	if d.DHCP.Sync == nil || d.DHCP6.Sync == nil {
 		t.Fatal("hooks not set")
+	}
+}
+
+// AfterState returns once the peer has the rows written before, and does not
+// wait for a peer that is down.
+func TestAfterStateWaitsForPeer(t *testing.T) {
+	n := idleNode(t, nil)
+	ctx := context.Background()
+	write := func(id string) {
+		t.Helper()
+		if _, err := n.d.DB.Exec(`INSERT INTO tsig_used(id, expires_at) VALUES (?, 1)`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func() time.Duration {
+		start := time.Now()
+		n.AfterState(ctx)
+		return time.Since(start)
+	}
+	write("a")
+	if d := wait(); d > 500*time.Millisecond {
+		t.Errorf("waited %v for a peer that is down", d)
+	}
+	followerOf(n)
+	if d := wait(); d < time.Second {
+		t.Errorf("waited %v for a peer that gets nothing", d)
+	}
+	n.client.Transport = rtFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})
+	followerOf(n)
+	write("b")
+	go func() { time.Sleep(100 * time.Millisecond); n.shipState(ctx) }()
+	if d := wait(); d > 900*time.Millisecond || d < 100*time.Millisecond {
+		t.Errorf("waited %v", d)
+	}
+	if _, rows, _ := n.d.Repl.Outbox(ctx, 10); len(rows) != 0 {
+		t.Errorf("left: %v", rows)
 	}
 }
 

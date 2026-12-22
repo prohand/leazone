@@ -46,7 +46,7 @@ const tsigWindow = 300
 // other keys are not affected.
 const maxSeenMACs = 10000
 
-// tsigState holds the keys and the signatures already used.
+// tsigState holds the keys and the signatures already used by this process.
 type tsigState struct {
 	mu   sync.Mutex
 	keys map[string]TSIGKey
@@ -58,6 +58,19 @@ type seenMAC struct {
 	until   int64 // unix time it can be forgotten
 	running bool  // of an update not answered yet
 }
+
+// UseSignature records that the signature mac of key was used, until the given
+// time, and tells whether it was the first time (fresh). It is kept over a
+// restart and shared with the other node of a cluster.
+type UseSignature func(ctx context.Context, key, mac string, until time.Time) (fresh bool, err error)
+
+// SetSignatures installs where the signatures of the updates are recorded
+// (before serving). Without it, only this process knows them.
+func (e *Engine) SetSignatures(f UseSignature) { e.signatures = f }
+
+// SetRoleCheck installs what calls NotWritable if this server cannot write, or
+// could not until now (before serving). It is called for each signed update.
+func (e *Engine) SetRoleCheck(f func()) { e.roleCheck = f }
 
 // NotWritable notes that this server cannot apply an update now (secondary of
 // a cluster): the updates signed until now will be refused later too, as the
@@ -210,6 +223,13 @@ func (e *Engine) replayed(key, mac string, now int64, update bool) (seen, runnin
 	return false, false, false
 }
 
+// forgetMAC undoes replayed: nothing was done with this signature.
+func (e *Engine) forgetMAC(key, mac string) {
+	e.tsig.mu.Lock()
+	defer e.tsig.mu.Unlock()
+	delete(e.tsig.seen[key], mac)
+}
+
 // updateDone notes that the update signed with mac was answered.
 func (e *Engine) updateDone(key, mac string) {
 	e.tsig.mu.Lock()
@@ -295,14 +315,6 @@ func (e *Engine) checkTSIG(w dns.ResponseWriter, r, m *dns.Msg, client netip.Add
 		return nil, nil, false
 	}
 	if once {
-		// The signatures used are only known to this process: an update signed
-		// before it started, or before this server took over as primary, may
-		// have been applied already.
-		if since := max(e.started.Unix(), e.writable.Load()); r.Opcode == dns.OpcodeUpdate && int64(t.TimeSigned) < since {
-			log(slog.LevelWarn, "update signed before this server started or became primary", "key", name)
-			refuse(dns.RcodeRefused, 0)
-			return nil, nil, false
-		}
 		seen, running, full := e.replayed(name, t.MAC, now, r.Opcode == dns.OpcodeUpdate)
 		if running {
 			// The client sent its update again, not answered yet (UDP): the
@@ -311,6 +323,38 @@ func (e *Engine) checkTSIG(w dns.ResponseWriter, r, m *dns.Msg, client netip.Add
 		}
 		if seen || full {
 			log(slog.LevelWarn, "signature already used", "key", name, "cache_full", full)
+			refuse(dns.RcodeRefused, 0)
+			return nil, nil, false
+		}
+		if r.Opcode == dns.OpcodeUpdate && e.signatures != nil {
+			// Before anything is changed: a change without its signature
+			// recorded could be made again.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			fresh, err := e.signatures(ctx, name, t.MAC, time.Unix(now+2*tsigWindow+1, 0))
+			if err != nil {
+				log(slog.LevelError, "signature not recorded", "key", name, "err", err)
+				e.forgetMAC(name, t.MAC)
+				refuse(dns.RcodeServerFailure, 0)
+				return nil, nil, false
+			}
+			if !fresh {
+				log(slog.LevelWarn, "signature already used", "key", name)
+				e.updateDone(name, t.MAC)
+				refuse(dns.RcodeRefused, 0)
+				return nil, nil, false
+			}
+		}
+		// The signatures used are recorded, but the other server may be of an
+		// older version, or have been cut off: an update signed before this one
+		// started, or took over as primary, may have been applied already. It is
+		// recorded all the same: the other server must refuse it too.
+		if r.Opcode == dns.OpcodeUpdate && e.roleCheck != nil {
+			e.roleCheck()
+		}
+		if since := max(e.started.Unix(), e.writable.Load()); r.Opcode == dns.OpcodeUpdate && int64(t.TimeSigned) < since {
+			log(slog.LevelWarn, "update signed before this server started or became primary", "key", name)
+			e.updateDone(name, t.MAC)
 			refuse(dns.RcodeRefused, 0)
 			return nil, nil, false
 		}

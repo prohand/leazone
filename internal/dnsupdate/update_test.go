@@ -3,6 +3,7 @@ package dnsupdate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -72,7 +73,6 @@ func newEnv(t *testing.T, setup ...func(*Handler)) *env {
 		Names: []string{"_acme-challenge", "_acme-challenge.*"}, Types: []string{"TXT"}}); err != nil {
 		t.Fatal(err)
 	}
-	e.engine = dnssrv.New(quiet, 0)
 	e.h = &Handler{DNS: e.dns, Keys: e.keys, Log: quiet, Reload: e.reload,
 		Audit: func(_ context.Context, en audit.Entry, _ string) {
 			e.mu.Lock()
@@ -82,8 +82,18 @@ func newEnv(t *testing.T, setup ...func(*Handler)) *env {
 	for _, f := range setup {
 		f(e.h)
 	}
+	e.start()
+	return e
+}
+
+// start starts a DNS server on the database, like a restart of Leazone does.
+func (e *env) start() {
+	t := e.t
+	t.Helper()
+	e.engine = dnssrv.New(quiet, 0)
 	e.engine.SetUpdater(e.h)
-	if err := e.reload(ctx); err != nil {
+	e.engine.SetSignatures(e.keys.UseSignature)
+	if err := e.reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -94,7 +104,6 @@ func newEnv(t *testing.T, setup ...func(*Handler)) *env {
 	go srv.ActivateAndServe()
 	t.Cleanup(func() { srv.Shutdown() })
 	e.addr = pc.LocalAddr().String()
-	return e
 }
 
 func (e *env) reload(ctx context.Context) error {
@@ -321,6 +330,72 @@ func TestUpdateReplay(t *testing.T) {
 	wantRcode(t, exchange(), dns.RcodeRefused, "replay")
 	if len(e.records("once", "A")) != 0 {
 		t.Fatal("replayed update applied")
+	}
+}
+
+// The signatures used are known after a restart, for a client whose clock runs
+// ahead too, and forgotten once they are too old.
+func TestUpdateReplayAfterRestart(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	exchange := func(wire []byte) *dns.Msg {
+		t.Helper()
+		conn, err := net.Dial("udp", e.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := conn.Write(wire); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 4096)
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		n, err := conn.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := new(dns.Msg)
+		if err := r.Unpack(buf[:n]); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	var sent [][]byte
+	for i := range 20 { // several in the same second
+		m := update("maison.lan")
+		m.Insert([]dns.RR{rr(t, fmt.Sprintf("once%d.maison.lan. 300 IN A 192.168.1.30", i))})
+		m.SetTsig("full.", dns.HmacSHA256, 300, time.Now().Add(2*time.Minute).Unix())
+		wire, _, err := dns.TsigGenerate(m, e.full, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRcode(t, exchange(wire), dns.RcodeSuccess, "first")
+		sent = append(sent, wire)
+	}
+	del := update("maison.lan")
+	del.RemoveRRset([]dns.RR{rr(t, "once3.maison.lan. 0 IN A 0.0.0.0")})
+	wantRcode(t, e.full256(del), dns.RcodeSuccess, "delete")
+	e.start()
+	wantRcode(t, exchange(sent[3]), dns.RcodeRefused, "replay after a restart")
+	if len(e.records("once3", "A")) != 0 {
+		t.Fatal("replayed update applied")
+	}
+	add := update("maison.lan")
+	add.Insert([]dns.RR{rr(t, "once3.maison.lan. 300 IN A 192.168.1.31")})
+	wantRcode(t, e.full256(add), dns.RcodeSuccess, "new update")
+
+	count := func() (n int) {
+		if err := e.keys.db.QueryRow(`SELECT COUNT(*) FROM tsig_used`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := e.keys.PurgeSignatures(ctx); err != nil || count() != len(sent)+2 {
+		t.Fatalf("%d signatures kept: %v", count(), err)
+	}
+	e.keys.Now = func() time.Time { return time.Now().Add(11 * time.Minute) }
+	if err := e.keys.PurgeSignatures(ctx); err != nil || count() != 0 {
+		t.Fatalf("%d signatures left: %v", count(), err)
 	}
 }
 

@@ -111,6 +111,30 @@ func (n *Node) AfterWrite(ctx context.Context) {
 	n.log().Warn("configuration change not yet replicated (the other node is down or late)", "seq", seq)
 }
 
+// AfterState waits until the state rows just written are on the other node, if
+// it answers (1 s max: they are sent again later).
+func (n *Node) AfterState(ctx context.Context) {
+	upTo, err := n.d.Repl.LastOutbox(ctx)
+	for end := time.Now().Add(time.Second); err == nil && len(n.alivePeers()) > 0; {
+		var pending bool
+		if pending, err = n.d.Repl.OutboxPending(ctx, upTo); err != nil || !pending {
+			break
+		}
+		if time.Now().After(end) {
+			n.log().Warn("signature of a DNS update not yet sent to the other node, will retry")
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if err != nil {
+		n.log().Warn("state not sent to the other node", "err", err)
+	}
+}
+
 // ReachablePrimary returns the name of the other node when it is primary and
 // answers ("" otherwise).
 func (n *Node) ReachablePrimary() string {

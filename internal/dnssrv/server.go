@@ -147,8 +147,10 @@ type Engine struct {
 	own atomic.Pointer[map[netip.Addr]bool] // addresses listened on
 
 	// Dynamic updates: TSIG keys, signatures seen, what applies them.
-	tsig    tsigState
-	updater Updater
+	tsig       tsigState
+	updater    Updater
+	signatures UseSignature
+	roleCheck  func()
 
 	queries, local, forwarded, refused, failed, blocked, bogus, limited, updates, stale atomic.Uint64
 }

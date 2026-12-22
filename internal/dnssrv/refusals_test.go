@@ -2,6 +2,8 @@ package dnssrv
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -85,6 +87,73 @@ func TestUpdateReplayedAfterRestart(t *testing.T) {
 	}
 	if rc := update(e, dns.OpcodeUpdate, now.Add(31*time.Second)); rc != dns.RcodeSuccess {
 		t.Fatalf("signed once primary: %s", dns.RcodeToString[rc])
+	}
+}
+
+// A signature is recorded before its update is applied, and only a new one is.
+func TestUpdateSignatureRecordedFirst(t *testing.T) {
+	var log []string
+	var failure error
+	used := map[string]bool{} // what the two servers share
+	server := func(role func(e *Engine)) *Engine {
+		e := New(quiet, 0)
+		e.SetTSIGKeys([]TSIGKey{{ID: "k", Name: "k.", Algorithm: dns.HmacSHA256, Secret: []byte("0123456789abcdef0123456789abcdef")}})
+		e.SetUpdater(updaterFunc(func() int { log = append(log, "applied"); return dns.RcodeSuccess }))
+		e.SetSignatures(func(_ context.Context, key, mac string, until time.Time) (bool, error) {
+			if key != "k." || time.Until(until) < 2*tsigWindow*time.Second {
+				t.Errorf("%s recorded until %v", key, until)
+			}
+			if failure != nil {
+				return false, failure
+			}
+			log = append(log, "recorded")
+			fresh := !used[mac]
+			used[mac] = true
+			return fresh, nil
+		})
+		if role != nil {
+			e.SetRoleCheck(func() { role(e) })
+		}
+		z, r := testZones()
+		e.Load(z, r, nil, dnsconf.DefaultSettings())
+		return e
+	}
+	send := func(e *Engine, mac string, signed time.Time) string {
+		w := &nullWriter{}
+		m := new(dns.Msg)
+		m.SetUpdate("maison.lan.")
+		m.SetTsig("k.", dns.HmacSHA256, 300, signed.Unix())
+		m.IsTsig().MAC = mac
+		log = nil
+		e.ServeDNS(w, m)
+		return dns.RcodeToString[w.last.Rcode] + " " + strings.Join(log, " ")
+	}
+	ahead := time.Now().Add(2 * time.Minute) // clock of the client
+	first, second := server(nil), server(nil)
+	for _, c := range []struct {
+		e         *Engine
+		mac, want string
+	}{{first, "01", "NOERROR recorded applied"}, {first, "01", "REFUSED "}, {second, "01", "REFUSED recorded"}, {second, "01", "REFUSED "},
+		{second, "02", "NOERROR recorded applied"}, {first, "02", "REFUSED recorded"}} {
+		if got := send(c.e, c.mac, ahead); got != c.want {
+			t.Errorf("%s: %q, want %q", c.mac, got, c.want)
+		}
+	}
+	failure = errors.New("disk full")
+	if got := send(first, "03", ahead); got != "SERVFAIL " {
+		t.Errorf("not recorded: %q", got)
+	}
+	failure = nil
+	if got := send(first, "03", ahead); got != "NOERROR recorded applied" {
+		t.Errorf("sent again: %q", got)
+	}
+	// The role is checked for each update: nothing signed before the change.
+	changed := server(func(e *Engine) { e.NotWritable(time.Now().Add(10 * time.Second)) })
+	if got := send(changed, "04", time.Now().Add(5*time.Second)); got != "REFUSED recorded" {
+		t.Errorf("signed before the promotion: %q", got)
+	}
+	if got := send(first, "04", time.Now().Add(5*time.Second)); got != "REFUSED recorded" {
+		t.Errorf("refused by the other server: %q", got)
 	}
 }
 

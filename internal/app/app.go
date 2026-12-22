@@ -203,6 +203,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	// Dynamic updates (RFC 2136) signed with a TSIG key: applied on the
 	// primary only, like an API write.
 	dm.TSIG = dnsupdate.NewStore(n.db, n.box, dm.Store)
+	engine.SetSignatures(func(ctx context.Context, key, mac string, until time.Time) (bool, error) {
+		fresh, err := dm.TSIG.UseSignature(ctx, key, mac, until)
+		if cn := clusterNode.Load(); cn != nil && fresh {
+			cn.AfterState(ctx) // before the update is applied
+		}
+		return fresh, err
+	})
 	engine.SetUpdater(&dnsupdate.Handler{DNS: dm.Store, Keys: dm.TSIG, Log: log, BeginWrite: dm.BeginWrite,
 		AfterWrite: func(ctx context.Context) {
 			if node != nil {

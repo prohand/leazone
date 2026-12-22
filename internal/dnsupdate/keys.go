@@ -7,8 +7,10 @@ package dnsupdate
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +73,24 @@ type Store struct {
 	box *secrets.Box
 	dns *dnsconf.Store
 	Now func() time.Time
+}
+
+// UseSignature implements dnssrv.UseSignature (table tsig_used, replicated).
+func (s *Store) UseSignature(ctx context.Context, key, mac string, until time.Time) (fresh bool, err error) {
+	h := sha256.Sum256([]byte(key + "\x00" + mac))
+	res, err := s.db.ExecContext(ctx, `INSERT INTO tsig_used(id, expires_at) VALUES (?, ?) ON CONFLICT(id) DO NOTHING`,
+		hex.EncodeToString(h[:]), until.UnixMilli())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// PurgeSignatures forgets the signatures that are too old to be accepted.
+func (s *Store) PurgeSignatures(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM tsig_used WHERE expires_at < ?`, s.Now().UnixMilli())
+	return err
 }
 
 // NewStore returns a Store.

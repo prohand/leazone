@@ -328,7 +328,8 @@ send
 END
 ```
 
-- Une mise à jour sans signature, avec une mauvaise clé, une heure décalée de plus de 5 min ou rejouée est refusée.
+- Une mise à jour sans signature, avec une mauvaise clé, une heure décalée de plus de 5 min ou rejouée est refusée. Les
+  signatures déjà utilisées sont gardées dans la base et envoyées à l'autre nœud avant que la mise à jour soit appliquée.
   Celles signées avant le démarrage de Leazone, ou avant que ce nœud devienne primaire, le sont aussi : si l'horloge du
   client retarde, ses mises à jour sont refusées pendant ce retard (5 min au plus) après un redémarrage.
 - Seuls les enregistrements ajoutés à la main peuvent changer ; jamais ceux du DHCP, ni le SOA ou les NS de la zone.

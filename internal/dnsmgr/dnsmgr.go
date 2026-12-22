@@ -66,6 +66,9 @@ type Manager struct {
 	secondaries map[string]*secondary
 	published   map[string]*published // runTransfers only
 
+	roleMu   sync.Mutex
+	readOnly bool // this node could not write at the last noteRole
+
 	warned sync.Map // extra listen addresses already reported as ignored
 }
 
@@ -129,6 +132,7 @@ func New(store *dnsconf.Store, engine *dnssrv.Engine, ifaces Interfaces, log *sl
 	m := &Manager{Store: store, Engine: engine, Ifaces: ifaces, log: log,
 		wake: make(chan struct{}, 1), fetches: make(chan struct{}, maxFetches)}
 	engine.SetNotifyHandler(m.notified)
+	engine.SetRoleCheck(func() { m.noteRole() })
 	ifaces.Subscribe(func([]netif.Interface) { m.refreshListeners(context.Background()) })
 	return m
 }
@@ -302,6 +306,11 @@ func (m *Manager) Run(ctx context.Context) {
 			reload := m.Engine.NeedsResign(time.Now())
 			if time.Since(lastMaintain) > 5*time.Minute {
 				lastMaintain = time.Now()
+				if m.TSIG != nil {
+					if err := m.TSIG.PurgeSignatures(ctx); err != nil {
+						m.log.Warn("purge of the update signatures", "err", err)
+					}
+				}
 				if changed, err := m.maintain(ctx); err != nil {
 					m.log.Warn("DNSSEC key maintenance", "err", err)
 				} else if changed {
@@ -317,9 +326,27 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
-// watchRole tells the engine while this node cannot write: once primary, it
-// must refuse the dynamic updates signed before, which the previous primary
-// may have applied.
+// noteRole tells the engine that this node cannot write, or could not until
+// now: once primary, it must refuse the dynamic updates signed before, which
+// the previous primary may have applied.
+func (m *Manager) noteRole() (told bool) {
+	if m.BeginWrite == nil {
+		return false
+	}
+	m.roleMu.Lock()
+	defer m.roleMu.Unlock()
+	done, err := m.BeginWrite()
+	if err == nil {
+		done()
+	}
+	if told = err != nil || m.readOnly; told {
+		m.Engine.NotWritable(time.Now())
+	}
+	m.readOnly = err != nil
+	return told
+}
+
+// watchRole runs noteRole every second.
 func (m *Manager) watchRole(ctx context.Context) {
 	if m.BeginWrite == nil {
 		return
@@ -327,11 +354,7 @@ func (m *Manager) watchRole(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
-		if done, err := m.BeginWrite(); err != nil {
-			m.Engine.NotWritable(time.Now())
-		} else {
-			done()
-		}
+		m.noteRole()
 		select {
 		case <-ctx.Done():
 			return

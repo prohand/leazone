@@ -56,7 +56,7 @@ var ConfigTables = []struct {
 var localColumns = map[string][]string{"api_tokens": {"last_used_at"}}
 
 // StateTables are merged between nodes (no single source of truth).
-var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery_usage", "login_guard", "audit_log", "user_activity", "history"}
+var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery_usage", "login_guard", "audit_log", "user_activity", "history", "tsig_used"}
 
 type column struct {
 	name string
@@ -1126,6 +1126,18 @@ func (s *Store) Outbox(ctx context.Context, limit int) ([]int64, []proto.StateRo
 
 const maxOutboxBatch = 4 << 20
 
+// LastOutbox returns the id of the last pending state row, 0 if none.
+func (s *Store) LastOutbox(ctx context.Context) (id int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM state_outbox`).Scan(&id)
+	return id, err
+}
+
+// OutboxPending reports whether a state row up to id is still to be sent.
+func (s *Store) OutboxPending(ctx context.Context, id int64) (pending bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM state_outbox WHERE id <= ?)`, id).Scan(&pending)
+	return pending, err
+}
+
 // AckOutbox removes sent rows.
 func (s *Store) AckOutbox(ctx context.Context, upTo int64) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM state_outbox WHERE id <= ?`, upTo)
@@ -1147,10 +1159,10 @@ func (s *Store) TrimOutbox(ctx context.Context, keep int) error {
 }
 
 // unionTables keep every row ever seen on either node: a used TOTP
-// counter or recovery code must never become usable again, so their
+// counter, recovery code or signature of a DNS update must never become usable again, so their
 // deletions are never carried (anti-replay): the reset that made one may be
 // lost, and the code valid again on the other node.
-var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true}
+var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true, "tsig_used": true}
 
 // rowTime is the column that dates a state row, to order it against a
 // deletion (a row written after the deletion wins). Tables without one:
@@ -1428,6 +1440,7 @@ var mergeRules = map[string]map[string]string{
 	"totp_usage":     {"last_counter": "max"},
 	"login_guard":    {"failures": "max", "locked_until": "max", "updated_at": "max"},
 	"user_activity":  {"last_login_at": "max"},
+	"tsig_used":      {"expires_at": "max"},
 }
 
 // localDeletes are the state tables whose deletions are not replicated.
