@@ -25,6 +25,7 @@ import (
 
 const (
 	tryTimeout   = 2 * time.Second
+	udpResend    = time.Second // without answer, a UDP query is sent once more
 	totalTimeout = 5 * time.Second
 	ednsSize     = 1232
 )
@@ -212,7 +213,7 @@ func (u *upstream) exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 	switch u.cfg.Protocol {
 	case dnsconf.ProtoUDP:
 		c := &dns.Client{Net: "udp", Timeout: tryTimeout, UDPSize: ednsSize}
-		r, _, err := c.ExchangeContext(ctx, q, addr)
+		r, err := exchangeUDPTwice(ctx, c, q, addr)
 		if err == nil && r.Truncated {
 			c.Net = "tcp"
 			r, _, err = c.ExchangeContext(ctx, q, addr)
@@ -228,6 +229,42 @@ func (u *upstream) exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 		return u.exchangeDoH(ctx, q)
 	}
 	return nil, fmt.Errorf("protocole inconnu %q", u.cfg.Protocol)
+}
+
+// exchangeUDPTwice sends a query over UDP, and again after udpResend: one lost
+// packet must not make the only forwarder fail. The socket and the id do not
+// change, so a late answer to the first copy is still good.
+func exchangeUDPTwice(ctx context.Context, c *dns.Client, q *dns.Msg, addr string) (*dns.Msg, error) {
+	conn, err := c.DialContext(ctx, addr)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	conn.UDPSize = c.UDPSize
+	end, ok := ctx.Deadline()
+	if !ok {
+		end = time.Now().Add(c.Timeout)
+	}
+	_ = conn.SetWriteDeadline(end)
+	for resent := false; ; resent = true {
+		if err := conn.WriteMsg(q); err != nil {
+			return nil, err
+		}
+		until := end
+		if t := time.Now().Add(udpResend); !resent && t.Before(end) {
+			until = t
+		}
+		_ = conn.SetReadDeadline(until)
+		r, err := conn.ReadMsg()
+		for err == nil && r.Id != q.Id { // not the answer: a forged one, maybe
+			r, err = conn.ReadMsg()
+		}
+		var ne net.Error
+		if err != nil && errors.As(err, &ne) && ne.Timeout() && until.Before(end) && ctx.Err() == nil {
+			continue
+		}
+		return r, err
+	}
 }
 
 func (u *upstream) exchangeDoT(ctx context.Context, q *dns.Msg, addr string) (*dns.Msg, error) {

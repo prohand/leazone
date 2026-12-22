@@ -23,11 +23,13 @@ type cache struct {
 	// staleFor is how long an expired answer may still be served (0 = never).
 	staleFor time.Duration
 	bytes    int // size of the answers held
-	ll       *list.List
-	items    map[string]*list.Element
-	now      func() time.Time
-	hits     atomic.Uint64
-	misses   atomic.Uint64
+	// gen changes at each flush: an answer asked for before is not kept.
+	gen    uint64
+	ll     *list.List
+	items  map[string]*list.Element
+	now    func() time.Time
+	hits   atomic.Uint64
+	misses atomic.Uint64
 }
 
 type cacheEntry struct {
@@ -40,6 +42,7 @@ type cacheEntry struct {
 	// Until retryAt, a failed or slow refresh of this expired answer is not
 	// tried again.
 	retryAt time.Time
+	bogus   bool // validation refused it: never served once expired
 }
 
 const (
@@ -47,6 +50,9 @@ const (
 	staleTTL = 30
 	// staleRetry is the pause after a failed refresh of an expired answer.
 	staleRetry = 30 * time.Second
+	// bogusTTL is how long an answer that failed validation is kept: the
+	// next one may be good.
+	bogusTTL = 30 * time.Second
 )
 
 // maxEntryBytes is the average size allowed per entry: the memory stays
@@ -138,10 +144,19 @@ func answered(qtype uint16, answer []dns.RR) bool {
 	return false
 }
 
-func (c *cache) set(q dns.Question, do, cd bool, m *dns.Msg) {
+// generation is to be read before an answer is asked for (see setIf).
+func (c *cache) generation() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.max <= 0 {
+	return c.gen
+}
+
+// setIf keeps an answer, unless the cache was flushed since generation gave
+// gen: the answer may come from upstreams no longer in use.
+func (c *cache) setIf(gen uint64, q dns.Question, do, cd bool, m *dns.Msg) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.max <= 0 || c.gen != gen {
 		return
 	}
 	key := cacheKey(q, do, cd)
@@ -218,7 +233,7 @@ func (c *cache) stale(q dns.Question, do, cd bool) (m *dns.Msg, wait bool) {
 	}
 	e := el.Value.(*cacheEntry)
 	now := c.now()
-	if now.Before(e.expires) || !now.Before(e.expires.Add(c.staleFor)) {
+	if e.bogus || now.Before(e.expires) || !now.Before(e.expires.Add(c.staleFor)) {
 		return nil, false
 	}
 	c.ll.MoveToFront(el)
@@ -243,6 +258,19 @@ func (c *cache) refreshFailed(q dns.Question, do, cd bool) {
 	}
 }
 
+// distrust shortens the life of an answer that failed validation.
+func (c *cache) distrust(q dns.Question, do, cd bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[cacheKey(q, do, cd)]; ok {
+		e := el.Value.(*cacheEntry)
+		e.bogus = true
+		if t := c.now().Add(bogusTTL); t.Before(e.expires) {
+			e.expires = t
+		}
+	}
+}
+
 // shrink drops the least recently used entries over the limits.
 func (c *cache) shrink() {
 	for c.ll.Len() > c.max || c.bytes > c.max*maxEntryBytes {
@@ -261,6 +289,7 @@ func (c *cache) remove(el *list.Element) {
 func (c *cache) flush(name string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.gen++
 	if name == "" {
 		n := c.ll.Len()
 		c.ll.Init()
