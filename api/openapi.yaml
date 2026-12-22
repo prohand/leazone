@@ -413,7 +413,7 @@ paths:
         "409": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
     delete:
-      summary: Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it.
+      summary: Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it and revokes the API tokens created from them.
       responses:
         "204": { description: Unlinked }
         "409": { $ref: "#/components/responses/Problem" }
@@ -674,7 +674,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     patch:
-      summary: Update role or disable a user (admin, step-up required). A role change or a deactivation ends the user's sessions.
+      summary: Update role or disable a user (admin, step-up required). A role change or a deactivation ends the user's sessions and revokes their API tokens.
       requestBody:
         required: true
         content:
@@ -698,14 +698,14 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens; the user must set up MFA again.
+      summary: Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens, and unlinks the identity provider (except for an account without a password); the user must set up MFA again.
       responses:
         "204": { description: Done }
   /users/{id}/sso:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     delete:
-      summary: Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it.
+      summary: Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it and revokes the API tokens created from them.
       responses:
         "204": { description: Unlinked }
         "409": { $ref: "#/components/responses/Problem" }
@@ -713,7 +713,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Set a temporary password (admin, step-up required). Revokes the user's sessions and API tokens.
+      summary: Set a temporary password (admin, step-up required). Revokes the user's sessions and API tokens, and unlinks the identity provider when the account already had a password.
       responses:
         "200":
           description: OK
@@ -1792,6 +1792,7 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string } }
     put:
       summary: Replace a reservation (leases.write)
+      description: Changing the boot settings or options, or giving a reservation that has some to another client or scope, needs config.write.
       requestBody:
         required: true
         content:
@@ -1840,6 +1841,7 @@ paths:
       - { name: ip, in: path, required: true, schema: { type: string } }
     post:
       summary: Turn a lease into a reservation (leases.write)
+      description: The host name of the lease is kept only when it is registered in DNS for this client (or when the scope registers no names).
       responses:
         "201":
           description: Created
@@ -2016,6 +2018,7 @@ paths:
       - { name: ip, in: path, required: true, schema: { type: string } }
     post:
       summary: Turn a DHCPv6 lease into a reservation (leases.write)
+      description: The host name of the lease is kept only when it is registered in DNS for this client (or when the scope registers no names).
       responses:
         "201":
           description: Created
@@ -2258,7 +2261,7 @@ paths:
               schema: { $ref: "#/components/schemas/ClusterView" }
   /cluster/conflicts:
     get:
-      summary: Changes made on this node while it was primary that were never replicated (admin)
+      summary: Changes made on this node while it was primary that were never replicated (admin); hashes and sealed values are masked
       responses:
         "200":
           description: OK
@@ -2282,6 +2285,10 @@ paths:
   /cluster/conflicts/reapply:
     post:
       summary: Re-apply every pending conflict of this node on the primary, oldest first, all or none (admin, step-up)
+      description: >
+        The changes that give or modify an access (API token, second factor, SSO link, TSIG key, access settings) are
+        not re-applied and stay pending. An account keeps its current password when more recent, stays disabled, and
+        keeps the lower role; deleted since, it comes back disabled. A zone keeps its current transfer rule.
       responses:
         "200":
           description: OK
@@ -2291,12 +2298,13 @@ paths:
                 type: object
                 properties:
                   reapplied: { type: integer, description: "Number of changes re-applied" }
+                  left: { type: integer, description: "Number of changes still pending because they give an access" }
         "409": { description: "Nothing re-applied (no primary, or a change cannot be applied: named in detail)" }
   /cluster/conflicts/{id}/reapply:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Apply the lost change on the primary (admin, step-up)
+      summary: Apply the lost change on the primary (admin, step-up), refused (409) when it gives an access; same rules as for all of them
       responses:
         "200":
           description: OK
@@ -2747,6 +2755,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Stats" }
         "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
   /events:
     get:
       summary: Server-sent events (text/event-stream). Event "dashboard" every 2 s (Dashboard JSON), "leases" when DHCP leases change (no body), "ping" every 15 s.
@@ -2781,6 +2790,8 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/DnsLogEntry" } }
                   nextCursor: { type: [integer, "null"] }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /logs/dhcp:
     get:
       summary: DHCP event log of this node, newest first
@@ -2802,6 +2813,8 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/DhcpLogEntry" } }
                   nextCursor: { type: [integer, "null"] }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /logs/settings:
     get:
       summary: Log settings (replicated)
@@ -2845,7 +2858,7 @@ paths:
 
   /backup:
     post:
-      summary: Download the whole configuration as one YAML file (admin, step-up). Secrets stay encrypted; their key is encrypted with the password.
+      summary: Download the whole configuration as one file encrypted with the password (admin, step-up). Only its date, node and version stay readable.
       requestBody:
         required: true
         content:
@@ -2864,10 +2877,14 @@ paths:
   /restore:
     post:
       summary: >-
-        Replace the whole configuration with a backup (admin, step-up, primary only). Users, passkeys and TOTP come
-        from the backup, but second factors that this node no longer has for an existing user (deleted passkeys,
-        disabled or replaced TOTP, regenerated recovery codes) are not brought back. All sessions (including the
-        caller's) and all API tokens are revoked. The backup must contain an active admin.
+        Replace the whole configuration with a backup (admin, step-up, primary only). All sessions (including the
+        caller's) are revoked. The backup must contain an active admin.
+      description: >
+        With a backup of this installation, access removed since does not come back: API tokens revoked or deleted
+        since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and
+        recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones.
+        On another installation everything comes from the backup, and the API tokens that were active in it work
+        again: they are listed in tokens. Files of the first format (Leazone 1.7.1 and before) are still accepted.
       requestBody:
         required: true
         content:
@@ -2877,7 +2894,7 @@ paths:
               required: [password, content]
               properties:
                 password: { type: string }
-                content: { type: string, description: "The YAML file content (32 MB max)" }
+                content: { type: string, description: "The file content (32 MB max)" }
                 dryRun: { type: boolean, default: false, description: "Check the file and the password, write nothing" }
       responses:
         "200":
@@ -3457,7 +3474,7 @@ components:
         type: { type: string, enum: [webhook, ntfy, email, syslog] }
         name: { type: string, maxLength: 60 }
         enabled: { type: boolean }
-        url: { type: string, description: "webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default" }
+        url: { type: string, description: "webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. With an API token, the path and the query of a webhook address are replaced by \"…\"; sent back as such, the saved address is kept" }
         header: { type: string, description: "webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret)" }
         topic: { type: string, description: "ntfy topic" }
         host: { type: string, description: "email: SMTP server; syslog: server" }
@@ -3548,8 +3565,8 @@ components:
           type: string
           enum: [undone, restore, before-restore, size, lost, empty]
           description: >-
-            Why it cannot be undone: already undone, a restore of a backup, made before one, too large to be kept, lost
-            in a change of primary, nothing left to undo
+            Why it cannot be undone: already undone, a restore of a backup, made before one, detail not kept (too large, or
+            history full), lost in a change of primary, nothing left to undo
         undoneBy:
           type: object
           required: [id, ts, actor]
@@ -3907,7 +3924,10 @@ components:
         port: { type: integer, description: "Default 53 (udp/tcp), 853 (dot), 443 (doh)" }
         tlsServerName: { type: string, description: "Name checked in the certificate (dot), e.g. dns.quad9.net" }
         tlsVerify: { type: boolean, default: true }
-        dohUrl: { type: string, example: "https://dns.quad9.net/dns-query" }
+        dohUrl:
+          type: string
+          example: "https://dns.quad9.net/dns-query"
+          description: "Without the config.write permission, a path or a query that may identify an account is replaced by \"…\""
         enabled: { type: boolean, default: true }
         position: { type: integer, description: "Order inside its group (0 = first)" }
 
@@ -4097,7 +4117,7 @@ components:
         knownClientsOnly: { type: boolean, default: false, description: "Only clients with a reservation get an address; others are ignored (event \"ignored\")" }
         interface: { type: [string, "null"], description: "Direct mode: host interface in this network (e.g. eno1.20)" }
         relay: { type: boolean, description: "Relay mode: accept requests relayed with a giaddr in this network" }
-        relayAgents: { type: array, items: { type: string }, description: "Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays." }
+        relayAgents: { type: array, items: { type: string }, description: "Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address." }
         ddnsEnabled: { type: boolean, default: true }
         ddnsDomain: { type: string, description: "Zone for automatic A records, e.g. invites.lan (created if missing)" }
         pingCheck: { type: boolean, default: false }
@@ -4122,10 +4142,10 @@ components:
       properties:
         scopeId: { type: string }
         mac: { type: string, description: "aa:bb:cc:dd:ee:ff (mac or clientId required)" }
-        clientId: { type: string, description: "Option 61 in hex, e.g. 01:aa:bb:cc:dd:ee:ff" }
-        ip: { type: string }
+        clientId: { type: string, description: "Option 61 in hex, e.g. 01:aa:bb:cc:dd:ee:ff (255 bytes at most)" }
+        ip: { type: string, description: "Not an address of Leazone itself (this server, the other node, the virtual IP)" }
         hostname: { type: string }
-        description: { type: string }
+        description: { type: string, maxLength: 500 }
         nextServer: { type: string, description: "Boot server for this client only (replaces the scope and class value)" }
         bootFile: { type: string, description: "Boot file for this client only" }
         options: { type: array, items: { $ref: "#/components/schemas/DhcpOption" }, description: "Options for this client only, replacing those of the same code" }
@@ -4148,6 +4168,7 @@ components:
         dnsServers: { type: array, items: { type: string }, description: "IPv6 DNS servers given (8 at most). Empty: this node's global or ULA IPv6 addresses on the receiving interface" }
         domains: { type: array, items: { type: string }, description: "DNS search list (6 at most)" }
         refreshHours: { type: integer, minimum: 1, maximum: 168, description: "Information refresh time (option 32), 24 by default" }
+        relays: { type: array, items: { type: string }, description: "IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and one with another private address is accepted. Kept when left out" }
 
     DHCP6Status:
       type: object
@@ -4238,7 +4259,7 @@ components:
         ip: { type: string }
         duid: { type: string }
         iaid: { type: string, description: "Interface of the device that asked (hexadecimal)" }
-        mac: { type: string, description: "Empty when not known" }
+        mac: { type: string, description: "MAC address seen by the node or given by the relay, else the one written in the DUID; empty when not known" }
         hostname: { type: string }
         deviceName: { type: string, description: "Name given to the device by a user (page Appareils)" }
         state: { type: string, enum: [bound, released, expired, declined] }
@@ -4323,6 +4344,12 @@ components:
         zones: { type: boolean, default: true }
         forwarders: { type: boolean, default: true }
         dhcp: { type: boolean, default: true }
+        approved:
+          type: array
+          items: { type: string }
+          description: >
+            The approved list of the preview: only what it held is created, whatever the server answers now (the rest
+            is reported as errors). Without it, everything found is imported.
 
     ImportItem:
       type: object
@@ -4341,6 +4368,7 @@ components:
         created: { type: integer }
         skipped: { type: integer }
         errors: { type: integer }
+        approved: { type: array, items: { type: string }, description: "Preview: identifiers of what would be created, to send with the import. Empty after an import." }
 
     ClusterSettings:
       type: object
@@ -5058,8 +5086,32 @@ components:
               id: { type: string }
               username: { type: string }
               disabled: { type: boolean, description: "Deleted since the backup: restored disabled, without API tokens" }
-              kept: { type: array, items: { type: string, enum: [password, disabled, role] } }
+              kept: { type: array, items: { type: string, enum: [password, disabled, role, factors] } }
         tsigKeys:
           type: array
           description: Names of the TSIG keys of the backup not restored (backup of this installation only), deleted here since.
           items: { type: string }
+        tsigScopes:
+          type: array
+          description: Names of the TSIG keys that keep their current zones, names and types, other than those of the backup.
+          items: { type: string }
+        settings:
+          type: array
+          description: Access settings that keep their current value, other than the one of the backup (backup of this installation only).
+          items: { type: string, enum: [sso, security, general, backup_destinations] }
+        transfers:
+          type: array
+          description: Names of the zones whose transfer rule is not the one of the backup (current one kept, none for a zone deleted since).
+          items: { type: string }
+        tokens:
+          type: array
+          description: API tokens of the backup that work here (backup of another installation only), revoked there since or not.
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              username: { type: string }
+              name: { type: string }
+              scope: { type: string, enum: [read, write] }
+              createdAt: { type: string, format: date-time }
+        oldFormat: { type: boolean, description: "File of the first format: its date, node and version are not protected against a change" }

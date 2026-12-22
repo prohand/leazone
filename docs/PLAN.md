@@ -349,7 +349,7 @@ Les modifs faites pendant la panne sont sur le primaire actuel, donc **reçues**
 - Baux, sessions, anti-rejeu TOTP, compteurs passkeys, codes de secours utilisés, verrous de connexion, audit.
 - Envoi par lots toutes les 100 ms (sauf nouveau bail : immédiat, avant ACK).
 - Fusion : horloge logique hybride (HLC) par ligne, la plus récente gagne ; règles spéciales (max, union) indiquées au § 3.
-- Au retour d'un nœud : échange complet de l'état avant de servir le DHCP « partenaire ».
+- Au retour d'un nœud : échange complet des baux (par pages ; le reste de l’état à part) avant de servir le DHCP « partenaire ».
 
 ### 8.8 IP virtuelle (VIP)
 - Suit le rôle primaire. Mode par défaut **ARP gratuit** : ajout de l'IP sur l'interface (`NET_ADMIN`) + 3 GARP (`NET_RAW`). Retrait à la rétrogradation.
@@ -516,7 +516,7 @@ logging: {driver: json-file, options: {max-size: "10m", max-file: "5"}}
 | Pause du blocage | — | Réglage répliqué (les deux nœuds) | Les clients utilisent l'un ou l'autre nœud |
 | Temps réel | SSE pour tout | SSE pour le tableau de bord (et signal « baux changés ») ; les autres pages rafraîchissent toutes les 2 à 5 s | Suffisant et plus simple |
 | Statistiques du tableau de bord | Tirées des journaux | Compteurs en mémoire (série 1 h par 10 s, 24 tranches horaires bornées) | Indépendantes des journaux (désactivables) et légères |
-| Sauvegarde | Secrets rechiffrés par mot de passe | Clé de données chiffrée par le mot de passe (Argon2id + AES-GCM) + HMAC du contenu | Même protection, et restaure aussi les codes de secours ; en HA le secondaire reprend un instantané si la clé change |
+| Sauvegarde | Secrets rechiffrés par mot de passe | Tout le contenu chiffré (AES-GCM) avec une clé par fichier, chiffrée par le mot de passe (Argon2id) ; en-tête authentifié | Rien de lisible hors du serveur, et restaure aussi les codes de secours ; en HA le secondaire reprend un instantané si la clé change |
 | `/metrics` | Jeton dédié | Jetons d'API existants (portée lecture) | Un seul système de jetons, révocable |
 | Image arm64 | Testée localement | Construite et vérifiée par la CI (QEMU) | Pas d'émulation dans l'environnement de développement |
 

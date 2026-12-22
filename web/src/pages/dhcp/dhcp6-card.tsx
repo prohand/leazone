@@ -28,6 +28,7 @@ type Form = {
   dnsServers: string
   domains: string
   refreshHours: string
+  relays: string
 }
 
 const toForm = (s: Dhcp6Settings): Form => ({
@@ -36,6 +37,7 @@ const toForm = (s: Dhcp6Settings): Form => ({
   dnsServers: s.dnsServers.join(", "),
   domains: s.domains.join(", "),
   refreshHours: String(s.refreshHours),
+  relays: (s.relays ?? []).join(", "),
 })
 
 /**
@@ -59,6 +61,7 @@ export function Dhcp6Card() {
           dnsServers: splitList(f.dnsServers),
           domains: splitList(f.domains),
           refreshHours: Number(f.refreshHours) || 0,
+          relays: splitList(f.relays),
         },
       }),
     onSuccess: (v) => {
@@ -183,10 +186,23 @@ export function Dhcp6Card() {
                 onChange={(e) => setForm({ ...form, refreshHours: e.target.value })}
               />
             </Field>
+            <Field
+              label={t("Relais autorisés (facultatif)")}
+              htmlFor="dhcp6-relays"
+              help={t("Adresses IPv6 de vos relais DHCPv6, séparées par des virgules. Tous les autres sont alors ignorés. Conseillé si vous utilisez un relais.")}
+              error={err("relays")}
+            >
+              <Input
+                id="dhcp6-relays"
+                value={form.relays}
+                placeholder="fd00:0:0:20::1"
+                onChange={(e) => setForm({ ...form, relays: e.target.value })}
+              />
+            </Field>
           </div>
         </fieldset>
-        {formError(save.error, ["interfaces", "dnsServers", "domains", "refreshHours"]) && (
-          <p className="text-sm text-destructive">{formError(save.error, ["interfaces", "dnsServers", "domains", "refreshHours"])}</p>
+        {formError(save.error, ["interfaces", "dnsServers", "domains", "refreshHours", "relays"]) && (
+          <p className="text-sm text-destructive">{formError(save.error, ["interfaces", "dnsServers", "domains", "refreshHours", "relays"])}</p>
         )}
         {canEdit && (
           <WriteGuard>

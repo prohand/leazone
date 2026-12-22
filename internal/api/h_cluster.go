@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"slices"
 
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/cluster"
+	"github.com/prohand/leazone/internal/cluster/repl"
 )
 
 // Problem types of the cluster.
@@ -33,9 +36,27 @@ func (b *bufferedWriter) Header() http.Header         { return b.h }
 func (b *bufferedWriter) Write(p []byte) (int, error) { return b.body.Write(p) }
 func (b *bufferedWriter) WriteHeader(code int)        { b.status = code }
 
+// failedReader ends a body read before its handler: its error, if any.
+type failedReader struct{ err error }
+
+func (f failedReader) Read([]byte) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	return 0, io.EOF
+}
+
 // clusterWrite runs a config change on the primary only, and answers once
 // the change is safe (applied by the secondary or committed at the witness).
 func (s *Server) clusterWrite(w http.ResponseWriter, r *http.Request, h http.HandlerFunc) {
+	// The whole body first: a client that sends it slowly must not hold the
+	// role change below.
+	limit := int64(maxBody)
+	if r.URL.Path == "/api/v1/restore" {
+		limit = maxBackup + 4096
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(raw), failedReader{err}))
 	// The node stays primary (and journaling) until the handler has
 	// committed: a role change waits for it.
 	done, err := s.cluster.BeginWrite()
@@ -165,8 +186,38 @@ func (s *Server) listConflicts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": list})
 }
 
+// conflictNames names changes for the audit log ("table key (operation)", at
+// most 200 of them).
+func conflictNames(list []repl.Conflict) []string {
+	out := []string{}
+	for _, c := range list {
+		if len(out) == 200 {
+			return append(out, "…")
+		}
+		out = append(out, c.Table+" "+c.PK+" ("+c.Op+")")
+	}
+	return out
+}
+
 func (s *Server) reapplyConflict(w http.ResponseWriter, r *http.Request) {
-	s.clusterOp(w, r, "cluster.conflict.reapply", func(ctx context.Context) error { return s.cluster.Reapply(ctx, r.PathValue("id")) })
+	if s.cluster == nil {
+		s.fail(w, r, errStandalone)
+		return
+	}
+	ctx, id := context.WithoutCancel(r.Context()), r.PathValue("id")
+	details := map[string]any{"id": id}
+	if list, err := s.cluster.Conflicts(ctx); err == nil {
+		list = slices.DeleteFunc(list, func(c repl.Conflict) bool { return c.ID != id })
+		details["changes"] = conflictNames(list)
+	}
+	if err := s.cluster.Reapply(ctx, id); err != nil {
+		details["error"] = err.Error()
+		s.record(r, "cluster.conflict.reapply", "cluster", audit.Failure, details)
+		s.fail(w, r, clientError{http.StatusConflict, TConflict, err.Error()})
+		return
+	}
+	s.record(r, "cluster.conflict.reapply", "cluster", audit.Success, details)
+	writeJSON(w, http.StatusOK, s.cluster.Status(r.Context()))
 }
 
 func (s *Server) reapplyAllConflicts(w http.ResponseWriter, r *http.Request) {
@@ -174,14 +225,29 @@ func (s *Server) reapplyAllConflicts(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, errStandalone)
 		return
 	}
-	n, err := s.cluster.ReapplyAll(context.WithoutCancel(r.Context()))
+	ctx := context.WithoutCancel(r.Context())
+	before, _ := s.cluster.Conflicts(ctx)
+	n, err := s.cluster.ReapplyAll(ctx)
 	if err != nil {
 		s.record(r, "cluster.conflict.reapply_all", "conflicts", audit.Failure, map[string]any{"error": err.Error()})
 		s.fail(w, r, clientError{http.StatusConflict, TConflict, "rien n'a été réappliqué : " + err.Error()})
 		return
 	}
-	s.record(r, "cluster.conflict.reapply_all", "conflicts", audit.Success, map[string]any{"count": n})
-	writeJSON(w, http.StatusOK, map[string]int{"reapplied": n})
+	// What was pending before and no longer is. The others give an access.
+	pending := map[string]bool{}
+	for _, c := range before {
+		pending[c.ID] = c.Status == "pending"
+	}
+	left := 0
+	after, _ := s.cluster.Conflicts(ctx)
+	after = slices.DeleteFunc(after, func(c repl.Conflict) bool {
+		if c.Status == "pending" {
+			left++
+		}
+		return !pending[c.ID] || c.Status != "reapplied"
+	})
+	s.record(r, "cluster.conflict.reapply_all", "conflicts", audit.Success, map[string]any{"count": n, "left": left, "changes": conflictNames(after)})
+	writeJSON(w, http.StatusOK, map[string]int{"reapplied": n, "left": left})
 }
 
 func (s *Server) dismissAllConflicts(w http.ResponseWriter, r *http.Request) {

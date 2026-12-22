@@ -4,13 +4,17 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vishvananda/netlink"
 
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
@@ -249,6 +253,22 @@ func (s *Server) clientNames(ctx context.Context, clients []stats.Count) map[str
 	return s.hostNames(ctx, want)
 }
 
+// neighbors reads the neighbor table (NDP) of the host: the MAC addresses
+// that answer for each IPv6 address (tests replace it).
+var neighbors = func() map[netip.Addr][]string {
+	out := map[netip.Addr][]string{}
+	list, err := netlink.NeighList(0, netlink.FAMILY_V6)
+	if err != nil {
+		return out // no table: nothing to compare with
+	}
+	for _, n := range list {
+		if a, ok := netip.AddrFromSlice(n.IP); ok && len(n.HardwareAddr) == 6 && n.State&(netlink.NUD_FAILED|netlink.NUD_INCOMPLETE) == 0 {
+			out[a] = append(out[a], n.HardwareAddr.String())
+		}
+	}
+	return out
+}
+
 // hostNames maps the wanted IP addresses to the name of the device: the one
 // given by a user (page Appareils), else the host name of its active DHCP
 // lease. Addresses without a name are left out.
@@ -258,10 +278,22 @@ func (s *Server) hostNames(ctx context.Context, want map[string]bool) map[string
 		return out
 	}
 	names := s.deviceNames(ctx)
+	var seen map[netip.Addr][]string
+	guessed := map[string]bool{} // named after the MAC address written in the IP
 	for ip := range want {
 		n := names[ip]
 		if a, err := netip.ParseAddr(ip); n == "" && err == nil {
-			n = names[devices.MACOf(a)]
+			// The MAC address written in an IPv6 address is only what the host
+			// chose to write: not when the network shows another one.
+			if mac := devices.MACOf(a); names[mac] != "" {
+				if seen == nil {
+					seen = neighbors()
+				}
+				if macs := seen[a]; len(macs) == 0 || slices.Contains(macs, mac) {
+					n = names[mac]
+					guessed[ip] = n != ""
+				}
+			}
 		}
 		if n != "" {
 			out[ip] = n
@@ -272,6 +304,9 @@ func (s *Server) hostNames(ctx context.Context, want map[string]bool) map[string
 	}
 	now := time.Now()
 	lease := func(ip, mac, hostname string) {
+		if guessed[ip] && mac != "" {
+			delete(out, ip) // the lease tells the MAC address
+		}
 		if n := cmp.Or(names[mac], out[ip], hostname); want[ip] && n != "" {
 			out[ip] = n
 		}
@@ -290,7 +325,7 @@ func (s *Server) hostNames(ctx context.Context, want map[string]bool) map[string
 }
 
 func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request) {
-	d, err := s.buildDashboard(r)
+	d, err := s.sharedDashboard(r, 0)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -300,6 +335,12 @@ func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request) {
 
 // events streams the dashboard every 2 s and lease changes (SSE).
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	done, ok := s.streams.open(current(r).User.ID)
+	if !ok {
+		writeProblem(w, Problem{Type: TRateLimited, Status: http.StatusTooManyRequests, Detail: errTooManyStreams.Error(), RetryAfter: 60})
+		return
+	}
+	defer done()
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
@@ -326,8 +367,6 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		lastLeases = s.dhcp.Engine.Version()
 	}
 	lastPing := time.Now()
-	// Sessions end: re-check the caller every minute.
-	recheck := time.Now()
 	for first := true; ; first = false {
 		if !first {
 			select {
@@ -338,13 +377,17 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			case <-tick.C:
 			}
 		}
-		if time.Since(recheck) > time.Minute {
-			recheck = time.Now()
+		// The session or the token may have ended, or the network may no
+		// longer be allowed.
+		if !first {
+			if !s.addressAllowed(r) {
+				return
+			}
 			if p, err := s.authenticate(r); err != nil || p == nil {
 				return
 			}
 		}
-		d, err := s.buildDashboard(r)
+		d, err := s.sharedDashboard(r, 1500*time.Millisecond)
 		if err == nil && !send("dashboard", d) {
 			return
 		}
@@ -374,6 +417,15 @@ func parseTime(v string) (time.Time, error) {
 	return time.Parse(time.RFC3339, v)
 }
 
+// failSearch is fail for a log search: one that took too long is not an
+// internal error.
+func (s *Server) failSearch(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, querylog.ErrSlowSearch) {
+		err = clientError{status: http.StatusServiceUnavailable, typ: TRateLimited, msg: "Recherche trop longue : choisissez une période plus courte ou un filtre plus précis."}
+	}
+	s.fail(w, r, err)
+}
+
 func (s *Server) dnsLog(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := querylog.DNSFilter{Q: q.Get("q"), Type: q.Get("type"), Rcode: q.Get("rcode"), Source: q.Get("source")}
@@ -399,9 +451,15 @@ func (s *Server) dnsLog(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, errs)
 		return
 	}
-	items, next, err := s.qlog.DNS(r.Context(), f)
+	leave, err := logGate.enter(r.Context(), gateKey(r))
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	defer leave()
+	items, next, err := s.qlog.DNS(r.Context(), f)
+	if err != nil {
+		s.failSearch(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": s.withClientNames(r.Context(), items), "nextCursor": next})
@@ -446,9 +504,15 @@ func (s *Server) dhcpLog(w http.ResponseWriter, r *http.Request) {
 	}
 	f.Before, _ = strconv.ParseInt(q.Get("before"), 10, 64)
 	f.Limit, _ = strconv.Atoi(q.Get("limit"))
-	items, next, err := s.qlog.DHCP(r.Context(), f)
+	leave, err := logGate.enter(r.Context(), gateKey(r))
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	defer leave()
+	items, next, err := s.qlog.DHCP(r.Context(), f)
+	if err != nil {
+		s.failSearch(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "nextCursor": next})
@@ -498,6 +562,12 @@ func logsWeakened(old, in querylog.Settings) bool {
 }
 
 func (s *Server) logStatus(w http.ResponseWriter, r *http.Request) {
+	leave, err := logGate.enter(r.Context(), gateKey(r)) // counts whole tables
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer leave()
 	st, err := s.qlog.Status(r.Context())
 	if err != nil {
 		s.fail(w, r, err)

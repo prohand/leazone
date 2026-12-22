@@ -28,6 +28,7 @@ import (
 	"github.com/prohand/leazone/internal/notify"
 	"github.com/prohand/leazone/internal/offsite"
 	"github.com/prohand/leazone/internal/querylog"
+	"github.com/prohand/leazone/internal/ratelimit"
 	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
 	"github.com/prohand/leazone/internal/sysconf"
@@ -88,6 +89,11 @@ type Server struct {
 	dhcp6     *dhcp6.Server
 	setupMu   sync.Mutex
 	hasUsers  atomic.Bool
+
+	streams eventStreams
+	dash    sharedDash
+	// perUser and selfUser bound the changes of one user (see tooFast).
+	perUser, selfUser *ratelimit.Limiter[string]
 }
 
 // Route documents a registered endpoint (used by the OpenAPI coverage test).
@@ -145,6 +151,8 @@ func New(d Deps) *Server {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
 	}
 	s.stopping = make(chan struct{})
+	s.perUser = ratelimit.New[string](userRate, userBurst, 10000)
+	s.selfUser = ratelimit.New[string](selfRate, selfBurst, 10000)
 	s.history = d.History
 	s.devices = d.Devices
 	s.dhcp6 = d.DHCP6
@@ -172,6 +180,7 @@ func (s *Server) Handler() http.Handler {
 	h = s.clientInfo(h)
 	h = securityHeaders(h)
 	h = s.recoverer(h)
+	h = writeDeadlines(h)
 	return h
 }
 
@@ -184,8 +193,11 @@ func (s *Server) ListenAndServe(ctx context.Context, ln net.Listener) error {
 		ReadTimeout:       60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
+		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: maxHTTPStreams, WriteByteTimeout: writeTimeout},
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
 	}
+	limited := limitConns(ln, func(ip netip.Addr) bool { return inPrefixes(ip, s.cfg.Proxies()) })
+	srv.ConnState = limited.connState
 	srv.RegisterOnShutdown(func() { s.stopOnce.Do(func() { close(s.stopping) }) })
 	// ServeTLS returns as soon as Shutdown starts: wait for the end of the
 	// grace period (requests in progress) before returning.
@@ -197,7 +209,7 @@ func (s *Server) ListenAndServe(ctx context.Context, ln net.Listener) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	err := srv.ServeTLS(ln, "", "")
+	err := srv.ServeTLS(limited, "", "")
 	if err == http.ErrServerClosed {
 		<-stopped
 		return nil
@@ -343,11 +355,18 @@ func hostOnly(h string) string {
 	return strings.ToLower(strings.Trim(h, "[]"))
 }
 
+// addressAllowed tells whether the client is in the networks allowed to use
+// the interface.
+func (s *Server) addressAllowed(r *http.Request) bool {
+	nets := s.auth.Security().AllowedNetworks()
+	return len(nets) == 0 || inPrefixes(client(r).IP, nets)
+}
+
 // allowList enforces the optional UI/API network allow-list (/health excluded).
 func (s *Server) allowList(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/health" {
-			if nets := s.auth.Security().AllowedNetworks(); len(nets) > 0 && !inPrefixes(client(r).IP, nets) {
+			if !s.addressAllowed(r) {
 				http.Error(w, "Accès refusé depuis cette adresse IP.", http.StatusForbidden)
 				return
 			}

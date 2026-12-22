@@ -53,12 +53,66 @@ func hashToken(t string) string {
 	return base64.RawURLEncoding.EncodeToString(h[:])
 }
 
-// CreateSession starts a session and returns the cookie value.
-func (s *Service) CreateSession(ctx context.Context, userID string, level Level, ip, ua string) (string, *Session, error) {
-	return s.createSession(ctx, userID, level, "", ip, ua)
+type boundSession struct{}
+
+// WithSession binds the credentials added with the returned context (API
+// token, passkey, TOTP) to the session that asks for them: the client
+// chooses when the body of its request ends, and a password or MFA reset may
+// have closed the session meanwhile.
+func WithSession(ctx context.Context, se *Session) context.Context {
+	return context.WithValue(ctx, boundSession{}, se)
 }
 
-func (s *Service) createSession(ctx context.Context, userID string, level Level, via, ip, ua string) (string, *Session, error) {
+// bindCredential refuses (ErrNoSession) a credential of userID whose session
+// is over (see WithSession). A credential added in the forced setup ends the
+// other unfinished logins of the account: they were opened without it. It
+// runs in the transaction that stores the credential.
+func (s *Service) bindCredential(ctx context.Context, tx *sql.Tx, userID string) error {
+	se, _ := ctx.Value(boundSession{}).(*Session)
+	if se == nil {
+		return nil
+	}
+	var live bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id_hash = ? AND user_id = ? AND revoked_at IS NULL)`,
+		se.IDHash, userID).Scan(&live); err != nil {
+		return err
+	}
+	if !live {
+		return ErrNoSession
+	}
+	if se.Level != LevelMFASetup {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id_hash != ? AND auth_level != ? AND revoked_at IS NULL`,
+		s.Now().UnixMilli(), userID, se.IDHash, LevelFull)
+	return err
+}
+
+// CreateSession starts a session and returns the cookie value.
+func (s *Service) CreateSession(ctx context.Context, userID string, level Level, ip, ua string) (string, *Session, error) {
+	return s.createSession(ctx, userID, level, "", ip, ua, nil)
+}
+
+// CreateLoginSession is CreateSession after a login as u: refused
+// (ErrInvalidCredentials) when the account was disabled or its password
+// changed since u was read.
+func (s *Service) CreateLoginSession(ctx context.Context, u *User, level Level, ip, ua string) (string, *Session, error) {
+	return s.createSession(ctx, u.ID, level, "", ip, ua, func(tx *sql.Tx) error {
+		var same bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled = 0 AND password_hash = ?)`,
+			u.ID, u.PasswordHash).Scan(&same); err != nil {
+			return err
+		}
+		if !same {
+			return ErrInvalidCredentials
+		}
+		return nil
+	})
+}
+
+// createSession stores a new session, unless check (nil = none), run in the
+// same transaction, refuses it.
+func (s *Service) createSession(ctx context.Context, userID string, level Level, via, ip, ua string, check func(*sql.Tx) error) (string, *Session, error) {
 	token := base64.RawURLEncoding.EncodeToString(randomBytes(32))
 	now := s.Now()
 	exp := now.Add(time.Duration(s.Security().SessionMaxHours) * time.Hour)
@@ -71,9 +125,17 @@ func (s *Service) createSession(ctx context.Context, userID string, level Level,
 	sess := &Session{IDHash: hashToken(token), PublicID: ids.New(), UserID: userID, Level: level,
 		CSRF: base64.RawURLEncoding.EncodeToString(randomBytes(24)), CreatedAt: now, LastSeenAt: now,
 		ExpiresAt: exp, IP: ip, UserAgent: ua, Via: via}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(id_hash, public_id, user_id, auth_level, csrf_token, created_at,
-		last_seen_at, expires_at, ip, user_agent, login_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		sess.IDHash, sess.PublicID, userID, level, sess.CSRF, now.UnixMilli(), now.UnixMilli(), exp.UnixMilli(), ip, ua, via)
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if check != nil {
+			if err := check(tx); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO sessions(id_hash, public_id, user_id, auth_level, csrf_token, created_at,
+			last_seen_at, expires_at, ip, user_agent, login_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			sess.IDHash, sess.PublicID, userID, level, sess.CSRF, now.UnixMilli(), now.UnixMilli(), exp.UnixMilli(), ip, ua, via)
+		return err
+	})
 	if err != nil {
 		return "", nil, err
 	}
@@ -285,9 +347,10 @@ func (s *Service) ListSessions(ctx context.Context, userID string) ([]*Session, 
 	return out, rows.Err()
 }
 
-// PurgeSessions deletes sessions that ended more than a day ago.
+// PurgeSessions deletes sessions expired for more than a day. A revoked one is
+// kept until then: a node cut off meanwhile still has it, not revoked.
 func (s *Service) PurgeSessions(ctx context.Context) error {
 	cut := s.Now().Add(-24 * time.Hour).UnixMilli()
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ? OR revoked_at < ?`, cut, cut)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, cut)
 	return err
 }

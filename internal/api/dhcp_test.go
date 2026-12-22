@@ -421,4 +421,52 @@ func TestReservationBootNeedsConfigWrite(t *testing.T) {
 	}
 	boot["bootFile"] = "other.efi"
 	op.expect("PUT", "/api/v1/dhcp/reservations/"+res.ID, boot, 403, TForbidden)
+	// Nor give them to another device; the same one written otherwise, on
+	// another address, is fine.
+	boot["bootFile"] = "evil.efi"
+	boot["mac"] = "02:00:00:00:00:0a"
+	op.expect("PUT", "/api/v1/dhcp/reservations/"+res.ID, boot, 403, TForbidden)
+	boot["mac"], boot["clientId"] = "02:00:00:00:00:09", "01:02"
+	op.expect("PUT", "/api/v1/dhcp/reservations/"+res.ID, boot, 403, TForbidden)
+	boot["mac"], boot["clientId"], boot["ip"] = "02-00-00-00-00-09", "", "10.20.0.10"
+	if s := op.do("PUT", "/api/v1/dhcp/reservations/"+res.ID, boot, nil); s != 200 {
+		t.Fatalf("operator moves the address: %d", s)
+	}
+	boot["mac"] = "02:00:00:00:00:0a"
+	if s := c.do("PUT", "/api/v1/dhcp/reservations/"+res.ID, boot, nil); s != 200 {
+		t.Fatalf("admin changes the device: %d", s)
+	}
+	// An address of this server is not reserved.
+	op.expect("POST", "/api/v1/dhcp/reservations", map[string]any{"scopeId": sc.ID, "mac": "02:00:00:00:00:0d", "ip": "10.20.0.2"}, 422, TValidation)
+	// Without boot settings, the operator may.
+	plain := map[string]any{"scopeId": sc.ID, "mac": "02:00:00:00:00:0b", "ip": "10.20.0.11"}
+	if s := op.do("POST", "/api/v1/dhcp/reservations", plain, &res); s != 201 {
+		t.Fatalf("operator create: %d", s)
+	}
+	plain["mac"] = "02:00:00:00:00:0c"
+	if s := op.do("PUT", "/api/v1/dhcp/reservations/"+res.ID, plain, nil); s != 200 {
+		t.Fatalf("operator changes the device: %d", s)
+	}
+}
+
+// The name of a lease was chosen by the client: the reservation made from it
+// only takes the one that the DNS registration accepted.
+func TestLeaseHostname(t *testing.T) {
+	for _, c := range []struct {
+		host, dns string
+		registers bool
+		want      string
+	}{
+		{"pc", "pc.lan.", true, "pc"},
+		{"nas", "", true, ""},
+		{"nas", "pc.lan.", true, ""},
+		{"wpad", "wpad.lan.", true, ""},
+		{"pc", "", false, "pc"},
+		{"WPAD", "", false, ""},
+		{"", "", true, ""},
+	} {
+		if got := leaseHostname(c.host, c.dns, c.registers); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
 }

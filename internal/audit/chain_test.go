@@ -421,3 +421,23 @@ func TestPurgeAnchorIsSigned(t *testing.T) {
 	}
 	mustVerify(t, l)
 }
+
+// Over maxEntries, the oldest entries go early and the chain stays valid.
+func TestPurgeOverMaxEntries(t *testing.T) {
+	defer func(n int) { maxEntries = n }(maxEntries)
+	maxEntries = 10
+	db := testDB(t)
+	box, _ := secrets.NewBox(secrets.NewDEK())
+	l, _ := keyedLog(t, db, "n1", box)
+	start := time.Now().Add(-time.Hour)
+	for i := 0; i < 25; i++ {
+		l.Record(context.Background(), Entry{TS: start.Add(time.Duration(i) * time.Second), Action: "x"})
+	}
+	n, err := l.Purge(context.Background(), 24*time.Hour)
+	if err != nil || n != 15 {
+		t.Fatalf("purged %d: %v", n, err)
+	}
+	if rep := mustVerify(t, l); rep.Checked != 10 {
+		t.Fatalf("%d entries left", rep.Checked)
+	}
+}

@@ -1,6 +1,7 @@
 package dnssrv
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -181,11 +182,11 @@ func TestVerifySetBudget(t *testing.T) {
 		return s
 	}
 	v := newValidator(nil, nil)
-	keys := []*dns.DNSKEY{k.DNSKEY}
-	if v.verifySet(set(3), "maison.lan.", keys) == nil {
+	keys := zoneKeys([]*dns.DNSKEY{k.DNSKEY})
+	if v.verifySet(context.Background(), set(3), "maison.lan.", keys) == nil {
 		t.Fatal("valid signature after 3 bad ones refused")
 	}
-	if v.verifySet(set(maxVerifyPerSet+2), "maison.lan.", keys) != nil {
+	if v.verifySet(context.Background(), set(maxVerifyPerSet+2), "maison.lan.", keys) != nil {
 		t.Fatal("signature checks not bounded")
 	}
 }

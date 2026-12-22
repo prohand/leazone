@@ -59,11 +59,13 @@ func TestBackupRestore(t *testing.T) {
 
 	c.expect("POST", "/api/v1/backup", map[string]string{"password": "court"}, 422, TValidation)
 	status, file := downloadBackup(t, c, pw)
-	if status != 200 || !strings.Contains(file, "format: leazone-backup/1") || !strings.Contains(file, "maison.lan") {
+	if status != 200 || !strings.Contains(file, "format: leazone-backup/2") {
 		t.Fatalf("backup: %d\n%.400s", status, file)
 	}
-	if strings.Contains(file, secret) {
-		t.Fatal("TOTP secret in clear in the backup")
+	for _, v := range []string{secret, "maison.lan", "lecteur", "argon2id$"} {
+		if strings.Contains(file, v) {
+			t.Fatalf("%q in clear in the backup", v)
+		}
 	}
 
 	// Changes after the backup.
@@ -79,8 +81,13 @@ func TestBackupRestore(t *testing.T) {
 
 	// Wrong password, tampered file, dry run.
 	c.expect("POST", "/api/v1/restore", map[string]any{"password": "mauvais mot de passe", "content": file}, 422, TValidation)
-	tampered := strings.Replace(file, "192.168.20.5", "192.168.20.6", 1)
-	c.expect("POST", "/api/v1/restore", map[string]any{"password": pw, "content": tampered}, 422, TValidation)
+	for _, tampered := range []string{
+		strings.Replace(file, "createdAt: 20", "createdAt: 21", 1), // another date
+		strings.Replace(file, "node: ", "node: x", 1),
+		strings.Replace(file, "data: |\n  ", "data: |\n  AAAA", 1),
+	} {
+		c.expect("POST", "/api/v1/restore", map[string]any{"password": pw, "content": tampered}, 422, TValidation)
+	}
 	c.expect("POST", "/api/v1/restore", map[string]any{"password": pw, "content": "hello: world"}, 422, TValidation)
 	var res struct {
 		DryRun bool

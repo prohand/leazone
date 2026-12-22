@@ -1,19 +1,14 @@
-// Package backup writes the whole configuration to one YAML file and
-// restores it. Secret columns (TOTP secrets, DNSSEC and TLS private keys)
-// stay encrypted with the data key; the data key itself is encrypted with
-// a key derived from the backup password (Argon2id). An HMAC over the
-// tables, keyed by the data key, detects any change to the file.
+// Package backup writes the whole configuration to one file and restores it.
+// The tables and the data key are encrypted together with a random key, which
+// is encrypted with a key derived from the backup password (Argon2id). The
+// secret columns (TOTP secrets, DNSSEC and TLS private keys) are also sealed
+// with the data key inside. See format.go.
 package backup
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,17 +19,11 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/argon2"
-	"gopkg.in/yaml.v3"
-
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
 	"github.com/prohand/leazone/internal/version"
 )
-
-// Format identifies the file format.
-const Format = "leazone-backup/1"
 
 // MinPassword is the minimum password length.
 const MinPassword = 12
@@ -47,28 +36,6 @@ var (
 	ErrShort       = fmt.Errorf("mot de passe trop court (%d caractères minimum)", MinPassword)
 	ErrNoAdmin     = errors.New("la sauvegarde ne contient aucun administrateur actif : restauration refusée")
 )
-
-// KDF parameters (stored in the file so they can evolve).
-type KDF struct {
-	Name      string `yaml:"name"`
-	Time      uint32 `yaml:"time"`
-	MemoryKiB uint32 `yaml:"memoryKiB"`
-	Threads   uint8  `yaml:"threads"`
-	Salt      string `yaml:"salt"`
-}
-
-// File is the backup document.
-type File struct {
-	Format    string                      `yaml:"format"`
-	Version   string                      `yaml:"version"`
-	Schema    int                         `yaml:"schema"`
-	CreatedAt time.Time                   `yaml:"createdAt"`
-	Node      string                      `yaml:"node"`
-	KDF       KDF                         `yaml:"kdf"`
-	Key       string                      `yaml:"key"` // data key, AES-GCM with the password key
-	MAC       string                      `yaml:"mac"` // HMAC-SHA256 of the tables (data key)
-	Tables    map[string][]map[string]any `yaml:"tables"`
-}
 
 // Service makes and restores backups.
 type Service struct {
@@ -94,70 +61,6 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// Bounds of the KDF parameters read from a file: a crafted file must not
-// make the server spend gigabytes or minutes (even for a dry run).
-const (
-	maxKDFTime      = 10
-	maxKDFMemoryKiB = 256 << 10 // 256 MiB
-	maxKDFThreads   = 16
-)
-
-func deriveKey(password string, k KDF) ([]byte, error) {
-	salt, err := base64.StdEncoding.DecodeString(k.Salt)
-	if err != nil || k.Name != "argon2id" || k.Time == 0 || k.MemoryKiB < 8 || k.Threads == 0 ||
-		k.MemoryKiB > maxKDFMemoryKiB || k.Time > maxKDFTime || k.Threads > maxKDFThreads {
-		return nil, ErrFormat
-	}
-	return argon2.IDKey([]byte(password), salt, k.Time, k.MemoryKiB, k.Threads, 32), nil
-}
-
-// tablesMAC authenticates the tables with a key derived from the DEK.
-func tablesMAC(dek []byte, tables map[string][]map[string]any) (string, error) {
-	names := make([]string, 0, len(tables))
-	for n := range tables {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	mk := hmac.New(sha256.New, dek)
-	mk.Write([]byte("leazone-backup-mac"))
-	m := hmac.New(sha256.New, mk.Sum(nil))
-	for _, n := range names {
-		b, err := json.Marshal(normalizeRows(tables[n]))
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(m, "%s\n%s\n", n, b)
-	}
-	return base64.StdEncoding.EncodeToString(m.Sum(nil)), nil
-}
-
-// normalizeRows makes values stable across JSON and YAML (numbers as
-// int64 or float64, the rest as is).
-func normalizeRows(rows []map[string]any) []map[string]any {
-	out := make([]map[string]any, len(rows))
-	for i, r := range rows {
-		m := make(map[string]any, len(r))
-		for k, v := range r {
-			switch x := v.(type) {
-			case json.Number:
-				if n, err := x.Int64(); err == nil {
-					v = n
-				} else {
-					f, _ := x.Float64()
-					v = f
-				}
-			case int:
-				v = int64(x)
-			case uint64:
-				v = int64(x)
-			}
-			m[k] = v
-		}
-		out[i] = m
-	}
-	return out
-}
-
 // Create returns the backup file of the current configuration.
 func (s *Service) Create(ctx context.Context, password string) ([]byte, error) {
 	if len([]rune(password)) < MinPassword {
@@ -170,57 +73,17 @@ func (s *Service) Create(ctx context.Context, password string) ([]byte, error) {
 	if err := s.dropUsedCodes(ctx, tables); err != nil {
 		return nil, err
 	}
-	for n, rows := range tables {
-		tables[n] = normalizeRows(rows)
-	}
 	schema, err := s.DB.SchemaVersion(ctx)
 	if err != nil {
-		return nil, err
-	}
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
 		return nil, err
 	}
 	t, m := s.Time, s.MemoryKiB
 	if t == 0 {
 		t, m = 3, 64*1024
 	}
-	kdf := KDF{Name: "argon2id", Time: t, MemoryKiB: m, Threads: 4, Salt: base64.StdEncoding.EncodeToString(salt)}
-	key, err := deriveKey(password, kdf)
-	if err != nil {
-		return nil, err
-	}
-	dek := s.Box.Key()
-	sealed, err := seal(key, dek)
-	if err != nil {
-		return nil, err
-	}
-	mac, err := tablesMAC(dek, tables)
-	if err != nil {
-		return nil, err
-	}
-	f := File{Format: Format, Version: version.Version, Schema: schema, CreatedAt: s.now().UTC().Truncate(time.Second),
-		Node: s.Node, KDF: kdf, Key: sealed, MAC: mac, Tables: tables}
-	body, err := encodeFile(&f)
-	if err != nil {
-		return nil, err
-	}
-	// The file must read back to the same tables: a backup that cannot be
-	// restored must fail now, not on the day it is needed.
-	var back File
-	if err := yaml.Unmarshal(body, &back); err != nil {
-		return nil, fmt.Errorf("sauvegarde illisible après écriture (%v) : signalez ce problème", err)
-	}
-	for n, rows := range back.Tables {
-		back.Tables[n] = normalizeRows(rows)
-	}
-	if again, err := tablesMAC(dek, back.Tables); err != nil || again != mac {
-		return nil, errors.New("la sauvegarde relue ne correspond pas aux données : signalez ce problème")
-	}
-	head := fmt.Sprintf("# Sauvegarde Leazone du %s (nœud %s).\n# Restauration : Paramètres > Sauvegarde, ou « leazone restore <fichier> ».\n"+
-		"# Les secrets sont chiffrés ; sans le mot de passe ce fichier ne peut pas être restauré.\n",
-		f.CreatedAt.Format("2006-01-02 15:04 UTC"), s.Node)
-	return append([]byte(head), body...), nil
+	h := header{Format: Format, Version: version.Version, Schema: schema, CreatedAt: s.now().UTC().Truncate(time.Second),
+		Node: s.Node, KDF: KDF{Name: "argon2id", Time: t, MemoryKiB: m, Threads: 4}}
+	return encode(h, password, s.Box.Key(), tables)
 }
 
 // dropUsedCodes removes the recovery codes already used from an export: their
@@ -237,99 +100,6 @@ func (s *Service) dropUsedCodes(ctx context.Context, tables map[string][]map[str
 	return nil
 }
 
-// encodeFile writes f as YAML. Strings with a line break, a tab or leading
-// or trailing white space are written double-quoted: yaml.v3 writes some of
-// them as literal blocks that it cannot read back (e.g. a PEM certificate
-// starting with an empty line, or a comment starting with a tab). Node.Encode
-// itself re-reads its output, so these strings are first replaced by unique
-// placeholders, then put back in the node tree with the double-quoted style.
-func encodeFile(f *File) ([]byte, error) {
-	tok := make([]byte, 12)
-	if _, err := rand.Read(tok); err != nil {
-		return nil, err
-	}
-	prefix := "leazone-placeholder-" + base64.RawURLEncoding.EncodeToString(tok) + "-"
-	awkward := map[string]string{}
-	cp := *f
-	cp.Tables = make(map[string][]map[string]any, len(f.Tables))
-	for name, rows := range f.Tables {
-		out := make([]map[string]any, len(rows))
-		for i, r := range rows {
-			m := make(map[string]any, len(r))
-			for k, v := range r {
-				if str, ok := v.(string); ok && needsQuotes(str) {
-					ph := fmt.Sprintf("%s%d", prefix, len(awkward))
-					awkward[ph] = str
-					v = ph
-				}
-				m[k] = v
-			}
-			out[i] = m
-		}
-		cp.Tables[name] = out
-	}
-	var n yaml.Node
-	if err := n.Encode(&cp); err != nil {
-		return nil, err
-	}
-	var restore func(n *yaml.Node)
-	restore = func(n *yaml.Node) {
-		if n.Kind == yaml.ScalarNode {
-			if str, ok := awkward[n.Value]; ok {
-				n.Value, n.Tag, n.Style = str, "!!str", yaml.DoubleQuotedStyle
-			}
-		}
-		for _, c := range n.Content {
-			restore(c)
-		}
-	}
-	restore(&n)
-	return yaml.Marshal(&n)
-}
-
-func needsQuotes(s string) bool {
-	return s != strings.TrimSpace(s) || strings.ContainsAny(s, "\n\r\t")
-}
-
-func seal(key, plain []byte) (string, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", err
-	}
-	g, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, g.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(g.Seal(nonce, nonce, plain, []byte("leazone-backup-dek"))), nil
-}
-
-func open(key []byte, sealed string) ([]byte, error) {
-	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil {
-		return nil, ErrFormat
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	g, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) < g.NonceSize() {
-		return nil, ErrFormat
-	}
-	pt, err := g.Open(nil, raw[:g.NonceSize()], raw[g.NonceSize():], []byte("leazone-backup-dek"))
-	if err != nil {
-		return nil, ErrPassword
-	}
-	return pt, nil
-}
-
 // Result describes a (checked or applied) restore.
 type Result struct {
 	DryRun    bool           `json:"dryRun"`
@@ -343,8 +113,33 @@ type Result struct {
 	// TSIGKeys names the TSIG keys of the backup not restored: deleted here
 	// since.
 	TSIGKeys []string `json:"tsigKeys"`
+	// TSIGScopes names the TSIG keys that keep their current zones, names
+	// and types, which differ from those of the backup.
+	TSIGScopes []string `json:"tsigScopes"`
+	// Settings lists the access settings (repl.AccessSettings) that keep
+	// their current value, which differs from the one of the backup.
+	Settings []string `json:"settings"`
+	// Transfers names the zones whose right to be copied is not the one of
+	// the backup: the current one, or none for a zone deleted since.
+	Transfers []string `json:"transfers"`
+	// Tokens lists the API tokens of the backup that work again here: only
+	// on another installation than the one of the backup, which cannot tell
+	// whether they were revoked since.
+	Tokens []Token `json:"tokens"`
+	// OldFormat: the date, node and version come from a file whose header is
+	// not protected (made by Leazone 1.7.1 or before).
+	OldFormat bool `json:"oldFormat"`
 	// KeyChanged: the data key of the backup replaced the current one.
 	KeyChanged bool `json:"-"`
+}
+
+// Token is an API token brought back by a restore.
+type Token struct {
+	ID        string    `json:"id"`
+	Username  string    `json:"username"`
+	Name      string    `json:"name"`
+	Scope     string    `json:"scope"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // UserChange is an account the restore did not copy as is from the backup.
@@ -355,11 +150,19 @@ type UserChange struct {
 	// restored disabled, without API tokens (sessions are always revoked).
 	Disabled bool `json:"disabled"`
 	// Kept lists the local values kept because they are more recent or more
-	// restrictive than the backup: "password", "disabled", "role".
+	// restrictive than the backup: "password", "disabled", "role", "factors"
+	// (TOTP, passkeys and recovery codes).
 	Kept []string `json:"kept"`
 }
 
-// Summary describes the account and key changes in one sentence (empty: none).
+// settingLabels name the access settings in Summary.
+var settingLabels = map[string]string{
+	"sso": "connexion SSO", "security": "sécurité", "backup_destinations": "destinations des sauvegardes",
+	"general": "général (adresse publique, proxys de confiance, mot de passe des sauvegardes)",
+}
+
+// Summary describes in one sentence what is not restored as it is in the
+// backup, and what deserves a check (empty: nothing).
 func (r *Result) Summary() string {
 	var gone, kept []string
 	for _, u := range r.Users {
@@ -379,45 +182,30 @@ func (r *Result) Summary() string {
 	if len(r.TSIGKeys) > 0 {
 		out = append(out, "clés TSIG supprimées depuis la sauvegarde, non restaurées : "+strings.Join(r.TSIGKeys, ", "))
 	}
+	if len(r.TSIGScopes) > 0 {
+		out = append(out, "clés TSIG dont les droits actuels sont gardés : "+strings.Join(r.TSIGScopes, ", "))
+	}
+	if len(r.Settings) > 0 {
+		var names []string
+		for _, k := range r.Settings {
+			names = append(names, settingLabels[k])
+		}
+		out = append(out, "réglages d'accès actuels gardés : "+strings.Join(names, ", "))
+	}
+	if len(r.Transfers) > 0 {
+		out = append(out, "zones dont le droit de copie n'est pas celui de la sauvegarde (droit actuel gardé, aucun pour une zone supprimée depuis) : "+strings.Join(r.Transfers, ", "))
+	}
+	if len(r.Tokens) > 0 {
+		var names []string
+		for _, t := range r.Tokens {
+			names = append(names, t.Name+" ("+t.Username+")")
+		}
+		out = append(out, "jetons d'API de la sauvegarde actifs sur cette installation, à révoquer s'ils l'avaient été depuis : "+strings.Join(names, ", "))
+	}
+	if r.OldFormat {
+		out = append(out, "ancien format de sauvegarde : la date, le nœud et la version affichés ne sont pas protégés contre une modification du fichier")
+	}
 	return strings.Join(out, " ; ")
-}
-
-// Open checks a backup file with its password and returns its content and
-// data key.
-func (s *Service) Open(ctx context.Context, data []byte, password string) (*File, []byte, error) {
-	var f File
-	if err := yaml.Unmarshal(data, &f); err != nil || f.Format != Format {
-		return nil, nil, ErrFormat
-	}
-	schema, err := s.DB.SchemaVersion(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if f.Schema > schema {
-		return nil, nil, ErrNewerSchema
-	}
-	key, err := deriveKey(password, f.KDF)
-	if err != nil {
-		return nil, nil, err
-	}
-	dek, err := open(key, f.Key)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(dek) != 32 {
-		return nil, nil, ErrFormat
-	}
-	for n, rows := range f.Tables {
-		f.Tables[n] = normalizeRows(rows)
-	}
-	mac, err := tablesMAC(dek, f.Tables)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !hmac.Equal([]byte(mac), []byte(f.MAC)) {
-		return nil, nil, ErrPassword
-	}
-	return &f, dek, nil
 }
 
 // Restore replaces the configuration with the backup (dryRun: check only).
@@ -432,26 +220,28 @@ func (s *Service) Open(ctx context.Context, data []byte, password string) (*File
 //     the local password is kept when it was changed after the backup, and
 //     the local disabled flag and role when they are more restrictive (see
 //     mergeUsers). Result.Users lists these accounts;
-//   - in the same case, a TSIG key deleted here since the backup is not
-//     restored (Result.TSIGKeys);
+//   - in the same case, what decides who may enter or copy data keeps its
+//     current value (see keepLocal): second factors, access settings, rights
+//     of the TSIG keys and transfer rules of the zones. A TSIG key deleted
+//     here since the backup is not restored (Result.TSIGKeys);
 //   - for users that exist on this node, API tokens that are not active here
-//     (revoked or deleted since the backup) stay revoked; tokens of users that
-//     only exist in the backup (restore on a new install) keep working;
-//   - for users that exist on this node, second factors that this node no
-//     longer has (deleted passkey, disabled or replaced TOTP, recovery codes
-//     regenerated or reset, whose usage records are gone) and SSO links that
-//     were removed here are dropped. Users
-//     that only exist in the backup (restore on a new install) keep theirs.
+//     (revoked or deleted since the backup) stay revoked, and SSO links that
+//     were removed here are dropped.
+//
+// On a new installation (none of this is known) everything in the backup
+// works again: this is the disaster recovery case. The active API tokens are
+// listed (Result.Tokens), for the administrator to revoke.
 func (s *Service) Restore(ctx context.Context, data []byte, password string, dryRun bool) (*Result, error) {
 	f, dek, err := s.Open(ctx, data, password)
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{DryRun: dryRun, CreatedAt: f.CreatedAt, Version: f.Version, Node: f.Node, Tables: map[string]int{}}
+	res := &Result{DryRun: dryRun, CreatedAt: f.CreatedAt, Version: f.Version, Node: f.Node, Tables: map[string]int{},
+		TSIGKeys: []string{}, TSIGScopes: []string{}, Settings: []string{}, Transfers: []string{}, Tokens: []Token{},
+		OldFormat: f.Format == formatV1, KeyChanged: !hmac.Equal(dek, s.Box.Key())}
 	known := map[string]bool{}
 	for _, n := range s.Repl.ConfigTableNames() {
 		known[n] = true
-		res.Tables[n] = len(f.Tables[n])
 	}
 	for n := range f.Tables {
 		if !known[n] {
@@ -464,10 +254,8 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 	}
 	// Same data key: a backup of this installation, even when every
 	// account was deleted and recreated since (it must not bring them back).
-	same := sameInstall(f.Tables["users"], local.accounts, hmac.Equal(dek, s.Box.Key()))
+	same := sameInstall(f.Tables["users"], local.accounts, !res.KeyChanged)
 	res.Users = mergeUsers(f.Tables, local.accounts, s.now(), same)
-	res.Tables["sso_links"] = len(f.Tables["sso_links"])
-	res.TSIGKeys = []string{}
 	if same {
 		f.Tables["tsig_keys"] = slices.DeleteFunc(f.Tables["tsig_keys"], func(r map[string]any) bool {
 			if local.tsig[fmt.Sprint(r["id"])] {
@@ -476,7 +264,14 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 			res.TSIGKeys = append(res.TSIGKeys, fmt.Sprint(r["name"]))
 			return true
 		})
-		res.Tables["tsig_keys"] = len(f.Tables["tsig_keys"])
+		if err := s.keepLocal(ctx, f.Tables, local, dek, res); err != nil {
+			return nil, err
+		}
+	} else {
+		res.Tokens = activeTokensOf(f.Tables, s.now())
+	}
+	for n := range known {
+		res.Tables[n] = len(f.Tables[n])
 	}
 	// Nobody could administer the restored configuration.
 	if !hasActiveAdmin(f.Tables["users"]) {
@@ -492,7 +287,6 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 		}
 		return res, nil
 	}
-	res.KeyChanged = !hmac.Equal(dek, s.Box.Key())
 	// Seal and Open wait from the end of the restore transaction until the
 	// new key is in place: nothing is encrypted with the old key in between.
 	var swap func(key []byte) error
@@ -644,15 +438,12 @@ func mergeUsers(tables map[string][]map[string]any, local map[string]account, no
 	return changes
 }
 
-// factors lists the accounts and second factors present on this node before
-// a restore.
+// factors lists the accounts and the access present on this node before a
+// restore.
 type factors struct {
 	accounts map[string]account
 	users    map[string]bool
 	tokens   map[string]bool // api_tokens.id, active only
-	passkeys map[string]bool // webauthn_credentials.id
-	totp     map[string]bool // user_id + secret
-	recovery map[string]bool // recovery_codes.id, unused only
 	sso      map[string]bool // sso_links.id (a new link gets a new id)
 	tsig     map[string]bool // tsig_keys.id
 }
@@ -700,9 +491,6 @@ func localFactors(ctx context.Context, db *store.DB) (*factors, error) {
 	}{
 		{`SELECT id FROM users`, &f.users},
 		{`SELECT id FROM api_tokens WHERE revoked_at IS NULL`, &f.tokens},
-		{`SELECT id FROM webauthn_credentials`, &f.passkeys},
-		{`SELECT user_id || ' ' || secret_enc FROM totp`, &f.totp},
-		{`SELECT id FROM recovery_codes c WHERE NOT EXISTS (SELECT 1 FROM recovery_usage u WHERE u.code_id = c.id)`, &f.recovery},
 		{`SELECT id FROM sso_links`, &f.sso},
 		{`SELECT id FROM tsig_keys`, &f.tsig},
 	} {
@@ -743,38 +531,28 @@ func dropRevokedAccess(ctx context.Context, tx *sql.Tx, local *factors, now time
 			return err
 		}
 	}
-	for _, t := range []struct {
-		table, key string
-		keep       map[string]bool
-	}{
-		{"webauthn_credentials", "id", local.passkeys},
-		{"totp", "user_id || ' ' || secret_enc", local.totp},
-		{"recovery_codes", "id", local.recovery},
-		{"sso_links", "id", local.sso},
-	} {
-		rows, err := tx.QueryContext(ctx, `SELECT user_id, `+t.key+` FROM `+t.table)
-		if err != nil {
+	links, err := tx.QueryContext(ctx, `SELECT user_id, id FROM sso_links`)
+	if err != nil {
+		return err
+	}
+	var drop []string
+	for links.Next() {
+		var user, id string
+		if err := links.Scan(&user, &id); err != nil {
+			links.Close()
 			return err
 		}
-		var drop []string
-		for rows.Next() {
-			var user, k string
-			if err := rows.Scan(&user, &k); err != nil {
-				rows.Close()
-				return err
-			}
-			if local.users[user] && !t.keep[k] {
-				drop = append(drop, k)
-			}
+		if local.users[user] && !local.sso[id] {
+			drop = append(drop, id)
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+	}
+	links.Close()
+	if err := links.Err(); err != nil {
+		return err
+	}
+	for _, id := range drop {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sso_links WHERE id = ?`, id); err != nil {
 			return err
-		}
-		for _, k := range drop {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM `+t.table+` WHERE `+t.key+` = ?`, k); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

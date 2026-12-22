@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -94,8 +96,22 @@ func (s *Store) validateReservation(ctx context.Context, in ReservationInput, ex
 	if err != nil {
 		return Reservation{}, err
 	}
-	return checkReservation(sc, newResIndex(list), in, exceptID)
+	r, err := checkReservation(sc, newResIndex(list), in, exceptID)
+	if err == nil && len(list) >= maxReservations && !slices.ContainsFunc(list, func(o *Reservation) bool { return o.ID == exceptID }) {
+		return r, errTooMany
+	}
+	return r, err
 }
+
+// Limits of the reservations: each change is copied to the other node, and
+// all of them are read at each reload.
+const (
+	maxReservations = 5000 // per scope
+	maxDescription  = 500  // characters
+	maxClientID     = 255  // bytes: the longest DHCP option
+)
+
+var errTooMany = ErrConflict{Msg: fmt.Sprintf("%d réservations au plus par étendue", maxReservations)}
 
 // resIndex finds the reservations of one scope by address and client.
 type resIndex struct{ ip, mac, cid map[string]*Reservation }
@@ -127,7 +143,8 @@ func checkReservation(sc *Scope, idx *resIndex, in ReservationInput, exceptID st
 	if r.MAC, err = NormalizeMAC(in.MAC); err != nil {
 		errs["mac"] = err.Error()
 	}
-	if r.ClientID, _, err = NormalizeHex(in.ClientID); err != nil {
+	var cid []byte
+	if r.ClientID, cid, err = NormalizeHex(in.ClientID); err != nil || len(cid) > maxClientID {
 		errs["clientId"] = "identifiant client en hexadécimal (ex : 01:aa:bb:cc:dd:ee:ff)"
 	}
 	if r.MAC == "" && r.ClientID == "" && errs["mac"] == "" {
@@ -147,6 +164,9 @@ func checkReservation(sc *Scope, idx *resIndex, in ReservationInput, exceptID st
 		if r.Hostname == "" {
 			errs["hostname"] = "nom d'hôte invalide"
 		}
+	}
+	if len([]rune(r.Description)) > maxDescription {
+		errs["description"] = "500 caractères max"
 	}
 	r.Boot = validateBoot("", in.Boot, errs)
 	if len(errs) > 0 {
@@ -247,15 +267,10 @@ func (s *Store) Reservations(ctx context.Context, scopeID string) ([]*Reservatio
 	return listReservations(ctx, s.db, scopeID)
 }
 
-// ReservedHostname returns the host name of the reservation of ip in a scope
-// ("" if none).
-func (s *Store) ReservedHostname(ctx context.Context, scopeID, ip string) (string, error) {
-	var h string
-	err := s.db.QueryRowContext(ctx, `SELECT hostname FROM dhcp_reservations WHERE scope_id = ? AND ip = ?`, scopeID, ip).Scan(&h)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return h, err
+// ReservationAt returns the reservation of ip in a scope.
+func (s *Store) ReservationAt(ctx context.Context, scopeID, ip string) (*Reservation, error) {
+	return scanRes(s.db.QueryRowContext(ctx, `SELECT `+resCols+` FROM dhcp_reservations r JOIN dhcp_scopes s ON s.id = r.scope_id
+		WHERE r.scope_id = ? AND r.ip = ?`, scopeID, ip))
 }
 
 // ReservationsNamed lists the reservations with this host name in the scopes

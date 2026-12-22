@@ -105,7 +105,7 @@ func (s *Server) beginSetup(r *http.Request, code string) error {
 		if err := s.auth.GuardFail(r.Context(), key); err != nil {
 			return err
 		}
-		s.recordAs(r, "", "setup.code.failure", "", audit.Failure, nil)
+		s.audit.RecordAnonymous(r.Context(), audit.Entry{IP: client(r).IP.String(), Action: "setup.code.failure", Result: audit.Failure})
 		return auth.ErrValidation{"code": "Code incorrect. Il est affiché dans les journaux : docker logs leazone"}
 	}
 	return s.auth.GuardReset(r.Context(), key)

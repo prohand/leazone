@@ -56,6 +56,24 @@ type LeaseRequest struct {
 	ToSeq     uint64  `json:"toSeq"`
 }
 
+// TopEpoch is the highest epoch of the request.
+func (r LeaseRequest) TopEpoch() uint64 {
+	if r.LastEpoch != nil {
+		return max(r.Epoch, *r.LastEpoch)
+	}
+	return r.Epoch
+}
+
+// MaxPosition bounds an epoch or a seq: far above what a cluster reaches,
+// and far below what SQLite can store.
+const MaxPosition = 1 << 40
+
+// PlausibleEpoch reports whether epoch can follow known, the highest one
+// known: it grows by one at each election.
+func PlausibleEpoch(epoch, known uint64) bool {
+	return epoch <= MaxPosition && epoch <= known+1<<20
+}
+
 // LeaseResponse is the witness answer.
 type LeaseResponse struct {
 	Granted     bool   `json:"granted"`

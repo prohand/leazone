@@ -396,6 +396,8 @@ type SSOIdentity struct {
 	MFA bool
 	// Fresh: the user logged in at the provider for this very request.
 	Fresh bool
+	// trust is the mfaTrust of the settings MFA comes from.
+	trust string
 }
 
 // username derives a local user name ("Marie.Dupont@corp.fr" -> marie.dupont).
@@ -518,7 +520,7 @@ func (s *Service) FinishSSO(ctx context.Context, p *SSOPending, code, iss string
 	_, distributed := c.ClaimsNames[st.GroupsClaim]
 	id.Overage = len(id.Groups) == 0 && (distributed || c.HasGroups == true || c.HasGroups == "true")
 	acr, _ := c.ACR.(string)
-	id.MFA = st.providerMFA(acr, c.AMR)
+	id.MFA, id.trust = st.providerMFA(acr, c.AMR), st.mfaTrust()
 	if at, _ := c.AuthTime.(float64); at > 0 && idt.IssuedAt.Unix() > 0 {
 		// Both times come from the provider: no matter if its clock differs
 		// from ours. The nonce proves that the token was issued after the start.

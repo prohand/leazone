@@ -453,7 +453,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	known := &devices.Store{DB: n.db}
 	v6 := dhcp6.New(cfg.DHCP6Port, log)
 	v6.SetDUID(dhcp6.NodeDUID(nodeID))
-	v6.Engine, v6.Neighbor = dhcpEngine6, dhcp6.KernelNeighbor
+	v6.Engine, v6.Router = dhcpEngine6, dhcp6.KernelRouter
 	checker := &update.Checker{Current: version.Version, Log: log,
 		Enabled: func() bool {
 			c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -791,7 +791,7 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 			return control.Response{Message: "utilisateur introuvable : " + req.Args["user"]}
 		}
 		pw := ids.Password(20)
-		if err := n.auth.SetPassword(ctx, u.ID, pw, ""); err != nil {
+		if err := n.auth.ResetPassword(ctx, u.ID, pw, ""); err != nil {
 			return control.Response{Message: err.Error()}
 		}
 		// Unlock the account in case it was locked by failed attempts.
@@ -839,7 +839,8 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		}
 		n.afterRestore(ctx)
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "backup.restore", Target: res.Node,
-			Details: map[string]any{"createdAt": res.CreatedAt, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys}})
+			Details: map[string]any{"createdAt": res.CreatedAt, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys,
+				"tsigScopes": res.TSIGScopes, "settings": res.Settings, "transfers": res.Transfers, "tokens": res.Tokens, "oldFormat": res.OldFormat}})
 		if _, err := n.history.Record(ctx, history.ActionRestore, res.Node); err != nil {
 			n.log.Warn("history write failed", "err", err)
 		}

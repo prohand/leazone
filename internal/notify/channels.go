@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/smtp"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -135,6 +136,20 @@ type webhookBody struct {
 	Message
 	Summary string `json:"text"`
 	Content string `json:"content"`
+	// Discord: the message mentions nobody, whatever it holds.
+	AllowedMentions struct {
+		Parse []string `json:"parse"`
+	} `json:"allowed_mentions"`
+}
+
+var massMention = regexp.MustCompile(`(?i)@(channel|all|here|everyone)\b`)
+
+// chatText keeps the text of a message from being read as markup by a chat
+// tool: no link under another name nor mention of a whole channel. An error
+// may repeat what another server sent.
+func chatText(t string) string {
+	t = strings.NewReplacer("&", "&amp;", "<", "&lt;").Replace(t)
+	return massMention.ReplaceAllString(t, "@\u200b$1")
 }
 
 func summary(m Message) string {
@@ -147,7 +162,9 @@ func (s *Service) sendWebhook(ctx context.Context, f ChannelFields, secret strin
 		h = map[string]string{f.Header: secret}
 	}
 	sum := summary(m)
-	return s.post(ctx, f.URL, webhookBody{Source: "leazone", Message: m, Summary: sum, Content: sum}, h, nil)
+	body := webhookBody{Source: "leazone", Message: m, Summary: chatText(sum), Content: sum}
+	body.AllowedMentions.Parse = []string{}
+	return s.post(ctx, f.URL, body, h, nil)
 }
 
 // ---- ntfy ----
@@ -187,21 +204,47 @@ func (s *Service) tlsConfig(host string) *tls.Config {
 	return c
 }
 
+// maxSMTPAnswers is all an SMTP server may send during a delivery (TLS
+// certificates included): net/smtp reads its answers whole, however long.
+const maxSMTPAnswers = 256 << 10
+
+// limitedConn is a connection that reads at most left bytes.
+type limitedConn struct {
+	net.Conn
+	left int
+}
+
+func (c *limitedConn) Read(b []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, errors.New("réponse du serveur trop longue")
+	}
+	n, err := c.Conn.Read(b[:min(len(b), c.left)])
+	c.left -= n
+	return n, err
+}
+
 // sendEmail sends a plain text message through an SMTP server: implicit
 // TLS (465), STARTTLS required (587), or no encryption (25, without
 // account). net/smtp refuses to send a password over a clear connection.
 func (s *Service) sendEmail(ctx context.Context, f ChannelFields, password string, m Message) error {
 	addr := net.JoinHostPort(f.Host, strconv.Itoa(f.Port))
 	d := &net.Dialer{Timeout: 10 * time.Second}
-	var conn net.Conn
-	var err error
-	if f.Security == "tls" {
-		conn, err = (&tls.Dialer{NetDialer: d, Config: s.tlsConfig(f.Host)}).DialContext(ctx, "tcp", addr)
-	} else {
-		conn, err = d.DialContext(ctx, "tcp", addr)
-	}
+	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("connexion au serveur SMTP impossible : %w", err)
+	}
+	// Under the TLS layer, so that it holds after STARTTLS too.
+	conn = &limitedConn{Conn: conn, left: maxSMTPAnswers}
+	if f.Security == "tls" {
+		tc := tls.Client(conn, s.tlsConfig(f.Host))
+		hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := tc.HandshakeContext(hctx)
+		cancel()
+		if err != nil {
+			conn.Close()
+			return fmt.Errorf("connexion au serveur SMTP impossible : %w", err)
+		}
+		conn = tc
 	}
 	deadline, _ := ctx.Deadline()
 	if deadline.IsZero() {

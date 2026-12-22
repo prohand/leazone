@@ -2,6 +2,7 @@ package blocking
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net/netip"
 	"strings"
@@ -28,6 +29,12 @@ var hostsNoise = map[string]bool{
 	"ip6-allnodes": true, "ip6-allrouters": true, "ip6-allhosts": true, "0.0.0.0": true,
 }
 
+// MaxEntries is the largest number of domains of a list: the largest known
+// ones have two or three millions.
+const MaxEntries = 5_000_000
+
+var errTooLong = errors.New("liste trop longue (5 millions de domaines au maximum)")
+
 // Parse reads a list. Lines it does not understand are skipped (AdBlock
 // rules with paths or options other than $important are browser rules).
 func Parse(r io.Reader, format string) (Parsed, error) {
@@ -36,6 +43,9 @@ func Parse(r io.Reader, format string) (Parsed, error) {
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	adblock := false // auto format: an AdBlock header was seen
 	for sc.Scan() {
+		if len(p.Deny)+len(p.Allow) > MaxEntries {
+			return Parsed{}, errTooLong
+		}
 		line := strings.TrimSpace(sc.Text())
 		if line != "" && line[0] == '[' && strings.HasPrefix(strings.ToLower(line), "[adblock") {
 			adblock = true

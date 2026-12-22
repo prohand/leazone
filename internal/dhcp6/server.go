@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/net/ipv6"
 
+	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/ratelimit"
 )
 
@@ -57,14 +59,15 @@ type Server struct {
 	Log  *slog.Logger
 	// Engine assigns the addresses (nil: stateless only).
 	Engine *Engine
-	// Neighbor returns the MAC address of a neighbor known by the kernel, ""
-	// if none (nil: not asked).
-	Neighbor func(ifIndex int, ip netip.Addr) string
+	// Router reports whether the kernel knows a neighbor as a router (nil:
+	// not checked).
+	Router func(ifIndex int, ip netip.Addr) bool
 
 	mu       sync.Mutex
 	cfg      Config
 	pc       *ipv6.PacketConn
 	conn     net.PacketConn
+	senders  *senders // nil: the MAC addresses of the clients are unknown
 	listenEr string
 	joined   map[string]int // name -> index (multicast group joined)
 	present  map[int]bool   // indexes of the configured interfaces on this node
@@ -73,15 +76,41 @@ type Server struct {
 
 	answered, stateful, ignored, assigned atomic.Uint64
 	last                                  atomic.Int64
-	limit                                 *ratelimit.Limiter[string] // per client
-	relayLimit                            *ratelimit.Limiter[string] // per relay agent (many clients behind one address)
-	linkLimit                             *ratelimit.Limiter[int]    // address requests per interface (source addresses are easily forged)
-	workers                               chan struct{}              // address requests handled at once
+	limit                                 *linkLimits             // per client
+	relayLimit                            *linkLimits             // per relay agent (many clients behind one address)
+	ifaceLimit                            *ratelimit.Limiter[int] // requests per interface (source addresses are easily forged)
+	relayIfaceLimit                       *ratelimit.Limiter[int] // relayed requests per interface
+	workers                               *dhcpsrv.Workers        // address requests handled at once
+	routers                               routerCache
 }
 
-// maxWorkers bounds the address requests handled at once: beyond, they are
-// dropped and the clients ask again.
-const maxWorkers = 64
+// Address requests handled at once: beyond, they are dropped and the clients
+// ask again. One network, or one interface, never takes them all.
+const (
+	maxWorkers   = 64
+	ifaceWorkers = 48
+	linkWorkers  = 32
+)
+
+// linkLimits is a rate limit per sender with a table for each interface:
+// source addresses are easily forged, and a full table refuses the senders
+// it does not know. Only the read loop uses it.
+type linkLimits struct {
+	rate, burst float64
+	keys        int
+	m           map[int]*ratelimit.Limiter[string]
+}
+
+func newLinkLimits(rate, burst float64, keys int) *linkLimits {
+	return &linkLimits{rate: rate, burst: burst, keys: keys, m: map[int]*ratelimit.Limiter[string]{}}
+}
+
+func (l *linkLimits) Allow(ifIndex int, from string) bool {
+	if l.m[ifIndex] == nil {
+		l.m[ifIndex] = ratelimit.New[string](l.rate, l.burst, l.keys)
+	}
+	return l.m[ifIndex].Allow(from)
+}
 
 // New returns a stopped server.
 func New(port int, log *slog.Logger) *Server {
@@ -89,8 +118,9 @@ func New(port int, log *slog.Logger) *Server {
 		port = DefaultPort
 	}
 	return &Server{Port: port, Log: log, cfg: Default(), joined: map[string]int{}, ifErr: map[string]string{},
-		limit: ratelimit.New[string](2, 20, 10000), relayLimit: ratelimit.New[string](100, 200, 1000),
-		linkLimit: ratelimit.New[int](200, 500, 1000), workers: make(chan struct{}, maxWorkers)}
+		limit: newLinkLimits(2, 20, 10000), relayLimit: newLinkLimits(100, 200, 5000),
+		ifaceLimit: ratelimit.New[int](200, 500, 1000), relayIfaceLimit: ratelimit.New[int](500, 1000, 1000),
+		workers: dhcpsrv.NewWorkers(maxWorkers, ifaceWorkers, linkWorkers)}
 }
 
 // NodeDUID is the stable identity of a node (DUID-UUID, RFC 6355): it does
@@ -116,11 +146,22 @@ func (s *Server) Apply(cfg Config) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cfg = cfg
+	if s.Engine != nil {
+		s.Engine.SetRelays(cfg.Relays)
+	}
 	if !cfg.Enabled {
 		s.closeLocked()
 		return
 	}
 	if s.pc == nil {
+		// Before the UDP socket: it must see every packet that one gets.
+		snd, sndErr := openSenders(s.Port)
+		opened := false
+		defer func() {
+			if !opened {
+				snd.close()
+			}
+		}()
 		conn, err := net.ListenPacket("udp6", net.JoinHostPort("::", strconv.Itoa(s.Port)))
 		if err != nil {
 			s.listenEr = err.Error()
@@ -132,11 +173,15 @@ func (s *Server) Apply(cfg Config) {
 			s.listenEr = err.Error()
 			return
 		}
-		s.conn, s.pc, s.listenEr = conn, pc, ""
+		opened = true
+		s.conn, s.pc, s.senders, s.listenEr = conn, pc, snd, ""
 		s.joined, s.ifErr = map[string]int{}, map[string]string{}
 		go s.serve(pc)
 		if s.Log != nil {
 			s.Log.Info("DHCPv6 server listening", "port", s.Port)
+			if sndErr != nil {
+				s.Log.Warn("DHCPv6: MAC addresses of the clients unknown, reservations by MAC and shared names limited: add the NET_RAW capability", "err", sndErr)
+			}
 		}
 	}
 	// Join the group on the interfaces added (or created) since, leave the removed ones.
@@ -192,7 +237,8 @@ func (s *Server) closeLocked() {
 			s.Log.Info("DHCPv6 server stopped")
 		}
 	}
-	s.conn, s.pc, s.listenEr = nil, nil, ""
+	s.senders.close()
+	s.conn, s.pc, s.senders, s.listenEr = nil, nil, nil, ""
 	s.joined, s.ifErr, s.present = map[string]int{}, map[string]string{}, map[int]bool{}
 }
 
@@ -304,20 +350,28 @@ func (s *Server) handle(pc *ipv6.PacketConn, data []byte, cm *ipv6.ControlMessag
 	if !ok || cm == nil {
 		return
 	}
-	// A client's packet must arrive on a served interface; a relay may
-	// reach this node on any of them.
+	// A client's packet must arrive on a served interface, by multicast from
+	// a link-local address (RFC 8415 §18.4, §18.2.6): a packet sent to our
+	// address may come from anywhere. A relay may reach this node on any
+	// interface.
+	from, sender := addrOf(ua), addrOf(ua).String()
+	s.mu.Lock()
+	snd := s.senders
+	s.mu.Unlock()
+	mac := snd.take(cm.IfIndex, from, data)
 	relayed := len(data) > 0 && dhcpv6.MessageType(data[0]) == dhcpv6.MessageTypeRelayForward
-	limit, from := s.limit, ua.IP.String()
-	if relayed {
-		limit = s.relayLimit
-		if s.Engine != nil && !s.Engine.relayAllowed(addrOf(ua)) {
-			from = "" // one share for all: forged ones do not take the place of our relays
+	limit, all := s.limit, s.ifaceLimit
+	switch {
+	case relayed:
+		limit, all = s.relayLimit, s.relayIfaceLimit
+		if s.Engine != nil && !s.Engine.infoRelay(from) {
+			sender = "" // one share for all: forged ones do not take the place of our relays
 		}
-	} else if !s.serves(cm.IfIndex) {
+	case !s.serves(cm.IfIndex) || !fromLink(cm, ua):
 		s.ignored.Add(1)
 		return
 	}
-	if !limit.Allow(from) {
+	if !limit.Allow(cm.IfIndex, sender) || !all.Allow(cm.IfIndex) {
 		s.ignored.Add(1)
 		return
 	}
@@ -329,17 +383,28 @@ func (s *Server) handle(pc *ipv6.PacketConn, data []byte, cm *ipv6.ControlMessag
 		return
 	}
 	if s.Engine.Enabled() {
-		if req, ok := NewRequest(pkt, cm.IfIndex, addrOf(ua)); ok {
-			if !s.admit(req, cm, ua) {
+		if req, ok := NewRequest(pkt, cm.IfIndex, from); ok {
+			if req.Relay == "" {
+				// Many systems (Linux) have a DUID without the MAC address,
+				// and a client writes what it wants there.
+				req.MAC = mac
+			}
+			release, ok := s.admit(pc, req, cm, ua)
+			if !ok {
 				s.stateful.Add(1)
 				return
 			}
 			go func() {
-				defer func() { <-s.workers }()
+				defer release()
 				s.assign(pc, pkt, req, cm, ua, duid, inf)
 			}()
 			return
 		}
+	}
+	if relayed && s.Engine != nil && !s.Engine.infoRelay(from) {
+		s.Engine.refusedRelay(from)
+		s.ignored.Add(1)
+		return
 	}
 	out, why := answerInfo(pkt, duid, inf)
 	if out == nil {
@@ -350,16 +415,119 @@ func (s *Server) handle(pc *ipv6.PacketConn, data []byte, cm *ipv6.ControlMessag
 		}
 		return
 	}
-	s.send(pc, out, cm.IfIndex, ua)
+	s.send(pc, out, cm.IfIndex, s.replyTo(ua, relayed))
 }
 
-// KernelNeighbor looks in the neighbor table (NDP) of the host.
-func KernelNeighbor(ifIndex int, ip netip.Addr) string {
-	list, err := netlink.NeighList(ifIndex, netlink.FAMILY_V6)
-	if err != nil {
-		return ""
+// fromLink reports whether a client's packet comes from the link: by
+// multicast from a link-local address, or from this host itself.
+func fromLink(cm *ipv6.ControlMessage, ua *net.UDPAddr) bool {
+	return ua.IP.IsLoopback() || cm.Dst.IsMulticast() && ua.IP.IsLinkLocalUnicast()
+}
+
+// replyTo is where to send a reply: the relay, or the client port.
+func (s *Server) replyTo(ua *net.UDPAddr, relayed bool) *net.UDPAddr {
+	if relayed || ua.IP.IsLoopback() {
+		return ua
 	}
-	return neighborMAC(list, ip)
+	return &net.UDPAddr{IP: ua.IP, Zone: ua.Zone, Port: s.Port - 1} // clients listen on 546
+}
+
+// KernelRouter tells whether the host knows a neighbor as a router (RFC 4861
+// §7.3.1: the R flag of its neighbor advertisements, or its RAs).
+func KernelRouter(ifIndex int, ip netip.Addr) bool {
+	list, err := netlink.NeighList(ifIndex, netlink.FAMILY_V6)
+	return err == nil && neighborRouter(list, ip)
+}
+
+func neighborRouter(list []netlink.Neigh, ip netip.Addr) bool {
+	for _, n := range list {
+		if a, ok := netip.AddrFromSlice(n.IP); ok && a == ip && n.Flags&netlink.NTF_ROUTER != 0 {
+			return neighborMAC(list, ip) != ""
+		}
+	}
+	return false
+}
+
+// routerCache remembers which neighbors are routers: relays send many
+// packets, and the kernel is asked aside.
+type routerCache struct {
+	mu       sync.Mutex
+	m        map[string]routerState
+	checking map[string]bool
+	busy     int
+}
+
+type routerState struct {
+	yes   bool
+	until time.Time
+}
+
+// isRouter reports whether a sender is a router. When this is not known yet,
+// it is looked up in the background and the packet is dropped: the client
+// asks again after a second.
+func (s *Server) isRouter(pc *ipv6.PacketConn, ifIndex int, a netip.Addr) (yes, known bool) {
+	if s.Router == nil {
+		return true, true
+	}
+	c, k, now := &s.routers, strconv.Itoa(ifIndex)+"|"+a.String(), time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if st, ok := c.m[k]; ok && now.Before(st.until) {
+		return st.yes, true
+	}
+	// A router stays one while it is checked again.
+	was := c.m[k].yes
+	if c.busy >= 8 || c.checking[k] {
+		return was, was
+	}
+	c.busy++
+	if c.checking == nil {
+		c.checking = map[string]bool{}
+	}
+	c.checking[k] = true
+	go func() {
+		yes := s.Router(ifIndex, a)
+		// The kernel does not know the R flag of a neighbor that only asked
+		// for our address: it checks it some seconds after we send to it.
+		for i := time.Duration(0); !yes && i < routerWait; i += neighborWait {
+			if i%time.Second == 0 {
+				s.solicit(pc, ifIndex, a)
+			}
+			time.Sleep(neighborWait)
+			yes = s.Router(ifIndex, a)
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.busy--
+		delete(c.checking, k)
+		now := time.Now()
+		if len(c.m) >= 1000 { // forged senders
+			maps.DeleteFunc(c.m, func(_ string, st routerState) bool { return !st.yes || now.After(st.until) })
+		}
+		if c.m == nil {
+			c.m = map[string]routerState{}
+		}
+		st := routerState{yes, now.Add(20 * time.Second)}
+		if yes {
+			st.until = now.Add(10 * time.Minute)
+		}
+		c.m[k] = st
+	}()
+	return was, was
+}
+
+// neighborWait: time between two looks at the neighbor table.
+const neighborWait = 50 * time.Millisecond
+
+// routerWait: the kernel checks a neighbor 5 seconds after it is used.
+var routerWait = 8 * time.Second
+
+// solicit makes the kernel look for the MAC address of a neighbor, with an
+// empty packet to the discard port.
+func (s *Server) solicit(pc *ipv6.PacketConn, ifIndex int, a netip.Addr) {
+	if pc != nil {
+		_, _ = pc.WriteTo(nil, &ipv6.ControlMessage{IfIndex: ifIndex}, &net.UDPAddr{IP: a.AsSlice(), Port: 9})
+	}
 }
 
 func neighborMAC(list []netlink.Neigh, ip netip.Addr) string {
@@ -378,37 +546,37 @@ func addrOf(ua *net.UDPAddr) netip.Addr {
 }
 
 // admit checks that a request for an address comes from the local network
-// or from a relay of ours, within the limits, and takes a worker for it.
-func (s *Server) admit(req Request, cm *ipv6.ControlMessage, ua *net.UDPAddr) bool {
+// or from a relay of ours, and takes a worker for it: release gives it back.
+func (s *Server) admit(pc *ipv6.PacketConn, req Request, cm *ipv6.ControlMessage, ua *net.UDPAddr) (release func(), ok bool) {
+	link := "if:" + strconv.Itoa(cm.IfIndex)
 	if req.Relay == "" {
-		// A client asks from its link-local address by multicast (RFC 8415
-		// §18.4): a packet sent to our address may come from anywhere.
-		if !cm.Dst.IsMulticast() || !ua.IP.IsLinkLocalUnicast() {
-			return false
+		if !fromLink(cm, ua) {
+			return nil, false
 		}
-		if !s.linkLimit.Allow(cm.IfIndex) {
-			return false
+	} else {
+		id, router, bad := s.Engine.relayScope(req)
+		if router && !bad.IsValid() {
+			yes, known := s.isRouter(pc, cm.IfIndex, addrOf(ua))
+			if !known {
+				return nil, false
+			}
+			if !yes {
+				bad = addrOf(ua)
+			}
 		}
-	} else if !s.Engine.relayAllowed(addrOf(ua)) {
-		return false
+		if bad.IsValid() {
+			s.Engine.refusedRelay(bad)
+			return nil, false
+		}
+		link += "|relay:" + id
 	}
-	select {
-	case s.workers <- struct{}{}:
-		return true
-	default:
-		return false
-	}
+	return s.workers.Acquire(cm.IfIndex, link)
 }
 
 func (s *Server) assign(pc *ipv6.PacketConn, pkt dhcpv6.DHCPv6, req Request, cm *ipv6.ControlMessage, ua *net.UDPAddr,
 	duid dhcpv6.DUID, inf Info) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if req.Relay == "" && s.Neighbor != nil && duidMAC(req.Msg.Options.ClientID()) == "" {
-		// Many systems (Linux) have a DUID without the MAC address. The kernel
-		// knows it from our Advertise on.
-		req.MAC = s.Neighbor(cm.IfIndex, addrOf(ua))
-	}
 	res := s.Engine.Handle(ctx, req, duid, inf)
 	if res.Reply == nil {
 		s.stateful.Add(1)
@@ -419,11 +587,8 @@ func (s *Server) assign(pc *ipv6.PacketConn, pkt dhcpv6.DHCPv6, req Request, cm 
 		s.ignored.Add(1)
 		return
 	}
-	if req.Relay == "" {
-		ua = &net.UDPAddr{IP: ua.IP, Zone: ua.Zone, Port: s.Port - 1} // clients listen on 546
-	}
 	s.assigned.Add(1)
-	s.send(pc, out, cm.IfIndex, ua)
+	s.send(pc, out, cm.IfIndex, s.replyTo(ua, req.Relay != ""))
 }
 
 func (s *Server) send(pc *ipv6.PacketConn, out dhcpv6.DHCPv6, ifIndex int, ua *net.UDPAddr) {

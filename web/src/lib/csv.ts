@@ -1,16 +1,20 @@
 import { downloadBlob } from "./download"
 
+/** One cell of the CSV file (without the separator). */
+export function csvCell(v: string | number | null | undefined): string {
+  if (v === null || v === undefined) return ""
+  // Decimal comma, as the semicolon separator implies.
+  if (typeof v === "number") return String(v).replace(".", ",")
+  // A text that starts like a formula (=, +, -, @, tab, CR) would run in the spreadsheet: host names, option 82 and
+  // descriptions come from clients or users. A leading quote makes it plain text. Also after each character that a
+  // spreadsheet set for another separator takes as the start of a cell, quoted or not.
+  const s = v.replace(/^(?=[\t\r]|[\s"]*[=+\-@])/, "'").replace(/([,;\t\r\n])(?=[\s"]*[=+\-@])/g, "$1'")
+  return /[",;\t\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
 /** Downloads rows as a CSV file (semicolons and decimal commas, as spreadsheets expect in French). */
 export function downloadCsv(filename: string, header: string[], rows: (string | number | null | undefined)[][]) {
-  const cell = (v: string | number | null | undefined) => {
-    // Decimal comma, as the semicolon separator implies.
-    let s = v === null || v === undefined ? "" : typeof v === "number" ? String(v).replace(".", ",") : v
-    // A text starting like a formula (=, +, -, @, tab, CR) would run in the spreadsheet: host names, option 82
-    // and descriptions come from clients or users. A leading quote makes it plain text.
-    if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s
-    return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const text = [header, ...rows].map((r) => r.map(cell).join(";")).join("\r\n")
+  const text = [header, ...rows].map((r) => r.map(csvCell).join(";")).join("\r\n")
   // BOM: spreadsheets then read the file as UTF-8.
   downloadBlob(filename, new Blob(["﻿", text], { type: "text/csv;charset=utf-8" }))
 }

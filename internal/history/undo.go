@@ -65,7 +65,7 @@ func (e *Entry) why() string {
 	case "before-restore":
 		return "une sauvegarde a été restaurée depuis"
 	case "size":
-		return fmt.Sprintf("elle est trop volumineuse (%d lignes) et son détail n'a pas été gardé", e.Rows)
+		return fmt.Sprintf("son détail n'a pas été gardé (elle est trop volumineuse, %d lignes, ou l'historique est plein)", e.Rows)
 	case "lost":
 		return "elle ne fait plus partie de la configuration (perdue lors d'un changement de primaire)"
 	}

@@ -139,6 +139,12 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 		scope = "all"
 	}
 	ctx := r.Context()
+	leave, err := statsGate.enter(ctx, gateKey(r))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer leave()
 	from, to, bucket := statsRange(time.Now(), period, off)
 	// The hours of the previous period too (same length, just before): one
 	// read for both, split by Aggregate.
@@ -223,6 +229,7 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	all := stats.Sum(lists...)
 	out.Report = stats.Aggregate(all, from, to, bucket, 20)
 	out.Previous = prevOf(stats.Aggregate(all, prevFrom, from, bucket, 1))
+	leave() // a client that reads slowly does not hold the others
 	if s.dhcp != nil {
 		out.ClientNames = s.clientNames(ctx, out.DNS.TopClients)
 		scopes, err := s.dhcp.Conf.Scopes(ctx)

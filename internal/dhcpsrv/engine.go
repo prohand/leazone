@@ -1,9 +1,12 @@
 package dhcpsrv
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
+	"maps"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,22 +35,28 @@ type scopeRT struct {
 	prefix   netip.Prefix
 	start    uint32
 	end      uint32
-	excl     [][2]uint32 // exclusions
+	excl     [][2]uint32 // exclusions, sorted, apart from each other
 	gateway  netip.Addr
 	byMAC    map[string]*dhcpconf.Reservation
 	byCID    map[string]*dhcpconf.Reservation
 	reserved map[uint32]*dhcpconf.Reservation
 	cursor   uint32
+	free     FreeList[uint32]
 }
 
 // excluded reports whether ip is in one of the scope exclusions.
 func (s *scopeRT) excluded(ip uint32) bool {
-	for _, x := range s.excl {
-		if ip >= x[0] && ip <= x[1] {
-			return true
-		}
+	_, ok := s.exclusionEnd(ip)
+	return ok
+}
+
+// exclusionEnd returns the last address of the exclusion that holds ip.
+func (s *scopeRT) exclusionEnd(ip uint32) (uint32, bool) {
+	i := sort.Search(len(s.excl), func(i int) bool { return s.excl[i][1] >= ip })
+	if i < len(s.excl) && s.excl[i][0] <= ip {
+		return s.excl[i][1], true
 	}
-	return false
+	return 0, false
 }
 
 // reservedName is the host name of the reservation of ip ("" if none).
@@ -84,8 +93,8 @@ type Engine struct {
 	version atomic.Uint64 // bumped on every lease change
 	ignored sync.Map      // MAC -> last "ignored" event time (rate limit)
 
-	outbox []Lease
-	hooks  HookQueue // DNS registrations nobody waits for
+	outbox map[outKey]Lease // last change of each address
+	hooks  HookQueue        // DNS registrations nobody waits for
 
 	mu      sync.Mutex
 	hlc     int64 // highest lease clock seen (local or from the peer)
@@ -96,8 +105,17 @@ type Engine struct {
 	own     map[netip.Addr]bool     // our interface addresses (never handed out)
 	fixed   map[netip.Addr]bool     // other host addresses never handed out (VIP, cluster nodes)
 	leases  map[string]map[uint32]*Lease
+	index   map[string]*clientIndex // the clients of leases, by scope
+	gen     uint64                  // bumped when what may be handed out changes (see resetFree)
+	usage   usageCache
 	gone    map[string]map[uint32]*Lease // leases of deleted scopes, until they end (the deletion may be undone)
 	pending map[string]map[uint32]bool   // addresses being ping-checked
+}
+
+// outKey is an address of a scope in the outbox.
+type outKey struct {
+	scope string
+	ip    netip.Addr
 }
 
 // Offer hold time: an offered address stays reserved for the client.
@@ -106,21 +124,30 @@ const offerHold = 60 * time.Second
 // declineHold keeps an address flagged as in use after a conflict.
 const declineHold = time.Hour
 
+// reservedHold is declineHold for an address declined by the client it is
+// reserved for: that client gets no other address meanwhile.
+const reservedHold = 5 * time.Minute
+
+// declineWindow is how long after its lease began a client may decline its
+// address: it checks it before using it.
+const declineWindow = 10 * time.Minute
+
 // NewEngine loads the leases from the database.
 func NewEngine(ctx context.Context, db *store.DB, log *slog.Logger) (*Engine, error) {
 	e := &Engine{log: log, db: leaseDB{db: db}, Now: time.Now, scopes: map[string]*scopeRT{},
 		ifaces: map[int]netif.Interface{}, dhcpOn: map[string]bool{}, pending: map[string]map[uint32]bool{},
-		gone: map[string]map[uint32]*Lease{},
+		gone: map[string]map[uint32]*Lease{}, index: map[string]*clientIndex{}, outbox: map[outKey]Lease{},
 		Owns: func(string, uint32) bool { return true }, Serves: func(byte) bool { return true }}
 	var err error
 	if e.leases, err = e.db.load(ctx); err != nil {
 		return nil, err
 	}
 	e.w = newLeaseWriter(e.db, log)
-	for _, m := range e.leases {
+	for id, m := range e.leases {
 		for _, l := range m {
 			e.hlc = max(e.hlc, l.HLC)
 		}
+		e.reindex(id)
 	}
 	return e, nil
 }
@@ -144,6 +171,7 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 				s.excl = append(s.excl, [2]uint32{dhcpconf.U32(from), dhcpconf.U32(to)})
 			}
 		}
+		s.excl = mergeRanges(s.excl)
 		rt[sc.ID] = s
 	}
 	for _, r := range res {
@@ -187,6 +215,7 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 		}
 	}
 	e.scopes, e.ordered = rt, ordered
+	e.gen++
 }
 
 // dropLeases sets aside the leases of a deleted scope and ends their DNS
@@ -195,6 +224,7 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 func (e *Engine) dropLeases(id string, sc *scopeRT) {
 	m := e.leases[id]
 	delete(e.leases, id)
+	delete(e.index, id)
 	e.version.Add(1)
 	for ip, l := range m {
 		if sc != nil && l.State == StateBound {
@@ -217,6 +247,7 @@ func (e *Engine) restoreLeases(id string) {
 	}
 	delete(e.gone, id)
 	e.leases[id] = m
+	e.reindex(id)
 	e.version.Add(1)
 	for _, l := range m {
 		e.w.put(l)
@@ -292,7 +323,15 @@ func (e *Engine) SetHostAddresses(list []netip.Addr) {
 	}
 	e.mu.Lock()
 	e.fixed = m
+	e.resetFree()
 	e.mu.Unlock()
+}
+
+// HostAddress reports whether ip is one of this host or of the cluster.
+func (e *Engine) HostAddress(ip netip.Addr) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.own[ip] || e.fixed[ip]
 }
 
 // SetInterfaces replaces the interface snapshot and the DHCP-enabled set.
@@ -307,6 +346,7 @@ func (e *Engine) SetInterfaces(list []netif.Interface, enabled map[string]bool) 
 	}
 	e.mu.Lock()
 	e.ifaces, e.dhcpOn, e.own = m, enabled, own
+	e.resetFree()
 	e.mu.Unlock()
 }
 
@@ -344,10 +384,7 @@ func (e *Engine) leaseAt(scopeID string, ip uint32) *Lease {
 
 func (e *Engine) clientLease(scopeID, mac, cid string) *Lease {
 	var best *Lease
-	for _, l := range e.leases[scopeID] {
-		if l.State == StateDeclined || !l.sameClient(mac, cid) {
-			continue
-		}
+	for _, l := range e.clientLeases(scopeID, mac, cid) {
 		if best == nil || l.Ends.After(best.Ends) {
 			best = l
 		}
@@ -356,9 +393,6 @@ func (e *Engine) clientLease(scopeID, mac, cid string) *Lease {
 }
 
 func (e *Engine) store(_ context.Context, l *Lease) {
-	if e.leases[l.ScopeID] == nil {
-		e.leases[l.ScopeID] = map[uint32]*Lease{}
-	}
 	u := dhcpconf.U32(l.IP)
 	l.Owner = e.NodeID
 	// Hybrid logical clock: never behind a change already seen (the peer's
@@ -369,13 +403,10 @@ func (e *Engine) store(_ context.Context, l *Lease) {
 	}
 	e.hlc = max(e.Now().UnixMilli(), e.hlc+1, prev+1)
 	l.HLC = e.hlc
-	e.leases[l.ScopeID][u] = l
-	e.version.Add(1)
+	e.setLease(l)
 	// Written by the lease writer, outside the lock (see persisted).
 	e.w.put(l)
-	if len(e.outbox) < 100000 {
-		e.outbox = append(e.outbox, *l)
-	}
+	e.outbox[outKey{l.ScopeID, l.IP}] = *l
 }
 
 // persisted returns once the lease changes made so far are written to the
@@ -386,17 +417,26 @@ func (e *Engine) persisted(ctx context.Context) { e.w.Wait(ctx) }
 func (e *Engine) TakeOutbox() []Lease {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := e.outbox
-	e.outbox = nil
+	if len(e.outbox) == 0 {
+		return nil
+	}
+	out := slices.Collect(maps.Values(e.outbox))
+	e.outbox = map[outKey]Lease{}
+	// In the order of the changes.
+	slices.SortFunc(out, func(a, b Lease) int { return cmp.Compare(a.HLC, b.HLC) })
 	return out
 }
 
-// Requeue puts back changes that could not be sent.
+// Requeue puts back changes that could not be sent, unless the lease changed
+// again meanwhile.
 func (e *Engine) Requeue(list []Lease) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(e.outbox)+len(list) < 100000 {
-		e.outbox = append(list, e.outbox...)
+	for _, l := range list {
+		k := outKey{l.ScopeID, l.IP}
+		if cur, ok := e.outbox[k]; !ok || cur.HLC < l.HLC {
+			e.outbox[k] = l
+		}
 	}
 }
 
@@ -404,6 +444,7 @@ func (e *Engine) Requeue(list []Lease) {
 func (e *Engine) SetPolicy(owns func(string, uint32) bool, serves func(byte) bool) {
 	e.mu.Lock()
 	e.Owns, e.Serves = owns, serves
+	e.resetFree()
 	e.mu.Unlock()
 }
 
@@ -442,11 +483,7 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 			} else {
 				nl.DNSName = ""
 			}
-			if e.leases[r.ScopeID] == nil {
-				e.leases[r.ScopeID] = map[uint32]*Lease{}
-			}
-			e.leases[r.ScopeID][u] = &nl
-			e.version.Add(1)
+			e.setLease(&nl)
 			e.w.put(&nl)
 			e.remoteHooks(sc.Scope, old, nl, now)
 		}
@@ -534,6 +571,10 @@ func (s *scopeRT) reservationFor(mac, cid string) *dhcpconf.Reservation {
 func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now time.Time, skip map[uint32]bool) (netip.Addr, bool) {
 	if r := s.reservationFor(mac, cid); r != nil {
 		a, _ := netip.ParseAddr(r.IP)
+		if e.own[a] {
+			e.log.Warn("DHCP: reserved address is one of this server, not offered", "ip", a, "reservedFor", mac, "scope", s.Name)
+			return netip.Addr{}, false
+		}
 		if l := e.leaseAt(s.ID, dhcpconf.U32(a)); l != nil && l.Active(now) && !l.sameClient(mac, cid) &&
 			!reservationMatches(r, l.MAC, l.ClientID) { // same device, other client identifier (PXE then OS)
 			// The client gets no other address: it would have to move to its
@@ -564,26 +605,7 @@ func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now tim
 			}
 		}
 	}
-	size := s.end - s.start + 1
-	var fallback *Lease
-	for i := uint32(0); i < size; i++ {
-		ip := s.start + (s.cursor+i)%size
-		if skip[ip] || !e.usable(s, ip, mac, cid, now) || !e.Owns(s.ID, ip) {
-			continue
-		}
-		l := e.leaseAt(s.ID, ip)
-		if l == nil {
-			s.cursor = (ip - s.start + 1) % size
-			return dhcpconf.FromU32(ip), true
-		}
-		if fallback == nil || l.Ends.Before(fallback.Ends) {
-			fallback = l
-		}
-	}
-	if fallback != nil {
-		return fallback.IP, true
-	}
-	return netip.Addr{}, false
+	return e.takeFree(s, mac, cid, now, skip)
 }
 
 // Usage is the fill level of a scope.
@@ -593,36 +615,72 @@ type Usage struct {
 	Size, Used, Active int
 }
 
+// usageCache is the last fill level computed.
+type usageCache struct {
+	version, gen uint64
+	at           time.Time
+	m            map[string]Usage
+}
+
 // Usage computes the fill level of every scope.
 func (e *Engine) Usage() map[string]Usage {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.Now()
-	out := map[string]Usage{}
-	for id, s := range e.scopes {
-		u := Usage{}
-		for ip := s.start; ip <= s.end; ip++ { // s.end is never 255.255.255.255 (broadcast excluded)
-			a := dhcpconf.FromU32(ip)
-			if s.excluded(ip) || a == s.gateway || e.own[a] || e.fixed[a] {
-				continue
-			}
-			u.Size++
-			l := e.leaseAt(id, ip)
-			switch {
-			case l != nil && l.Active(now):
-				u.Used++
-			case s.reserved[ip] != nil:
-				u.Used++
-			}
+	if c := &e.usage; c.m == nil || c.version != e.version.Load() || c.gen != e.gen || now.Before(c.at) || now.Sub(c.at) >= time.Second {
+		*c = usageCache{version: e.version.Load(), gen: e.gen, at: now, m: map[string]Usage{}}
+		for id, s := range e.scopes {
+			c.m[id] = e.scopeUsage(s, now)
 		}
-		for _, l := range e.leases[id] {
-			if l.State == StateBound && l.Active(now) {
-				u.Active++
-			}
-		}
-		out[id] = u
 	}
-	return out
+	return maps.Clone(e.usage.m)
+}
+
+// scopeUsage counts from the leases and the reservations: a range may hold
+// millions of addresses (e.mu held).
+func (e *Engine) scopeUsage(s *scopeRT, now time.Time) Usage {
+	if s.end < s.start {
+		return Usage{}
+	}
+	u := Usage{Size: int(s.end-s.start) + 1}
+	for _, x := range s.excl {
+		if from, to := max(x[0], s.start), min(x[1], s.end); from <= to {
+			u.Size -= int(to-from) + 1
+		}
+	}
+	// Addresses of the range that are never handed out.
+	never := map[netip.Addr]bool{}
+	for a := range e.own {
+		never[a] = true
+	}
+	for a := range e.fixed {
+		never[a] = true
+	}
+	never[s.gateway] = true
+	inPool := func(ip uint32) bool { return ip >= s.start && ip <= s.end && !s.excluded(ip) }
+	for a := range never {
+		if a.Is4() && inPool(dhcpconf.U32(a)) {
+			u.Size--
+		}
+	}
+	counted := func(ip uint32) bool { return inPool(ip) && !never[dhcpconf.FromU32(ip)] }
+	for ip, l := range e.leases[s.ID] {
+		if !l.Active(now) {
+			continue
+		}
+		if l.State == StateBound {
+			u.Active++
+		}
+		if counted(ip) {
+			u.Used++
+		}
+	}
+	for ip := range s.reserved {
+		if l := e.leaseAt(s.ID, ip); (l == nil || !l.Active(now)) && counted(ip) {
+			u.Used++
+		}
+	}
+	return u
 }
 
 // Leases returns a copy of all known leases.
@@ -651,8 +709,17 @@ func (e *Engine) Holder(scopeID, key string) *Lease {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.Now()
-	for _, l := range e.leases[scopeID] {
-		if l.State == StateBound && (kind == "id" && l.ClientID == id || kind == "mac" && l.ClientID == "" && l.MAC == id) && l.Active(now) {
+	x := e.index[scopeID]
+	if x == nil || id == "" {
+		return nil
+	}
+	ips := x.cid[id]
+	if kind == "mac" {
+		ips = x.mac[id]
+	}
+	for ip := range ips {
+		l := e.leaseAt(scopeID, ip)
+		if l.State == StateBound && (kind == "id" || kind == "mac" && l.ClientID == "") && l.Active(now) {
 			c := *l
 			return &c
 		}
@@ -698,7 +765,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 	e.mu.Lock()
 	for scopeID, m := range e.leases {
 		sc := e.scopes[scopeID]
-		for ip, l := range m {
+		for _, l := range m {
 			switch {
 			case (l.State == StateBound || l.State == StateOffered) && !now.Before(l.Ends):
 				was := *l
@@ -707,8 +774,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 				// Not a new change (same clock and owner, not sent): each node
 				// expires its own copy, and a renewal done by the peer that we
 				// did not get yet must win over this expiry.
-				m[ip] = &nl
-				e.version.Add(1)
+				e.setLease(&nl)
 				e.w.put(&nl)
 				if was.State == StateBound && sc != nil {
 					done = append(done, ended{sc.Scope, was})
@@ -718,7 +784,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 					}
 				}
 			case (l.State == StateExpired || l.State == StateReleased || l.State == StateDeclined) && now.Sub(l.Ends) > 30*24*time.Hour:
-				delete(m, ip)
+				e.dropLease(l)
 				e.w.delete(scopeID, l.IP)
 			}
 		}

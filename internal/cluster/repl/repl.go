@@ -23,6 +23,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -330,7 +331,7 @@ func (s *Store) installTriggers(ctx context.Context) error {
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put),
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put))
-		if !localDeletes[t.name] {
+		if !localDeletes[t.name] && !unionTables[t.name] {
 			stmts = append(stmts, fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, del))
 		}
 	}
@@ -953,90 +954,6 @@ func (s *Store) Conflicts(ctx context.Context) ([]Conflict, error) {
 	return out, rows.Err()
 }
 
-// Reapply applies a saved conflict as a normal local change (on the
-// primary, so it is journaled and replicated) and marks it done.
-func (s *Store) Reapply(ctx context.Context, id string) error {
-	var c Conflict
-	err := s.db.QueryRowContext(ctx, `SELECT tbl, pk, op, COALESCE(row, '') FROM conflicts WHERE id = ? AND status = 'pending'`, id).
-		Scan(&c.Table, &c.PK, &c.Op, &c.Row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return store.ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	t := s.byName[c.Table]
-	if t == nil {
-		return fmt.Errorf("table inconnue %s", c.Table)
-	}
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		if c.Op == "delete" {
-			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), c.PK); err != nil {
-				return err
-			}
-		} else {
-			row, err := decodeRow(c.Row)
-			if err != nil {
-				return err
-			}
-			if err := s.upsert(ctx, tx, t, row); err != nil {
-				return err
-			}
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, id)
-		return err
-	})
-}
-
-// ApplyLocal applies a change as a local write (journaled on the primary).
-func (s *Store) ApplyLocal(ctx context.Context, c proto.Change) error {
-	t := s.byName[c.Table]
-	if t == nil {
-		return fmt.Errorf("table inconnue %s", c.Table)
-	}
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		if c.Op == "delete" {
-			_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), c.PK)
-			return err
-		}
-		row, err := decodeRow(c.Row)
-		if err != nil {
-			return err
-		}
-		return s.upsert(ctx, tx, t, row)
-	})
-}
-
-// applyChange applies one change inside tx.
-func (s *Store) applyChange(ctx context.Context, tx *sql.Tx, c proto.Change) error {
-	t := s.byName[c.Table]
-	if t == nil {
-		return fmt.Errorf("table inconnue %s", c.Table)
-	}
-	if c.Op == "delete" {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), c.PK)
-		return err
-	}
-	row, err := decodeRow(c.Row)
-	if err != nil {
-		return err
-	}
-	return s.upsert(ctx, tx, t, row)
-}
-
-// ApplyLocalBatch applies changes in order as local writes, in one
-// transaction: all or none. The error names the change that failed.
-func (s *Store) ApplyLocalBatch(ctx context.Context, changes []proto.Change) error {
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range changes {
-			if err := s.applyChange(ctx, tx, c); err != nil {
-				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
-			}
-		}
-		return nil
-	})
-}
-
 // PendingConflicts returns the pending conflicts in the order they were
 // made (epoch, then journal position).
 func (s *Store) PendingConflicts(ctx context.Context) ([]Conflict, error) {
@@ -1057,31 +974,6 @@ func (s *Store) PendingConflicts(ctx context.Context) ([]Conflict, error) {
 		return out[i].Seq < out[j].Seq
 	})
 	return out, nil
-}
-
-// ReapplyAll applies every pending conflict, oldest first, as local changes
-// (on the primary) in one transaction, and marks them re-applied. All or
-// none: the error names the change that failed.
-func (s *Store) ReapplyAll(ctx context.Context) (int, error) {
-	list, err := s.PendingConflicts(ctx)
-	if err != nil || len(list) == 0 {
-		return 0, err
-	}
-	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range list {
-			if err := s.applyChange(ctx, tx, proto.Change{Table: c.Table, PK: c.PK, Op: c.Op, Row: c.Row}); err != nil {
-				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, c.ID); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return len(list), nil
 }
 
 // MarkReapplied marks conflicts as re-applied (done on the primary).
@@ -1256,59 +1148,121 @@ func (s *Store) TrimOutbox(ctx context.Context, keep int) error {
 
 // unionTables keep every row ever seen on either node: a used TOTP
 // counter or recovery code must never become usable again, so their
-// deletions are not carried by the full exchange (anti-replay).
+// deletions are never carried (anti-replay): the reset that made one may be
+// lost, and the code valid again on the other node.
 var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true}
 
 // rowTime is the column that dates a state row, to order it against a
 // deletion (a row written after the deletion wins). Tables without one:
-// the deletion wins while it is remembered.
-var rowTime = map[string]string{"sessions": "last_seen_at", "login_guard": "updated_at", "webauthn_usage": "last_used_at",
+// the deletion wins while it is remembered. The sessions have none: the use
+// of a session on a node cut off does not bring it back.
+var rowTime = map[string]string{"login_guard": "updated_at", "webauthn_usage": "last_used_at",
 	"user_activity": "last_login_at"}
 
 // tombstoneKeep is how long deletions are remembered for a full exchange.
 const tombstoneKeep = 30 * 24 * time.Hour
 
-// FullState returns every state row (initial exchange after a (re)join),
-// then the deletions made here (op "delete" with the time "_deletedAt"),
-// so that the peer drops the rows deleted while it was away.
-func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
-	var out []proto.StateRow
-	names := make([]string, 0, len(s.state))
-	for n := range s.state {
-		names = append(names, n)
+// StatePage returns state rows for a full exchange (after a (re)join), of
+// about size bytes at most once encoded (at least one row), from the cursor of
+// the page before ("" for the first). The next cursor is empty at the end.
+//
+// The rows of the sessions and of the other small tables come first, then the
+// deletions made here (op "delete" with the time "_deletedAt"), so that the
+// peer drops the rows deleted while it was away, then the audit log and the
+// history, whose size has no limit. The cursor is a table and a rowid: a row
+// written meanwhile is after it, or shipped by the outbox.
+func (s *Store) StatePage(ctx context.Context, cursor string, size int) (out []proto.StateRow, next string, err error) {
+	var order []string
+	for _, n := range StateTables {
+		if !localDeletes[n] {
+			order = append(order, n)
+		}
 	}
-	sort.Strings(names)
-	for _, n := range names {
-		rows, err := s.dump(ctx, s.db, s.state[n])
+	order = append(order, tombstones, "audit_log", "history")
+	from, at := 0, int64(0)
+	if cursor == "" {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < ?`, time.Now().Add(-tombstoneKeep).UnixMilli()); err != nil {
+			return nil, "", err
+		}
+	} else {
+		name, id, _ := strings.Cut(cursor, ":")
+		if from = slices.Index(order, name); from < 0 {
+			return nil, "", fmt.Errorf("unknown page %q", cursor)
+		}
+		if at, err = strconv.ParseInt(id, 10, 64); err != nil {
+			return nil, "", fmt.Errorf("unknown page %q", cursor)
+		}
+	}
+	out = []proto.StateRow{}
+	left := size
+	for ; from < len(order); from, at = from+1, 0 {
+		full, last, err := s.statePart(ctx, order[from], at, &left, &out)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		for _, r := range rows {
-			out = append(out, proto.StateRow{Table: n, Op: "upsert", Row: r})
+		if full {
+			return out, fmt.Sprintf("%s:%d", order[from], last), nil
 		}
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < ?`, time.Now().Add(-tombstoneKeep).UnixMilli()); err != nil {
-		return nil, err
+	return out, "", nil
+}
+
+const tombstones = "state_tombstones"
+
+// statePart adds to out the rows of one table after the rowid at, while they
+// fit in left bytes. When full, last is the rowid of the last row taken.
+func (s *Store) statePart(ctx context.Context, name string, at int64, left *int, out *[]proto.StateRow) (full bool, last int64, err error) {
+	// The rowid is an INTEGER PRIMARY KEY or stable while the database is open.
+	q := `SELECT rowid, tbl, pk, at FROM state_tombstones WHERE rowid > ? ORDER BY rowid`
+	if name != tombstones {
+		q = fmt.Sprintf(`SELECT NEW.rowid, %s FROM %s AS NEW WHERE NEW.rowid > ? ORDER BY NEW.rowid`, s.state[name].rowJSON("NEW"), name)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT tbl, pk, at FROM state_tombstones ORDER BY tbl, pk`)
+	last = at
+	rows, err := s.db.QueryContext(ctx, q, at)
 	if err != nil {
-		return nil, err
+		return false, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var tbl, pk string
-		var at int64
-		if err := rows.Scan(&tbl, &pk, &at); err != nil {
-			return nil, err
+		var id int64
+		r := proto.StateRow{Table: name, Op: "upsert"}
+		if name == tombstones {
+			var pk string
+			var del int64
+			if err := rows.Scan(&id, &r.Table, &pk, &del); err != nil {
+				return false, 0, err
+			}
+			t := s.state[r.Table]
+			if t == nil || unionTables[r.Table] || localDeletes[r.Table] {
+				continue
+			}
+			b, _ := json.Marshal(map[string]any{t.pk: pk, "_deletedAt": del})
+			r.Op, r.Row = "delete", string(b)
+		} else if err := rows.Scan(&id, &r.Row); err != nil {
+			return false, 0, err
 		}
-		t := s.state[tbl]
-		if t == nil || unionTables[tbl] || localDeletes[tbl] {
-			continue
+		b, err := json.Marshal(r)
+		if err != nil {
+			return false, 0, err
 		}
-		b, _ := json.Marshal(map[string]any{t.pk: pk, "_deletedAt": at})
-		out = append(out, proto.StateRow{Table: tbl, Op: "delete", Row: string(b)})
+		if *left -= len(b) + 1; *left < 0 && len(*out) > 0 {
+			return true, last, nil
+		}
+		*out, last = append(*out, r), id
 	}
-	return out, rows.Err()
+	return false, 0, rows.Err()
+}
+
+// maxFullState bounds a full state sent at once (an answer is read up to
+// 256 MiB).
+const maxFullState = 192 << 20
+
+// FullState returns the state in one piece, for a peer of an older version
+// that does not ask for pages. What is over maxFullState (end of the audit log
+// and history) is left out: the peer would get nothing at all.
+func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
+	rows, _, err := s.StatePage(ctx, "", maxFullState)
+	return rows, err
 }
 
 // ApplyFullState merges the full state of the peer (FullState). Unlike
@@ -1317,12 +1271,26 @@ func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
 // removes the row here unless it was written again afterwards. The union
 // tables (anti-replay) keep every row.
 func (s *Store) ApplyFullState(ctx context.Context, rows []proto.StateRow) error {
-	known, err := s.knownRows(ctx)
+	apply, err := s.FullStateMerger(ctx)
 	if err != nil {
 		return err
 	}
+	return apply(ctx, rows)
+}
+
+// FullStateMerger returns ApplyFullState for the pages of one exchange: what
+// is already here is read once.
+func (s *Store) FullStateMerger(ctx context.Context) (func(context.Context, []proto.StateRow) error, error) {
+	known, err := s.knownRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, rows []proto.StateRow) error { return s.applyFullState(ctx, rows, known) }, nil
+}
+
+func (s *Store) applyFullState(ctx context.Context, rows []proto.StateRow, known func(proto.StateRow) bool) error {
 	var keep []proto.StateRow
-	err = func() error {
+	err := func() error {
 		for _, r := range rows {
 			if known(r) {
 				continue
@@ -1494,7 +1462,7 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				return err
 			}
 			if r.Op == "delete" {
-				if localDeletes[t.name] {
+				if localDeletes[t.name] || unionTables[t.name] {
 					continue // sent by an older node
 				}
 				pk, err := t.pkArg(row[t.pk])
@@ -1529,12 +1497,51 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				}
 				continue
 			}
+			if t.name == "sessions" {
+				if ok, err := s.acceptSession(ctx, tx, row); err != nil {
+					return fmt.Errorf("state %s: %w", t.name, err)
+				} else if !ok {
+					continue
+				}
+			}
 			if err := s.mergeUpsert(ctx, tx, t, row); err != nil {
 				return fmt.Errorf("state %s: %w", t.name, err)
 			}
 		}
 		return nil
 	})
+}
+
+// acceptSession checks a session sent by the peer. One deleted here never
+// comes back. One unknown on the primary, opened on the peer before the last
+// change of its account (password, role, second factors reset, deactivation),
+// missed the revocation that came with it: it is kept revoked, and sent back
+// so.
+func (s *Store) acceptSession(ctx context.Context, tx *sql.Tx, row map[string]any) (bool, error) {
+	var gone, known, primary bool
+	id := row["id_hash"]
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM state_tombstones WHERE tbl = 'sessions' AND pk = ?1),
+		EXISTS (SELECT 1 FROM sessions WHERE id_hash = ?1), record = 1 FROM repl_state WHERE id = 1`, id).Scan(&gone, &known, &primary); err != nil || gone {
+		return false, err
+	}
+	if known || !primary || row["revoked_at"] != nil {
+		return true, nil
+	}
+	var changed int64
+	err := tx.QueryRowContext(ctx, `SELECT max(password_changed_at, updated_at) FROM users WHERE id = ?`, row["user_id"]).Scan(&changed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil // removed with the orphans
+	}
+	if created, ok := intOf(row["created_at"]); err != nil || ok && created >= changed {
+		return err == nil, err
+	}
+	row["revoked_at"] = time.Now().UnixMilli()
+	b, err := json.Marshal(row)
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO state_outbox(tbl, op, row) VALUES ('sessions', 'upsert', ?)`, string(b))
+	return true, err
 }
 
 // touch merges the local columns of a config row (the larger value wins;

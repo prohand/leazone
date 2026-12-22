@@ -387,13 +387,14 @@ func (r *Recorder) SampleHA(t time.Time, s HASample) {
 // Hours returns a copy of the hourly buckets that start at or after since
 // (unix seconds), oldest first.
 func (r *Recorder) Hours(since int64) []Hour {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	var out []Hour
-	for _, h := range r.hours {
-		if h != nil && h.Start >= since {
+	for i := range r.hours {
+		// One at a time: every DNS answer waits for this lock (Record).
+		r.mu.Lock()
+		if h := r.hours[i]; h != nil && h.Start >= since {
 			out = append(out, h.Copy())
 		}
+		r.mu.Unlock()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
 	return out

@@ -202,3 +202,55 @@ func TestAllRecordsByZone(t *testing.T) {
 		}
 	}
 }
+
+// A manual record created after a client registered the name replaces the
+// DHCP one in the answers; it comes back when the manual one is deleted.
+func TestManualRecordHidesDHCP(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	z, err := s.CreateZone(ctx, ZoneInput{Name: "lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for typ, ip := range map[string]string{"A": "10.0.0.66", "AAAA": "fd00::66"} {
+		if err := s.PutDHCPRecord(ctx, z.ID, "nas", typ, 300, RecordData{IP: ip}, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	served := func() string {
+		all, err := s.AllRecords(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range all[z.ID] {
+			if r.Name == "nas" {
+				out = append(out, r.Source+" "+r.Type)
+			}
+		}
+		slices.Sort(out)
+		return strings.Join(out, ", ")
+	}
+	for _, c := range []struct {
+		in   RecordInput
+		want string
+	}{
+		{RecordInput{Name: "nas", Type: "A", Data: RecordData{IP: "10.0.0.5"}}, "manual A"},
+		{RecordInput{Name: "nas", Type: "AAAA", Data: RecordData{IP: "fd00::5"}}, "dhcp A, manual AAAA"},
+		{RecordInput{Name: "nas", Type: "TXT", Data: RecordData{Text: "x"}}, "dhcp A, dhcp AAAA, manual TXT"},
+	} {
+		r, err := s.CreateRecord(ctx, z.ID, c.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := served(); got != c.want {
+			t.Errorf("%s: %q", c.in.Type, got)
+		}
+		if err := s.DeleteRecord(ctx, z.ID, r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := served(); got != "dhcp A, dhcp AAAA" {
+		t.Errorf("manual records deleted: %q", got)
+	}
+}

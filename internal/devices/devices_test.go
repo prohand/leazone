@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -178,5 +179,79 @@ func TestActivity(t *testing.T) {
 	}
 	if m := MACOf(netip.MustParseAddr("fd00::1")); m != "" {
 		t.Fatal(m)
+	}
+}
+
+// Made-up MAC addresses do not fill the table: the new ones come slowly, then
+// the oldest random ones leave, never the labeled or present ones.
+func TestLearnBounded(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	s := &Store{DB: db, Now: func() time.Time { return now }}
+	const labeled, present, old = "02:ff:00:00:00:01", "02:ff:00:00:00:02", "b8:27:eb:00:00:01"
+	if _, err := s.Learn(ctx, []Seen{{MAC: labeled}, {MAC: present}, {MAC: old}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO devices(id, name, note, tags, updated_at, forgotten_at) VALUES (?, 'x', '', '[]', 0, 0)`, labeled); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO known_devices(mac, first_seen, ip, hostname, scope_id, last_seen, last_ip, last_hostname, last_scope_id)
+		SELECT printf('02:00:00:00:%02x:%02x', i >> 8, i & 255), ?, '', '', '', 0, '', '', '' FROM n`, maxKnown-3, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	s.known = nil // read again
+	now = now.Add(time.Hour)
+	seen := []Seen{{MAC: present, At: now.Add(-time.Hour)}} // an old lease, not renewed since
+	for i := range maxFresh + 500 {
+		seen = append(seen, Seen{MAC: fmt.Sprintf("02:01:00:00:%02x:%02x", i>>8, i&255)})
+	}
+	for pass, want := range []int{maxFresh, 500, 0} {
+		fresh, err := s.Learn(ctx, seen)
+		if err != nil || len(fresh) != want {
+			t.Fatalf("pass %d: %d new, %v", pass, len(fresh), err)
+		}
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM known_devices`).Scan(&n); err != nil || n != maxKnown || len(s.known) != n {
+			t.Fatalf("pass %d: %d devices, %d in memory, %v", pass, n, len(s.known), err)
+		}
+	}
+	for _, mac := range []string{labeled, present, old} {
+		if d, err := s.Get(ctx, mac); d == nil {
+			t.Errorf("%s dropped (%v)", mac, err)
+		}
+	}
+}
+
+// A flood of made-up addresses does not keep the real ones out, whatever
+// the network.
+func TestActivityFlood(t *testing.T) {
+	var a Activity
+	now := time.Now()
+	real := netip.MustParseAddr("192.0.2.1")
+	a.Touch(real, now.Add(-5*time.Minute))
+	a.Touch(real, now)
+	flood := func(n int) {
+		for i := range n {
+			a.Touch(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), now)
+		}
+	}
+	flood(20000)
+	late := netip.MustParseAddr("192.0.2.2")
+	a.Touch(late, now.Add(time.Second))
+	if r := a.Recent(now); r[real].IsZero() || r[late].IsZero() || len(r) != activityMax {
+		t.Fatalf("known %v, new %v, %d addresses", r[real], r[late], len(r))
+	}
+	// One host with a whole /64.
+	var b Activity
+	for i := range 3 * activityNet {
+		b.Touch(netip.AddrFrom16([16]byte{0xfd, 14: byte(i >> 8), 15: byte(i)}), now)
+	}
+	if n := len(b.Recent(now)); n != activityNet {
+		t.Fatalf("one /64: %d addresses", n)
+	}
+	if b.Recent(now.Add(2 * ActivityKeep)); len(b.last) != 0 || len(b.nets) != 0 {
+		t.Fatalf("left: %d %d", len(b.last), len(b.nets))
 	}
 }

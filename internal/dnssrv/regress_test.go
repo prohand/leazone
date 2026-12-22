@@ -100,10 +100,10 @@ func TestCacheKeyUnknownTypes(t *testing.T) {
 	m := new(dns.Msg)
 	m.Answer = []dns.RR{&dns.RFC3597{Hdr: dns.RR_Header{Name: "x.example.", Rrtype: 65280, Class: dns.ClassINET, Ttl: 60}, Rdata: "00"}}
 	c.set(q1, false, false, m)
-	if c.get(q2, false, false) != nil {
+	if cached(c, q2, false, false) != nil {
 		t.Fatal("TYPE65281 answered from the TYPE65280 entry")
 	}
-	if c.get(q1, false, false) == nil {
+	if cached(c, q1, false, false) == nil {
 		t.Fatal("TYPE65280 not cached")
 	}
 }
@@ -189,17 +189,17 @@ func TestMemoKey(t *testing.T) {
 	m.Ns = []dns.RR{&dns.SOA{Hdr: dns.RR_Header{Name: "example.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 300}, Ns: "ns.example.", Mbox: "a.example."}}
 	q1 := dns.Question{Name: "x.example.", Qtype: 65280, Qclass: dns.ClassINET}
 	q2 := dns.Question{Name: "x.example.", Qtype: 65281, Qclass: dns.ClassINET}
-	if memoKey(q1, m) == memoKey(q2, m) {
+	if memoKey(q1, hold(m)) == memoKey(q2, hold(m)) {
 		t.Fatal("unknown types share a verdict")
 	}
 	// The same answer later (lower TTLs, from the cache) keeps its verdict.
 	m2 := m.Copy()
 	m2.Ns[0].Header().Ttl = 100
-	if memoKey(q1, m) != memoKey(q1, m2) {
+	if memoKey(q1, hold(m)) != memoKey(q1, hold(m2)) {
 		t.Fatal("TTL changes the key")
 	}
 	m2.Ns[0].(*dns.SOA).Serial = 7
-	if memoKey(q1, m) == memoKey(q1, m2) {
+	if memoKey(q1, hold(m)) == memoKey(q1, hold(m2)) {
 		t.Fatal("content does not change the key")
 	}
 }

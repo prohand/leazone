@@ -137,7 +137,7 @@ func (s *Server) guard(a access, h http.HandlerFunc) http.Handler {
 			return
 		}
 		if p != nil {
-			r = r.WithContext(context.WithValue(r.Context(), keyPrincipal, p))
+			r = r.WithContext(context.WithValue(auth.WithSession(r.Context(), p.Session), keyPrincipal, p))
 		}
 		if a.public {
 			h(w, r)
@@ -186,6 +186,9 @@ func (s *Server) guard(a access, h http.HandlerFunc) http.Handler {
 				return
 			}
 		}
+		if unsafe && s.tooFast(w, r, a, p) {
+			return
+		}
 		run := h
 		if unsafe {
 			run = s.tracked(h)
@@ -210,6 +213,10 @@ func (s *Server) guard(a access, h http.HandlerFunc) http.Handler {
 //   - forced setup (a password typed less than 10 minutes ago): nothing,
 //     unless the user has a TOTP that the policy no longer accepts. The
 //     password alone must not replace it by a passkey: a TOTP code first.
+//
+// A forced setup is refused (forbidden) once the account has a usable
+// factor (enrolled from another session) and, after a password, when the
+// SSO provider already stands for the second factor of the account.
 func (s *Server) enrollStepUp(r *http.Request, p *principal) (string, error) {
 	m, err := s.auth.MFA(r.Context(), p.User.ID)
 	if err != nil {
@@ -217,6 +224,12 @@ func (s *Server) enrollStepUp(r *http.Request, p *principal) (string, error) {
 	}
 	switch {
 	case p.Session.Level == auth.LevelMFASetup:
+		if s.auth.CanStepUp(m) {
+			return "", forbidden("Ce compte a maintenant un second facteur : reconnectez-vous.")
+		}
+		if err := s.ssoSecondFactor(r.Context(), p.User, p.Session.Via); err != nil {
+			return "", err
+		}
 		if m.TOTPEnabled {
 			return "Confirmez votre identité avec un code de votre application TOTP avant d'ajouter une passkey.", nil
 		}
@@ -230,6 +243,45 @@ func (s *Server) enrollStepUp(r *http.Request, p *principal) (string, error) {
 		return "Confirmez votre identité avec votre mot de passe.", err
 	}
 	return "Confirmez votre identité en vous reconnectant chez votre fournisseur d'identité.", nil
+}
+
+// Changes of one user: each one is kept in the audit log for months, and
+// copied to the other node. The routes open to every role (own account) are
+// limited more: nothing there needs a script.
+const (
+	userRate, userBurst = 10, 500
+	selfRate, selfBurst = 0.2, 100
+)
+
+// tooFast refuses a change over the limits of its user.
+func (s *Server) tooFast(w http.ResponseWriter, r *http.Request, a access, p *principal) bool {
+	l := s.perUser
+	if a.perm == auth.PermSelf {
+		l = s.selfUser
+	}
+	if strings.HasSuffix(r.URL.Path, "/auth/logout") || l.Allow(p.User.ID) {
+		return false
+	}
+	writeProblem(w, Problem{Type: TRateLimited, Status: http.StatusTooManyRequests,
+		Detail: "Trop de modifications à la suite, réessayez dans quelques secondes.", RetryAfter: 5})
+	return true
+}
+
+func forbidden(msg string) error { return clientError{http.StatusForbidden, TForbidden, msg} }
+
+// ssoSecondFactor refuses a forced setup opened with the password alone (via
+// "") on an account whose second factor is the SSO provider: whoever knows
+// the password would get in with a factor of their own.
+func (s *Server) ssoSecondFactor(ctx context.Context, u *auth.User, via string) error {
+	if via != "" {
+		return nil
+	}
+	trusted, err := s.auth.SSOTrusted(ctx, u.ID)
+	if err == nil && trusted {
+		err = forbidden("Le fournisseur d'identité assure la double authentification de ce compte : connectez-vous avec lui. " +
+			"S'il est en panne, réinitialisez la MFA du compte (docker exec -it leazone /leazone admin reset-mfa " + u.Username + ").")
+	}
+	return err
 }
 
 // zoneAllowed enforces the zone limit of an API token: only the routes

@@ -207,3 +207,40 @@ func TestRestartKeepsWholeLease(t *testing.T) {
 		}
 	}
 }
+
+// A made-up position is not recorded: no node could ever follow it.
+func TestImplausiblePosition(t *testing.T) {
+	w, err := New(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	w.now = func() time.Time { return now }
+	a := proto.LeaseRequest{NodeID: "a", Name: "node1", Epoch: 4000, LastEpoch: u64(4000), Seq: 10, LeaseMs: 6000}
+	big := a
+	big.LastEpoch = u64(1<<63 - 3)
+	if w.Acquire(big).Granted {
+		t.Fatal("epoch without a next one accepted by a new witness")
+	}
+	// A witness that lost its state takes the positions of the nodes.
+	r := w.Acquire(a)
+	if !r.Granted || r.Epoch != 4001 {
+		t.Fatalf("%+v", r)
+	}
+	a.Epoch = 4001
+	for _, req := range []proto.LeaseRequest{
+		{Epoch: 1<<63 - 3, Seq: 10},
+		{Epoch: 4001, LastEpoch: u64(1 << 30), Seq: 10},
+		{Epoch: 4001, Seq: 1 << 60},
+		{Epoch: 4001, Seq: 10, ToSeq: 1 << 60},
+	} {
+		req.NodeID, req.Name, req.LeaseMs = "a", "node1", 6000
+		if w.Acquire(req).Granted || w.Renew(req).Granted || w.Transfer(req).Granted {
+			t.Fatalf("%+v accepted", req)
+		}
+	}
+	a.Seq = 5_000_000 // a large import
+	if r := w.Renew(a); !r.Granted || r.Epoch != 4001 || r.Committed != 5_000_000 {
+		t.Fatalf("%+v", r)
+	}
+}

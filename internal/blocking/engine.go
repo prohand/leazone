@@ -35,6 +35,10 @@ func (p Parsed) hashed() *hashedList {
 	for i, d := range p.Allow {
 		h.allow[i] = hashOf(d)
 	}
+	for _, l := range []*[]uint64{&h.deny, &h.allow} { // a name repeated counts once
+		slices.Sort(*l)
+		*l = slices.Clip(slices.Compact(*l))
+	}
 	return h
 }
 
@@ -155,10 +159,19 @@ func (e *Engine) setPause(t time.Time) {
 	}
 }
 
-// origin tells where a query of client received on local comes from.
+// origin tells where a query of client received on local comes from: the
+// network of the server the client is on. The client chooses the address it
+// asks, so local only counts when the client is on none of them (it comes
+// through a router) or when it does not tell (link-local address).
 func (e *Engine) origin(client, local netip.Addr) origin {
 	o := origin{client: client}
 	if lp := e.locals.Load(); lp != nil {
+		if a := e.localOf(client); a.IsValid() && !client.IsLinkLocalUnicast() {
+			// The same network on several interfaces: the one asked.
+			if p := (*lp)[local].Prefix; p != (*lp)[a].Prefix {
+				local = a
+			}
+		}
 		if inf, ok := (*lp)[local]; ok {
 			o.vlan, o.iface = inf.VLAN, inf.Name
 		}
@@ -360,14 +373,29 @@ func (e *Engine) Explain(name string, client netip.Addr) (Decision, bool) {
 	return d, true
 }
 
-// localOf returns the address of the server on the network of client.
+// localOf returns the address of the server on the network of client. When
+// several interfaces are on that network, always the same one: a VLAN first
+// (it may have a rule of its own), then the lowest address.
 func (e *Engine) localOf(client netip.Addr) netip.Addr {
 	var best netip.Addr
-	bits := -1
+	var of IfInfo
 	if lp := e.locals.Load(); lp != nil {
 		for a, inf := range *lp {
-			if inf.Prefix.IsValid() && inf.Prefix.Contains(client) && inf.Prefix.Bits() > bits {
-				best, bits = a, inf.Prefix.Bits()
+			if !inf.Prefix.IsValid() || !inf.Prefix.Contains(client) {
+				continue
+			}
+			better := !best.IsValid()
+			switch d := inf.Prefix.Bits() - of.Prefix.Bits(); {
+			case better:
+			case d != 0:
+				better = d > 0
+			case (inf.VLAN != 0) != (of.VLAN != 0):
+				better = inf.VLAN != 0
+			default:
+				better = a.Less(best)
+			}
+			if better {
+				best, of = a, inf
 			}
 		}
 	}

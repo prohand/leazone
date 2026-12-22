@@ -3,6 +3,7 @@ package dhcpsrv
 import (
 	"encoding/binary"
 	"net/netip"
+	"slices"
 
 	"github.com/insomniacslk/dhcp/dhcpv4"
 
@@ -55,7 +56,9 @@ func mergeBoot(base, over dhcpconf.Boot) dhcpconf.Boot {
 // scope's, then those of its first matching class, then those of its
 // reservation (the most specific wins).
 func (s *scopeRT) bootFor(req *dhcpv4.DHCPv4) dhcpconf.Boot {
-	b := dhcpconf.Boot{NextServer: s.NextServer, BootFile: s.BootFile, Options: s.Options}
+	// Clipped: options are added below, not in the scope's own list, which
+	// other requests read.
+	b := dhcpconf.Boot{NextServer: s.NextServer, BootFile: s.BootFile, Options: slices.Clip(s.Options)}
 	if c := s.ClassFor(clientInfo(req)); c != nil {
 		b = mergeBoot(b, c.Boot)
 	}

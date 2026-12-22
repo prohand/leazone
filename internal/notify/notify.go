@@ -18,6 +18,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,6 +131,32 @@ func sameDestination(a, b ChannelFields) bool {
 type storedChannel struct {
 	ChannelFields
 	SecretEnc string `json:"secretEnc,omitempty"`
+}
+
+// maskURL hides what may be a secret in the address of a webhook: for most chat
+// tools, the address is all it takes to post.
+func maskURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "…"
+	}
+	if u.User == nil && u.RawQuery == "" && u.Fragment == "" && strings.Trim(u.Path, "/") == "" {
+		return raw
+	}
+	return u.Scheme + "://" + u.Host + "/…"
+}
+
+// Masked returns the settings without the secret part of the webhook
+// addresses, for the audit log and those who cannot change them. Save takes
+// such an address as the one it hides.
+func (s Settings) Masked() Settings {
+	s.Channels = slices.Clone(s.Channels)
+	for i := range s.Channels {
+		if c := &s.Channels[i]; c.Type == TypeWebhook {
+			c.URL = maskURL(c.URL)
+		}
+	}
+	return s
 }
 
 // ChannelView is a channel as returned by the API: never the secret.
@@ -291,6 +318,10 @@ func (s *Service) Save(ctx context.Context, in Input) (Settings, error) {
 	seen := map[string]bool{}
 	for i, chIn := range in.Channels {
 		p := fmt.Sprintf("channels.%d.", i)
+		if o, ok := old[strings.TrimSpace(chIn.ID)]; ok && o.Type == TypeWebhook && chIn.Type == TypeWebhook && o.URL != "" &&
+			strings.TrimSpace(chIn.URL) == maskURL(o.URL) {
+			chIn.URL = o.URL
+		}
 		f, ferrs := validateChannel(chIn.ChannelFields)
 		for k, v := range ferrs {
 			errs[p+k] = v

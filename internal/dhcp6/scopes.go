@@ -97,8 +97,16 @@ func (r *Reservation) label() string {
 	return r.DUID
 }
 
-func (r *Reservation) matches(duid, mac string) bool {
-	return (r.DUID != "" && r.DUID == duid) || (r.MAC != "" && r.MAC == mac)
+// matches reports whether the reservation is for the client of l, taking the
+// MAC address in its DUID at its word.
+func (r *Reservation) matches(l *Lease) bool {
+	return (r.DUID != "" && r.DUID == l.DUID) || (r.MAC != "" && (r.MAC == l.MAC || r.MAC == macInDUID(l.DUID)))
+}
+
+// Holds reports whether the lease is held by the device of the reservation:
+// what its name and an address in use depend on.
+func (r *Reservation) Holds(l *Lease) bool {
+	return (r.DUID != "" && r.DUID == l.DUID) || (r.MAC != "" && r.MAC == l.DeviceMAC())
 }
 
 // ReservationInput is what a user provides.
@@ -400,15 +408,9 @@ func (c *ConfStore) Reservations(ctx context.Context, scopeID string) ([]*Reserv
 	return listReservations(ctx, c.DB, scopeID)
 }
 
-// ReservedHostname returns the host name of the reservation of ip in a scope
-// ("" if none).
-func (c *ConfStore) ReservedHostname(ctx context.Context, scopeID, ip string) (string, error) {
-	var h string
-	err := c.DB.QueryRowContext(ctx, `SELECT hostname FROM dhcp6_reservations WHERE scope_id = ? AND ip = ?`, scopeID, ip).Scan(&h)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return h, err
+// ReservationAt returns the reservation of ip in a scope.
+func (c *ConfStore) ReservationAt(ctx context.Context, scopeID, ip string) (*Reservation, error) {
+	return scanRes(c.DB.QueryRowContext(ctx, resQuery+` WHERE r.scope_id = ? AND r.ip = ?`, scopeID, ip))
 }
 
 // ReservationsNamed lists the reservations with this host name in the scopes

@@ -33,6 +33,7 @@ func lease6(t *testing.T, h *harness, mac net.HardwareAddr, host string) string 
 	if !ok {
 		t.Fatal("request refused")
 	}
+	req.MAC = mac.String() // what the server reads in the neighbor table
 	res := h.dhcp.Engine6.Handle(context.Background(), req, server, dhcp6.Info{})
 	msg := res.Reply
 	if msg == nil || msg.Options.OneIANA() == nil || msg.Options.OneIANA().Options.OneAddress() == nil {

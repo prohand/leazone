@@ -273,8 +273,8 @@ export const settingsPages: Record<string, string> = {
   "Au moins {n} caractères.": "At least {n} characters.",
   "Les deux mots de passe ne sont pas identiques.": "The two passwords are not the same.",
   "Les deux mots de passe sont différents.": "The two passwords are different.",
-  "Toute la configuration dans un fichier YAML. Les secrets (TOTP, clés DNSSEC, clé du certificat) restent chiffrés ; le mot de passe protège leur clé. Sans ce mot de passe, le fichier ne peut pas être restauré.":
-    "The whole configuration in a YAML file. Secrets (TOTP, DNSSEC keys, certificate key) stay encrypted; the password protects their key. Without this password, the file cannot be restored.",
+  "Toute la configuration dans un fichier, chiffré avec votre mot de passe : seuls la date, le nœud et la version y restent lisibles. Sans ce mot de passe, le fichier ne peut pas être restauré.":
+    "The whole configuration in one file, encrypted with your password: only its date, node and version stay readable. Without this password, the file cannot be restored.",
   "Mot de passe de la sauvegarde": "Backup password",
   "Confirmation": "Confirmation",
   "Télécharger": "Download",
@@ -304,6 +304,19 @@ export const settingsPages: Record<string, string> = {
   "Compte {user} : supprimé depuis, il revient désactivé et sans jeton d'API.": "Account {user}: deleted since, it comes back disabled and without API tokens.",
   "Compte {user} : valeur actuelle gardée ({list}).": "Account {user}: current value kept ({list}).",
   "Clé TSIG {name} : supprimée depuis, elle ne revient pas.": "TSIG key {name}: deleted since, it does not come back.",
+  "Clé TSIG {name} : droits actuels gardés.": "TSIG key {name}: current rights kept.",
+  "Réglages actuels gardés : {list}.": "Current settings kept: {list}.",
+  "Droits de copie de zones : actuels gardés, aucun pour une zone supprimée depuis ({list}).": "Zone copy rights: current ones kept, none for a zone deleted since ({list}).",
+  "Ces jetons d'API de la sauvegarde fonctionneront ici, même révoqués depuis sur l'ancienne installation. Révoquez ensuite ceux dont vous ne voulez plus : {list}.":
+    "These API tokens of the backup will work here, even if revoked since on the old installation. Then revoke those you no longer want: {list}.",
+  "Ancien format de sauvegarde : la date, le nœud et la version affichés ne sont pas protégés contre une modification du fichier.":
+    "Old backup format: the date, node and version shown are not protected against a change of the file.",
+  "À vérifier": "To check",
+  "seconds facteurs": "second factors",
+  "connexion SSO": "SSO login",
+  "sécurité": "security",
+  "général (adresse publique, proxys de confiance, mot de passe des sauvegardes)": "general (public address, trusted proxies, backup password)",
+  "destinations des sauvegardes": "backup destinations",
   "Configuration restaurée.": "Configuration restored.",
   "Toutes les sessions ont été fermées : reconnectez-vous.": "All sessions were closed: sign in again.",
   "Fichier trop gros (32 Mo au plus).": "File too large (32 MB at most).",
@@ -318,8 +331,8 @@ export const settingsPages: Record<string, string> = {
   "Remplacer toute la configuration…": "Replace the whole configuration…",
   "Vérifier le fichier": "Check the file",
   "Restaurer": "Restore",
-  "Remplace toute la configuration par celle du fichier. Les utilisateurs, passkeys et TOTP viennent de la sauvegarde (sans faire revivre un second facteur supprimé depuis) ; toutes les sessions sont fermées et les jetons d'API révoqués depuis la sauvegarde le restent. Le fichier est d'abord vérifié, rien n'est changé avant votre confirmation.":
-    "Replaces the whole configuration with the one in the file. Users, passkeys and TOTP come from the backup (a second factor deleted since does not come back); all sessions are closed, and API tokens revoked since the backup stay revoked. The file is checked first: nothing changes before you confirm.",
+  "Remplace toute la configuration par celle du fichier et ferme toutes les sessions. Sur l'installation d'où vient la sauvegarde, les accès retirés depuis ne reviennent pas ; passkeys, TOTP et réglages d'accès actuels sont gardés. Le fichier est d'abord vérifié, rien n'est changé avant votre confirmation.":
+    "Replaces the whole configuration with the one of the file and closes all sessions. On the installation the backup comes from, access removed since does not come back; current passkeys, TOTP and access settings are kept. The file is checked first, nothing changes before you confirm.",
   "Remplacer toute la configuration ?": "Replace the whole configuration?",
   "Remplacer toute la configuration": "Replace the whole configuration",
   "Zones, enregistrements, étendues, réservations, redirecteurs, utilisateurs et réglages actuels sont remplacés par ceux de la sauvegarde du {d}. Cette action ne peut pas être annulée : téléchargez d'abord une sauvegarde de la configuration actuelle si besoin.":
@@ -373,7 +386,7 @@ export const settingsPages: Record<string, string> = {
   "Réactiver {user} ?": "Enable {user} again?",
   "Désactiver {user} ?": "Disable {user}?",
   "L'utilisateur pourra de nouveau se connecter.": "The user will be able to sign in again.",
-  "L'utilisateur ne pourra plus se connecter. Ses jetons d'API ne marcheront plus.": "The user will no longer be able to sign in. Their API tokens will stop working.",
+  "L'utilisateur ne pourra plus se connecter. Ses jetons d'API seront révoqués.": "The user will no longer be able to sign in. Their API tokens will be revoked.",
   "Comptes qui peuvent ouvrir l'interface ou utiliser l'API.": "Accounts that can open the interface or use the API.",
   "Ajouter un utilisateur": "Add a user",
   "Rechercher un utilisateur…": "Search for a user…",

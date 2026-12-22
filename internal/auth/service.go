@@ -366,7 +366,8 @@ func (s *Service) UpdateUser(ctx context.Context, id string, role *Role, disable
 		}
 		// API tokens act with the owner's current role: tokens created for
 		// the old role must not carry over to the new one.
-		if newRole != u.Role {
+		// Neither may they come back with an account enabled again.
+		if newDisabled || newRole != u.Role {
 			_, err = tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, now, id)
 		}
 		return err
@@ -411,6 +412,18 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 // SetPassword replaces the password (policy enforced) and revokes the user's
 // API tokens and other sessions (exceptSession = public id of the session to keep).
 func (s *Service) SetPassword(ctx context.Context, userID, password, exceptSession string) error {
+	return s.setPassword(ctx, userID, password, exceptSession, false)
+}
+
+// ResetPassword is SetPassword by an administrator, who takes the account
+// back from whoever holds it: the identity linked at the SSO provider, maybe
+// an intruder's, is unlinked too. An account without a password was created
+// by its identity, and keeps it.
+func (s *Service) ResetPassword(ctx context.Context, userID, password, exceptSession string) error {
+	return s.setPassword(ctx, userID, password, exceptSession, true)
+}
+
+func (s *Service) setPassword(ctx context.Context, userID, password, exceptSession string, unlink bool) error {
 	u, err := s.GetUser(ctx, userID)
 	if err != nil {
 		return err
@@ -435,6 +448,11 @@ func (s *Service) SetPassword(ctx context.Context, userID, password, exceptSessi
 			now, userID); err != nil {
 			return err
 		}
+		if unlink && u.HasPassword() {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM sso_links WHERE user_id = ?`, userID); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND public_id != ? AND revoked_at IS NULL`,
 			now, userID, exceptSession)
 		return err
@@ -443,7 +461,9 @@ func (s *Service) SetPassword(ctx context.Context, userID, password, exceptSessi
 
 // ResetMFA removes passkeys, TOTP and recovery codes and revokes the user's
 // API tokens and sessions. The user will have to enroll again at next login
-// (if the policy requires MFA).
+// (if the policy requires MFA). The identity linked at the SSO provider may
+// be an intruder's: it is unlinked, unless the account has no password (it
+// could not log in any more).
 func (s *Service) ResetMFA(ctx context.Context, userID string) error {
 	return s.ResetMFAExcept(ctx, userID, "")
 }
@@ -462,6 +482,11 @@ func (s *Service) ResetMFAExcept(ctx context.Context, userID, exceptPublicID str
 			now, userID, exceptPublicID); err != nil {
 			return err
 		}
+		// Dates the reset for the sessions opened on a node cut off (see
+		// repl.acceptSession).
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET updated_at = ? WHERE id = ?`, now, userID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM login_guard WHERE key = (SELECT 'mfa:' || username FROM users WHERE id = ?)`,
 			userID); err != nil {
 			return err
@@ -473,6 +498,7 @@ func (s *Service) ResetMFAExcept(ctx context.Context, userID, exceptPublicID str
 			`DELETE FROM totp_usage WHERE user_id = ?`,
 			`DELETE FROM recovery_usage WHERE code_id IN (SELECT id FROM recovery_codes WHERE user_id = ?)`,
 			`DELETE FROM recovery_codes WHERE user_id = ?`,
+			`DELETE FROM sso_links WHERE user_id = ? AND user_id IN (SELECT id FROM users WHERE password_hash != '')`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, userID); err != nil {
 				return err
@@ -585,20 +611,29 @@ func (s *Service) TouchLogin(ctx context.Context, userID string) error {
 	return err
 }
 
-// ipKey is the per-client counter. IPv6 clients are counted per /64: one
-// host usually owns a whole /64 and could otherwise rotate addresses.
+// ipKey is the counter of one client address. The Guard functions also count
+// an IPv6 address in the counter of its /64 (netKey).
 func ipKey(ip string) string {
+	if a, err := netip.ParseAddr(ip); err == nil {
+		return "ip:" + a.Unmap().WithZone("").String()
+	}
+	return "ip:" + ip
+}
+
+// netKey is ipKey for the network of a client: the /64 of an IPv6 address
+// (one host may use all of it), else the address.
+func netKey(ip string) string {
 	if a, err := netip.ParseAddr(ip); err == nil && a.Unmap().Is6() {
 		p, _ := a.WithZone("").Prefix(64)
 		return "ip:" + p.String()
 	}
-	return "ip:" + ip
+	return ipKey(ip)
 }
 
 func userKey(name string) string { return "user:" + strings.ToLower(name) }
 
 // userNetKey counts the password failures of one account from one client
-// network (the network of ipKey).
+// address.
 func userNetKey(name, ip string) string {
 	return userKey(name) + "|" + strings.TrimPrefix(ipKey(ip), "ip:")
 }
@@ -615,6 +650,10 @@ func MFAKey(name string) string { return mfaKey(name) }
 
 // IPKey is exported for MFA checks that share the per-IP counter.
 func IPKey(ip string) string { return ipKey(ip) }
+
+// NetKey groups the clients of one network (see netKey), for the refused
+// attempts written once per window.
+func NetKey(ip string) string { return netKey(ip) }
 
 func randomBytes(n int) []byte {
 	b, err := randRead(n)

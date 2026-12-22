@@ -88,23 +88,51 @@ func sigWindow(now time.Time) (uint32, uint32) {
 }
 
 // canonicalCompare orders names as RFC 4034 §6.1 (labels from the right,
-// case-insensitive, byte-wise).
+// case-insensitive, byte-wise). The labels of miekg/dns are in presentation
+// format: their escapes ("\\000") are decoded first.
 func canonicalCompare(a, b string) int {
 	la, lb := dns.SplitDomainName(strings.ToLower(a)), dns.SplitDomainName(strings.ToLower(b))
 	for i, j := len(la)-1, len(lb)-1; i >= 0 && j >= 0; i, j = i-1, j-1 {
-		if c := strings.Compare(la[i], lb[j]); c != 0 {
+		if c := strings.Compare(rawLabel(la[i]), rawLabel(lb[j])); c != 0 {
 			return c
 		}
 	}
 	return len(la) - len(lb)
 }
 
+// rawLabel decodes the escapes of a lowercase label (\DDD and \X).
+func rawLabel(l string) string {
+	if strings.IndexByte(l, '\\') < 0 {
+		return l
+	}
+	digit := func(i int) bool { return i < len(l) && l[i] >= '0' && l[i] <= '9' }
+	out := make([]byte, 0, len(l))
+	for i := 0; i < len(l); i++ {
+		c := l[i]
+		if c == '\\' && i+1 < len(l) {
+			if digit(i+1) && digit(i+2) && digit(i+3) {
+				c = byte(int(l[i+1]-'0')*100 + int(l[i+2]-'0')*10 + int(l[i+3]-'0'))
+				i += 3
+			} else {
+				i++
+				c = l[i]
+			}
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		out = append(out, c)
+	}
+	return string(out)
+}
+
+// parentName removes the first label of a name ("\." does not end a label).
 func parentName(n string) string {
-	i := strings.IndexByte(n, '.')
-	if i < 0 || i == len(n)-1 {
+	i, end := dns.NextLabel(n, 0)
+	if end || i >= len(n) {
 		return "."
 	}
-	return n[i+1:]
+	return n[i:]
 }
 
 // delegations returns the delegation points of the zone.
@@ -393,11 +421,12 @@ func (p *proof) add(rr dns.RR) {
 
 // encloser adds the NSEC3 records proving that name does not exist: the one
 // of its closest encloser, returned, and the one covering the next closer
-// name. It starts from the names with an NSEC3: in a zone signed elsewhere
-// with opt-out, an unsigned delegation has none.
+// name. In a zone signed elsewhere with opt-out, an unsigned delegation has no
+// NSEC3: its parent is then the closest encloser proven. Only names of the
+// zone are hashed, not each label of the name asked.
 func (p *proof) encloser(name string) string {
-	next := name
-	for n := parentName(name); ; n = parentName(n) {
+	n, next := p.z.closestEncloser(name)
+	for ; ; n = parentName(n) {
 		if rr, ok := p.z.sec.nsec3For(n); ok || n == p.z.name || n == "." {
 			p.add(rr)
 			rr, _ = p.z.sec.nsec3For(next)

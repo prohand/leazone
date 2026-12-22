@@ -31,45 +31,67 @@ func (n *Node) post(ctx context.Context, url string, in, out any) error {
 }
 
 func (n *Node) do(ctx context.Context, method, url string, in, out any) error {
-	return n.doWith(ctx, n.client, method, url, in, out)
+	_, err := n.doWith(ctx, n.client, maxAnswer, method, url, in, out)
+	return err
 }
+
+// maxAnswer bounds an answer of a peer (snapshot, or full exchange with an
+// older version), maxWitness one of the witness: a few short fields, from a
+// host that is trusted less than a node.
+const (
+	maxAnswer  = 256 << 20
+	maxWitness = 64 << 10
+)
 
 // doLong is do without the client's overall 10 s timeout, for the snapshot
-// and the full exchange: ctx bounds them (60 s).
-func (n *Node) doLong(ctx context.Context, method, url string, in, out any) error {
-	return n.doWith(ctx, &http.Client{Transport: n.client.Transport}, method, url, in, out)
+// and the full exchange: ctx bounds them (60 s). It returns the header of
+// the answer (see page).
+func (n *Node) doLong(ctx context.Context, method, url string, in, out any) (http.Header, error) {
+	return n.doWith(ctx, &http.Client{Transport: n.client.Transport}, maxAnswer, method, url, in, out)
 }
 
-func (n *Node) doWith(ctx context.Context, c *http.Client, method, url string, in, out any) error {
+// doWith reads an answer of at most limit bytes: a longer one is an error.
+func (n *Node) doWith(ctx context.Context, c *http.Client, limit int64, method, url string, in, out any) (http.Header, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		body = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &statusError{code: resp.StatusCode, msg: fmt.Sprintf("%s : HTTP %d %s", url, resp.StatusCode, bytes.TrimSpace(raw))}
+		return nil, &statusError{code: resp.StatusCode, msg: fmt.Sprintf("%s : HTTP %d %s", url, resp.StatusCode, clip(string(bytes.TrimSpace(raw[:min(len(raw), 4096)]))))}
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("%s : réponse de plus de %d Kio", url, limit>>10)
 	}
 	if out != nil {
-		return json.Unmarshal(raw, out)
+		return resp.Header, json.Unmarshal(raw, out)
 	}
-	return nil
+	return resp.Header, nil
+}
+
+// clip shortens a text of another host, kept in memory and shown.
+func clip(s string) string {
+	if r := []rune(s); len(r) > 300 {
+		return string(r[:300]) + "…"
+	}
+	return s
 }
 
 // statusError is an answer other than 200.
@@ -84,7 +106,14 @@ func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseReques
 	var resp proto.LeaseResponse
 	cctx, cancel := context.WithTimeout(ctx, n.interval())
 	defer cancel()
-	err := n.doWith(cctx, n.wclient, http.MethodPost, n.d.Config.Witness+"/witness/v1/"+op, req, &resp)
+	_, err := n.doWith(cctx, n.wclient, maxWitness, http.MethodPost, n.d.Config.Witness+"/witness/v1/"+op, req, &resp)
+	resp.Reason, resp.PrimaryName = clip(resp.Reason), clip(resp.PrimaryName)
+	if err == nil && resp.Granted && !proto.PlausibleEpoch(resp.Epoch, req.TopEpoch()) {
+		// Written to the database, it would leave no epoch for the next
+		// elections.
+		resp.Granted = false
+		err = fmt.Errorf("le témoin a donné un numéro de mandat anormal (%d) : arrêtez-le, supprimez son fichier witness.json, puis redémarrez-le", resp.Epoch)
+	}
 	n.mu.Lock()
 	if err != nil {
 		n.witness.reachable, n.witness.lastErr = false, err.Error()
@@ -97,17 +126,26 @@ func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseReques
 	return resp, err
 }
 
+// answerFunc is a request of a peer: its answer (JSON) and status.
+type answerFunc func(*http.Request) (any, int)
+
+func (fn answerFunc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	out, code := fn(r)
+	if p, ok := out.(page); ok {
+		out = p.rows
+		if p.next != "" {
+			w.Header().Set(nextHeader, p.next)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(out)
+}
+
 // serve runs the cluster HTTPS server (mutual TLS).
 func (n *Node) serve(ctx context.Context) error {
 	mux := http.NewServeMux()
-	j := func(path string, fn func(*http.Request) (any, int)) {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-			out, code := fn(r)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(code)
-			_ = json.NewEncoder(w).Encode(out)
-		})
-	}
+	j := func(path string, fn answerFunc) { mux.HandleFunc(path, fn.ServeHTTP) }
 	j("POST /cluster/v1/heartbeat", n.hHeartbeat)
 	j("GET /cluster/v1/changes", n.hChanges)
 	j("GET /cluster/v1/snapshot", n.hSnapshot)
@@ -417,7 +455,7 @@ func (n *Node) pullSnapshot(ctx context.Context, p pullTarget, diverged bool, re
 	var snap proto.Snapshot
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/snapshot", nil, &snap); err != nil {
+	if _, err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/snapshot", nil, &snap); err != nil {
 		return err
 	}
 	n.syncMu.Lock()
@@ -505,11 +543,19 @@ func (n *Node) hState(r *http.Request) (any, int) {
 }
 
 func (n *Node) hFullState(r *http.Request) (any, int) {
-	rows, err := n.d.Repl.FullState(r.Context())
+	from, paged := pageOf(r)
+	if !paged {
+		rows, err := n.d.Repl.FullState(r.Context())
+		if err != nil {
+			return map[string]string{"error": err.Error()}, http.StatusInternalServerError
+		}
+		return rows, http.StatusOK
+	}
+	rows, next, err := n.d.Repl.StatePage(r.Context(), from, pageSize)
 	if err != nil {
 		return map[string]string{"error": err.Error()}, http.StatusInternalServerError
 	}
-	return rows, http.StatusOK
+	return page{rows, next}, http.StatusOK
 }
 
 func toUpdate(l dhcpsrv.Lease) proto.LeaseUpdate {
@@ -575,13 +621,8 @@ var errUnknownScopes = errors.New("baux d'étendues inconnues ici (configuration
 // still unknown are dropped (the configurations differ for good).
 const unknownScopesMax = time.Minute
 
-func (n *Node) hAllLeases(*http.Request) (any, int) {
-	all := n.d.DHCP.Leases()
-	out := make([]proto.LeaseUpdate, 0, len(all))
-	for _, l := range all {
-		out = append(out, toUpdate(l))
-	}
-	return out, http.StatusOK
+func (n *Node) hAllLeases(r *http.Request) (any, int) {
+	return leasePage(r, n.d.DHCP.Leases(), v4Key, toUpdate)
 }
 
 // alivePeers returns the peers we can sync leases/state with.
@@ -627,15 +668,9 @@ func (n *Node) shipLeases(ctx context.Context) bool {
 	if len(list) == 0 {
 		return true // sent with a shipment already in progress
 	}
-	ups := make([]proto.LeaseUpdate, 0, len(list))
-	for _, l := range list {
-		ups = append(ups, toUpdate(l))
-	}
-	for _, p := range peers {
-		if err := n.post(ctx, p.addr+"/cluster/v1/leases", ups, nil); err != nil {
-			n.d.DHCP.Requeue(list)
-			return false
-		}
+	if left := ship(ctx, n, peers, "/cluster/v1/leases", batches(latest(list, v4Key), toUpdate), nil); len(left) > 0 {
+		n.d.DHCP.Requeue(left)
+		return false
 	}
 	return true
 }
@@ -676,49 +711,59 @@ func (n *Node) shipLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			n.shipLeases(sctx)
-			n.shipLeases6(sctx)
-			n.shipState(sctx)
-			cancel()
+			// Each its own time: a backlog of one does not hold the others.
+			for _, ship := range []func(context.Context){
+				func(ctx context.Context) { n.shipLeases(ctx) },
+				func(ctx context.Context) { n.shipLeases6(ctx) },
+				n.shipState,
+			} {
+				sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				ship(sctx)
+				cancel()
+			}
 		}
 	}
 }
 
-// fullExchange pulls all leases and state of a peer that just came back.
-// It fails unless both were received and applied.
+// fullExchange pulls all the leases of a peer that just came back. It fails
+// unless they were received and applied: no new address meanwhile (see
+// exchangePending). The rest is not needed for that: see stateExchange.
 func (n *Node) fullExchange(ctx context.Context, p *peer) error {
-	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	var ups []proto.LeaseUpdate
-	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/leases", nil, &ups); err != nil {
+	var unknown []string
+	err := pull(ctx, n, p, "/cluster/v1/leases", func(ctx context.Context, ups []proto.LeaseUpdate) error {
+		list := make([]dhcpsrv.Lease, 0, len(ups))
+		for _, u := range ups {
+			if l, ok := fromUpdate(u); ok {
+				list = append(list, l)
+			}
+		}
+		list, u := n.knownScopes(list)
+		n.d.DHCP.ApplyRemote(ctx, list)
+		unknown = append(unknown, u...)
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("baux : %w", err)
 	}
-	list := make([]dhcpsrv.Lease, 0, len(ups))
-	for _, u := range ups {
-		if l, ok := fromUpdate(u); ok {
-			list = append(list, l)
-		}
-	}
-	list, unknown := n.knownScopes(list)
-	n.d.DHCP.ApplyRemote(cctx, list)
-	unknown6, err := n.pullLeases6(cctx, p)
+	unknown6, err := n.pullLeases6(ctx, p)
 	if err != nil {
 		return fmt.Errorf("baux IPv6 : %w", err)
 	}
-	unknown = append(unknown, unknown6...)
-	var rows []proto.StateRow
-	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/state", nil, &rows); err != nil {
-		return fmt.Errorf("état : %w", err)
-	}
-	if err := n.d.Repl.ApplyFullState(cctx, rows); err != nil {
-		return fmt.Errorf("état : %w", err)
-	}
-	if len(unknown) > 0 {
+	if unknown = uniq(append(unknown, unknown6...)); len(unknown) > 0 {
 		// Not done until the configuration (new scope) is applied here.
 		return fmt.Errorf("%w : %v", errUnknownScopes, unknown)
 	}
 	return nil
+}
+
+// stateExchange pulls the sessions, the login guards, the audit log, the
+// history... of a peer that just came back.
+func (n *Node) stateExchange(ctx context.Context, p *peer) error {
+	apply, err := n.d.Repl.FullStateMerger(ctx)
+	if err != nil {
+		return err
+	}
+	return pull(ctx, n, p, "/cluster/v1/state", apply)
 }
 
 // ---- planned switchover ----

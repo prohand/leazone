@@ -133,6 +133,32 @@ func ValidateForwarder(in ForwarderInput) (Forwarder, error) {
 	return f, nil
 }
 
+// PublicDoHURL is the address of a DoH server as shown to those who do not
+// manage the forwarders, in messages and in the logs: its path, its query or
+// an account may identify a customer or be a password.
+func PublicDoHURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "https://…"
+	}
+	pub := u.Scheme + "://" + u.Host
+	switch {
+	case u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/" || u.Path == "/dns-query"):
+		return pub + u.Path
+	default:
+		return pub + "/…"
+	}
+}
+
+// Public returns f with its DoH address shortened (see PublicDoHURL).
+func (f *Forwarder) Public() *Forwarder {
+	c := *f
+	if c.DoHURL != "" {
+		c.DoHURL = PublicDoHURL(c.DoHURL)
+	}
+	return &c
+}
+
 func atoi(s string) int {
 	n := 0
 	for _, c := range s {

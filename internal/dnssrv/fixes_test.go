@@ -275,7 +275,7 @@ func TestCacheBytesBounded(t *testing.T) {
 	}
 	sum := 0
 	for el := c.ll.Front(); el != nil; el = el.Next() {
-		sum += el.Value.(*cacheEntry).size
+		sum += el.Value.(*cacheEntry).msg.size
 	}
 	if n := c.ll.Len(); n == 0 || n >= 6 || c.bytes != sum || c.bytes > 10*maxEntryBytes || len(c.items) != n {
 		t.Fatalf("%d entries, %d bytes (sum %d)", n, c.bytes, sum)

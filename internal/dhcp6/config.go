@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/miekg/dns"
@@ -27,6 +28,7 @@ const (
 	MaxInterfaces = 32
 	MaxDNS        = 8
 	MaxDomains    = 6
+	MaxRelays     = 64
 	DefaultHours  = 24
 )
 
@@ -42,17 +44,21 @@ type Config struct {
 	Domains []string `json:"domains"`
 	// RefreshHours: how often the clients ask again (option 32).
 	RefreshHours int `json:"refreshHours"`
+	// Relays: IPv6 addresses the relays send from. When there are some, the
+	// messages of any other relay are ignored; empty: see relayTrust.
+	Relays []string `json:"relays"`
 }
 
 // Default is the setup before any change.
 func Default() Config {
-	return Config{Interfaces: []string{}, DNSServers: []string{}, Domains: []string{}, RefreshHours: DefaultHours}
+	return Config{Interfaces: []string{}, DNSServers: []string{}, Domains: []string{}, RefreshHours: DefaultHours, Relays: []string{}}
 }
 
 // Normalize cleans a setup and lists what is wrong (field -> French message).
 func Normalize(c Config) (Config, map[string]string) {
 	errs := map[string]string{}
-	out := Config{Enabled: c.Enabled, Interfaces: []string{}, DNSServers: []string{}, Domains: []string{}, RefreshHours: c.RefreshHours}
+	out := Config{Enabled: c.Enabled, Interfaces: []string{}, DNSServers: []string{}, Domains: []string{}, RefreshHours: c.RefreshHours,
+		Relays: []string{}}
 	seen := map[string]bool{}
 	for _, n := range c.Interfaces {
 		n = strings.TrimSpace(n)
@@ -99,6 +105,23 @@ func Normalize(c Config) (Config, map[string]string) {
 	}
 	if len(out.Domains) > MaxDomains {
 		errs["domains"] = fmt.Sprintf("%d domaines au plus", MaxDomains)
+	}
+	for _, s := range c.Relays {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		a, err := netip.ParseAddr(s)
+		if err != nil || !a.Is6() || a.Is4In6() || a.IsUnspecified() || a.IsMulticast() || a.IsLoopback() || a.Zone() != "" {
+			errs["relays"] = "adresse IPv6 invalide : " + s
+			continue
+		}
+		if a := a.String(); !slices.Contains(out.Relays, a) {
+			out.Relays = append(out.Relays, a)
+		}
+	}
+	if len(out.Relays) > MaxRelays {
+		errs["relays"] = fmt.Sprintf("%d relais au plus", MaxRelays)
 	}
 	if out.RefreshHours == 0 {
 		out.RefreshHours = DefaultHours

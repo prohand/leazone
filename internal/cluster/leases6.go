@@ -73,14 +73,12 @@ func (n *Node) hLeases6(r *http.Request) (any, int) {
 	return map[string]bool{"ok": true}, http.StatusOK
 }
 
-func (n *Node) hAllLeases6(*http.Request) (any, int) {
-	out := []proto.LeaseUpdate6{}
+func (n *Node) hAllLeases6(r *http.Request) (any, int) {
+	var all []dhcp6.Lease
 	if n.d.DHCP6 != nil {
-		for _, l := range n.d.DHCP6.Leases() {
-			out = append(out, toUpdate6(l))
-		}
+		all = n.d.DHCP6.Leases()
 	}
-	return out, http.StatusOK
+	return leasePage(r, all, v6Key, toUpdate6)
 }
 
 // notKnown reports whether the peer has no such address: an older version,
@@ -95,14 +93,15 @@ func (n *Node) pullLeases6(ctx context.Context, p *peer) ([]string, error) {
 	if n.d.DHCP6 == nil {
 		return nil, nil
 	}
-	var ups []proto.LeaseUpdate6
-	if err := n.doLong(ctx, http.MethodGet, p.addr+"/cluster/v1/leases6", nil, &ups); err != nil {
-		if notKnown(err) {
-			return nil, nil
-		}
-		return nil, err
+	var unknown []string
+	err := pull(ctx, n, p, "/cluster/v1/leases6", func(ctx context.Context, ups []proto.LeaseUpdate6) error {
+		unknown = append(unknown, n.applyLeases6(ctx, ups)...)
+		return nil
+	})
+	if notKnown(err) {
+		return nil, nil
 	}
-	return n.applyLeases6(ctx, ups), nil
+	return unknown, err
 }
 
 // syncLeases6Now sends the pending changes before a Reply (500 ms at most)
@@ -132,15 +131,9 @@ func (n *Node) shipLeases6(ctx context.Context) bool {
 	if len(list) == 0 {
 		return true // sent with a shipment already in progress
 	}
-	ups := make([]proto.LeaseUpdate6, 0, len(list))
-	for _, l := range list {
-		ups = append(ups, toUpdate6(l))
-	}
-	for _, p := range peers {
-		if err := n.post(ctx, p.addr+"/cluster/v1/leases6", ups, nil); err != nil && !notKnown(err) {
-			n.d.DHCP6.Requeue(list)
-			return false
-		}
+	if left := ship(ctx, n, peers, "/cluster/v1/leases6", batches(latest(list, v6Key), toUpdate6), notKnown); len(left) > 0 {
+		n.d.DHCP6.Requeue(left)
+		return false
 	}
 	return true
 }

@@ -98,6 +98,8 @@ type Monitor struct {
 	S     *Service
 	Src   Sources
 	since map[string]time.Time
+
+	devices deviceQueue
 }
 
 // Run checks every 30 seconds until ctx is done.
@@ -173,24 +175,50 @@ func (m *Monitor) Check(ctx context.Context) {
 // single message lists them (a whole network that appears at once).
 const maxDeviceMessages = 5
 
+// maxDevicePerHour bounds the messages about new devices: a host that changes
+// its MAC address all the time makes as many devices as it wants, and must not
+// use up what the receiver accepts, or drown the other alerts. The devices
+// that come meanwhile are listed in the next message.
+const maxDevicePerHour = 10
+
+// deviceQueue is what is known of the messages about new devices.
+type deviceQueue struct {
+	sent  []time.Time // the messages of the last hour
+	lines []string    // devices to report, the first ones
+	count int
+}
+
 func (m *Monitor) checkDevices(ctx context.Context, list []DeviceState) {
-	if len(list) == 0 {
+	q, now := &m.devices, m.S.now()
+	for len(q.sent) > 0 && now.Sub(q.sent[0]) >= time.Hour {
+		q.sent = q.sent[1:]
+	}
+	if len(list) == 0 && q.count == 0 {
 		return
 	}
 	// Each device is reported once (it is known from now on): the cooldown
 	// must not swallow the next ones.
 	defer m.S.Forget(EvDevice, nil)
-	if len(list) > maxDeviceMessages {
-		var lines []string
-		for i, d := range list {
-			if i == 20 {
-				lines = append(lines, fmt.Sprintf("… et %d autres", len(list)-20))
-				break
+	room := maxDevicePerHour - len(q.sent)
+	if q.count > 0 || len(list) > min(maxDeviceMessages, room) {
+		for _, d := range list {
+			if q.count++; len(q.lines) < 20 {
+				q.lines = append(q.lines, deviceLabel(d))
 			}
-			lines = append(lines, deviceLabel(d))
+		}
+		if room <= 0 {
+			return
+		}
+		if more := q.count - len(q.lines); more > 0 {
+			q.lines = append(q.lines, fmt.Sprintf("… et %d autres", more))
+		}
+		title := fmt.Sprintf("%d nouveaux appareils sur le réseau", q.count)
+		if q.count == 1 {
+			title = "Nouvel appareil sur le réseau"
 		}
 		m.S.Notify(ctx, Event{Type: EvDevice, Key: "many", Scope: ScopeCluster, Severity: SevInfo,
-			Title: fmt.Sprintf("%d nouveaux appareils sur le réseau", len(list)), Text: strings.Join(lines, "\n")})
+			Title: title, Text: strings.Join(q.lines, "\n")})
+		q.sent, q.lines, q.count = append(q.sent, now), nil, 0
 		return
 	}
 	for _, d := range list {
@@ -200,6 +228,7 @@ func (m *Monitor) checkDevices(ctx context.Context, list []DeviceState) {
 		}
 		m.S.Notify(ctx, Event{Type: EvDevice, Key: d.MAC, Scope: ScopeCluster, Severity: SevInfo,
 			Title: "Nouvel appareil : " + name, Text: "Appareil jamais vu : " + deviceLabel(d) + "."})
+		q.sent = append(q.sent, now)
 	}
 }
 

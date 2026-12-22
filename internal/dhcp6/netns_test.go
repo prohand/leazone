@@ -23,7 +23,7 @@ import (
 
 // A real client on a real link (veth pair between two network namespaces):
 // multicast requests from a link-local address, replies on port 546, MAC
-// address found in the neighbor table.
+// address of the frames.
 func TestRealLink(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
@@ -66,21 +66,12 @@ func TestRealLink(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	h, err := netlink.NewHandleAt(sns)
-	if err != nil {
-		t.Skip(err)
-	}
-	defer h.Close()
 
 	e := newEnv(t, ScopeInput{Name: "lan", Network: "fd00:77::/64", RangeStart: "fd00:77::1000", RangeEnd: "fd00:77::1fff", DDNSDomain: "lan"}).e
 	e.SetInterfaces([]netif.Interface{{Name: "lz0", Index: sl.Attrs().Index, Addresses: []netif.Address{{Prefix: netip.MustParsePrefix("fd00:77::1/64")}}}})
 	s := New(DefaultPort, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.SetDUID(NodeDUID("srv"))
 	s.Engine = e
-	s.Neighbor = func(i int, ip netip.Addr) string {
-		list, _ := h.NeighList(i, netlink.FAMILY_V6)
-		return neighborMAC(list, ip)
-	}
 	s.Apply(Config{Enabled: true, Interfaces: []string{"lz0"}, RefreshHours: 24, DNSServers: []string{"fd00:77::1"}})
 	defer s.Close()
 	if st := s.Status(); !st.Listening || !st.Interfaces[0].Joined {
@@ -117,7 +108,6 @@ func TestRealLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no advertise: %v %+v", err, s.Status())
 	}
-	time.Sleep(300 * time.Millisecond) // neighbor discovery of the Advertise
 	rep, err := c.Request(ctx, adv)
 	if err != nil {
 		t.Fatalf("no reply: %v %+v", err, s.Status())
@@ -128,5 +118,31 @@ func TestRealLink(t *testing.T) {
 	}
 	if l := e.Leases(); len(l) != 1 || l[0].MAC != cl.Attrs().HardwareAddr.String() {
 		t.Fatalf("leases (MAC %s): %+v", cl.Attrs().HardwareAddr, l)
+	}
+
+	// Another machine takes the IPv6 address of this one: its own MAC address
+	// is known, not that of the address.
+	evil := net.HardwareAddr{2, 0, 0, 0, 0, 0x66}
+	src, _ := netip.AddrFromSlice(conn.LocalAddr().(*net.UDPAddr).IP)
+	k := client(9)
+	msg := k.msg(dhcpv6.MessageTypeRequest, NodeDUID("srv"), "fd00:77::1555")
+	sendFrame(t, cl.Attrs().Index, ethFrame(evil, src, netip.MustParseAddr("ff02::1:2"), DefaultPort, msg.ToBytes()))
+	for range 100 {
+		if len(e.Leases()) > 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	found := false
+	for _, l := range e.Leases() {
+		if l.IP.String() == "fd00:77::1555" {
+			found = true
+			if l.MAC != evil.String() {
+				t.Fatalf("lease of the forged address: MAC %s", l.MAC)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("forged request not answered: %+v %+v", e.Leases(), s.Status())
 	}
 }

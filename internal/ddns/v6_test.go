@@ -120,10 +120,11 @@ func TestNameSharedByFamilies(t *testing.T) {
 	if n := u.Updater.Bound(ctx, sc4, l4); n != "pc.lan." {
 		t.Fatalf("v4 name lost: %q", n)
 	}
-	// IPv4 client identifier built from the DUID (RFC 4361).
+	// IPv4 client identifier built from the DUID (RFC 4361): anyone can copy
+	// it, it does not give the name of the IPv4 lease.
 	l4 = b.add4(sc4, "10.0.10.102", "02:00:00:00:00:02", "ff:00:00:00:01:00:04:05", "srv")
 	u.Updater.Bound(ctx, sc4, l4)
-	if n := u.Bound(ctx, sc6, b.add6(sc6, "fd00:10::1005", "00:04:05", "", "srv")); n != "srv.lan." {
+	if n := u.Bound(ctx, sc6, b.add6(sc6, "fd00:10::1005", "00:04:05", "", "srv")); n != "" {
 		t.Errorf("RFC 4361 client: name %q", n)
 	}
 	// An IPv4 client takes no name of an IPv6 device known by another MAC.

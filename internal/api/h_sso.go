@@ -342,17 +342,19 @@ func (s *Server) ssoFailed(w http.ResponseWriter, r *http.Request, p *auth.SSOPe
 			e.Action = "auth.stepup.failure"
 		}
 	}
-	if p == nil {
-		// Anybody can send this request: written once per client and window.
-		s.audit.RecordThrottled(r.Context(), "sso:"+serr.Code+":"+auth.IPKey(e.IP), rateLimitedAuditWindow, e)
+	if p == nil || (p.Purpose == auth.SSOLogin && name == "") {
+		// Anybody can send this request, or start a login and give it up:
+		// written once per client and window.
+		s.audit.RecordThrottled(r.Context(), "sso:"+serr.Code+":"+auth.NetKey(e.IP), rateLimitedAuditWindow, e)
 	} else {
 		s.audit.Record(r.Context(), e)
 	}
 	// Without its cookie the request may have been sent by a page of another
 	// site: not counted, or that page could lock its visitor out. Neither are
-	// a login given up and a failure of ours or of the provider.
+	// a login given up, one that expired (it guesses nothing) and a failure of
+	// ours or of the provider.
 	switch serr.Code {
-	case auth.SSOCancelled, auth.SSORateLimited, auth.SSOUnreachable, auth.SSOOff, auth.SSONotPrimary, auth.SSOInternal:
+	case auth.SSOCancelled, auth.SSOExpired, auth.SSORateLimited, auth.SSOUnreachable, auth.SSOOff, auth.SSONotPrimary, auth.SSOInternal:
 	default:
 		if browser != "" {
 			_ = s.auth.GuardFail(r.Context(), auth.IPKey(e.IP))
@@ -398,6 +400,18 @@ func (s *Server) ssoLogin(w http.ResponseWriter, r *http.Request, p *auth.SSOPen
 		}
 		if role == "" {
 			return id.Label, &auth.SSOError{Code: auth.SSONoAccess}
+		}
+		// Each creation counts as a failure of the identity: a refused name
+		// tells that the account exists, and the provider may let its users
+		// change theirs to try others.
+		key := auth.SSOIdentityKey(id)
+		release, err := s.auth.GuardEnter(ctx, key)
+		if err != nil {
+			return id.Label, err
+		}
+		defer release()
+		if err := s.auth.GuardFail(ctx, key); err != nil {
+			return id.Label, err
 		}
 		if err := s.configWrite(ctx, func() (err error) { u, err = s.auth.CreateSSOUser(ctx, id, role); return err }); err != nil {
 			return id.Label, err

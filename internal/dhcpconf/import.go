@@ -207,8 +207,10 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 	for _, sc := range scopes {
 		byScope[sc.ID] = newResIndex(nil)
 	}
+	count := map[string]int{} // reservations of each scope
 	for _, o := range existing {
 		if x := byScope[o.ScopeID]; x != nil {
+			count[o.ScopeID]++
 			x.add(o)
 		}
 	}
@@ -301,6 +303,13 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 		if dup != "" {
 			fail(dup)
 			continue
+		}
+		if same == nil {
+			if count[sc.ID] >= maxReservations {
+				fail(errTooMany.Msg)
+				continue
+			}
+			count[sc.ID]++
 		}
 		switch {
 		case same == nil:

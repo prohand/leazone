@@ -69,7 +69,7 @@ export const history: Record<string, string> = {
   "Annulée": "Undone",
   "Restauration": "Restore",
   "Avant une restauration": "Before a restore",
-  "Trop volumineuse": "Too large",
+  "Détail non gardé": "Detail not kept",
   "Perdue": "Lost",
   "Sans effet": "No effect",
   "Cette modification est déjà annulée.": "This change is already undone.",
@@ -77,8 +77,8 @@ export const history: Record<string, string> = {
     "A restore replaces the whole configuration: it cannot be undone here. Restore another backup.",
   "Une sauvegarde a été restaurée depuis : les modifications faites avant ne peuvent plus être annulées.":
     "A backup was restored since: the changes made before can no longer be undone.",
-  "Trop de lignes ont changé d'un coup : le détail n'a pas été gardé et l'annulation n'est pas possible.":
-    "Too many rows changed at once: the details were not kept and it cannot be undone.",
+  "Le détail n'a pas été gardé (trop de lignes changées d'un coup, ou historique plein) : l'annulation n'est pas possible.":
+    "The detail was not kept (too many rows changed at once, or history full): it cannot be undone.",
   "Cette modification a été perdue lors d'un changement de nœud primaire : elle ne fait plus partie de la configuration.":
     "This change was lost when another node became primary: it is no longer part of the configuration.",
   "Cette action n'a rien changé au final.": "This action changed nothing in the end.",

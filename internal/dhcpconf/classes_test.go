@@ -218,3 +218,45 @@ func TestImportLargeFile(t *testing.T) {
 		t.Fatalf("again: %v %+v", err, res)
 	}
 }
+
+func TestReservationLimits(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	sc, err := s.CreateScope(ctx, ScopeInput{Name: "big", Network: "10.1.0.0/16", RangeStart: "10.1.250.1", RangeEnd: "10.1.250.9", DDNSDomain: "lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v Validation
+	in := ReservationInput{ScopeID: sc.ID, IP: "10.1.0.1", MAC: "02:00:00:00:00:01", Description: strings.Repeat("é", 501)}
+	if _, err := s.CreateReservation(ctx, in); !errors.As(err, &v) || v["description"] == "" {
+		t.Fatalf("long description: %v", err)
+	}
+	in.Description, in.ClientID = strings.Repeat("é", 500), strings.Repeat("01", 256)
+	if _, err := s.CreateReservation(ctx, in); !errors.As(err, &v) || v["clientId"] == "" {
+		t.Fatalf("long client id: %v", err)
+	}
+	in.ClientID = ""
+	one, err := s.CreateReservation(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("ip;mac\n")
+	for i := 1; i < maxReservations; i++ {
+		fmt.Fprintf(&b, "10.1.%d.%d;02:01:00:00:%02x:%02x\n", 1+i/250, 1+i%250, i>>8, i&255)
+	}
+	if res, err := s.ImportReservations(ctx, b.String(), sc.ID, false); err != nil || !res.Applied {
+		t.Fatalf("import: %v %+v", err, res.Errors)
+	}
+	// Full: nothing more, but those there may change.
+	in.IP, in.MAC = "10.1.200.1", "02:00:00:00:00:02"
+	if _, err := s.CreateReservation(ctx, in); !errors.As(err, new(ErrConflict)) {
+		t.Fatalf("one too many: %v", err)
+	}
+	if res, err := s.ImportReservations(ctx, "ip;mac\n10.1.200.1;02:00:00:00:00:02\n", sc.ID, false); err != nil || res.Errors != 1 {
+		t.Fatalf("one too many imported: %v %+v", err, res)
+	}
+	if _, err := s.UpdateReservation(ctx, one.ID, in); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+}

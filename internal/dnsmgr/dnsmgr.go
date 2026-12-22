@@ -5,6 +5,7 @@ package dnsmgr
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"sync"
@@ -45,6 +46,13 @@ type Manager struct {
 	TSIG *dnsupdate.Store
 
 	mu sync.Mutex // serializes reloads
+
+	nextMu     sync.Mutex
+	next       *reloadRun // asked for, not started yet
+	lastReload struct {   // protected by mu
+		end  time.Time
+		took time.Duration
+	}
 
 	soonMu   sync.Mutex
 	soon     *time.Timer
@@ -125,10 +133,55 @@ func New(store *dnsconf.Store, engine *dnssrv.Engine, ifaces Interfaces, log *sl
 	return m
 }
 
+// reloadRun is a reload that several changes may share.
+type reloadRun struct {
+	done chan struct{}
+	err  error
+}
+
 // Reload pushes the whole configuration to the engine and updates listeners.
+// It returns once what was saved before the call is applied: changes made
+// while a reload runs share the next one, so that many writes at once do not
+// each rebuild every zone.
 func (m *Manager) Reload(ctx context.Context) error {
+	m.nextMu.Lock()
+	if r := m.next; r != nil {
+		m.nextMu.Unlock()
+		<-r.done
+		return r.err
+	}
+	r := &reloadRun{done: make(chan struct{}), err: errors.New("DNS reload interrupted")}
+	m.next = r
+	m.nextMu.Unlock()
+	defer close(r.done)
+	m.mu.Lock()
+	wait := reloadPause(time.Since(m.lastReload.end), m.lastReload.took)
+	m.mu.Unlock()
+	time.Sleep(wait)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.nextMu.Lock()
+	m.next = nil // from here on, a new change needs another reload
+	m.nextMu.Unlock()
+	start := time.Now()
+	// Shared: the end of the request that asked first does not stop it.
+	r.err = m.reload(context.WithoutCancel(ctx))
+	m.lastReload.end, m.lastReload.took = time.Now(), time.Since(start)
+	return r.err
+}
+
+// reloadPause is the wait before a reload that follows another one, ended
+// since: as long as that one took, so that a stream of changes to a large
+// configuration leaves time for the rest. Nothing when it was short.
+func reloadPause(since, took time.Duration) time.Duration {
+	if took < 100*time.Millisecond {
+		return 0
+	}
+	return max(0, min(took, reloadMinGap)-since)
+}
+
+// reload is one run of Reload (m.mu held).
+func (m *Manager) reload(ctx context.Context) error {
 	zones, err := m.Store.Zones(ctx)
 	if err != nil {
 		return err
@@ -231,7 +284,9 @@ func (m *Manager) applyListeners(ctx context.Context, st dnsconf.Settings) error
 // Run retries failed listeners, keeps the forwarders' health current,
 // renews signatures and maintains DNSSEC keys until ctx is done.
 func (m *Manager) Run(ctx context.Context) {
-	go m.runTransfers(ctx)
+	var tasks sync.WaitGroup
+	tasks.Go(func() { m.runTransfers(ctx) })
+	tasks.Go(func() { m.watchRole(ctx) })
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
 	var lastMaintain time.Time
@@ -239,6 +294,7 @@ func (m *Manager) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			m.Engine.Close()
+			tasks.Wait() // nothing runs once Run has returned
 			return
 		case <-t.C:
 			m.Engine.Retry()
@@ -257,6 +313,29 @@ func (m *Manager) Run(ctx context.Context) {
 					m.log.Error("DNS reload", "err", err)
 				}
 			}
+		}
+	}
+}
+
+// watchRole tells the engine while this node cannot write: once primary, it
+// must refuse the dynamic updates signed before, which the previous primary
+// may have applied.
+func (m *Manager) watchRole(ctx context.Context) {
+	if m.BeginWrite == nil {
+		return
+	}
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		if done, err := m.BeginWrite(); err != nil {
+			m.Engine.NotWritable(time.Now())
+		} else {
+			done()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

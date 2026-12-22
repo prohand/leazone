@@ -4,8 +4,11 @@
 package technitium
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +17,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +46,10 @@ type Options struct {
 	Zones      *bool  `json:"zones"`
 	Forwarders *bool  `json:"forwarders"`
 	DHCP       *bool  `json:"dhcp"`
+	// Approved: the "approved" list of the preview. When given, only the
+	// objects it holds are created: the server may answer something else than
+	// for the preview.
+	Approved []string `json:"approved"`
 }
 
 func on(b *bool) bool { return b == nil || *b }
@@ -62,10 +70,83 @@ type Report struct {
 	Created int    `json:"created"`
 	Skipped int    `json:"skipped"`
 	Errors  int    `json:"errors"`
+	// Approved identifies what a preview would create (zones with their
+	// records, forwarders, scopes with their reservations), to give back in
+	// Options.
+	Approved []string `json:"approved"`
+
+	allowed map[string]bool // Options.Approved, nil = everything
+}
+
+// Limits on what the server answers: it is not trusted.
+const (
+	maxListBytes = 8 << 20                      // one answer
+	maxZoneBytes = 64 << 20                     // the records of a zone
+	maxRunBytes  = 512 << 20                    // all answers of a run
+	maxList      = 2 * dnsconf.MaxImportRecords // elements of a list
+	maxItems     = 20000                        // lines of the report
+	maxText      = 500                          // characters of a name or message
+)
+
+var errTooMany = RemoteError{fmt.Sprintf("Technitium annonce trop d'éléments (plus de %d) : import arrêté", maxItems)}
+
+func clip(s string) string {
+	if len(s) <= maxText {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxText], "") + "…"
+}
+
+// full reports whether the report has no room left for the lines of another
+// object: the import stops there.
+func (r *Report) full() bool { return len(r.Items) >= maxItems }
+
+// changed is the reason given for an object that is not in the preview.
+const changed = "absent de l'aperçu, ou modifié depuis dans Technitium : refaites un aperçu"
+
+// plan notes an object that a preview would create, or tells whether the
+// preview approved it.
+func (r *Report) plan(kind string, v ...any) bool {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return false
+	}
+	h := sha256.Sum256(append([]byte(kind+"\x00"), b...))
+	id := hex.EncodeToString(h[:16])
+	if r.DryRun {
+		r.Approved = append(r.Approved, id)
+		return true
+	}
+	return r.allowed == nil || r.allowed[id]
+}
+
+// limited is a JSON list of at most maxList elements.
+type limited[T any] []T
+
+func (l *limited[T]) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('[') {
+		return errors.New("liste JSON attendue")
+	}
+	*l = nil
+	for dec.More() {
+		if len(*l) >= maxList {
+			return RemoteError{fmt.Sprintf("Technitium a envoyé une liste de plus de %d éléments", maxList)}
+		}
+		var v T
+		if err := dec.Decode(&v); err != nil {
+			return err
+		}
+		*l = append(*l, v)
+	}
+	return nil
 }
 
 func (r *Report) add(kind, name, action, detail string) {
-	r.Items = append(r.Items, Item{kind, name, action, detail})
+	r.Items = append(r.Items, Item{kind, clip(name), action, clip(detail)})
 	switch action {
 	case "create":
 		r.Created++
@@ -91,6 +172,7 @@ type client struct {
 	hc    *http.Client
 	// session: the token comes from a login (closed at the end).
 	session bool
+	read    int64 // bytes received so far
 }
 
 // envelope is the common Technitium response wrapper.
@@ -117,12 +199,16 @@ func (env *envelope) err() error {
 		if msg == "" {
 			msg = "erreur " + env.Status
 		}
-		return RemoteError{"Technitium : " + msg}
+		return RemoteError{"Technitium : " + clip(msg)}
 	}
 }
 
 func (c *client) get(ctx context.Context, path string, params url.Values, out any) error {
-	raw, _, err := c.raw(ctx, path, params)
+	return c.getUpTo(ctx, path, params, maxListBytes, out)
+}
+
+func (c *client) getUpTo(ctx context.Context, path string, params url.Values, limit int64, out any) error {
+	raw, err := c.raw(ctx, path, params, limit)
 	if err != nil {
 		return err
 	}
@@ -145,7 +231,8 @@ func (c *client) get(ctx context.Context, path string, params url.Values, out an
 // raw calls the API with a POST form (accepted by Technitium for every call):
 // the token, the password and the other parameters travel in the body, never
 // in the URL (proxy and server logs, error messages).
-func (c *client) raw(ctx context.Context, path string, params url.Values) ([]byte, string, error) {
+// The answer is at most limit bytes long, once decompressed.
+func (c *client) raw(ctx context.Context, path string, params url.Values, limit int64) ([]byte, error) {
 	form := url.Values{}
 	for k, v := range params {
 		form[k] = v
@@ -155,7 +242,7 @@ func (c *client) raw(ctx context.Context, path string, params url.Values) ([]byt
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if c.token != "" {
@@ -163,26 +250,31 @@ func (c *client) raw(ctx context.Context, path string, params url.Values) ([]byt
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, "", RemoteError{"Technitium injoignable : " + transportError(err)}
+		return nil, RemoteError{"Technitium injoignable : " + transportError(err)}
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	limit = min(limit, maxRunBytes-c.read)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	c.read += int64(len(body))
 	if err != nil {
-		return nil, "", err
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, RemoteError{fmt.Sprintf("réponse trop longue de Technitium sur %s", path)}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", RemoteError{fmt.Sprintf("Technitium a répondu HTTP %d sur %s", resp.StatusCode, path)}
+		return nil, RemoteError{fmt.Sprintf("Technitium a répondu HTTP %d sur %s", resp.StatusCode, path)}
 	}
 	// Technitium reports its errors with HTTP 200 and a JSON body, also for
 	// the calls that otherwise answer plain text (zone export).
 	ctype := resp.Header.Get("Content-Type")
-	if t := strings.TrimSpace(string(body)); strings.HasPrefix(t, "{") || strings.Contains(ctype, "json") {
+	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) || strings.Contains(ctype, "json") {
 		var env envelope
 		if json.Unmarshal(body, &env) == nil && env.Status != "" && env.Status != "ok" {
-			return nil, "", env.err()
+			return nil, env.err()
 		}
 	}
-	return body, ctype, nil
+	return body, nil
 }
 
 // transportError describes a failed request without its URL (which could
@@ -240,7 +332,13 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 			_ = c.get(lctx, "/api/user/logout", nil, nil)
 		}()
 	}
-	rep := &Report{DryRun: on(o.DryRun), Items: []Item{}}
+	rep := &Report{DryRun: on(o.DryRun), Items: []Item{}, Approved: []string{}}
+	if o.Approved != nil {
+		rep.allowed = map[string]bool{}
+		for _, id := range o.Approved {
+			rep.allowed[id] = true
+		}
+	}
 	var settings struct {
 		Version           string   `json:"version"`
 		Forwarders        []string `json:"forwarders"`
@@ -249,7 +347,7 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 	if err := c.get(ctx, "/api/settings/get", nil, &settings); err != nil {
 		return nil, err
 	}
-	rep.Source = "Technitium DNS Server " + settings.Version
+	rep.Source = clip("Technitium DNS Server " + settings.Version)
 	if on(o.Zones) || on(o.Forwarders) {
 		// From here on, a failure is a line of the report, like the ones of a
 		// zone or a scope: the rest of the import may be written already.
@@ -283,7 +381,7 @@ type tZone struct {
 
 func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fwd bool) error {
 	var list struct {
-		Zones []tZone `json:"zones"`
+		Zones limited[tZone] `json:"zones"`
 	}
 	if err := c.get(ctx, "/api/zones/list", nil, &list); err != nil {
 		return err
@@ -292,6 +390,9 @@ func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fw
 	for _, z := range list.Zones {
 		if z.Internal {
 			continue
+		}
+		if rep.full() {
+			return errTooMany
 		}
 		switch z.Type {
 		case "Primary":
@@ -313,15 +414,21 @@ func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fw
 
 // tRecord is a record as /api/zones/records/get lists it.
 type tRecord struct {
-	Name     string                     `json:"name"`
-	Type     string                     `json:"type"`
-	Disabled bool                       `json:"disabled"`
-	RData    map[string]json.RawMessage `json:"rData"`
+	Name     string          `json:"name"`
+	Type     string          `json:"type"`
+	Disabled bool            `json:"disabled"`
+	RData    json.RawMessage `json:"rData"` // read on demand: most records do not need it
+}
+
+func (r tRecord) data() map[string]json.RawMessage {
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(r.RData, &m)
+	return m
 }
 
 func (r tRecord) str(field string) string {
 	var v any
-	_ = json.Unmarshal(r.RData[field], &v)
+	_ = json.Unmarshal(r.data()[field], &v)
 	if v == nil {
 		return ""
 	}
@@ -453,7 +560,7 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		rep.add("zone", z.Name, "skip", "zone désactivée dans Technitium : non importée (Leazone n'a pas de zone désactivée)")
 		return
 	}
-	text, _, err := c.raw(ctx, "/api/zones/export", url.Values{"zone": {z.Name}})
+	text, err := c.raw(ctx, "/api/zones/export", url.Values{"zone": {z.Name}}, maxZoneBytes)
 	if err != nil {
 		rep.add("zone", z.Name, "error", err.Error())
 		return
@@ -465,9 +572,9 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 	}
 	// Disabled records: Leazone has no disabled record, they are left out.
 	var recs struct {
-		Records []tRecord `json:"records"`
+		Records limited[tRecord] `json:"records"`
 	}
-	if err := c.get(ctx, "/api/zones/records/get", url.Values{"domain": {z.Name}, "zone": {z.Name}, "listZone": {"true"}}, &recs); err != nil {
+	if err := c.getUpTo(ctx, "/api/zones/records/get", url.Values{"domain": {z.Name}, "zone": {z.Name}, "listZone": {"true"}}, maxZoneBytes, &recs); err != nil {
 		rep.add("zone", z.Name, "error", "liste des enregistrements : "+err.Error())
 		return
 	}
@@ -482,12 +589,16 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		}
 	}
 	var lines []string
+	var content []string // without the SOA, not imported, whose serial may change
 	n := 0
 	for _, rr := range rrs {
 		if k := rrKey(rr); k != "" && off[k] {
 			continue
 		}
 		lines = append(lines, rr.String())
+		if rr.Header().Rrtype != dns.TypeSOA {
+			content = append(content, rr.String())
+		}
 		switch rr.Header().Rrtype {
 		case 1, 28, 5, 15, 16, 33, 12, 2, 257, 64, 65: // A AAAA CNAME MX TXT SRV PTR NS CAA SVCB HTTPS
 			n++
@@ -502,6 +613,11 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 	}
 	if nOff > 0 {
 		note += fmt.Sprintf(", %d enregistrements désactivés dans Technitium non importés", nOff)
+	}
+	slices.Sort(content)
+	if !rep.plan("zone", strings.ToLower(z.Name), content) {
+		rep.add("zone", z.Name, "error", changed)
+		return
 	}
 	if rep.DryRun {
 		rep.add("zone", z.Name, "create", fmt.Sprintf("%d enregistrements", n)+note)
@@ -588,9 +704,9 @@ func splitHostPort(s string) (string, int) {
 
 func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z tZone) {
 	var recs struct {
-		Records []tRecord `json:"records"`
+		Records limited[tRecord] `json:"records"`
 	}
-	if err := c.get(ctx, "/api/zones/records/get", url.Values{"domain": {z.Name}, "zone": {z.Name}, "listZone": {"true"}}, &recs); err != nil {
+	if err := c.getUpTo(ctx, "/api/zones/records/get", url.Values{"domain": {z.Name}, "zone": {z.Name}, "listZone": {"true"}}, maxZoneBytes, &recs); err != nil {
 		rep.add("forwarder", z.Name, "error", err.Error())
 		return
 	}
@@ -606,10 +722,14 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 		if r.Type != "FWD" {
 			continue
 		}
+		if rep.full() {
+			return // told by zones
+		}
 		found = true
 		var proto, addr string
-		_ = json.Unmarshal(r.RData["protocol"], &proto)
-		_ = json.Unmarshal(r.RData["forwarder"], &addr)
+		data := r.data()
+		_ = json.Unmarshal(data["protocol"], &proto)
+		_ = json.Unmarshal(data["forwarder"], &addr)
 		in, err := fwdTarget(proto, addr)
 		label := z.Name + " → " + addr
 		if err != nil {
@@ -635,6 +755,10 @@ func (im *Importer) createForwarder(ctx context.Context, rep *Report, label stri
 		rep.add("forwarder", label, "error", humanErr(err))
 		return
 	}
+	if !rep.plan("forwarder", in) {
+		rep.add("forwarder", label, "error", changed)
+		return
+	}
 	if rep.DryRun {
 		rep.add("forwarder", label, "create", strings.ToUpper(in.Protocol))
 		return
@@ -658,6 +782,10 @@ func (im *Importer) globalForwarders(ctx context.Context, rep *Report, list []st
 		}
 	}
 	for _, a := range list {
+		if rep.full() {
+			rep.add("forwarder", "redirecteurs globaux", "error", errTooMany.Error())
+			return
+		}
 		in, err := fwdTarget(protocol, a)
 		if err != nil {
 			rep.add("forwarder", a, "error", err.Error())
@@ -685,14 +813,14 @@ type tScope struct {
 	UseThisDNSServer bool     `json:"useThisDnsServer"`
 	DNSServers       []string `json:"dnsServers"`
 	NTPServers       []string `json:"ntpServers"`
-	GenericOptions   []struct {
+	GenericOptions   limited[struct {
 		Code  int    `json:"code"`
 		Value string `json:"value"`
-	} `json:"genericOptions"`
-	Exclusions []struct {
+	}] `json:"genericOptions"`
+	Exclusions limited[struct {
 		StartingAddress string `json:"startingAddress"`
 		EndingAddress   string `json:"endingAddress"`
-	} `json:"exclusions"`
+	}] `json:"exclusions"`
 	DomainSearchList []string `json:"domainSearchList"`
 	StaticRoutes     []struct {
 		Destination string `json:"destination"`
@@ -708,25 +836,28 @@ type tScope struct {
 	BootFileName            string   `json:"bootFileName"`
 	TFTPServerAddresses     []string `json:"tftpServerAddresses"`
 	AllowOnlyReservedLeases bool     `json:"allowOnlyReservedLeases"`
-	ReservedLeases          []struct {
+	ReservedLeases          limited[struct {
 		HostName        *string `json:"hostName"`
 		HardwareAddress string  `json:"hardwareAddress"`
 		Address         string  `json:"address"`
 		Comments        string  `json:"comments"`
-	} `json:"reservedLeases"`
+	}] `json:"reservedLeases"`
 }
 
 func (im *Importer) dhcp(ctx context.Context, c *client, rep *Report) error {
 	var list struct {
-		Scopes []struct {
+		Scopes limited[struct {
 			Name    string `json:"name"`
 			Enabled bool   `json:"enabled"`
-		} `json:"scopes"`
+		}] `json:"scopes"`
 	}
 	if err := c.get(ctx, "/api/dhcp/scopes/list", nil, &list); err != nil {
 		return err
 	}
 	for _, s := range list.Scopes {
+		if rep.full() {
+			return errTooMany
+		}
 		var sc tScope
 		if err := c.get(ctx, "/api/dhcp/scopes/get", url.Values{"name": {s.Name}}, &sc); err != nil {
 			rep.add("scope", s.Name, "error", err.Error())
@@ -818,6 +949,14 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		return
 	}
 	detail := prefix.String() + ", " + strings.Join(notes, ", ")
+	if len(t.ReservedLeases) > maxItems/2 {
+		rep.add("scope", t.Name, "error", fmt.Sprintf("trop de réservations (%d)", len(t.ReservedLeases)))
+		return
+	}
+	if !rep.plan("scope", in, t.ReservedLeases) {
+		rep.add("scope", t.Name, "error", changed)
+		return
+	}
 	if rep.DryRun {
 		rep.add("scope", t.Name, "create", detail)
 		seen := map[string]bool{}

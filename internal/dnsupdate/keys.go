@@ -244,6 +244,11 @@ func (k *Key) Allows(name, typ string) bool {
 	if len(k.Names) == 0 {
 		return true
 	}
+	// An NS record hands over every name below its own, that the names of the
+	// key do not cover: it must be asked for.
+	if typ == "NS" && len(k.Types) == 0 {
+		return false
+	}
 	for _, p := range k.Names {
 		if matchPattern(p, name) {
 			return true

@@ -1,5 +1,95 @@
 # Changements
 
+## 1.8.0
+
+Version de sécurité : elle corrige les failles trouvées par une analyse de tout le code. La base change de version
+(migration 0017). **En HA, mettez à jour les deux nœuds** : entre deux versions différentes, une partie des corrections du
+cluster et du DHCPv6 ne s'applique pas.
+
+### À faire après la mise à jour
+
+- **Refaites une sauvegarde, puis supprimez les anciennes** : comptes, empreintes de mots de passe, zones et réservations y
+  sont lisibles sans le mot de passe. Les nouvelles sont entièrement chiffrées.
+- **SSO avec double authentification** : gardez une passkey ou un TOTP Leazone sur un compte admin, pour entrer si le
+  fournisseur est en panne.
+- **Relais DHCP** : donnez leurs adresses (*agents relais supplémentaires* en IPv4, *Relais autorisés* en IPv6). Sans
+  liste, certains faux relais sont encore acceptés.
+- **Témoin** : relancez sa commande d'installation (page *Cluster*), pour que sa clé ne soit plus lisible par tous les
+  comptes de la machine.
+
+### Ce qui change pour vous
+
+- **Comptes**
+  - Le mot de passe seul ne suffit plus si le compte est lié à un SSO qui fait la double authentification, tant qu'il n'a
+    ni passkey ni TOTP dans Leazone.
+  - Compte désactivé : ses jetons d'API sont révoqués. SSO coupé, fournisseur changé ou compte dissocié : les jetons créés
+    depuis une session SSO aussi.
+  - Réinitialiser la MFA ou le mot de passe d'un compte le dissocie du SSO, sauf s'il n'avait pas de mot de passe.
+  - 50 jetons d'API actifs par compte. Trop de modifications à la suite sont refusées un court moment.
+- **Sauvegardes**
+  - Une nouvelle sauvegarde ne peut pas être restaurée par une version plus ancienne. Les anciennes se restaurent toujours.
+  - Restaurer sur la même installation garde les passkeys, TOTP, codes de secours, réglages *Sécurité*, *SSO* et
+    *Général*, destinations de sauvegarde, droits des clés TSIG et de copie des zones d'aujourd'hui. Ce qui diffère est listé.
+  - Restaurer sur une installation neuve : les jetons d'API de la sauvegarde marchent à nouveau et sont listés.
+- **DNS**
+  - Mode récursif : un domaine public dont le serveur de noms a une adresse privée n'est plus résolu. Ajoutez un
+    redirecteur conditionnel. Les noms privés (`.local`, `.internal`, inverses privés…) ne sortent plus vers Internet.
+  - Requête sans demande de récursion (`dig +norecurse`) : refusée pour les noms hors des zones locales.
+  - Mise à jour dynamique signée avant un redémarrage ou une bascule : refusée. Une clé limitée à des noms ne peut ajouter
+    un NS que si ce type est coché.
+  - 500 enregistrements par nom et 100 000 par zone au plus.
+- **DHCP**
+  - Un relais DHCPv6 qui n'est pas un routeur, ou qui a une adresse publique hors des étendues, doit être listé. Un relais
+    refusé apparaît dans *Journaux > DHCP*, avec l'adresse à ajouter.
+  - DHCPv6 : le nom d'une réservation va seulement à l'appareil réservé. Si son DUID contient la MAC d'une autre de ses
+    cartes, réservez-le par son DUID.
+  - **Zone avec un `*` manuel** : un appareil sans réservation n'y est plus enregistré, car son nom passerait devant le `*`.
+    Donnez aux clients DHCP leur propre sous-domaine, ou réservez les appareils à nommer. Un nom déjà donné reste jusqu'à la
+    fin du bail. Même refus pour un nom qui n'existe que dans une vue.
+  - DHCPv6 : l'adresse MAC d'un client est lue dans la trame reçue, ce qui demande `NET_RAW` (déjà dans les fichiers compose).
+    Sans ce droit, une réservation par MAC peut ne pas être reconnue.
+  - Convertir un bail en réservation peut laisser le nom vide, si le DNS avait refusé ce nom au client.
+  - 5000 réservations par étendue au plus.
+- **Cluster** : un changement perdu qui donne un accès (jeton, passkey, clé TSIG, réglage de sécurité…) n'est plus réappliqué.
+  Refaites-le à la main s'il est toujours voulu.
+- **Blocage et alertes**
+  - Une liste a 5 millions de domaines au plus, 12 millions pour toutes. Au-delà, elle n'est pas appliquée et l'erreur est
+    affichée.
+  - Règle par VLAN ou par interface : elle suit le réseau du client, pas l'adresse de Leazone qu'il interroge.
+  - Au plus 10 alertes de nouvel appareil par heure, les suivantes sont regroupées.
+- **Import Technitium** : seul ce que montrait l'aperçu est créé.
+
+### Sécurité : comptes et interface
+
+- Les échecs de connexion comptent même si le client coupe avant la réponse. Une adresse déjà connectée n'est plus bloquée par
+  les échecs des autres.
+- Session fermée ou réseau retiré des réseaux autorisés : le tableau de bord en direct s'arrête aussi.
+- Une session fermée pendant l'ajout d'une passkey, d'un TOTP ou d'un jeton ne laisse plus cet accès derrière elle.
+- Connexions limitées en nombre et en durée. Le journal d'audit ne peut plus remplir le disque ni la mémoire.
+- L'adresse d'un webhook, ou d'un serveur DoH qui contient un identifiant, est masquée aux comptes qui ne gèrent pas la
+  configuration et dans l'audit.
+
+### Sécurité : DNS
+
+- Validation DNSSEC : preuves d'absence plus strictes, temps et calculs limités.
+- Résolution récursive : nombre de requêtes limité, aucune vers votre réseau local.
+- Un client ne peut plus prendre toutes les places, ni en TCP ni avec beaucoup d'adresses IPv6.
+- Import de zone, mises à jour dynamiques, recherches dans les journaux et statistiques : temps et mémoire limités.
+- Listes de blocage : une redirection vers une adresse interne est refusée.
+- Export CSV : les formules sont neutralisées dans tous les cas.
+
+### Sécurité : DHCP
+
+- Fausses demandes relayées, routées ou renvoyées depuis un autre réseau : refusées.
+- Un appareil ne peut plus prendre le nom ou l'adresse d'un autre en copiant son identifiant IPv6.
+- Un réseau inondé ne bloque plus les autres. Recherche d'une adresse libre beaucoup plus rapide.
+
+### Sécurité : haute disponibilité
+
+- Une fausse réponse TLS à l'adresse de l'autre nœud ne compte plus comme un nœud vivant.
+- Copie complète envoyée par morceaux : un gros journal d'audit ne bloque plus les baux.
+- Une session fermée ou un code déjà utilisé ne redevient plus valable après une coupure entre les nœuds.
+
 ## 1.7.1
 
 Mise à jour sans réglage à changer. En HA, mettez à jour les deux nœuds : les corrections du DHCP et du cluster ne valent

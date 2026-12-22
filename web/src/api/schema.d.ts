@@ -947,7 +947,7 @@ export interface paths {
                 502: components["responses"]["Problem"];
             };
         };
-        /** Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it. */
+        /** Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it and revokes the API tokens created from them. */
         delete: {
             parameters: {
                 query?: never;
@@ -1667,7 +1667,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Update role or disable a user (admin, step-up required). A role change or a deactivation ends the user's sessions. */
+        /** Update role or disable a user (admin, step-up required). A role change or a deactivation ends the user's sessions and revokes their API tokens. */
         patch: {
             parameters: {
                 query?: never;
@@ -1710,7 +1710,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens; the user must set up MFA again. */
+        /** Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens, and unlinks the identity provider (except for an account without a password); the user must set up MFA again. */
         post: {
             parameters: {
                 query?: never;
@@ -1749,7 +1749,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it. */
+        /** Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it and revokes the API tokens created from them. */
         delete: {
             parameters: {
                 query?: never;
@@ -1787,7 +1787,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set a temporary password (admin, step-up required). Revokes the user's sessions and API tokens. */
+        /** Set a temporary password (admin, step-up required). Revokes the user's sessions and API tokens, and unlinks the identity provider when the account already had a password. */
         post: {
             parameters: {
                 query?: never;
@@ -4603,7 +4603,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replace a reservation (leases.write) */
+        /**
+         * Replace a reservation (leases.write)
+         * @description Changing the boot settings or options, or giving a reservation that has some to another client or scope, needs config.write.
+         */
         put: {
             parameters: {
                 query?: never;
@@ -4756,7 +4759,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn a lease into a reservation (leases.write) */
+        /**
+         * Turn a lease into a reservation (leases.write)
+         * @description The host name of the lease is kept only when it is registered in DNS for this client (or when the scope registers no names).
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5235,7 +5241,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn a DHCPv6 lease into a reservation (leases.write) */
+        /**
+         * Turn a DHCPv6 lease into a reservation (leases.write)
+         * @description The host name of the lease is kept only when it is registered in DNS for this client (or when the scope registers no names).
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5923,7 +5932,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Changes made on this node while it was primary that were never replicated (admin) */
+        /** Changes made on this node while it was primary that were never replicated (admin); hashes and sealed values are masked */
         get: {
             parameters: {
                 query?: never;
@@ -5986,7 +5995,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Re-apply every pending conflict of this node on the primary, oldest first, all or none (admin, step-up) */
+        /**
+         * Re-apply every pending conflict of this node on the primary, oldest first, all or none (admin, step-up)
+         * @description The changes that give or modify an access (API token, second factor, SSO link, TSIG key, access settings) are not re-applied and stay pending. An account keeps its current password when more recent, stays disabled, and keeps the lower role; deleted since, it comes back disabled. A zone keeps its current transfer rule.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -6005,6 +6017,8 @@ export interface paths {
                         "application/json": {
                             /** @description Number of changes re-applied */
                             reapplied?: number;
+                            /** @description Number of changes still pending because they give an access */
+                            left?: number;
                         };
                     };
                 };
@@ -6034,7 +6048,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply the lost change on the primary (admin, step-up) */
+        /** Apply the lost change on the primary (admin, step-up), refused (409) when it gives an access; same rules as for all of them */
         post: {
             parameters: {
                 query?: never;
@@ -7316,6 +7330,7 @@ export interface paths {
                     };
                 };
                 422: components["responses"]["Problem"];
+                429: components["responses"]["Problem"];
             };
         };
         put?: never;
@@ -7408,6 +7423,8 @@ export interface paths {
                         };
                     };
                 };
+                429: components["responses"]["Problem"];
+                503: components["responses"]["Problem"];
             };
         };
         put?: never;
@@ -7457,6 +7474,8 @@ export interface paths {
                         };
                     };
                 };
+                429: components["responses"]["Problem"];
+                503: components["responses"]["Problem"];
             };
         };
         put?: never;
@@ -7608,7 +7627,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Download the whole configuration as one YAML file (admin, step-up). Secrets stay encrypted; their key is encrypted with the password. */
+        /** Download the whole configuration as one file encrypted with the password (admin, step-up). Only its date, node and version stay readable. */
         post: {
             parameters: {
                 query?: never;
@@ -7650,7 +7669,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace the whole configuration with a backup (admin, step-up, primary only). Users, passkeys and TOTP come from the backup, but second factors that this node no longer has for an existing user (deleted passkeys, disabled or replaced TOTP, regenerated recovery codes) are not brought back. All sessions (including the caller's) and all API tokens are revoked. The backup must contain an active admin. */
+        /**
+         * Replace the whole configuration with a backup (admin, step-up, primary only). All sessions (including the caller's) are revoked. The backup must contain an active admin.
+         * @description With a backup of this installation, access removed since does not come back: API tokens revoked or deleted since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones. On another installation everything comes from the backup, and the API tokens that were active in it work again: they are listed in tokens. Files of the first format (Leazone 1.7.1 and before) are still accepted.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -7662,7 +7684,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         password: string;
-                        /** @description The YAML file content (32 MB max) */
+                        /** @description The file content (32 MB max) */
                         content: string;
                         /**
                          * @description Check the file and the password, write nothing
@@ -8484,7 +8506,7 @@ export interface components {
             type: "webhook" | "ntfy" | "email" | "syslog";
             name: string;
             enabled: boolean;
-            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default */
+            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. With an API token, the path and the query of a webhook address are replaced by "…"; sent back as such, the saved address is kept */
             url?: string;
             /** @description webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret) */
             header?: string;
@@ -8593,7 +8615,7 @@ export interface components {
             /** @description Nothing rules the undo out beforehand; a later change of the same rows still can */
             undoable: boolean;
             /**
-             * @description Why it cannot be undone: already undone, a restore of a backup, made before one, too large to be kept, lost in a change of primary, nothing left to undo
+             * @description Why it cannot be undone: already undone, a restore of a backup, made before one, detail not kept (too large, or history full), lost in a change of primary, nothing left to undo
              * @enum {string}
              */
             reason?: "undone" | "restore" | "before-restore" | "size" | "lost" | "empty";
@@ -9014,7 +9036,10 @@ export interface components {
             tlsServerName?: string;
             /** @default true */
             tlsVerify?: boolean;
-            /** @example https://dns.quad9.net/dns-query */
+            /**
+             * @description Without the config.write permission, a path or a query that may identify an account is replaced by "…"
+             * @example https://dns.quad9.net/dns-query
+             */
             dohUrl?: string;
             /** @default true */
             enabled?: boolean;
@@ -9200,7 +9225,7 @@ export interface components {
             interface?: string | null;
             /** @description Relay mode: accept requests relayed with a giaddr in this network */
             relay?: boolean;
-            /** @description Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. */
+            /** @description Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address. */
             relayAgents?: string[];
             /** @default true */
             ddnsEnabled?: boolean;
@@ -9227,8 +9252,9 @@ export interface components {
             scopeId: string;
             /** @description aa:bb:cc:dd:ee:ff (mac or clientId required) */
             mac?: string;
-            /** @description Option 61 in hex, e.g. 01:aa:bb:cc:dd:ee:ff */
+            /** @description Option 61 in hex, e.g. 01:aa:bb:cc:dd:ee:ff (255 bytes at most) */
             clientId?: string;
+            /** @description Not an address of Leazone itself (this server, the other node, the virtual IP) */
             ip: string;
             hostname?: string;
             description?: string;
@@ -9255,6 +9281,8 @@ export interface components {
             domains: string[];
             /** @description Information refresh time (option 32), 24 by default */
             refreshHours: number;
+            /** @description IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and one with another private address is accepted. Kept when left out */
+            relays?: string[];
         };
         DHCP6Status: {
             enabled: boolean;
@@ -9345,7 +9373,7 @@ export interface components {
             duid: string;
             /** @description Interface of the device that asked (hexadecimal) */
             iaid: string;
-            /** @description Empty when not known */
+            /** @description MAC address seen by the node or given by the relay, else the one written in the DUID; empty when not known */
             mac: string;
             hostname: string;
             /** @description Name given to the device by a user (page Appareils) */
@@ -9458,6 +9486,8 @@ export interface components {
             forwarders?: boolean;
             /** @default true */
             dhcp?: boolean;
+            /** @description The approved list of the preview: only what it held is created, whatever the server answers now (the rest is reported as errors). Without it, everything found is imported. */
+            approved?: string[];
         };
         ImportItem: {
             /** @enum {string} */
@@ -9475,6 +9505,8 @@ export interface components {
             created?: number;
             skipped?: number;
             errors?: number;
+            /** @description Preview: identifiers of what would be created, to send with the import. Empty after an import. */
+            approved?: string[];
         };
         ClusterSettings: {
             /** @default 1000 */
@@ -10214,10 +10246,28 @@ export interface components {
                 username?: string;
                 /** @description Deleted since the backup: restored disabled, without API tokens */
                 disabled?: boolean;
-                kept?: ("password" | "disabled" | "role")[];
+                kept?: ("password" | "disabled" | "role" | "factors")[];
             }[];
             /** @description Names of the TSIG keys of the backup not restored (backup of this installation only), deleted here since. */
             tsigKeys?: string[];
+            /** @description Names of the TSIG keys that keep their current zones, names and types, other than those of the backup. */
+            tsigScopes?: string[];
+            /** @description Access settings that keep their current value, other than the one of the backup (backup of this installation only). */
+            settings?: ("sso" | "security" | "general" | "backup_destinations")[];
+            /** @description Names of the zones whose transfer rule is not the one of the backup (current one kept, none for a zone deleted since). */
+            transfers?: string[];
+            /** @description API tokens of the backup that work here (backup of another installation only), revoked there since or not. */
+            tokens?: {
+                id?: string;
+                username?: string;
+                name?: string;
+                /** @enum {string} */
+                scope?: "read" | "write";
+                /** Format: date-time */
+                createdAt?: string;
+            }[];
+            /** @description File of the first format: its date, node and version are not protected against a change */
+            oldFormat?: boolean;
         };
     };
     responses: {

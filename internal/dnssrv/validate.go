@@ -2,11 +2,8 @@ package dnssrv
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,14 +49,15 @@ const maxNSEC3Iterations = 150
 const (
 	maxKeysPerTag     = 4 // keys tried for one signature
 	maxVerifyPerSet   = 8 // signature checks for one RRset
-	maxNSEC3PerAnswer = 8 // NSEC3 records used in one denial proof
+	maxNSEC3PerAnswer = 8 // NSEC or NSEC3 records used in one denial proof
 )
 
 type keyEntry struct {
-	keys []*dns.DNSKEY
+	keys []zoneKey
 	st   vstatus
 	why  string
 	exp  time.Time
+	size int // of the keys, in bytes
 	// failed: the keys could not be fetched, which proves nothing.
 	failed bool
 }
@@ -69,21 +67,6 @@ type keyEntry struct {
 // the zone itself is fine.
 const fetchFailTTL = 2 * time.Second
 
-// fetchState notes what went wrong with the queries of one validation.
-type fetchState struct {
-	failed bool // the upstreams failed
-	local  bool // nothing was asked: too many queries running here
-}
-
-type fetchStateKey struct{}
-
-func fetchStateOf(ctx context.Context) *fetchState {
-	if s, ok := ctx.Value(fetchStateKey{}).(*fetchState); ok {
-		return s
-	}
-	return &fetchState{}
-}
-
 type validator struct {
 	anchors []*dns.DS // all for the same owner (the root, or a test zone)
 	query   func(ctx context.Context, name string, qtype uint16) (*dns.Msg, error)
@@ -91,9 +74,12 @@ type validator struct {
 	// distrust is told of a question whose answer is bogus (nil: nobody).
 	distrust func(q dns.Question)
 
-	mu   sync.Mutex
-	keys map[string]keyEntry
-	memo map[string]memoEntry
+	slots chan struct{} // signature checks running
+
+	mu       sync.Mutex
+	keys     map[string]keyEntry
+	keyBytes int
+	memo     map[string]memoEntry
 }
 
 type memoEntry struct {
@@ -103,21 +89,26 @@ type memoEntry struct {
 }
 
 func newValidator(anchors []*dns.DS, query func(context.Context, string, uint16) (*dns.Msg, error)) *validator {
-	return &validator{anchors: anchors, query: query, now: time.Now, keys: map[string]keyEntry{}, memo: map[string]memoEntry{}}
+	return &validator{anchors: anchors, query: query, now: time.Now, slots: newVerifySlots(), keys: map[string]keyEntry{}, memo: map[string]memoEntry{}}
 }
 
 // fetch asks for the DS or DNSKEY set of a zone. A failure of the upstreams
 // (SERVFAIL...) is an error, noted in the state of ctx: it does not make the
 // zone bogus.
 func (v *validator) fetch(ctx context.Context, name string, qtype uint16) (*dns.Msg, error) {
+	s := fetchStateOf(ctx)
+	if !s.spend(&s.lookups, 1, maxLookups) {
+		return nil, errValidation
+	}
 	r, err := v.query(ctx, name, qtype)
 	if err == nil && r.Rcode != dns.RcodeSuccess && r.Rcode != dns.RcodeNameError {
 		err = fmt.Errorf("réponse %s", dns.RcodeToString[r.Rcode])
 	}
 	if err != nil {
-		s := fetchStateOf(ctx)
 		if errors.Is(err, errBusy) || errors.Is(err, errLimited) {
 			s.local = true
+		} else if errors.Is(err, errQueryBudget) || ctx.Err() != nil {
+			s.stop()
 		} else {
 			s.failed = true
 		}
@@ -125,6 +116,9 @@ func (v *validator) fetch(ctx context.Context, name string, qtype uint16) (*dns.
 	}
 	return r, nil
 }
+
+// errValidation is returned for a validation over its limits.
+var errValidation = errors.New("validation trop longue")
 
 // refused tells that the answer to name/qtype is bogus.
 func (v *validator) refused(name string, qtype, qclass uint16) {
@@ -217,16 +211,20 @@ func supportedAlg(a uint8) bool {
 // returns that signature (nil if none is valid). Callers that read fields of
 // the signature (the label count of a wildcard expansion) must use the one
 // returned: the other RRSIGs of the set are not authenticated.
-func (v *validator) verifySet(s *rrset, signer string, keys []*dns.DNSKEY) *dns.RRSIG {
+func (v *validator) verifySet(ctx context.Context, s *rrset, signer string, keys []zoneKey) *dns.RRSIG {
+	if !dns.IsSubDomain(signer, s.owner) {
+		return nil
+	}
+	state := fetchStateOf(ctx)
 	now := v.now()
 	budget := maxVerifyPerSet
 	for _, sig := range s.sigs {
-		if !strings.EqualFold(sig.SignerName, signer) || !sig.ValidityPeriod(now) || !dns.IsSubDomain(signer, s.owner) {
+		if !strings.EqualFold(sig.SignerName, signer) || !sig.ValidityPeriod(now) {
 			continue
 		}
 		tried := 0
 		for _, k := range keys {
-			if k.Flags&dns.ZONE == 0 || k.KeyTag() != sig.KeyTag || k.Algorithm != sig.Algorithm {
+			if k.tag != sig.KeyTag || k.Algorithm != sig.Algorithm {
 				continue
 			}
 			if tried >= maxKeysPerTag || budget <= 0 {
@@ -234,8 +232,22 @@ func (v *validator) verifySet(s *rrset, signer string, keys []*dns.DNSKEY) *dns.
 			}
 			tried++
 			budget--
-			if sig.Verify(k, s.rrs) == nil {
+			if !state.spend(&state.verified, 1+len(s.rrs)/64, maxVerify) {
+				return nil
+			}
+			select {
+			case v.slots <- struct{}{}:
+			case <-ctx.Done():
+				state.stop()
+				return nil
+			}
+			err := sig.Verify(k.DNSKEY, s.rrs)
+			<-v.slots
+			if err == nil {
 				return sig
+			}
+			if !state.spend(&state.badSigs, 1, maxVerifyFailed) {
+				return nil
 			}
 		}
 		if budget <= 0 {
@@ -243,6 +255,25 @@ func (v *validator) verifySet(s *rrset, signer string, keys []*dns.DNSKEY) *dns.
 		}
 	}
 	return nil
+}
+
+// verifyExact tells whether the set is signed under its own name.
+func (v *validator) verifyExact(ctx context.Context, s *rrset, signer string, keys []zoneKey) bool {
+	sig := v.verifySet(ctx, s, signer, keys)
+	return sig != nil && exact(s, sig)
+}
+
+// verifyDenial is verifyExact for a set of the authority section, checked
+// once whatever the number of names it is a proof for.
+func (v *validator) verifyDenial(ctx context.Context, s *rrset, signer string, keys []zoneKey) bool {
+	state := fetchStateOf(ctx)
+	k := denialKey{s, signer}
+	sig, ok := state.denial[k]
+	if !ok {
+		sig = v.verifySet(ctx, s, signer, keys)
+		state.denial[k] = sig
+	}
+	return sig != nil && exact(s, sig)
 }
 
 // signerOK tells whether signer may sign data at name: it must be name or
@@ -263,7 +294,7 @@ func (v *validator) signerOK(signer, name string, strict bool) bool {
 // ---- chain of trust ----
 
 // trustedKeys returns the validated DNSKEY set of a zone.
-func (v *validator) trustedKeys(ctx context.Context, zone string) ([]*dns.DNSKEY, vstatus, string) {
+func (v *validator) trustedKeys(ctx context.Context, zone string) ([]zoneKey, vstatus, string) {
 	zone = strings.ToLower(dns.Fqdn(zone))
 	state := fetchStateOf(ctx)
 	v.mu.Lock()
@@ -284,18 +315,38 @@ func (v *validator) trustedKeys(ctx context.Context, zone string) ([]*dns.DNSKEY
 			v.refused(zone, dns.TypeDNSKEY, dns.ClassINET)
 		}
 	}
-	if ctx.Err() == nil && !(st == vBogus && state.local) {
-		v.mu.Lock()
-		if len(v.keys) > 10000 {
-			v.keys = map[string]keyEntry{}
-		}
-		v.keys[zone] = keyEntry{keys, st, why, v.now().Add(ttl), failed}
-		v.mu.Unlock()
+	if ctx.Err() == nil && !state.over && !(st == vBogus && state.local) {
+		v.keepKeys(zone, keyEntry{keys: keys, st: st, why: why, exp: v.now().Add(ttl), failed: failed})
 	}
 	return keys, st, why
 }
 
-func (v *validator) fetchKeys(ctx context.Context, zone string) ([]*dns.DNSKEY, vstatus, string) {
+// keepKeys remembers the keys of a zone, within a number of zones and of bytes.
+func (v *validator) keepKeys(zone string, e keyEntry) {
+	e.size = 200
+	for _, k := range e.keys {
+		e.size += 200 + len(k.PublicKey)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.keyBytes += e.size - v.keys[zone].size
+	v.keys[zone] = e
+	if len(v.keys) <= maxKeyZones && v.keyBytes <= maxKeyCacheBytes {
+		return
+	}
+	now := v.now()
+	for z, old := range v.keys {
+		if !now.Before(old.exp) {
+			v.keyBytes -= old.size
+			delete(v.keys, z)
+		}
+	}
+	if len(v.keys) > maxKeyZones/2 || v.keyBytes > maxKeyCacheBytes/2 {
+		v.keys, v.keyBytes = map[string]keyEntry{zone: e}, e.size
+	}
+}
+
+func (v *validator) fetchKeys(ctx context.Context, zone string) ([]zoneKey, vstatus, string) {
 	var dsSet []*dns.DS
 	switch {
 	case zone == v.anchorZone():
@@ -318,7 +369,7 @@ func (v *validator) fetchKeys(ctx context.Context, zone string) ([]*dns.DNSKEY, 
 			// Only a proven delegation without DS (or an NSEC3 opt-out span)
 			// makes the zone insecure: a name that does not exist or is not
 			// a zone cut is not a zone and cannot sign anything.
-			neg := v.negative(ctx, zone, dns.TypeDS, r)
+			neg := v.negative(ctx, zone, dns.TypeDS, r, group(r.Ns))
 			if neg.st != vSecure {
 				return nil, neg.st, neg.why
 			}
@@ -338,11 +389,18 @@ func (v *validator) fetchKeys(ctx context.Context, zone string) ([]*dns.DNSKEY, 
 		if pst != vSecure {
 			return nil, pst, why
 		}
-		if v.verifySet(set, parent, pkeys) == nil {
+		if !v.verifyExact(ctx, set, parent, pkeys) {
 			return nil, vBogus, "signature invalide du DS de " + zone
 		}
 		for _, rr := range set.rrs {
-			dsSet = append(dsSet, rr.(*dns.DS))
+			ds := rr.(*dns.DS)
+			if slices.ContainsFunc(dsSet, func(o *dns.DS) bool { return dns.IsDuplicate(o, ds) }) {
+				continue
+			}
+			if len(dsSet) >= maxDelegationDS {
+				return nil, vBogus, "trop de DS pour " + zone
+			}
+			dsSet = append(dsSet, ds)
 		}
 	}
 	usable := false
@@ -367,20 +425,26 @@ func (v *validator) fetchKeys(ctx context.Context, zone string) ([]*dns.DNSKEY, 
 	if set == nil {
 		return nil, vBogus, "pas de DNSKEY pour " + zone
 	}
-	var keys []*dns.DNSKEY
-	for _, rr := range set.rrs {
-		keys = append(keys, rr.(*dns.DNSKEY))
+	if len(set.rrs) > maxZoneKeys {
+		return nil, vBogus, "trop de clés pour " + zone
 	}
+	var all []*dns.DNSKEY
+	for _, rr := range set.rrs {
+		all = append(all, rr.(*dns.DNSKEY))
+	}
+	keys := zoneKeys(all)
+	tried := map[*dns.DNSKEY]bool{} // a key may have several DS (SHA-256, SHA-384)
 	for _, ds := range dsSet {
 		for _, k := range keys {
-			if k.KeyTag() != ds.KeyTag || k.Algorithm != ds.Algorithm {
+			if tried[k.DNSKEY] || k.tag != ds.KeyTag || k.Algorithm != ds.Algorithm {
 				continue
 			}
 			d := k.ToDS(ds.DigestType)
 			if d == nil || !strings.EqualFold(d.Digest, ds.Digest) {
 				continue
 			}
-			if v.verifySet(set, zone, []*dns.DNSKEY{k}) != nil {
+			tried[k.DNSKEY] = true
+			if v.verifyExact(ctx, set, zone, []zoneKey{k}) {
 				return keys, vSecure, ""
 			}
 		}
@@ -399,41 +463,51 @@ func (v *validator) zoneStatus(ctx context.Context, name string) (vstatus, strin
 	if _, st, why := v.trustedKeys(ctx, anchor); st != vSecure {
 		return st, why
 	}
-	labels := dns.SplitDomainName(name)
-	skip := dns.CountLabel(anchor)
-	for i := len(labels) - skip - 1; i >= 0; i-- {
-		a := dns.Fqdn(strings.Join(labels[i:], "."))
-		r, err := v.fetch(ctx, a, dns.TypeDS)
-		if err != nil {
-			return vBogus, "DS de " + a + " : " + err.Error()
+	state := fetchStateOf(ctx)
+	idx := dns.Split(name)
+	for i := len(idx) - dns.CountLabel(anchor) - 1; i >= 0; i-- {
+		a := name[idx[i]:]
+		step, ok := state.zones[a]
+		if !ok {
+			step = v.zoneStep(ctx, a)
+			state.zones[a] = step
 		}
-		hasDS := false
-		for _, s := range group(r.Answer) {
-			if s.t == dns.TypeDS && s.owner == a {
-				hasDS = true
-			}
-		}
-		if hasDS {
-			if _, st, why := v.trustedKeys(ctx, a); st != vSecure {
-				return st, why
-			}
-			continue
-		}
-		neg := v.negative(ctx, a, dns.TypeDS, r)
-		if neg.st != vSecure {
-			if s := fetchStateOf(ctx); neg.st == vBogus && !s.failed && !s.local {
-				v.refused(a, dns.TypeDS, dns.ClassINET)
-			}
-			return neg.st, neg.why
-		}
-		if neg.cut || neg.optOut {
-			return vInsecure, "délégation non signée : " + a
-		}
-		if neg.nxdomain {
-			break
+		if step.end {
+			return step.st, step.why
 		}
 	}
 	return vSecure, ""
+}
+
+// zoneStep is what the DS of one name tells of the names at and below it.
+type zoneStep struct {
+	st  vstatus
+	why string
+	end bool // no need to look further down
+}
+
+func (v *validator) zoneStep(ctx context.Context, a string) zoneStep {
+	r, err := v.fetch(ctx, a, dns.TypeDS)
+	if err != nil {
+		return zoneStep{vBogus, "DS de " + a + " : " + err.Error(), true}
+	}
+	for _, s := range group(r.Answer) {
+		if s.t == dns.TypeDS && s.owner == a {
+			_, st, why := v.trustedKeys(ctx, a)
+			return zoneStep{st, why, st != vSecure}
+		}
+	}
+	neg := v.negative(ctx, a, dns.TypeDS, r, group(r.Ns))
+	if neg.st != vSecure {
+		if s := fetchStateOf(ctx); neg.st == vBogus && !s.failed && !s.local {
+			v.refused(a, dns.TypeDS, dns.ClassINET)
+		}
+		return zoneStep{neg.st, neg.why, true}
+	}
+	if neg.cut || neg.optOut {
+		return zoneStep{vInsecure, "délégation non signée : " + a, true}
+	}
+	return zoneStep{vSecure, "", neg.nxdomain}
 }
 
 // ---- denial of existence ----
@@ -476,10 +550,10 @@ func nsecCovers(n *dns.NSEC, name string) bool {
 	return canonicalCompare(name, next) < 0
 }
 
-// negative validates a NXDOMAIN or NODATA answer for name/qtype.
-func (v *validator) negative(ctx context.Context, name string, qtype uint16, m *dns.Msg) negResult {
+// negative validates a NXDOMAIN or NODATA answer for name/qtype. sets is the
+// authority section of m.
+func (v *validator) negative(ctx context.Context, name string, qtype uint16, m *dns.Msg, sets []*rrset) negResult {
 	name = strings.ToLower(dns.Fqdn(name))
-	sets := group(m.Ns)
 	signer := ""
 	// The parent of the trust anchor cannot be validated: the anchor itself
 	// may deny its own DS (the root for "DS .").
@@ -502,6 +576,15 @@ func (v *validator) negative(ctx context.Context, name string, qtype uint16, m *
 	if st != vSecure {
 		return negResult{st: st, why: why}
 	}
+	n := 0
+	for _, s := range sets {
+		if (s.t == dns.TypeNSEC || s.t == dns.TypeNSEC3) && signedBy(s, signer) {
+			n += len(s.rrs)
+		}
+	}
+	if n > maxNSEC3PerAnswer { // before any signature is checked
+		return negResult{st: vBogus, why: "trop d'enregistrements NSEC ou NSEC3 dans la réponse"}
+	}
 	var nsecs []*dns.NSEC
 	var nsec3s []*dns.NSEC3
 	for _, s := range sets {
@@ -513,7 +596,7 @@ func (v *validator) negative(ctx context.Context, name string, qtype uint16, m *
 			if s.t != dns.TypeSOA && !signedBy(s, signer) {
 				continue // the proof of another zone of the chain: not used here
 			}
-			if v.verifySet(s, signer, keys) == nil {
+			if !v.verifyDenial(ctx, s, signer, keys) {
 				return negResult{st: vBogus, why: "signature invalide (" + dns.TypeToString[s.t] + " " + s.owner + ")"}
 			}
 			for _, rr := range s.rrs {
@@ -533,15 +616,13 @@ func (v *validator) negative(ctx context.Context, name string, qtype uint16, m *
 		if v.nsecProof(name, qtype, nx, nsecs, &res) {
 			return res
 		}
-	case len(nsec3s) > maxNSEC3PerAnswer:
-		return negResult{st: vBogus, why: "trop d'enregistrements NSEC3 dans la réponse"}
 	case len(nsec3s) > 0:
 		for _, n := range nsec3s {
 			if n.Iterations > maxNSEC3Iterations {
 				return negResult{st: vInsecure, why: "NSEC3 avec trop d'itérations"}
 			}
 		}
-		if v.nsec3Proof(name, qtype, nx, nsec3s, &res) {
+		if v.nsec3Proof(ctx, name, signer, qtype, nx, nsec3s, &res) {
 			return res
 		}
 	}
@@ -589,13 +670,10 @@ func (v *validator) nsecProof(name string, qtype uint16, nx bool, nsecs []*dns.N
 	if cover == nil {
 		return false
 	}
-	ce := commonAncestor(name, cover.Hdr.Name)
-	if c2 := commonAncestor(name, cover.NextDomain); dns.CountLabel(c2) > dns.CountLabel(ce) {
-		ce = c2
+	if dns.IsSubDomain(name, strings.ToLower(cover.NextDomain)) {
+		return !nx // empty non-terminal: the name exists, without records
 	}
-	if !nx && dns.IsSubDomain(name, strings.ToLower(cover.NextDomain)) {
-		return true // empty non-terminal
-	}
+	ce := nsecEncloser(name, cover)
 	wild := "*." + ce
 	if ce == "." {
 		wild = "*."
@@ -610,63 +688,111 @@ func (v *validator) nsecProof(name string, qtype uint16, nx bool, nsecs []*dns.N
 		return false
 	}
 	for _, n := range nsecs {
-		if nsecCovers(n, wild) {
+		// With a next name below the wildcard, the wildcard exists.
+		if nsecCovers(n, wild) && !dns.IsSubDomain(wild, strings.ToLower(n.NextDomain)) {
 			return true
 		}
 	}
 	return false
 }
 
-func (v *validator) nsec3Proof(name string, qtype uint16, nx bool, ns []*dns.NSEC3, res *negResult) bool {
-	match := func(n string) *dns.NSEC3 {
-		for _, r := range ns {
-			if r.Match(n) {
-				return r
-			}
-		}
-		return nil
+// nsecEncloser returns the closest encloser of name, from the record that
+// covers it.
+func nsecEncloser(name string, cover *dns.NSEC) string {
+	ce := commonAncestor(name, cover.Hdr.Name)
+	if c2 := commonAncestor(name, cover.NextDomain); dns.CountLabel(c2) > dns.CountLabel(ce) {
+		ce = c2
 	}
-	cover := func(n string) *dns.NSEC3 {
-		for _, r := range ns {
-			if r.Cover(n) {
-				return r
-			}
+	return ce
+}
+
+// nsec3Set is the NSEC3 records of one zone, with what is needed to compare
+// them with names.
+type nsec3Set struct {
+	state *fetchState
+	zone  string
+	rrs   []*dns.NSEC3
+}
+
+func newNSEC3Set(state *fetchState, zone string, rrs []*dns.NSEC3) *nsec3Set {
+	s := &nsec3Set{state: state, zone: zone}
+	for _, r := range rrs {
+		if r.Hash == dns.SHA1 && strings.EqualFold(parentName(r.Hdr.Name), zone) {
+			s.rrs = append(s.rrs, r)
 		}
-		return nil
 	}
-	if !nx {
-		if m := match(name); m != nil {
-			if hasType(m.TypeBitMap, qtype) || hasType(m.TypeBitMap, dns.TypeCNAME) {
-				return false
-			}
-			cut := hasType(m.TypeBitMap, dns.TypeNS) && !hasType(m.TypeBitMap, dns.TypeSOA)
-			if cut && qtype != dns.TypeDS {
-				return false // a parent-side NSEC3 says nothing of the child (RFC 6840 §4.1)
-			}
-			res.cut = cut
-			return true
+	return s
+}
+
+// match returns the record of name, which then exists.
+func (s *nsec3Set) match(name string) *dns.NSEC3 {
+	for _, r := range s.rrs {
+		if h := s.state.hash(name, r); h != "" && h == ownerHash(r) {
+			return r
 		}
+	}
+	return nil
+}
+
+// cover returns a record proving that name does not exist. NSEC3.Cover of
+// miekg/dns also accepts the record of the name itself, which proves the
+// opposite.
+func (s *nsec3Set) cover(name string) *dns.NSEC3 {
+	for _, r := range s.rrs {
+		h, owner, next := s.state.hash(name, r), ownerHash(r), strings.ToUpper(r.NextDomain)
+		if h == "" || h == owner || h == next {
+			continue
+		}
+		if owner < next && owner < h && h < next || owner >= next && (h > owner || h < next) {
+			return r
+		}
+	}
+	return nil
+}
+
+func ownerHash(r *dns.NSEC3) string {
+	label, _, _ := strings.Cut(r.Hdr.Name, ".")
+	return strings.ToUpper(label)
+}
+
+func (v *validator) nsec3Proof(ctx context.Context, name, zone string, qtype uint16, nx bool, rrs []*dns.NSEC3, res *negResult) bool {
+	state := fetchStateOf(ctx)
+	ns := newNSEC3Set(state, zone, rrs)
+	if m := ns.match(name); m != nil {
+		if nx {
+			return false // the name exists
+		}
+		if hasType(m.TypeBitMap, qtype) || hasType(m.TypeBitMap, dns.TypeCNAME) {
+			return false
+		}
+		cut := hasType(m.TypeBitMap, dns.TypeNS) && !hasType(m.TypeBitMap, dns.TypeSOA)
+		if cut && qtype != dns.TypeDS {
+			return false // a parent-side NSEC3 says nothing of the child (RFC 6840 §4.1)
+		}
+		res.cut = cut
+		return true
 	}
 	// Closest encloser proof.
 	next := name
 	ce := ""
-	for a := parentName(name); ; a = parentName(a) {
-		if match(a) != nil {
+	var encloser *dns.NSEC3
+	for a := parentName(name); dns.IsSubDomain(zone, a); a = parentName(a) {
+		if encloser = ns.match(a); encloser != nil {
 			ce = a
 			break
 		}
-		if a == "." {
+		if a == "." || state.over {
 			break
 		}
 		next = a
 	}
-	if ce == "" {
+	if encloser == nil {
 		return false
 	}
-	if delegationBitmap(match(ce).TypeBitMap) {
+	if delegationBitmap(encloser.TypeBitMap) {
 		return false // the names below a delegation or a DNAME are not in this zone
 	}
-	c := cover(next)
+	c := ns.cover(next)
 	if c == nil {
 		return false
 	}
@@ -679,9 +805,9 @@ func (v *validator) nsec3Proof(name string, qtype uint16, nx bool, ns []*dns.NSE
 		wild = "*."
 	}
 	if nx {
-		return cover(wild) != nil
+		return ns.cover(wild) != nil
 	}
-	if w := match(wild); w != nil {
+	if w := ns.match(wild); w != nil {
 		return !hasType(w.TypeBitMap, qtype) && !hasType(w.TypeBitMap, dns.TypeCNAME)
 	}
 	return false
@@ -697,14 +823,19 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 	result := vSecure
 	cur := strings.ToLower(dns.Fqdn(qname))
 	answered := false
-	sets := group(m.Answer)
+	sets, auth := group(m.Answer), group(m.Ns)
+	if len(sets) > maxAnswerSets {
+		return vBogus, "trop d'enregistrements différents dans la réponse"
+	}
 	var dnames []*dns.DNAME // validated DNAMEs of the answer
 	for _, s := range sets {
 		if s.t != dns.TypeDNAME {
 			continue
 		}
-		if st, why := v.checkSet(ctx, s, m.Ns); st == vBogus {
+		if st, why := v.checkSet(ctx, s, auth); st == vBogus {
 			return vBogus, why
+		} else if st == vInsecure {
+			result = vInsecure
 		} else if st == vSecure {
 			for _, rr := range s.rrs {
 				dnames = append(dnames, rr.(*dns.DNAME))
@@ -727,7 +858,7 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 			// validated DNAME vouches for it (RFC 6672 §5.3.1).
 			continue
 		}
-		st, why := v.checkSet(ctx, s, m.Ns)
+		st, why := v.checkSet(ctx, s, auth)
 		switch st {
 		case vBogus:
 			return vBogus, why
@@ -736,6 +867,11 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 		}
 	}
 	if answered {
+		if result == vSecure && m.Rcode != dns.RcodeSuccess {
+			// No signature covers the response code: signed records prove
+			// that the name exists.
+			return vBogus, "réponse NXDOMAIN pour un nom qui existe"
+		}
 		return result, ""
 	}
 	// Negative answer for the last name of the chain.
@@ -750,7 +886,7 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 	if !hasSig {
 		return v.unsignedStatus(ctx, cur, "réponse négative non signée dans une zone signée : ")
 	}
-	neg := v.negative(ctx, cur, qtype, m)
+	neg := v.negative(ctx, cur, qtype, m, auth)
 	if neg.st == vBogus {
 		// After a CNAME, the only usable signature may be the proof of an
 		// earlier link, in a parent of the unsigned zone of cur.
@@ -800,12 +936,12 @@ func synthesized(c *dns.CNAME, dnames []*dns.DNAME) bool {
 }
 
 // checkSet validates one RRset of the answer section.
-func (v *validator) checkSet(ctx context.Context, s *rrset, ns []dns.RR) (vstatus, string) {
+func (v *validator) checkSet(ctx context.Context, s *rrset, auth []*rrset) (vstatus, string) {
 	// Candidate signers: the zone of the owner or one of its ancestors.
 	var signers []string
 	for _, sig := range s.sigs {
 		c := strings.ToLower(sig.SignerName)
-		if v.signerOK(c, s.owner, false) && !slices.Contains(signers, c) {
+		if len(signers) < maxSigners && v.signerOK(c, s.owner, false) && !slices.Contains(signers, c) {
 			signers = append(signers, c)
 		}
 	}
@@ -814,15 +950,19 @@ func (v *validator) checkSet(ctx context.Context, s *rrset, ns []dns.RR) (vstatu
 		if st != vSecure {
 			continue
 		}
-		sig := v.verifySet(s, signer, keys)
+		sig := v.verifySet(ctx, s, signer, keys)
 		if sig == nil {
 			continue
 		}
 		// Wildcard expansion: the exact name must be proven absent. The
 		// label count is read from the signature that was verified.
 		if labels := int(sig.Labels); labels < dns.CountLabel(s.owner) {
-			if !v.wildcardProof(s.owner, labels, signer, keys, ns) {
+			ok, optOut := v.wildcardProof(ctx, s.owner, labels, signer, keys, auth)
+			if !ok {
 				return vBogus, "réponse par joker sans preuve : " + s.owner
+			}
+			if optOut {
+				return vInsecure, "" // the name may be an unsigned delegation
 			}
 		}
 		return vSecure, ""
@@ -852,59 +992,55 @@ func (v *validator) unsignedStatus(ctx context.Context, name, msg string) (vstat
 // memoKey identifies a question and the answer given for it. The verdict
 // is bound to the content: another answer to the same question (the cache
 // entry expired or was evicted, a forged reply) is validated again.
-func memoKey(q dns.Question, m *dns.Msg) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "%d\n", m.Rcode)
-	for _, sec := range [][]dns.RR{m.Answer, m.Ns} {
-		for _, rr := range sec {
-			c := dns.Copy(rr)
-			c.Header().Ttl = 0 // TTLs decrease while the answer is cached
-			io.WriteString(h, c.String()+"\n")
-		}
-		h.Write([]byte{0})
-	}
-	return strings.ToLower(q.Name) + "/" + strconv.Itoa(int(q.Qtype)) + "/" + hex.EncodeToString(h.Sum(nil))
+func memoKey(q dns.Question, h *heldMsg) string {
+	return strings.ToLower(q.Name) + "/" + strconv.Itoa(int(q.Qtype)) + "/" + h.digest()
 }
 
 // wildcardProof tells whether the authority section proves that owner, an
 // answer synthesized from a wildcard with the given label count (from the
-// RRSIG), does not exist itself: a signed NSEC covering owner, or a signed
-// NSEC3 covering the next closer name (RFC 4035 §5.3.4, RFC 5155 §8.8).
-func (v *validator) wildcardProof(owner string, labels int, signer string, keys []*dns.DNSKEY, ns []dns.RR) bool {
+// RRSIG), does not exist itself: a signed NSEC covering owner whose closest
+// encloser is the parent of the wildcard, or a signed NSEC3 covering the next
+// closer name (RFC 4035 §5.3.4, RFC 5155 §8.8). optOut tells that the NSEC3
+// leaves room for an unsigned delegation (RFC 5155 §9.2).
+func (v *validator) wildcardProof(ctx context.Context, owner string, labels int, signer string, keys []zoneKey, auth []*rrset) (ok, optOut bool) {
 	idx := dns.Split(owner)
 	if labels < 0 || labels >= len(idx) {
-		return false
+		return false, false
 	}
 	// The closest encloser has `labels` labels; the next closer one more.
 	nextCloser := owner[idx[len(idx)-labels-1]:]
-	hashed := 0
-	for _, a := range group(ns) {
-		if (a.t != dns.TypeNSEC && a.t != dns.TypeNSEC3) || v.verifySet(a, signer, keys) == nil {
+	state := fetchStateOf(ctx)
+	seen := 0
+	for _, a := range auth {
+		if a.t != dns.TypeNSEC && a.t != dns.TypeNSEC3 || !signedBy(a, signer) {
 			continue
 		}
 		for _, rr := range a.rrs {
+			if seen++; seen > maxDenialsSeen {
+				return false, false
+			}
 			switch r := rr.(type) {
 			case *dns.NSEC:
-				if nsecCovers(r, owner) {
-					return true
+				if nsecCovers(r, owner) && dns.CountLabel(nsecEncloser(owner, r)) == labels &&
+					!(dns.IsSubDomain(a.owner, owner) && delegationBitmap(r.TypeBitMap)) && v.verifyDenial(ctx, a, signer, keys) {
+					return true, false
 				}
 			case *dns.NSEC3:
-				if hashed++; hashed > maxNSEC3PerAnswer {
-					return false
-				}
-				if r.Iterations <= maxNSEC3Iterations && r.Cover(nextCloser) {
-					return true
+				if r.Iterations <= maxNSEC3Iterations && newNSEC3Set(state, signer, []*dns.NSEC3{r}).cover(nextCloser) != nil &&
+					v.verifyDenial(ctx, a, signer, keys) {
+					return true, r.Flags&1 == 1
 				}
 			}
 		}
 	}
-	return false
+	return false, false
 }
 
 // checkCached is check with a short memory per question and answer (the
 // forwarded answer usually comes from the cache, so it is checked once).
-func (v *validator) checkCached(ctx context.Context, q dns.Question, m *dns.Msg) (vstatus, string) {
-	key := memoKey(q, m)
+// h is the answer as received, of which m is a copy.
+func (v *validator) checkCached(ctx context.Context, q dns.Question, m *dns.Msg, h *heldMsg) (vstatus, string) {
+	key := memoKey(q, h)
 	now := v.now()
 	v.mu.Lock()
 	e, ok := v.memo[key]
@@ -912,13 +1048,20 @@ func (v *validator) checkCached(ctx context.Context, q dns.Question, m *dns.Msg)
 	if ok && now.Before(e.exp) {
 		return e.st, e.why
 	}
-	state := &fetchState{}
-	ctx = context.WithValue(ctx, fetchStateKey{}, state)
+	state := newFetchState()
+	ctx, cancel := context.WithTimeout(context.WithValue(ctx, fetchStateKey{}, state), validateTimeout)
+	defer cancel()
 	st, why := v.check(ctx, q.Name, q.Qtype, m)
+	if state.over {
+		return vBogus, errValidation.Error() // nothing to remember either
+	}
 	if st == vBogus && state.local {
 		return st, why // too many queries here: nothing to remember
 	}
 	ttl := uint32(300)
+	if h.digest() == "" {
+		ttl = 0 // cannot be told from another answer
+	}
 	for _, rr := range append(append([]dns.RR{}, m.Answer...), m.Ns...) {
 		ttl = min(ttl, rr.Header().Ttl)
 	}
@@ -943,7 +1086,7 @@ func (v *validator) checkCached(ctx context.Context, q dns.Question, m *dns.Msg)
 
 func (v *validator) flush() {
 	v.mu.Lock()
-	v.keys, v.memo = map[string]keyEntry{}, map[string]memoEntry{}
+	v.keys, v.keyBytes, v.memo = map[string]keyEntry{}, 0, map[string]memoEntry{}
 	v.mu.Unlock()
 }
 

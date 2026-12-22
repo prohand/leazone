@@ -120,7 +120,7 @@ func TestPhase6Operations(t *testing.T) {
 
 	// ---- Backup ----
 	out, err := exec.Command("docker", "exec", "leazone-it6a", "/leazone", "backup").CombinedOutput()
-	if err != nil || !bytes.Contains(out, []byte("format: leazone-backup/1")) {
+	if err != nil || !bytes.Contains(out, []byte("format: leazone-backup/2")) {
 		t.Fatalf("leazone backup: %v\n%.300s", err, out)
 	}
 	backup := out

@@ -76,7 +76,7 @@ func (n *Node) PeerStats(ctx context.Context, from, to int64) []PeerHours {
 			defer cancel()
 			q := url.Values{"from": {strconv.FormatInt(from, 10)}, "to": {strconv.FormatInt(to, 10)}}
 			var hours []stats.Hour
-			if err := n.doLong(cctx, http.MethodGet, t.addr+"/cluster/v1/stats?"+q.Encode(), nil, &hours); err != nil {
+			if _, err := n.doLong(cctx, http.MethodGet, t.addr+"/cluster/v1/stats?"+q.Encode(), nil, &hours); err != nil {
 				out[i].Err = fmt.Sprintf("statistiques non lues : %v", err)
 				if strings.Contains(err.Error(), "HTTP 404") {
 					// A peer not updated yet (rolling update).

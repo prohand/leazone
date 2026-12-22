@@ -162,6 +162,41 @@ func (s *Store) Owners(ctx context.Context, zoneID, name string) ([]RecordOwner,
 	return out, rows.Err()
 }
 
+// Shadows returns the manual record that already answers for name, although
+// no record of all the clients has it: one of a view, or the "*" of the zone
+// ("" if none). A DHCP record of that name would send elsewhere the clients
+// that look for the service of the administrator.
+func (s *Store) Shadows(ctx context.Context, zoneID, name string) (string, error) {
+	var found string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM records WHERE zone_id = ? AND source = 'manual'
+		AND type IN ('A', 'AAAA', 'CNAME') AND (name = '*' OR name = ? AND view_id != '') ORDER BY name = '*' LIMIT 1`,
+		zoneID, name).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return found, err
+}
+
+// hideDHCP leaves out the DHCP records of the names that have manual records:
+// a client may have registered the name first. A manual CNAME replaces them
+// all, a manual A the A and AAAA ones, another record those of its type. As
+// for Owners, the records limited to a view do not count.
+func hideDHCP(recs []*Record) []*Record {
+	if !slices.ContainsFunc(recs, func(r *Record) bool { return r.Source == "dhcp" }) {
+		return recs
+	}
+	manual := map[string]bool{}
+	for _, r := range recs {
+		if r.Source == "manual" && r.ViewID == "" {
+			manual[strings.ToLower(r.Name)+" "+r.Type] = true
+		}
+	}
+	return slices.DeleteFunc(recs, func(r *Record) bool {
+		n := strings.ToLower(r.Name) + " "
+		return r.Source == "dhcp" && (manual[n+r.Type] || manual[n+"CNAME"] || r.Type == "AAAA" && manual[n+"A"])
+	})
+}
+
 // PutDHCPRecord replaces the DHCP record of (zone, name, type) with data
 // owned by owner. Manual records are never touched.
 func (s *Store) PutDHCPRecord(ctx context.Context, zoneID, name, typ string, ttl uint32, data RecordData, owner string) error {

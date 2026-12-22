@@ -19,6 +19,7 @@
 package pki
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -293,6 +294,27 @@ func (ca *CA) ClientConfig(cert tls.Certificate, allow Allow) *tls.Config {
 	}
 }
 
+// Dialer returns the TLS dial function of a client (ClientConfig).
+//
+// An error of the handshake other than a MismatchError is never a mismatch
+// (IsMismatch): until its end the server has not proved that it holds a
+// certificate of the CA, and anyone at its address can send an alert. A server
+// that refuses our certificate says so after the handshake (TLS 1.3).
+func (ca *CA) Dialer(cert tls.Certificate, allow Allow) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: ca.ClientConfig(cert, allow)}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := d.DialContext(ctx, network, addr)
+		var me *MismatchError
+		if err != nil && !errors.As(err, &me) {
+			var op *net.OpError
+			if errors.As(err, &op) && op.Op == "remote error" {
+				return nil, fmt.Errorf("connexion TLS refusée avant l'authentification : %v", op.Err)
+			}
+		}
+		return c, err
+	}
+}
+
 // PeerNodeID returns the node ID of the client certificate of r ("node:<id>").
 func PeerNodeID(r *http.Request) (string, bool) {
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
@@ -320,7 +342,8 @@ func IsMismatch(err error) bool {
 	var op *net.OpError
 	if errors.As(err, &op) && op.Op == "remote error" {
 		// A TLS alert from the server (e.g. "bad certificate", "unknown
-		// certificate authority") after it checked our certificate.
+		// certificate authority") after it checked our certificate (an
+		// earlier one is not reported as such: see Dialer).
 		return strings.Contains(op.Err.Error(), "certificate")
 	}
 	return false

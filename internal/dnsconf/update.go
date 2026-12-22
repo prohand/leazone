@@ -87,11 +87,11 @@ func (s *Store) ApplyUpdate(ctx context.Context, zoneID string, prereq, update [
 	apex := dns.Fqdn(z.Name)
 	res := &UpdateResult{Rcode: dns.RcodeSuccess}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		recs, err := loadUpRecs(ctx, tx, zoneID)
+		set, err := loadUpRecs(ctx, tx, zoneID)
 		if err != nil {
 			return err
 		}
-		if err := checkPrereq(prereq, recs, apex, z); err != nil {
+		if err := checkPrereq(prereq, set, apex, z); err != nil {
 			return err
 		}
 		viewCNAME, err := viewCNAMEs(ctx, tx, zoneID)
@@ -106,17 +106,13 @@ func (s *Store) ApplyUpdate(ctx context.Context, zoneID string, prereq, update [
 			if op.kind == opAdd && viewCNAME[op.name] && !slices.Contains(ViewTypes, op.typ) {
 				continue // conflicts with the CNAME of a view: ignored, as below
 			}
-			added, err := applyOp(op, &recs, allowed)
-			if err != nil {
+			if err := applyOp(op, set, allowed); err != nil {
 				return err
-			}
-			if added != nil {
-				recs = append(recs, added)
 			}
 		}
 		changed := false
 		now := s.Now().UnixMilli()
-		for _, r := range recs {
+		for _, r := range set.all {
 			switch {
 			case r.deleted && r.id != "":
 				if _, err := tx.ExecContext(ctx, `DELETE FROM records WHERE id = ? AND source = 'manual'`, r.id); err != nil {
@@ -166,13 +162,27 @@ func describe(r *upRec, z *Zone) string {
 	return r.name + " " + r.typ
 }
 
-func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) ([]*upRec, error) {
+// upSet holds the records of the zone during an update, by name too: an
+// update may touch many names of a large zone.
+type upSet struct {
+	all    []*upRec
+	byName map[string][]*upRec
+	live   int // not deleted
+}
+
+func (u *upSet) add(r *upRec) {
+	u.all = append(u.all, r)
+	u.byName[r.name] = append(u.byName[r.name], r)
+	u.live++
+}
+
+func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) (*upSet, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, name, type, ttl, data, source FROM records WHERE zone_id = ? AND view_id = ''`, zoneID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*upRec
+	out := &upSet{byName: map[string][]*upRec{}}
 	for rows.Next() {
 		r := &upRec{}
 		var ttl sql.NullInt64
@@ -190,7 +200,7 @@ func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) ([]*upRec, error
 		// was written (an older version, a restore).
 		b, _ := json.Marshal(r.data)
 		r.key = string(b)
-		out = append(out, r)
+		out.add(r)
 	}
 	return out, rows.Err()
 }
@@ -237,10 +247,11 @@ func readRR(rr dns.RR, z *Zone) (RecordInput, RecordData, string, bool) {
 	return in, data, string(b), true
 }
 
-func live(recs []*upRec, name, typ string) []*upRec {
+// live returns the records of a name and type ("" = every type).
+func live(set *upSet, name, typ string) []*upRec {
 	var out []*upRec
-	for _, r := range recs {
-		if !r.deleted && r.name == name && (typ == "" || r.typ == typ) {
+	for _, r := range set.byName[name] {
+		if !r.deleted && (typ == "" || r.typ == typ) {
 			out = append(out, r)
 		}
 	}
@@ -248,10 +259,10 @@ func live(recs []*upRec, name, typ string) []*upRec {
 }
 
 // checkPrereq checks the prerequisite section (RFC 2136 §3.2).
-func checkPrereq(prereq []dns.RR, recs []*upRec, apex string, z *Zone) error {
-	type set struct{ name, typ string }
-	want := map[set][]string{}
-	var order []set
+func checkPrereq(prereq []dns.RR, recs *upSet, apex string, z *Zone) error {
+	type rrset struct{ name, typ string }
+	want := map[rrset][]string{}
+	var order []rrset
 	for _, rr := range prereq {
 		h := rr.Header()
 		if h.Ttl != 0 {
@@ -264,7 +275,8 @@ func checkPrereq(prereq []dns.RR, recs []*upRec, apex string, z *Zone) error {
 			}
 			rel = "\x00" // a name Leazone cannot hold: never in use
 		}
-		typ := dns.TypeToString[h.Rrtype]
+		// Never empty, unlike TypeToString: "" would mean every type (live).
+		typ := dns.Type(h.Rrtype).String()
 		// The SOA of the apex is not a row of the records table.
 		soa := rel == "@" && (h.Rrtype == dns.TypeSOA || h.Rrtype == dns.TypeANY)
 		switch h.Class {
@@ -294,7 +306,7 @@ func checkPrereq(prereq []dns.RR, recs []*upRec, apex string, z *Zone) error {
 			if metaType(h.Rrtype) {
 				return refusal{dns.RcodeFormatError, "type " + typ + " interdit dans un prérequis"}
 			}
-			k := set{rel, typ}
+			k := rrset{rel, typ}
 			if _, seen := want[k]; !seen {
 				order = append(order, k)
 			}
@@ -338,7 +350,7 @@ func prescan(update []dns.RR, apex string, z *Zone, allowed UpdateAllowed) ([]up
 		if !ok {
 			return nil, refusal{dns.RcodeRefused, "nom non accepté par Leazone : " + h.Name}
 		}
-		typ := dns.TypeToString[h.Rrtype]
+		typ := dns.Type(h.Rrtype).String() // "TYPE65400" when unknown: matches no record
 		op := upOp{rr: rr, name: rel, typ: typ}
 		switch h.Class {
 		case dns.ClassINET:
@@ -388,28 +400,29 @@ func prescan(update []dns.RR, apex string, z *Zone, allowed UpdateAllowed) ([]up
 }
 
 // applyOp applies one change (RFC 2136 §3.4.2) to the records in memory.
-// It returns the record to add, if any.
-func applyOp(op upOp, recs *[]*upRec, allowed UpdateAllowed) (*upRec, error) {
-	all := *recs
-	apexKeep := func(r *upRec) bool { return r.name == "@" && r.typ == "NS" }
+func applyOp(op upOp, set *upSet, allowed UpdateAllowed) error {
+	// The NS records of the apex name the servers of the whole zone, also for
+	// the names the sender may not change: like the SOA, never changed here.
+	apexNS := op.name == "@" && op.typ == "NS"
 	del := func(r *upRec) error {
 		if r.source != "manual" {
 			return refusal{dns.RcodeRefused, "enregistrement géré par le DHCP : " + r.name + " " + r.typ}
 		}
 		r.deleted = true
+		set.live--
 		return nil
 	}
 	switch op.kind {
 	case opAdd:
 		if op.typ == "SOA" {
-			return nil, nil
+			return nil
 		}
-		here := live(all, op.name, "")
+		here := live(set, op.name, "")
 		for _, r := range here {
 			// CNAME rules: an add that conflicts with a CNAME is ignored,
 			// a CNAME replaces the CNAME of the name.
 			if op.typ == "CNAME" && r.typ != "CNAME" || op.typ != "CNAME" && r.typ == "CNAME" {
-				return nil, nil
+				return nil
 			}
 		}
 		for _, r := range here {
@@ -418,57 +431,62 @@ func applyOp(op upOp, recs *[]*upRec, allowed UpdateAllowed) (*upRec, error) {
 			}
 			if r.key == op.key {
 				// Same record: the TTL is updated (manual records only).
-				if r.source == "manual" && !sameTTL(r.ttl, op.in.TTL) {
+				if r.source == "manual" && !apexNS && !sameTTL(r.ttl, op.in.TTL) {
 					r.ttl, r.ttlSet = op.in.TTL, true
 				}
-				return nil, nil
+				return nil
 			}
 			if op.typ == "CNAME" {
 				if err := del(r); err != nil {
-					return nil, err
+					return err
 				}
 			}
 		}
-		return &upRec{name: op.name, typ: op.typ, ttl: op.in.TTL, data: op.data, key: op.key, source: "manual"}, nil
+		if apexNS {
+			return refusal{dns.RcodeRefused, "les NS de la zone ne se changent que dans Leazone"}
+		}
+		if set.live >= MaxZoneRecords {
+			return refusal{dns.RcodeRefused, errZoneFull.Msg}
+		}
+		if len(here) >= MaxNameRecords {
+			return refusal{dns.RcodeRefused, errNameFull.Msg}
+		}
+		set.add(&upRec{name: op.name, typ: op.typ, ttl: op.in.TTL, data: op.data, key: op.key, source: "manual"})
 	case opDelName:
-		for _, r := range live(all, op.name, "") {
-			if apexKeep(r) {
+		for _, r := range live(set, op.name, "") {
+			if r.name == "@" && r.typ == "NS" {
 				continue // the apex keeps its NS records (and its SOA)
 			}
 			if !allowed(r.name, r.typ) {
-				return nil, refusal{dns.RcodeRefused, "clé non autorisée pour " + r.typ + " " + r.name}
+				return refusal{dns.RcodeRefused, "clé non autorisée pour " + r.typ + " " + r.name}
 			}
 			if err := del(r); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	case opDelSet:
-		if op.name == "@" && (op.typ == "SOA" || op.typ == "NS") {
-			return nil, nil
+		if apexNS || op.name == "@" && op.typ == "SOA" {
+			return nil
 		}
-		for _, r := range live(all, op.name, op.typ) {
+		for _, r := range live(set, op.name, op.typ) {
 			if err := del(r); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	case opDelRR:
-		if !op.ok || op.typ == "SOA" {
-			return nil, nil // not one of the zone's records
+		if !op.ok || apexNS || op.typ == "SOA" {
+			return nil // not one of the zone's records, or one that stays
 		}
-		set := live(all, op.name, op.typ)
-		for _, r := range set {
+		for _, r := range live(set, op.name, op.typ) {
 			if r.key != op.key {
 				continue
 			}
-			if apexKeep(r) && len(set) == 1 {
-				return nil, nil // the last NS of the apex stays
-			}
 			if err := del(r); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 func sameTTL(a, b *uint32) bool {

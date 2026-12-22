@@ -74,6 +74,9 @@ func (s *Service) ConfirmTOTP(ctx context.Context, u *User, code string) error {
 		return ErrBadCode
 	}
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if err := s.bindCredential(ctx, tx, u.ID); err != nil {
+			return err
+		}
 		// The secret of the code: another request may have replaced it since.
 		res, err := tx.ExecContext(ctx, `UPDATE totp SET confirmed_at = ? WHERE user_id = ? AND secret_enc = ?`, s.Now().UnixMilli(), u.ID, enc)
 		if err != nil {
