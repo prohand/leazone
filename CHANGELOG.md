@@ -1,5 +1,78 @@
 # Changements
 
+## 1.7.1
+
+Mise à jour sans réglage à changer. En HA, mettez à jour les deux nœuds : les corrections du DHCP et du cluster ne valent
+que si les deux les ont.
+
+### Ce qui change pour vous
+
+- **DHCP en HA, sans témoin ou avec un témoin par ping** : si l'autre nœud ne confirme pas, un bail sur une adresse de sa
+  moitié n'est plus prolongé. Le client garde sa fin actuelle, puis reçoit une autre adresse. Avant, deux clients
+  pouvaient recevoir la même IP après une longue coupure entre les nœuds. Si un nœud reste longtemps en panne, seule la
+  moitié de la plage est utilisable. Avec un témoin en conteneur, le survivant prend toute la plage, comme avant.
+- **`LEAZONE_CLUSTER_PEERS` ne doit contenir que les autres nœuds.** Un nœud qui y trouve sa propre adresse l'ignore et
+  l'écrit dans ses journaux. Avant, il pouvait rester primaire en même temps que l'autre.
+- Adresse de l'interface web : l'IP virtuelle et le port du cluster sont refusés (le nœud ne démarrait plus).
+- Sauvegarde distante de plus de 32 Mo : signalée comme un échec, car elle ne pouvait pas être relue.
+
+### Corrections : DNS
+
+- Une réponse DNSSEC invalide n'est plus gardée que 30 s : une zone réparée remarche tout de suite.
+- Clés DNSSEC introuvables un court moment : la zone n'est plus en panne jusqu'à la fin du cache.
+- Résolution directe : les autres serveurs d'une zone sont essayés, puis ceux de la zone parente. Marche aussi sur un
+  serveur en IPv6 seul.
+- Paquet perdu vers un redirecteur : la question est renvoyée au bout d'une seconde.
+- Un client limité reçoit encore les réponses déjà en cache.
+- Vider le cache : une réponse demandée juste avant n'y revient plus.
+- Mise à jour dynamique signée renvoyée pendant son traitement : plus de refus à tort.
+
+### Corrections : DHCP et blocage
+
+- Étendue supprimée, réservation renommée, domaine DNS changé : les noms des baux suivent, sur les deux nœuds.
+- DHCPv6 : une réservation par MAC tient même quand la MAC de l'appareil n'est pas connue cette fois-là.
+- DHCPv6 : de fausses adresses de relais publiques ne bloquent plus les vrais relais.
+- Domaines accentués (`é`, `ç`…) dans les listes et les règles : enfin bloqués. Les nouvelles règles s'affichent en `xn--…`.
+- Adresse d'une liste changée pendant son téléchargement : l'ancien contenu n'est plus gardé.
+- Import Technitium : les enregistrements non pris en charge sont comptés et signalés.
+
+### Corrections : haute disponibilité
+
+- La bascule n'attend plus la fin d'une copie complète (jusqu'à 60 s).
+- Une copie interrompue ne laisse plus la base sans contrôle des liens entre ses éléments.
+- IP virtuelle rendue : le nœud ne l'annonce plus sur le réseau.
+- Retour automatique au primaire préféré : il abandonne avant la fin du mandat du témoin, puis réessaie.
+- Sessions, audit ou historique non envoyés à l'autre nœud : écrit dans les journaux.
+- Sauvegarde SFTP : l'ancien fichier est gardé si le nouveau ne peut pas prendre sa place.
+
+### Corrections : API et sécurité
+
+- Un secondaire peut être redémarré depuis l'interface.
+- Import Technitium interrompu : ce qui est déjà importé est appliqué et noté dans l'audit.
+- Let's Encrypt : le compte est gardé après un échec ; délai fixe quand les requêtes DNS sortantes sont bloquées.
+- Clé maître écrite en une fois : une coupure de courant ne laisse plus un fichier vide.
+- Activation d'un code TOTP depuis deux onglets : le code vérifié est toujours celui qui est activé.
+- Règles de sécurité ou SSO enregistrés malgré une erreur ensuite : notés dans l'audit.
+- Page d'un client ouverte par son adresse IP : plus d'erreur 404 après un rechargement.
+
+### Corrections : interface
+
+- Une actualisation qui échoue garde la page et le formulaire en cours. La page *Cluster* prévient que l'état affiché
+  peut être dépassé.
+- Redirecteur désactivé puis déplacé tout de suite : il ne se réactive plus.
+- Restauration : la réponse d'un fichier choisi avant n'est plus prise pour celle du nouveau.
+- Statistiques : tous les nœuds restent proposés dans le choix du nœud.
+- Journaux : un filtre absent de la liste reste visible et peut être retiré ; une erreur de « Charger plus » est affichée.
+- Options et domaine d'une étendue : vérifiés avec les mêmes règles que le serveur.
+- Zones secondaires illisibles : erreur affichée au lieu de « Aucune zone ». Textes anglais manquants ajoutés.
+
+### Plus rapide
+
+- Premier chargement de l'interface : fichiers compressés, pages et textes anglais chargés seulement quand il le faut.
+- Blocage : environ 4 fois moins de mémoire, et une règle ajoutée ne recalcule plus toutes les listes.
+- Tableau de bord, liste des utilisateurs, purge de l'audit, copie complète entre les nœuds : beaucoup moins de calcul.
+- DHCP : recherche d'une adresse libre dans une plage pleine et mise à jour des noms DNS plus rapides.
+
 ## 1.7.0
 
 Mise à jour sans réglage à changer. En HA, mettez à jour les deux nœuds et le témoin avant d'utiliser les nouveautés
