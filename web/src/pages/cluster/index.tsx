@@ -427,6 +427,16 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
             <span className="min-w-0 break-words">{w.error}</span>
           </p>
         )}
+        {mode === "container" && w?.protected === false && (
+          <div className="space-y-1 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning" data-testid="witness-unprotected">
+            <p>{t("Témoin non protégé : quelqu'un qui a une copie de sa clé peut bloquer le rôle de primaire.")}</p>
+            <p>
+              {w.version
+                ? t("Quand les deux nœuds sont à jour, refaites sur la machine du témoin les commandes affichées par « Code d'adhésion et clé du témoin » : la nouvelle clé réserve le témoin aux nœuds.")
+                : t("Mettez à jour les deux nœuds, puis le témoin (docker compose -f compose/witness.yml pull). Refaites ensuite sur sa machine les commandes affichées par « Code d'adhésion et clé du témoin » : la nouvelle clé réserve le témoin aux nœuds.")}
+            </p>
+          </div>
+        )}
         {mode === "ping" && (
           <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
             {t("Protection partielle : si seul le lien entre les deux nœuds est coupé, les deux peuvent devenir primaires. Préférez le conteneur témoin.")}

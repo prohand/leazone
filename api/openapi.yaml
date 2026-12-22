@@ -3203,7 +3203,7 @@ components:
       required: [joinCode, witnessKey, peer]
       properties:
         joinCode: { type: string, description: "To paste on the other node (first start page). Contains the cluster key." }
-        witnessKey: { type: string }
+        witnessKey: { type: string, description: "For a witness and nodes newer than 1.8.0" }
         peer: { type: string }
 
     SessionState:
@@ -4470,6 +4470,8 @@ components:
             error: { type: string }
             epoch: { type: integer }
             primary: { type: string }
+            protected: { type: [boolean, "null"], description: "The witness container serves only the nodes, not everyone who has its key. Null until it has answered this node (a secondary does not ask it anything)" }
+            version: { type: string, description: "Version of the witness container, empty up to 1.8.0 or when unknown" }
         gaps:
           type: array
           items:

@@ -11,9 +11,12 @@
 //	witness CA  = Ed25519(HKDF(witness key, "witness-ca-ed25519"))
 //
 // The witness only holds the witness key: it can derive the witness CA but
-// nothing on the node side (one-way derivation). Nodes derive both, so they
-// talk to the witness with a certificate of the witness CA, and to each other
-// with a certificate of the node CA. Certificates carry the identity in their
+// nothing on the node side (one-way derivation). It proves its identity with
+// a certificate of the witness CA. The key given to it also carries the public
+// key of the node CA (WitnessInstallKey): it then serves only certificates of
+// the node CA, which its own key cannot make. A witness installed with the key
+// alone (1.8.0 and before) serves certificates of the witness CA: nodes have
+// both and present the one it asks for. Certificates carry the identity in their
 // common name: "node:<id>" for a node, "witness" for the witness, and every
 // TLS configuration checks it.
 package pki
@@ -63,6 +66,8 @@ const (
 	// witnessKeyPrefix marks a witness key, so it is not confused with a
 	// cluster key.
 	witnessKeyPrefix = "lzw1-"
+	// nodeCAName is the common name of the node CA.
+	nodeCAName = "Leazone cluster CA"
 )
 
 // Keys are the secrets derived from the cluster key.
@@ -124,15 +129,27 @@ func (k *Keys) sub(info string, n int) []byte {
 
 // NodeCA is the authority of the nodes (port 7443 between nodes).
 func (k *Keys) NodeCA() (*CA, error) {
-	return newCA(k.sub("node-ca-ed25519", ed25519.SeedSize), "Leazone cluster CA")
+	return newCA(k.sub("node-ca-ed25519", ed25519.SeedSize), nodeCAName)
 }
 
 // KEK derives the key that wraps the data encryption key in snapshots.
 func (k *Keys) KEK() []byte { return k.sub("dek-wrap", 32) }
 
-// WitnessKey is the secret given to the witness, printable.
+// WitnessKey is the secret of the witness, printable. A witness that has
+// only this cannot tell a node from someone else who has it: see
+// WitnessInstallKey.
 func (k *Keys) WitnessKey() string {
 	return witnessKeyPrefix + base64.RawURLEncoding.EncodeToString(k.sub("witness", 32))
+}
+
+// WitnessInstallKey is what the witness is installed with: its key and the
+// public key of the node CA.
+func (k *Keys) WitnessInstallKey() (string, error) {
+	ca, err := k.NodeCA()
+	if err != nil {
+		return "", err
+	}
+	return k.WitnessKey() + "." + base64.RawURLEncoding.EncodeToString(ca.key.Public().(ed25519.PublicKey)), nil
 }
 
 // WitnessCA is the witness authority (also derived by the nodes).
@@ -140,7 +157,7 @@ func (k *Keys) WitnessCA() (*CA, error) { return WitnessCA(k.WitnessKey()) }
 
 // WitnessCA derives the witness authority from a witness key.
 func WitnessCA(witnessKey string) (*CA, error) {
-	raw, err := parseWitnessKey(witnessKey)
+	raw, _, err := parseWitnessKey(witnessKey)
 	if err != nil {
 		return nil, err
 	}
@@ -151,27 +168,59 @@ func WitnessCA(witnessKey string) (*CA, error) {
 	return newCA(seed, "Leazone witness CA")
 }
 
+// WitnessServer is the TLS configuration of the witness. protected: its key
+// carries the public key of the node CA, and only nodes are served.
+func WitnessServer(witnessKey string) (cfg *tls.Config, protected bool, err error) {
+	ca, err := WitnessCA(witnessKey)
+	if err != nil {
+		return nil, false, err
+	}
+	cert, err := ca.Issue(WitnessName)
+	if err != nil {
+		return nil, false, err
+	}
+	clients := ca
+	if _, pub, _ := parseWitnessKey(witnessKey); pub != nil {
+		// The certificate of the node CA as the nodes build it, but its
+		// signature: a trusted root is known by its name and key only.
+		_, signer, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, false, err
+		}
+		if clients, err = newRoot(pub, signer, nodeCAName); err != nil {
+			return nil, false, err
+		}
+		protected = true
+	}
+	return clients.ServerConfig(cert, AnyNode), protected, nil
+}
+
 // IsWitnessKey reports whether s has the format of a witness key.
 func IsWitnessKey(s string) bool {
-	_, err := parseWitnessKey(s)
+	_, _, err := parseWitnessKey(s)
 	return err == nil
 }
 
-func parseWitnessKey(s string) ([]byte, error) {
+// parseWitnessKey reads a WitnessKey (nodePub: nil) or a WitnessInstallKey.
+func parseWitnessKey(s string) (raw []byte, nodePub ed25519.PublicKey, err error) {
 	s = strings.TrimSpace(s)
 	if !strings.HasPrefix(s, witnessKeyPrefix) {
-		return nil, errors.New("ce n'est pas une clé témoin (obtenez-la sur un nœud avec : leazone cluster witness-key)")
+		return nil, nil, errors.New("ce n'est pas une clé témoin (obtenez-la sur un nœud avec : leazone cluster witness-key)")
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s, witnessKeyPrefix))
-	if err != nil || len(raw) != 32 {
-		return nil, errors.New("clé témoin invalide (obtenez-la sur un nœud avec : leazone cluster witness-key)")
+	key, pub, install := strings.Cut(strings.TrimPrefix(s, witnessKeyPrefix), ".")
+	raw, err = base64.RawURLEncoding.DecodeString(key)
+	if err == nil && install {
+		nodePub, err = base64.RawURLEncoding.DecodeString(pub)
 	}
-	return raw, nil
+	if err != nil || len(raw) != 32 || install && len(nodePub) != ed25519.PublicKeySize {
+		return nil, nil, errors.New("clé témoin invalide (obtenez-la sur un nœud avec : leazone cluster witness-key)")
+	}
+	return raw, nodePub, nil
 }
 
 // CA is a certificate authority derived from a secret.
 type CA struct {
-	key  ed25519.PrivateKey
+	key  ed25519.PrivateKey // nil: only verifies
 	cert *x509.Certificate
 	pool *x509.CertPool
 }
@@ -180,6 +229,17 @@ type CA struct {
 // key pair (and the same certificate).
 func newCA(seed []byte, name string) (*CA, error) {
 	key := ed25519.NewKeyFromSeed(seed)
+	ca, err := newRoot(key.Public().(ed25519.PublicKey), key, name)
+	if err != nil {
+		return nil, err
+	}
+	ca.key = key
+	return ca, nil
+}
+
+// newRoot builds a CA that only verifies, of public key pub; signer signs its
+// certificate.
+func newRoot(pub ed25519.PublicKey, signer ed25519.PrivateKey, name string) (*CA, error) {
 	tpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: name},
@@ -189,7 +249,7 @@ func newCA(seed []byte, name string) (*CA, error) {
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, key.Public(), key)
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, pub, signer)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +259,7 @@ func newCA(seed []byte, name string) (*CA, error) {
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
-	return &CA{key: key, cert: cert, pool: pool}, nil
+	return &CA{cert: cert, pool: pool}, nil
 }
 
 // Issue returns a fresh certificate (common name: the identity), valid for

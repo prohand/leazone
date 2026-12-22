@@ -1,14 +1,15 @@
 # Leazone - witness (tie-breaker), on a THIRD host (small VM, NAS, Raspberry Pi).
 # It needs the WITNESS key (not the cluster key) and must be reachable on TCP
 # 7443 from both nodes. It stores almost nothing (who is primary, epoch).
-# The witness key lets it grant the primary role, never act as a node.
+# The witness key lets it grant the primary role, never act as a node. It also
+# holds the public key of the nodes, the only clients it then serves.
 #
 # Get the key on the first node: page Cluster > Créer un cluster (or the
 # button "Code d'adhésion et clé du témoin"), then on this host:
 #
 #   (umask 077; mkdir -p compose/secrets; rm -f compose/secrets/witness_key; echo 'lzw1-...' > compose/secrets/witness_key)
 #   chown 1000 compose/secrets/witness_key 2>/dev/null || sudo chown 1000 compose/secrets/witness_key
-#   docker compose -f compose/witness.yml up -d
+#   docker compose -f compose/witness.yml up -d --force-recreate
 #
 # The key file is then readable only by the user of the container (another
 # user than 1000: same number in chown as in LEAZONE_UID).

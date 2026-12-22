@@ -206,6 +206,10 @@ type WitnessView struct {
 	Error     string     `json:"error"`
 	Epoch     uint64     `json:"epoch"`
 	Primary   string     `json:"primary"`
+	// Protected: see proto.LeaseResponse. Null while the witness container
+	// has not answered this node (a secondary does not ask it anything).
+	Protected *bool  `json:"protected"`
+	Version   string `json:"version"`
 }
 
 // VIPView describes the virtual IP.
@@ -280,7 +284,8 @@ func (n *Node) Status(ctx context.Context) View {
 	}
 	sort.SliceStable(v.Nodes, func(i, j int) bool { return v.Nodes[i].Name < v.Nodes[j].Name })
 	v.Witness = WitnessView{Mode: n.witnessM, Address: n.d.Config.Witness, Reachable: n.witness.reachable,
-		LastOK: tp(n.witness.lastOK), Error: n.witness.lastErr, Epoch: n.witness.state.Epoch, Primary: n.witness.state.PrimaryName}
+		LastOK: tp(n.witness.lastOK), Error: n.witness.lastErr, Epoch: n.witness.state.Epoch, Primary: n.witness.state.PrimaryName,
+		Protected: n.witness.protected, Version: n.witness.state.Version}
 	if n.d.VIP != nil {
 		held, verr := n.d.VIP.Status()
 		v.VIP = &VIPView{Address: n.d.VIP.Prefix.String(), Interface: n.d.VIP.Interface, HeldHere: held, Error: verr}

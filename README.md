@@ -947,11 +947,11 @@ créée par Leazone et ne quitte jamais les nœuds en clair.
    chown 1000 compose/secrets/witness_key 2>/dev/null || sudo chown 1000 compose/secrets/witness_key
    ```
    ```bash
-   docker compose -f compose/witness.yml up -d
+   docker compose -f compose/witness.yml up -d --force-recreate
    ```
    (les lignes exactes, avec la clé, sont dans la fenêtre de l'étape 2 ; bouton *Code d'adhésion et clé du témoin* pour
    les revoir). Seul l'utilisateur du conteneur (1000, ou `LEAZONE_UID`) peut lire ce fichier : avec cette clé, un
-   compte de la machine pourrait bloquer le rôle de primaire. Un fichier créé par une version antérieure était lisible
+   compte de la machine pourrait se faire passer pour le témoin. Un fichier créé par une version antérieure était lisible
    par tous : refaites la commande.
 4. **Hôte 1, *Activer le cluster*** : Leazone redémarre en mode cluster et devient primaire dès que le témoin répond.
 5. **Hôte 2, page de premier démarrage > *Rejoindre un cluster*** : code d'installation (de `docker logs leazone`
@@ -997,6 +997,16 @@ Le témoin ne reçoit **pas** la clé de cluster mais une clé dérivée à sens
 Cluster, ou `leazone cluster witness-key` ; fichier `compose/secrets/witness_key`). Avec elle, il peut accorder le rôle de primaire, mais ni se faire passer pour un nœud,
 ni lire la configuration ou les secrets répliqués. Chaque nœud ne parle qu'en son nom : son identité est celle de
 son certificat.
+
+La clé donnée au témoin contient aussi la clé **publique** des nœuds : il ne répond qu'à eux, et une copie de sa clé ne
+suffit pas pour demander ou bloquer le rôle de primaire. Celui qui contrôle la machine du témoin, ou qui répond à son
+adresse avec sa clé, peut toujours refuser ce rôle : c'est l'arbitre. Protégez cette machine comme les nœuds.
+
+**Témoin installé en version 1.8.0 ou avant** : sa clé n'a pas cette partie. Il continue de fonctionner, mais la page
+Cluster du primaire l'affiche « non protégé ». Mettez à jour les deux nœuds, puis le témoin
+(`docker compose -f compose/witness.yml pull`), et refaites sur sa machine les commandes de l'étape 3 avec la nouvelle clé.
+Pas avant : un témoin en 1.8.0 refuse la nouvelle clé, et un témoin qui l'a refuse un nœud en 1.8.0 (aussi en cas de
+retour à cette version : remettez alors l'ancienne clé, la partie avant le point).
 
 La clé de cluster est étirée par Argon2id (64 Mio, une fois au démarrage). Créée par l'interface, elle fait 32 octets
 aléatoires ; elle est rangée dans la base de chaque nœud, chiffrée par sa clé maître (`/data/keys`). Le code

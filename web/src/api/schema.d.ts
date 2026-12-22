@@ -8272,6 +8272,7 @@ export interface components {
         ClusterCredentials: {
             /** @description To paste on the other node (first start page). Contains the cluster key. */
             joinCode: string;
+            /** @description For a witness and nodes newer than 1.8.0 */
             witnessKey: string;
             peer: string;
         };
@@ -9654,6 +9655,10 @@ export interface components {
                 error?: string;
                 epoch?: number;
                 primary?: string;
+                /** @description The witness container serves only the nodes, not everyone who has its key. Null until it has answered this node (a secondary does not ask it anything) */
+                protected?: boolean | null;
+                /** @description Version of the witness container, empty up to 1.8.0 or when unknown */
+                version?: string;
             };
             gaps?: {
                 /** @enum {string} */

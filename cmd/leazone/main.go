@@ -207,7 +207,13 @@ func clusterCmd(args []string, stdout, stderr io.Writer) int {
 		if pki.WeakKey(cfg.ClusterKey) {
 			fmt.Fprintln(stderr, "attention : la clé de cluster semble faible (utilisez leazone cluster gen-key)")
 		}
-		fmt.Fprintln(stdout, keys.WitnessKey())
+		wk, err := keys.WitnessInstallKey()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(stderr, "clé pour un témoin et des nœuds plus récents que la 1.8.0 : un témoin plus ancien la refuse, et un témoin qui l'a refuse un nœud plus ancien")
+		fmt.Fprintln(stdout, wk)
 		return 0
 	}
 	fmt.Fprintf(stderr, "sous-commande inconnue : %s\n", args[0])
