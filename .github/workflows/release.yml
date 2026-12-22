@@ -1,15 +1,13 @@
 name: Release
 
-# Publishes ghcr.io/prohand/leazone for linux/amd64 and linux/arm64 when a
-# version tag is pushed (git tag v1.2.3 && git push origin v1.2.3), or when
-# run by hand from main (Actions > Release > Run workflow): the run then also
-# creates the tag on the current commit of main.
-# Only commits of main are published: a tag on another branch, or a manual run
-# from another branch, is refused. The checks pass first, and the publishing job
-# uses the "release" environment (approval by the reviewers set on GitHub).
-# These rules are in this file, and a tag runs the copy of its own commit: only
-# a tag ruleset on v* (Settings > Rules, see README "Mises à jour") keeps an
-# account that can push tags from publishing something else.
+# Publishes ghcr.io/prohand/leazone for linux/amd64 and linux/arm64 when run by
+# hand from main (Actions > Release > Run workflow). The run also creates the
+# tag on the current commit of main.
+# Only main publishes. A pushed tag does not: it would run the copy of this file
+# of its own commit, without these rules. The signature names the branch the run
+# was started from, and the check given to the users accepts main only.
+# The checks pass first, and the publishing job uses the "release" environment
+# (approval by the reviewers set on GitHub).
 # Tags: 1.2.3, 1.2 and latest (only when this version is the highest
 # released one: a fix published for an older branch does not move latest
 # back). Each image has an SBOM and a provenance attestation, and is signed
@@ -26,8 +24,6 @@ name: Release
 # (.github/dependabot.yml) proposes the updates.
 
 on:
-  push:
-    tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       version:
@@ -61,26 +57,14 @@ jobs:
       - name: Version, branch and tag checks
         id: v
         env:
-          EVENT: ${{ github.event_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
           set -euo pipefail
-          case "$EVENT" in
-            workflow_dispatch)
-              if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-                echo "::error::Manual release only from main (got $GITHUB_REF)."
-                exit 1
-              fi
-              v="$INPUT_VERSION"
-              ;;
-            push)
-              v="${GITHUB_REF_NAME#v}"
-              ;;
-            *)
-              echo "::error::Unexpected event $EVENT."
-              exit 1
-              ;;
-          esac
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Release only from main (got $GITHUB_REF)."
+            exit 1
+          fi
+          v="$INPUT_VERSION"
           if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Invalid version (expected X.Y.Z)."
             exit 1
@@ -264,7 +248,7 @@ jobs:
             echo "Vérifier la signature :"
             echo '```'
             echo "cosign verify $IMAGE:$VERSION \\"
-            echo "  --certificate-identity-regexp '^https://github.com/prohand/leazone/.github/workflows/release.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' \\"
+            echo "  --certificate-identity https://github.com/prohand/leazone/.github/workflows/release.yml@refs/heads/main \\"
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

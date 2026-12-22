@@ -1173,19 +1173,14 @@ Images publiées : `ghcr.io/prohand/leazone` pour amd64 et arm64 (Raspberry Pi 4
 par GitHub Actions). Vérifier avant de déployer :
 
 ```bash
-cosign verify ghcr.io/prohand/leazone:1.2.3 --certificate-identity-regexp '^https://github.com/prohand/leazone/.github/workflows/release.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify ghcr.io/prohand/leazone:1.2.3 --certificate-identity https://github.com/prohand/leazone/.github/workflows/release.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Cette vérification n'accepte que les images signées par le workflow de publication lancé depuis `main` ou depuis un
-tag de version. Elle ne dit pas que le commit du tag est dans `main` : le contrôle fait par le workflow vient du fichier
-du commit marqué. Pour n'accepter que les publications lancées depuis `main` (*Run workflow*), remplacez
-`(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)` par `heads/main`.
+Cette vérification n'accepte que les images publiées depuis `main`. Une image construite depuis une autre branche ou un tag
+porte une autre identité et est refusée, même si elle est signée.
 
-> **À régler sur GitHub par qui publie le projet** : *Settings > Rules > Rulesets > New tag ruleset*, cible `v*`, avec
-> *Restrict creations*, *Restrict updates* et *Restrict deletions*, et seulement les responsables des publications dans
-> *Bypass list*. Sans cette règle, un compte qui peut pousser un tag peut faire signer une image qui n'est pas passée par `main`.
-> Avec elle, publiez en poussant le tag : lancé à la main, le workflow ne peut plus le créer lui-même (l'image est publiée,
-> mais l'étape *Tag and GitHub release* échoue tant qu'un responsable n'a pas créé le tag).
+> **Pour qui publie le projet** : *Actions > Release > Run workflow*, branche `main`. Le workflow crée le tag lui-même ;
+> pousser un tag ne publie rien. Protégez `main` (*Settings > Rules > Rulesets*) : qui peut y pousser peut publier.
 
 Pour suivre les correctifs sans changer de version mineure, mettez `LEAZONE_IMAGE=ghcr.io/prohand/leazone:1.2` dans `compose/.env`.
 
