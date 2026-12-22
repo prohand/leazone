@@ -893,7 +893,8 @@ func SOARecord(z *Zone) *dns.SOA {
 }
 
 // AllRecords returns every record grouped by zone id, without FQDN and Value:
-// it is for the DNS engine, which reads them all at each reload.
+// it is for the DNS engine, which reads them all at each reload. The DHCP
+// records replaced by manual ones are left out.
 func (s *Store) AllRecords(ctx context.Context) (map[string][]*Record, error) {
 	recs, err := s.scanRecords(ctx, "")
 	if err != nil {
@@ -902,6 +903,9 @@ func (s *Store) AllRecords(ctx context.Context) (map[string][]*Record, error) {
 	out := map[string][]*Record{}
 	for _, r := range recs {
 		out[r.ZoneID] = append(out[r.ZoneID], r)
+	}
+	for id, list := range out {
+		out[id] = hideDHCP(list)
 	}
 	return out, nil
 }

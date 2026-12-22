@@ -408,15 +408,9 @@ func (c *ConfStore) Reservations(ctx context.Context, scopeID string) ([]*Reserv
 	return listReservations(ctx, c.DB, scopeID)
 }
 
-// ReservedHostname returns the host name of the reservation of ip in a scope
-// ("" if none).
-func (c *ConfStore) ReservedHostname(ctx context.Context, scopeID, ip string) (string, error) {
-	var h string
-	err := c.DB.QueryRowContext(ctx, `SELECT hostname FROM dhcp6_reservations WHERE scope_id = ? AND ip = ?`, scopeID, ip).Scan(&h)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return h, err
+// ReservationAt returns the reservation of ip in a scope.
+func (c *ConfStore) ReservationAt(ctx context.Context, scopeID, ip string) (*Reservation, error) {
+	return scanRes(c.DB.QueryRowContext(ctx, resQuery+` WHERE r.scope_id = ? AND r.ip = ?`, scopeID, ip))
 }
 
 // ReservationsNamed lists the reservations with this host name in the scopes

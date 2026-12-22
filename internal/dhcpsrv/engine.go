@@ -115,7 +115,7 @@ type Engine struct {
 // outKey is an address of a scope in the outbox.
 type outKey struct {
 	scope string
-	ip    uint32
+	ip    netip.Addr
 }
 
 // Offer hold time: an offered address stays reserved for the client.
@@ -399,7 +399,7 @@ func (e *Engine) store(_ context.Context, l *Lease) {
 	e.setLease(l)
 	// Written by the lease writer, outside the lock (see persisted).
 	e.w.put(l)
-	e.outbox[outKey{l.ScopeID, u}] = *l
+	e.outbox[outKey{l.ScopeID, l.IP}] = *l
 }
 
 // persisted returns once the lease changes made so far are written to the
@@ -426,7 +426,7 @@ func (e *Engine) Requeue(list []Lease) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, l := range list {
-		k := outKey{l.ScopeID, dhcpconf.U32(l.IP)}
+		k := outKey{l.ScopeID, l.IP}
 		if cur, ok := e.outbox[k]; !ok || cur.HLC < l.HLC {
 			e.outbox[k] = l
 		}

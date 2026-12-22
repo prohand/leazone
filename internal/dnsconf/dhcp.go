@@ -162,6 +162,26 @@ func (s *Store) Owners(ctx context.Context, zoneID, name string) ([]RecordOwner,
 	return out, rows.Err()
 }
 
+// hideDHCP leaves out the DHCP records of the names that have manual records:
+// a client may have registered the name first. A manual CNAME replaces them
+// all, a manual A the A and AAAA ones, another record those of its type. As
+// for Owners, the records limited to a view do not count.
+func hideDHCP(recs []*Record) []*Record {
+	if !slices.ContainsFunc(recs, func(r *Record) bool { return r.Source == "dhcp" }) {
+		return recs
+	}
+	manual := map[string]bool{}
+	for _, r := range recs {
+		if r.Source == "manual" && r.ViewID == "" {
+			manual[strings.ToLower(r.Name)+" "+r.Type] = true
+		}
+	}
+	return slices.DeleteFunc(recs, func(r *Record) bool {
+		n := strings.ToLower(r.Name) + " "
+		return r.Source == "dhcp" && (manual[n+r.Type] || manual[n+"CNAME"] || r.Type == "AAAA" && manual[n+"A"])
+	})
+}
+
 // PutDHCPRecord replaces the DHCP record of (zone, name, type) with data
 // owned by owner. Manual records are never touched.
 func (s *Store) PutDHCPRecord(ctx context.Context, zoneID, name, typ string, ttl uint32, data RecordData, owner string) error {

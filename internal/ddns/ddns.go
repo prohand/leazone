@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,8 +32,8 @@ type Updater struct {
 	Log    *slog.Logger
 	// Active tells whether a lease owner still holds a bound lease.
 	Active func(owner string) bool
-	// Shares tells whether owner may use its name next to other, a lease of
-	// the other address family: they are the same device (nil: never).
+	// Shares tells whether owner may take a name that other, a lease of the
+	// other address family, has: they are the same device (nil: never).
 	Shares func(other, owner string) bool
 }
 
@@ -51,9 +52,11 @@ func isV6(owner string) bool { return strings.HasPrefix(owner, v6Prefix) }
 type named struct {
 	owner, scopeID string
 	ip             netip.Addr
-	mac, hostname  string
+	mac            string // of the device, as far as this node can tell
+	hostname       string
 	domain         string // "" when the scope registers nothing
-	// reserved: host name of the reservation of this address, "" if none.
+	// reserved: host name of the reservation of this address when it is for
+	// this client, else "".
 	reserved string
 }
 
@@ -111,12 +114,13 @@ func holders(find4 func(string) *dhcpsrv.Lease, find6 func(string) *dhcp6.Lease)
 		if l4 == nil || l6 == nil {
 			return false
 		}
-		if l6.MAC == "" && l4.ClientID != "ff:"+l6.IAID+":"+l6.DUID { // RFC 4361: the DUID in the IPv4 identifier
-			// Nothing tells whether it is the same device. The IPv4 lease is not
-			// deprived of its name for that, the IPv6 one is.
-			return owner == o4
+		if mac := l6.DeviceMAC(); mac != "" {
+			return mac == l4.MAC
 		}
-		return l6.MAC == "" || l6.MAC == l4.MAC
+		// Unknown device. An IPv4 identifier made of the DUID (RFC 4361) lets
+		// the IPv4 lease in, not the other way round: any host can copy it, and
+		// more devices are found by their IPv4 name.
+		return owner == o4 && l4.ClientID == "ff:"+l6.IAID+":"+l6.DUID
 	}
 	return active, shares
 }
@@ -146,19 +150,24 @@ func (u *Updater) Bound(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease
 		x.domain = sc.DDNSDomain
 	}
 	if x.domain != "" {
-		x.reserved, _ = u.DHCP.ReservedHostname(ctx, sc.ID, l.IP.String())
+		if r, err := u.DHCP.ReservationAt(ctx, sc.ID, l.IP.String()); err == nil &&
+			(r.MAC != "" && r.MAC == l.MAC || r.ClientID != "" && r.ClientID == l.ClientID) {
+			x.reserved = r.Hostname
+		}
 	}
 	return u.bound(ctx, x)
 }
 
 // Bound registers a DHCPv6 lease.
 func (u V6) Bound(ctx context.Context, sc *dhcp6.Scope, l dhcp6.Lease) string {
-	x := named{owner: Owner6(l), scopeID: sc.ID, ip: l.IP, mac: l.MAC, hostname: l.Hostname}
+	x := named{owner: Owner6(l), scopeID: sc.ID, ip: l.IP, mac: l.DeviceMAC(), hostname: l.Hostname}
 	if sc.DDNSEnabled {
 		x.domain = sc.DDNSDomain
 	}
 	if x.domain != "" {
-		x.reserved, _ = u.DHCP6.ReservedHostname(ctx, sc.ID, l.IP.String())
+		if r, err := u.DHCP6.ReservationAt(ctx, sc.ID, l.IP.String()); err == nil && r.Holds(&l) {
+			x.reserved = r.Hostname
+		}
 	}
 	return u.bound(ctx, x)
 }
@@ -220,6 +229,7 @@ func (u *Updater) plan(ctx context.Context, l named) (string, []dnsconf.DHCPReco
 	if err != nil {
 		return "", nil
 	}
+	has := slices.ContainsFunc(owners, func(o dnsconf.RecordOwner) bool { return o.Owner == owner })
 	for _, o := range owners {
 		if o.Source == "manual" {
 			u.Log.Info("DDNS: name kept by a manual record", "name", host+"."+zone.Name, "ip", l.ip)
@@ -230,6 +240,9 @@ func (u *Updater) plan(ctx context.Context, l named) (string, []dnsconf.DHCPReco
 		}
 		if isV6(o.Owner) != isV6(owner) && (u.Shares != nil && u.Shares(o.Owner, owner) || reserved && u.reservedOwner(ctx, l.domain, host, o.Owner)) {
 			continue // the IPv4 and IPv6 addresses of one device
+		}
+		if has && isV6(o.Owner) && !isV6(owner) {
+			continue // the IPv4 lease keeps a name it already has
 		}
 		if reserved {
 			// The reservation takes its name back from a client that

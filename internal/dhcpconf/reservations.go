@@ -247,15 +247,10 @@ func (s *Store) Reservations(ctx context.Context, scopeID string) ([]*Reservatio
 	return listReservations(ctx, s.db, scopeID)
 }
 
-// ReservedHostname returns the host name of the reservation of ip in a scope
-// ("" if none).
-func (s *Store) ReservedHostname(ctx context.Context, scopeID, ip string) (string, error) {
-	var h string
-	err := s.db.QueryRowContext(ctx, `SELECT hostname FROM dhcp_reservations WHERE scope_id = ? AND ip = ?`, scopeID, ip).Scan(&h)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return h, err
+// ReservationAt returns the reservation of ip in a scope.
+func (s *Store) ReservationAt(ctx context.Context, scopeID, ip string) (*Reservation, error) {
+	return scanRes(s.db.QueryRowContext(ctx, `SELECT `+resCols+` FROM dhcp_reservations r JOIN dhcp_scopes s ON s.id = r.scope_id
+		WHERE r.scope_id = ? AND r.ip = ?`, scopeID, ip))
 }
 
 // ReservationsNamed lists the reservations with this host name in the scopes
