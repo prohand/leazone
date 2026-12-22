@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -358,18 +359,33 @@ func (m *Manager) clusterPortTaken(n Node, host string, port int) bool {
 		v := viewOf(n.Cluster)
 		listen = append(listen, net.JoinHostPort(v.Address, strconv.Itoa(v.Port)))
 	}
-	for _, l := range listen {
-		h, p, err := net.SplitHostPort(l)
-		if err != nil || p != strconv.Itoa(port) {
-			continue
-		}
-		a, aerr := netip.ParseAddr(h)
-		b, berr := netip.ParseAddr(host)
-		if aerr != nil || berr != nil || a.IsUnspecified() || a.Unmap() == b.Unmap() {
-			return true // every address of the host, on one side or the other
-		}
+	web := net.JoinHostPort(host, strconv.Itoa(port))
+	return slices.ContainsFunc(listen, func(l string) bool { return sameListen(l, web) })
+}
+
+// webListen is where the web interface of this node listens at the next
+// start.
+func (m *Manager) webListen(n Node) string {
+	if _, fixed := m.Cfg.Fixed[config.FixedHTTPListen]; !fixed && n.HTTPListen != "" {
+		return n.HTTPListen
 	}
-	return false
+	return m.Cfg.HTTPListen
+}
+
+// sameListen tells whether two listen addresses (host:port) exclude each
+// other: same port, and same address or every address of the host for one.
+func sameListen(a, b string) bool {
+	ha, pa, err := net.SplitHostPort(a)
+	if err != nil {
+		return false
+	}
+	hb, pb, err := net.SplitHostPort(b)
+	if err != nil || pa != pb {
+		return false
+	}
+	ia, erra := netip.ParseAddr(ha)
+	ib, errb := netip.ParseAddr(hb)
+	return erra != nil || errb != nil || ia.IsUnspecified() || ib.IsUnspecified() || ia.Unmap() == ib.Unmap()
 }
 
 // localAddr tells whether a is an address of an interface of the host.

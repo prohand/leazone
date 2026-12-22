@@ -176,12 +176,20 @@ func TestMismatchedPeerIsNotADeadPeer(t *testing.T) {
 	n1 := h.add("node1", "primary")
 	peerAddr := freeAddr(t)
 	oldPeer(t, peerAddr)
+	// Slower than the other tests: every heartbeat is a refused TLS handshake,
+	// never a kept connection, and a late one counts as no answer.
+	const heartbeat = 500 * time.Millisecond
+	st := Settings{HeartbeatMs: int(heartbeat.Milliseconds()), FailCount: 3, LeaseMs: 2500, FailbackMode: "auto", DHCPMode: "load-balancing"}
+	if err := n1.db.PutSetting(context.Background(), SettingsKey, st); err != nil {
+		t.Fatal(err)
+	}
 	h.startWith(n1, "primary", func(cfg *config.Config, d *Deps) {
 		cfg.Peers = []string{"https://" + peerAddr}
 		cfg.Witness = "ping:192.0.2.9"
 		d.Pinger = alwaysUp{}
 	})
-	deadline := time.Now().Add(1500 * time.Millisecond)
+	// A node that believes its peer dead promotes itself after 4 heartbeats.
+	deadline := time.Now().Add(7 * heartbeat)
 	for time.Now().Before(deadline) {
 		if n1.node.IsPrimary() {
 			t.Fatal("node became primary although its peer runs (other protocol version)")

@@ -377,6 +377,20 @@ func (m *Manager) errMode(mode string) error {
 	return errOf("cluster", "ce nœud n'est pas dans un cluster")
 }
 
+// checkWebPort refuses a cluster that would listen where the web interface of
+// this node does: after the restart, the node could no longer start.
+func (m *Manager) checkWebPort(n Node, c *Cluster) error {
+	v, web := viewOf(c), m.webListen(n)
+	if !sameListen(net.JoinHostPort(v.Address, strconv.Itoa(v.Port)), web) {
+		return nil
+	}
+	how := "dans Paramètres > Général > Ce serveur, ou avec LEAZONE_HTTP_LISTEN au premier démarrage"
+	if src, ok := m.Cfg.Fixed[config.FixedHTTPListen]; ok {
+		how = "réglé par " + src
+	}
+	return fmt.Errorf("le port %d du cluster est déjà celui de l'interface web de ce serveur (%s) : changez d'abord celui de l'interface web (%s)", v.Port, web, how)
+}
+
 // CreateCluster makes this node the first node of a new cluster. It is in
 // effect after the next restart: the administrator starts the witness
 // first, otherwise this node would wait for it (isolated).
@@ -399,6 +413,9 @@ func (m *Manager) CreateCluster(ctx context.Context, in ClusterRequest) (Credent
 	n, err := m.Node(ctx)
 	if err != nil {
 		return Credentials{}, err
+	}
+	if err := m.checkWebPort(n, c); err != nil {
+		return Credentials{}, errOf("address", err.Error())
 	}
 	n.Cluster = c
 	if err := m.saveNode(ctx, n); err != nil {
@@ -515,6 +532,9 @@ func (m *Manager) JoinCluster(ctx context.Context, code, nodeName string) (JoinR
 	if err != nil {
 		return JoinResult{}, err
 	}
+	if err := m.checkWebPort(n, c); err != nil {
+		return JoinResult{}, errOf("joinCode", err.Error())
+	}
 	n.Cluster = c
 	if err := m.saveNode(ctx, n); err != nil {
 		return JoinResult{}, err
@@ -543,6 +563,9 @@ func (m *Manager) UpdateCluster(ctx context.Context, in ClusterRequest) error {
 		return err
 	}
 	c.Key, c.Port = n.Cluster.Key, n.Cluster.Port
+	if err := m.checkWebPort(n, c); err != nil {
+		return errOf("address", err.Error())
+	}
 	n.Cluster = c
 	return m.saveNode(ctx, n)
 }

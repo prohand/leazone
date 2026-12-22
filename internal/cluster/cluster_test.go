@@ -65,6 +65,12 @@ func (v *viaPartition) RoundTrip(r *http.Request) (*http.Response, error) {
 	return v.next.RoundTrip(r)
 }
 
+// testHeartbeatMs is the pace of the nodes under test. A heartbeat must be
+// answered within it, sometimes with a new TLS handshake: at 100 ms, a busy
+// machine (race detector, other packages tested at the same time) made live
+// nodes look dead.
+const testHeartbeatMs = 200
+
 type testNode struct {
 	name   string
 	addr   string // host:port
@@ -152,7 +158,7 @@ func (h *harness) addWith(name string, leaseMs int) *testNode {
 	if err := db.Migrate(context.Background(), h.t.TempDir(), quiet); err != nil {
 		h.t.Fatal(err)
 	}
-	st := Settings{HeartbeatMs: 100, FailCount: 3, LeaseMs: leaseMs, FailbackMode: "auto", FailbackDelaySec: 0, DHCPMode: "load-balancing"}
+	st := Settings{HeartbeatMs: testHeartbeatMs, FailCount: 3, LeaseMs: leaseMs, FailbackMode: "auto", FailbackDelaySec: 0, DHCPMode: "load-balancing"}
 	_ = db.PutSetting(context.Background(), SettingsKey, st)
 	addAdmin(h.t, db) // a configured node (a node without account never becomes primary)
 	tn := &testNode{name: name, addr: freeAddr(h.t), db: db, dek: secrets.NewDEK()}
@@ -512,7 +518,7 @@ func TestEmptyPrimaryDoesNotWipeFollower(t *testing.T) {
 func TestReapplyAllFromSecondary(t *testing.T) {
 	h := newHarness(t)
 	n1, n2 := h.addWith("node1", 9000), h.addWith("node2", 9000)
-	st := Settings{HeartbeatMs: 100, FailCount: 3, LeaseMs: 9000, FailbackMode: "manual", FailbackDelaySec: 0, DHCPMode: "load-balancing"}
+	st := Settings{HeartbeatMs: testHeartbeatMs, FailCount: 3, LeaseMs: 9000, FailbackMode: "manual", FailbackDelaySec: 0, DHCPMode: "load-balancing"}
 	_ = n1.db.PutSetting(context.Background(), SettingsKey, st)
 	_ = n2.db.PutSetting(context.Background(), SettingsKey, st)
 	h.start(n1, "primary")

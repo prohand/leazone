@@ -2,6 +2,7 @@ package sysconf
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -205,5 +206,58 @@ func TestHTTPListenConflicts(t *testing.T) {
 		if err := m.SetHTTPListen(ctx, listen); (err == nil) != ok {
 			t.Errorf("cluster pending, %s: %v", listen, err)
 		}
+	}
+}
+
+// The reverse: a cluster that would listen where the web interface does is
+// refused, whether it is created, joined or moved to another address.
+func TestClusterOnWebPort(t *testing.T) {
+	ctx := context.Background()
+	in := ClusterRequest{Address: "192.168.1.2", Peer: "192.168.1.3"}
+	for listen, ok := range map[string]bool{":7443": false, "0.0.0.0:7443": false, "[::]:7443": false, "192.168.1.2:7443": false,
+		"127.0.0.1:7443": true, ":8443": true} {
+		m := newManager(t, map[string]string{"LEAZONE_HTTP_LISTEN": listen}, "192.168.1.2/24")
+		_, err := m.CreateCluster(ctx, in)
+		if (err == nil) != ok {
+			t.Errorf("create, web interface fixed on %s: %v", listen, err)
+		}
+		if mode, _ := m.Mode(ctx); (mode == ModeUI) != ok {
+			t.Errorf("create, web interface fixed on %s: mode %s", listen, mode)
+		}
+	}
+
+	first := newManager(t, nil, "192.168.1.3/24")
+	cred, err := first.CreateCluster(ctx, ClusterRequest{Address: "192.168.1.3", Peer: "192.168.1.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newManager(t, nil, "192.168.1.2/24")
+	if err := m.SetHTTPListen(ctx, ":7443"); err != nil {
+		t.Fatal(err)
+	}
+	var ve ValidationError
+	if _, err := m.JoinCluster(ctx, cred.JoinCode, "dns2"); !errors.As(err, &ve) || ve["joinCode"] == "" {
+		t.Fatalf("join with the web interface on the cluster port: %v", err)
+	}
+	if err := m.SetHTTPListen(ctx, ":8443"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.JoinCluster(ctx, cred.JoinCode, "dns2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// The web interface has the port on another address of this server.
+	m = newManager(t, nil, "192.168.1.2/24")
+	ifs := append(m.Ifaces(), netif.Interface{Name: "eth1", Addresses: []netif.Address{{Prefix: netip.MustParsePrefix("192.168.2.2/24")}}})
+	m.Ifaces = func() []netif.Interface { return ifs }
+	if err := m.SetHTTPListen(ctx, "192.168.2.2:7443"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateCluster(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	in.Address = "192.168.2.2"
+	if err := m.UpdateCluster(ctx, in); !errors.As(err, &ve) || ve["address"] == "" {
+		t.Fatalf("cluster moved to the address of the web interface: %v", err)
 	}
 }

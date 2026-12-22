@@ -14,6 +14,7 @@ que si les deux les ont.
 - **`LEAZONE_CLUSTER_PEERS` ne doit contenir que les autres nœuds.** Un nœud qui y trouve sa propre adresse l'ignore et
   l'écrit dans ses journaux. Avant, il pouvait rester primaire en même temps que l'autre.
 - Adresse de l'interface web : l'IP virtuelle et le port du cluster sont refusés (le nœud ne démarrait plus).
+- Créer, rejoindre ou modifier un cluster : refusé si l'interface web de ce serveur occupe déjà le port du cluster (7443).
 - Sauvegarde distante de plus de 32 Mo : signalée comme un échec, car elle ne pouvait pas être relue.
 
 ### Corrections : DNS
