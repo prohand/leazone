@@ -53,8 +53,15 @@ func (e *Engine) emit(p Packet, r *Reply, ignored string) {
 	if s == nil {
 		s, _ = e.selectScope(p)
 	}
-	if it, ok := e.ifaces[p.IfIndex]; ok {
+	if s == nil && ev.Relay != "" && ignored == "" {
+		_, ignored = e.relayScope(p, ipOf(m.GatewayIPAddr))
+	}
+	it, ok := e.ifaces[p.IfIndex]
+	if ok {
 		ev.Interface = it.Name
+		if s == nil && ev.Relay == "" && e.dhcpOn[it.Name] && e.directScope(it) != nil {
+			ignored = "demande envoyée depuis un autre réseau (" + p.Src.String() + ")"
+		}
 	}
 	e.mu.Unlock()
 	if s != nil {

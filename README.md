@@ -407,18 +407,26 @@ En HA, mettez les **deux** nœuds en `helper-address`.
 
 ### Isolation stricte
 
-- Une requête reçue en direct ne sert **que** l'étendue liée à l'interface d'arrivée.
+- Une requête reçue en direct ne sert **que** l'étendue liée à l'interface d'arrivée. Une demande routée depuis un autre
+  réseau (sans relais) est ignorée, sauf le renouvellement et la libération d'un client relayé.
 - Une requête relayée ne sert que l'étendue dont le réseau contient l'adresse du relais (giaddr), ou dont les
   *agents relais supplémentaires* listent cette adresse. Une requête relayée envoyée depuis un réseau servi en
   direct est ignorée (un poste qui forgerait giaddr) : si votre relais est sur un réseau servi en direct et envoie
   depuis une autre adresse que giaddr, ajoutez cette adresse aux *agents relais supplémentaires* de l'étendue.
+- Tant que cette liste est vide, un relais peut aussi envoyer depuis un réseau que Leazone ne sert pas (son lien montant).
+  Une machine de ce réseau pourrait donc se faire passer pour lui : **listez l'adresse d'envoi de vos relais**. Seuls
+  giaddr, la passerelle de l'étendue et les adresses listées sont alors acceptés ; un relais refusé apparaît dans
+  *Journaux > DHCP* (événement *ignoré*) avec l'adresse à ajouter. Exception : un relais dont giaddr lui-même est
+  listé (adresse hors du réseau de l'étendue) peut encore envoyer depuis un réseau non servi.
 - Les options de choix du réseau (82.5 *link selection*, 118 *subnet selection*) ne sont prises en compte que si le
   relais est listé dans les *agents relais supplémentaires* de l'étendue qu'elles désignent ; sinon elles sont ignorées
   (un client pourrait les forger).
 - L'interface d'arrivée d'une requête relayée n'est pas contrôlée (un relais sur un autre réseau routé arrive par
-  n'importe quelle interface) : filtrez UDP 67 sur l'interface WAN avec le pare-feu de l'hôte.
-- Protection contre les inondations : 64 requêtes traitées à la fois, 10 requêtes d'affilée puis 1/s par adresse
-  MAC, 200/s par interface ou relais. Au-delà, les paquets sont ignorés (les clients réessaient).
+  n'importe quelle interface) : filtrez UDP 67 sur l'interface WAN avec le pare-feu de l'hôte, et gardez le filtre des
+  adresses sources falsifiées du noyau (`net.ipv4.conf.*.rp_filter`, 1 ou 2) actif.
+- Protection contre les inondations : 64 requêtes traitées à la fois (32 par réseau, 48 par interface), 10 requêtes
+  d'affilée puis 1/s par adresse MAC, 200/s par interface ou réseau relayé, 1000/s en tout par interface. Au-delà, les
+  paquets sont ignorés (les clients réessaient).
 - Aucune étendue trouvée → pas de réponse. Une demande d'adresse d'un autre réseau → refus (NAK).
 - Deux étendues ne peuvent pas avoir des réseaux qui se chevauchent.
 

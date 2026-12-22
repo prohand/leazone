@@ -1,7 +1,10 @@
 package dhcpsrv
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -34,13 +37,16 @@ type Server struct {
 	lastErr string
 
 	// Flood protection: requests handled at once (beyond, packets are
-	// dropped, the clients retry), and request rates per client MAC and per
-	// receiving interface or relay.
-	workers  chan struct{}
+	// dropped, the clients retry), and request rates per client MAC, per
+	// receiving interface or relayed network behind it, and per interface in
+	// all.
+	workers  *Workers
 	perMAC   *ratelimit.Limiter[string]
 	perLink  *ratelimit.Limiter[string]
+	perIface *ratelimit.Limiter[int]
 	muteMu   sync.Mutex
 	muted    map[string]time.Time // MACs over their rate -> end of the silence
+	purged   time.Time            // last purge of muted
 	now      func() time.Time
 	dropped  atomic.Uint64
 	lastWarn atomic.Int64
@@ -51,43 +57,48 @@ type Server struct {
 // the per-link rate (the clients retry what is dropped).
 const (
 	maxWorkers   = 64
-	macRate      = 1   // requests per second per client MAC
-	macBurst     = 10  //
-	linkRate     = 200 // requests per second per interface or relay
-	linkBurst    = 500
-	limiterKeys  = 20000
-	mutedMax     = 1000 // past this size, ended silences are purged
+	ifaceWorkers = 48   // of which for one interface
+	linkWorkers  = 32   // and for one network: the others always find a place
+	macRate      = 1    // requests per second per client MAC
+	macBurst     = 10   //
+	linkRate     = 200  // requests per second per interface or relayed network
+	linkBurst    = 500  //
+	ifaceRate    = 1000 // requests per second per interface, all networks together
+	ifaceBurst   = 2000
+	limiterKeys  = 50000 // several interfaces at ifaceRate with random MACs
+	mutedMax     = 1000  // past this size, ended silences are purged
 	dropWarnSecs = 60
 )
 
 // NewServer returns a server bound to nothing yet.
 func NewServer(e *Engine, port int, log *slog.Logger) *Server {
-	return &Server{Engine: e, Port: port, log: log, workers: make(chan struct{}, maxWorkers),
+	return &Server{Engine: e, Port: port, log: log, workers: NewWorkers(maxWorkers, ifaceWorkers, linkWorkers),
 		muted: map[string]time.Time{}, now: time.Now,
-		perMAC: ratelimit.New[string](macRate, macBurst, limiterKeys), perLink: ratelimit.New[string](linkRate, linkBurst, 4096)}
+		perMAC: ratelimit.New[string](macRate, macBurst, limiterKeys), perLink: ratelimit.New[string](linkRate, linkBurst, 4096),
+		perIface: ratelimit.New[int](ifaceRate, ifaceBurst, 4096)}
 }
 
-// admit applies the rate limits to a received request.
+// admit applies the rate limits to a received request (see Engine.origin).
 //
-// giaddr is written by the sender: it only gets its own bucket when it names
-// a configured relay, and the receiving interface is always part of the
-// key. Otherwise random giaddr values would fill the key table (new keys
-// are then refused everywhere), escape the interface limit, or drain the
-// bucket of a real relay from another network.
+// giaddr is written by the sender: it only counts when a scope accepts the
+// request, and the receiving interface is always part of the key. Otherwise
+// random giaddr values would fill the key table (new keys are then refused
+// everywhere), escape the interface limit, or drain the bucket of a real
+// relay from another network.
 func (s *Server) admit(p Packet) bool {
-	link := "if:" + strconv.Itoa(p.IfIndex)
-	if gi := ipOf(p.Msg.GatewayIPAddr); gi.IsValid() && !gi.IsUnspecified() && s.Engine.knownRelay(gi) {
-		link += "|gi:" + gi.String()
-	}
-	mac := strconv.Itoa(p.IfIndex) + "|" + string(p.Msg.ClientHWAddr)
+	link, client := s.Engine.origin(p)
+	return s.admitFrom(p, link, client)
+}
+
+func (s *Server) admitFrom(p Packet, link, client string) bool {
 	// A client over its rate is dropped before the link is counted: one
 	// looping device must not use up the rate of its whole network. The link
 	// still comes before perMAC, whose table it protects from random MACs.
-	if s.isMuted(mac) || !s.perLink.Allow(link) {
+	if s.isMuted(client) || !s.perLink.Allow(link) || !s.perIface.Allow(p.IfIndex) {
 		return false
 	}
-	if !s.perMAC.Allow(mac) {
-		s.mute(mac)
+	if !s.perMAC.Allow(client) {
+		s.mute(client)
 		return false
 	}
 	return true
@@ -104,7 +115,8 @@ func (s *Server) mute(mac string) {
 	s.muteMu.Lock()
 	defer s.muteMu.Unlock()
 	now := s.now()
-	if len(s.muted) >= mutedMax {
+	if len(s.muted) >= mutedMax && now.Sub(s.purged) >= time.Second {
+		s.purged = now
 		for k, end := range s.muted {
 			if !now.Before(end) {
 				delete(s.muted, k)
@@ -204,19 +216,20 @@ func (s *Server) loop(pc *ipv4.PacketConn) {
 				p.Dst = d
 			}
 		}
-		if !s.admit(p) {
+		link, client := s.Engine.origin(p)
+		if !s.admitFrom(p, link, client) {
 			s.drop("débit trop élevé")
 			continue
 		}
-		select {
-		case s.workers <- struct{}{}:
-			go func() {
-				defer func() { <-s.workers }()
-				s.answer(pc, p)
-			}()
-		default:
+		release, ok := s.workers.Acquire(p.IfIndex, link)
+		if !ok {
 			s.drop("trop de requêtes en cours")
+			continue
 		}
+		go func() {
+			defer release()
+			s.answer(pc, p)
+		}()
 	}
 }
 
@@ -316,11 +329,16 @@ func (p *ICMPPinger) InUse(ctx context.Context, ip netip.Addr) bool {
 		return false
 	}
 	defer c.Close()
-	id := int(time.Now().UnixNano() & 0xffff)
-	msg := icmp.Message{Type: ipv4.ICMPTypeEcho, Body: &icmp.Echo{ID: id, Seq: 1, Data: []byte("leazone")}}
+	// Random: only a host that got the request can answer it, not one that
+	// sends replies in the name of others.
+	data := make([]byte, 16)
+	rand.Read(data) // never fails
+	echo := &icmp.Echo{ID: int(binary.BigEndian.Uint16(data)), Seq: int(binary.BigEndian.Uint16(data[2:])), Data: data}
+	msg := icmp.Message{Type: ipv4.ICMPTypeEcho, Body: echo}
 	b, _ := msg.Marshal(nil)
 	var dst net.Addr = &net.IPAddr{IP: net.IP(ip.AsSlice())}
-	if c.LocalAddr().Network() == "udp" {
+	raw := c.LocalAddr().Network() != "udp"
+	if !raw {
 		dst = &net.UDPAddr{IP: net.IP(ip.AsSlice())}
 	}
 	if _, err := c.WriteTo(b, dst); err != nil {
@@ -345,9 +363,16 @@ func (p *ICMPPinger) InUse(ctx context.Context, ip netip.Addr) bool {
 		case *net.UDPAddr:
 			fromIP = a.IP
 		}
-		if fromIP.Equal(net.IP(ip.AsSlice())) {
+		if fromIP.Equal(net.IP(ip.AsSlice())) && answers(rm, echo, raw) {
 			return true
 		}
 	}
 	return false
+}
+
+// answers reports whether an ICMP echo reply answers the request sent. The
+// kernel changes the identifier on an unprivileged socket (raw false).
+func answers(m *icmp.Message, sent *icmp.Echo, raw bool) bool {
+	got, ok := m.Body.(*icmp.Echo)
+	return ok && got.Seq == sent.Seq && (!raw || got.ID == sent.ID) && bytes.Equal(got.Data, sent.Data)
 }
