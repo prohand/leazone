@@ -28,7 +28,10 @@ import { BackupDestinationsCard, RemoteBackupPicker } from "./backup-destination
 
 const MIN_PASSWORD = 12
 const MAX_FILE = 32 * 1024 * 1024
-const DATA_BACKUP_CMD = "docker run --rm -v leazone_leazone-data:/d -v $PWD:/b alpine tar czf /b/leazone-data.tgz -C /d ."
+// umask: the archive holds the master key, only its owner may read it. A file
+// of an earlier copy would keep its permissions: removed first.
+const DATA_BACKUP_CMD =
+  "docker run --rm -v leazone_leazone-data:/d:ro -v \"$PWD\":/b alpine sh -c 'umask 077; rm -f /b/leazone-data.tgz; tar czf /b/leazone-data.tgz -C /d .'"
 
 export function BackupTab() {
   return (
@@ -125,7 +128,7 @@ function DownloadCard() {
             <Download className="size-5 text-muted-foreground" /> {t("Télécharger une sauvegarde")}
           </CardTitle>
           <CardDescription>
-            {t("Toute la configuration dans un fichier YAML. Les secrets (TOTP, clés DNSSEC, clé du certificat) restent chiffrés ; le mot de passe protège leur clé. Sans ce mot de passe, le fichier ne peut pas être restauré.")}
+            {t("Toute la configuration dans un fichier, chiffré avec votre mot de passe : seuls la date, le nœud et la version y restent lisibles. Sans ce mot de passe, le fichier ne peut pas être restauré.")}
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
@@ -213,7 +216,15 @@ function sortedTables(tables?: Record<string, number>) {
   )
 }
 
-const keptLabel = { password: t("mot de passe"), disabled: t("compte désactivé"), role: t("rôle") }
+const keptLabel = { password: t("mot de passe"), disabled: t("compte désactivé"), role: t("rôle"), factors: t("seconds facteurs") }
+
+/** Settings a restore never replaces on the installation of the backup. */
+const keptSettings: Record<string, string> = {
+  sso: t("connexion SSO"),
+  security: t("sécurité"),
+  general: t("général (adresse publique, proxys de confiance, mot de passe des sauvegardes)"),
+  backup_destinations: t("destinations des sauvegardes"),
+}
 
 /** What a restore changes in the backup: no access removed since comes back. */
 function restoreNotes(r: RestoreResult): string[] {
@@ -223,6 +234,22 @@ function restoreNotes(r: RestoreResult): string[] {
     else if (u.kept?.length) out.push(t("Compte {user} : valeur actuelle gardée ({list}).", { user: u.username ?? "", list: u.kept.map((k) => keptLabel[k]).join(", ") }))
   }
   for (const k of r.tsigKeys ?? []) out.push(t("Clé TSIG {name} : supprimée depuis, elle ne revient pas.", { name: k }))
+  for (const k of r.tsigScopes ?? []) out.push(t("Clé TSIG {name} : droits actuels gardés.", { name: k }))
+  if (r.settings?.length) out.push(t("Réglages actuels gardés : {list}.", { list: r.settings.map((k) => keptSettings[k] ?? k).join(", ") }))
+  if (r.transfers?.length) out.push(t("Droits de copie de zones : actuels gardés, aucun pour une zone supprimée depuis ({list}).", { list: r.transfers.join(", ") }))
+  return out
+}
+
+/** What the administrator should look at before (and after) a restore. */
+function restoreWarnings(r: RestoreResult): string[] {
+  const out: string[] = []
+  if (r.tokens?.length)
+    out.push(
+      t("Ces jetons d'API de la sauvegarde fonctionneront ici, même révoqués depuis sur l'ancienne installation. Révoquez ensuite ceux dont vous ne voulez plus : {list}.", {
+        list: r.tokens.map((k) => `${k.name} (${k.username})`).join(", "),
+      }),
+    )
+  if (r.oldFormat) out.push(t("Ancien format de sauvegarde : la date, le nœud et la version affichés ne sont pas protégés contre une modification du fichier."))
   return out
 }
 
@@ -287,6 +314,7 @@ function RestoreCard() {
   const err = check.error ?? restore.error
   const tables = sortedTables(checked?.tables)
   const notes = checked ? restoreNotes(checked) : []
+  const warnings = checked ? restoreWarnings(checked) : []
 
   const body = (
     <form onSubmit={submitCheck} noValidate className="space-y-4">
@@ -376,6 +404,20 @@ function RestoreCard() {
               </ul>
             </div>
           )}
+          {warnings.length > 0 && (
+            <div className="text-sm" data-testid="restore-warnings">
+              <p className="flex items-center gap-1.5 font-medium">
+                <TriangleAlert className="size-4 shrink-0" /> {t("À vérifier")}
+              </p>
+              <ul className="list-disc pl-5 text-muted-foreground">
+                {warnings.map((n) => (
+                  <li key={n} className="break-words">
+                    {n}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="flex flex-wrap justify-end gap-2 pt-1">
             <Button type="button" variant="outline" onClick={reset}>
               {t("Annuler")}
@@ -403,7 +445,7 @@ function RestoreCard() {
           <RotateCcw className="size-5 text-muted-foreground" /> {t("Restaurer")}
         </CardTitle>
         <CardDescription>
-          {t("Remplace toute la configuration par celle du fichier. Les utilisateurs, passkeys et TOTP viennent de la sauvegarde (sans faire revivre un second facteur supprimé depuis) ; toutes les sessions sont fermées et les jetons d'API révoqués depuis la sauvegarde le restent. Le fichier est d'abord vérifié, rien n'est changé avant votre confirmation.")}
+          {t("Remplace toute la configuration par celle du fichier et ferme toutes les sessions. Sur l'installation d'où vient la sauvegarde, les accès retirés depuis ne reviennent pas ; passkeys, TOTP et réglages d'accès actuels sont gardés. Le fichier est d'abord vérifié, rien n'est changé avant votre confirmation.")}
         </CardDescription>
       </CardHeader>
       <CardContent>{perms.can("admin") ? body : <WriteGuard block>{body}</WriteGuard>}</CardContent>

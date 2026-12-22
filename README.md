@@ -107,7 +107,8 @@ Limites :
 **Sauvegarde du volume `/data`** (nœud arrêté ou non, la base est en mode WAL) :
 
 ```bash
-docker run --rm -v leazone_leazone-data:/data:ro -v "$PWD":/backup alpine tar czf /backup/leazone-data.tgz -C /data .
+docker run --rm -v leazone_leazone-data:/data:ro -v "$PWD":/backup alpine \
+  sh -c 'umask 077; rm -f /backup/leazone-data.tgz; tar czf /backup/leazone-data.tgz -C /data .'
 ```
 
 Gardez cette archive en lieu sûr : elle contient la clé maître qui déchiffre les secrets.
@@ -754,9 +755,12 @@ Exemple d'alerte : `leazone_dhcp_scope_used_addresses / leazone_dhcp_scope_addre
 ## Sauvegarde et restauration
 
 Toute la configuration (utilisateurs, passkeys, TOTP, jetons, certificat, zones, redirecteurs, étendues,
-réservations, noms des appareils, VLAN, blocage, clés DNSSEC, réglages) tient dans **un fichier YAML**. Les secrets restent chiffrés ;
-leur clé est chiffrée par **votre mot de passe** (Argon2id + AES-256-GCM). Le fichier est aussi protégé contre
-toute modification. Les baux DHCP et les journaux n'y sont pas (les clients renouvellent leurs adresses).
+réservations, noms des appareils, VLAN, blocage, clés DNSSEC, réglages) tient dans **un fichier chiffré** par **votre
+mot de passe** (Argon2id + AES-256-GCM). Seuls sa date, son nœud et sa version restent lisibles ; toute modification est
+détectée. Les baux DHCP et les journaux n'y sont pas (les clients renouvellent leurs adresses).
+
+Les fichiers faits par Leazone 1.7.1 ou avant se restaurent toujours, mais tout n'y est pas chiffré : comptes, empreintes
+de mots de passe, zones et réservations y sont lisibles. Supprimez les anciennes copies dont vous n'avez plus besoin.
 
 **Depuis l'interface** : *Paramètres > Sauvegarde* (admin, revérification passkey/TOTP).
 
@@ -824,12 +828,16 @@ rien changer.)
 
 Bon à savoir :
 
-- La restauration **remplace** toute la configuration. Les comptes, passkeys et TOTP redeviennent ceux de la sauvegarde :
-  sur une installation neuve, reconnectez-vous avec le compte admin **de la sauvegarde**.
-- Rien de ce qui a été retiré depuis la sauvegarde ne revient : toutes les sessions sont fermées, un compte supprimé
-  depuis revient **désactivé** et sans jeton d'API, et un mot de passe changé, un compte désactivé ou un rôle abaissé
-  depuis la sauvegarde gardent leur valeur actuelle. Une clé TSIG supprimée depuis n'est pas restaurée. Le résultat de
-  la restauration liste ces comptes et ces clés.
+- La restauration **remplace** toute la configuration et ferme toutes les sessions.
+- Sur l'installation d'où vient la sauvegarde, rien de ce qui a été retiré depuis ne revient : un compte supprimé revient
+  **désactivé** et sans jeton d'API ; un mot de passe changé, un compte désactivé ou un rôle abaissé gardent leur valeur
+  actuelle ; une clé TSIG supprimée n'est pas restaurée. Restent aussi tels qu'ils sont aujourd'hui : passkeys, TOTP et
+  codes de secours des comptes existants, réglages *Sécurité*, *SSO* et *Général* (dont le mot de passe des sauvegardes),
+  destinations des sauvegardes, droits des clés TSIG et droits de copie des zones (aucun pour une zone supprimée depuis).
+  La vérification et le résultat listent ce qui diffère de la sauvegarde.
+- Sur une **installation neuve**, tout vient de la sauvegarde : reconnectez-vous avec son compte admin. Leazone ne peut
+  pas savoir ce qui a été retiré depuis : ses jetons d'API fonctionnent à nouveau et sont listés, révoquez ceux dont vous
+  ne voulez plus.
 - Les passkeys restent valables si l'adresse de l'interface (adresse publique) est la même.
 - En HA, restaurez sur le **primaire** : le secondaire reprend tout seul la nouvelle configuration.
 - Une sauvegarde faite par une version plus récente est refusée (mettez Leazone à jour d'abord).

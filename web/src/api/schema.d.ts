@@ -7617,7 +7617,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Download the whole configuration as one YAML file (admin, step-up). Secrets stay encrypted; their key is encrypted with the password. */
+        /** Download the whole configuration as one file encrypted with the password (admin, step-up). Only its date, node and version stay readable. */
         post: {
             parameters: {
                 query?: never;
@@ -7659,7 +7659,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace the whole configuration with a backup (admin, step-up, primary only). Users, passkeys and TOTP come from the backup, but second factors that this node no longer has for an existing user (deleted passkeys, disabled or replaced TOTP, regenerated recovery codes) are not brought back. All sessions (including the caller's) and all API tokens are revoked. The backup must contain an active admin. */
+        /**
+         * Replace the whole configuration with a backup (admin, step-up, primary only). All sessions (including the caller's) are revoked. The backup must contain an active admin.
+         * @description With a backup of this installation, access removed since does not come back: API tokens revoked or deleted since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones. On another installation everything comes from the backup, and the API tokens that were active in it work again: they are listed in tokens. Files of the first format (Leazone 1.7.1 and before) are still accepted.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -7671,7 +7674,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         password: string;
-                        /** @description The YAML file content (32 MB max) */
+                        /** @description The file content (32 MB max) */
                         content: string;
                         /**
                          * @description Check the file and the password, write nothing
@@ -10226,10 +10229,28 @@ export interface components {
                 username?: string;
                 /** @description Deleted since the backup: restored disabled, without API tokens */
                 disabled?: boolean;
-                kept?: ("password" | "disabled" | "role")[];
+                kept?: ("password" | "disabled" | "role" | "factors")[];
             }[];
             /** @description Names of the TSIG keys of the backup not restored (backup of this installation only), deleted here since. */
             tsigKeys?: string[];
+            /** @description Names of the TSIG keys that keep their current zones, names and types, other than those of the backup. */
+            tsigScopes?: string[];
+            /** @description Access settings that keep their current value, other than the one of the backup (backup of this installation only). */
+            settings?: ("sso" | "security" | "general" | "backup_destinations")[];
+            /** @description Names of the zones whose transfer rule is not the one of the backup (current one kept, none for a zone deleted since). */
+            transfers?: string[];
+            /** @description API tokens of the backup that work here (backup of another installation only), revoked there since or not. */
+            tokens?: {
+                id?: string;
+                username?: string;
+                name?: string;
+                /** @enum {string} */
+                scope?: "read" | "write";
+                /** Format: date-time */
+                createdAt?: string;
+            }[];
+            /** @description File of the first format: its date, node and version are not protected against a change */
+            oldFormat?: boolean;
         };
     };
     responses: {

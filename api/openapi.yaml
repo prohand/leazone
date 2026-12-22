@@ -2848,7 +2848,7 @@ paths:
 
   /backup:
     post:
-      summary: Download the whole configuration as one YAML file (admin, step-up). Secrets stay encrypted; their key is encrypted with the password.
+      summary: Download the whole configuration as one file encrypted with the password (admin, step-up). Only its date, node and version stay readable.
       requestBody:
         required: true
         content:
@@ -2867,10 +2867,14 @@ paths:
   /restore:
     post:
       summary: >-
-        Replace the whole configuration with a backup (admin, step-up, primary only). Users, passkeys and TOTP come
-        from the backup, but second factors that this node no longer has for an existing user (deleted passkeys,
-        disabled or replaced TOTP, regenerated recovery codes) are not brought back. All sessions (including the
-        caller's) and all API tokens are revoked. The backup must contain an active admin.
+        Replace the whole configuration with a backup (admin, step-up, primary only). All sessions (including the
+        caller's) are revoked. The backup must contain an active admin.
+      description: >
+        With a backup of this installation, access removed since does not come back: API tokens revoked or deleted
+        since stay revoked (those still active stay active), and existing users keep their current passkeys, TOTP and
+        recovery codes, as do the access settings, the rights of the TSIG keys and the transfer rules of the zones.
+        On another installation everything comes from the backup, and the API tokens that were active in it work
+        again: they are listed in tokens. Files of the first format (Leazone 1.7.1 and before) are still accepted.
       requestBody:
         required: true
         content:
@@ -2880,7 +2884,7 @@ paths:
               required: [password, content]
               properties:
                 password: { type: string }
-                content: { type: string, description: "The YAML file content (32 MB max)" }
+                content: { type: string, description: "The file content (32 MB max)" }
                 dryRun: { type: boolean, default: false, description: "Check the file and the password, write nothing" }
       responses:
         "200":
@@ -5062,8 +5066,32 @@ components:
               id: { type: string }
               username: { type: string }
               disabled: { type: boolean, description: "Deleted since the backup: restored disabled, without API tokens" }
-              kept: { type: array, items: { type: string, enum: [password, disabled, role] } }
+              kept: { type: array, items: { type: string, enum: [password, disabled, role, factors] } }
         tsigKeys:
           type: array
           description: Names of the TSIG keys of the backup not restored (backup of this installation only), deleted here since.
           items: { type: string }
+        tsigScopes:
+          type: array
+          description: Names of the TSIG keys that keep their current zones, names and types, other than those of the backup.
+          items: { type: string }
+        settings:
+          type: array
+          description: Access settings that keep their current value, other than the one of the backup (backup of this installation only).
+          items: { type: string, enum: [sso, security, general, backup_destinations] }
+        transfers:
+          type: array
+          description: Names of the zones whose transfer rule is not the one of the backup (current one kept, none for a zone deleted since).
+          items: { type: string }
+        tokens:
+          type: array
+          description: API tokens of the backup that work here (backup of another installation only), revoked there since or not.
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              username: { type: string }
+              name: { type: string }
+              scope: { type: string, enum: [read, write] }
+              createdAt: { type: string, format: date-time }
+        oldFormat: { type: boolean, description: "File of the first format: its date, node and version are not protected against a change" }

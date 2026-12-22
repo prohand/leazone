@@ -57,6 +57,13 @@ var historyTables = map[string]historyRule{
 // "cluster" are left out on purpose.
 var HistorySettings = []string{"dns", "dhcpv6", "blocking", "blocking_services", "modules", "logs"}
 
+// AccessSettings are the settings rows that decide who may log in, and where
+// the backups go: "general" holds the public address (passkeys), the trusted
+// proxies and the backup password. An old copy of them (backup of this
+// installation, change lost by a former primary) never replaces the current
+// ones.
+var AccessSettings = []string{"sso", "security", "general", "backup_destinations"}
+
 // InHistoryScope reports whether a row may be in the history.
 func InHistoryScope(tbl, pk string) bool {
 	if _, ok := historyTables[tbl]; !ok {

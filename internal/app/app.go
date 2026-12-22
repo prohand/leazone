@@ -839,7 +839,8 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 		}
 		n.afterRestore(ctx)
 		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "backup.restore", Target: res.Node,
-			Details: map[string]any{"createdAt": res.CreatedAt, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys}})
+			Details: map[string]any{"createdAt": res.CreatedAt, "tables": res.Tables, "users": res.Users, "tsigKeys": res.TSIGKeys,
+				"tsigScopes": res.TSIGScopes, "settings": res.Settings, "transfers": res.Transfers, "tokens": res.Tokens, "oldFormat": res.OldFormat}})
 		if _, err := n.history.Record(ctx, history.ActionRestore, res.Node); err != nil {
 			n.log.Warn("history write failed", "err", err)
 		}
