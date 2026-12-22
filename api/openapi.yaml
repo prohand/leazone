@@ -4148,6 +4148,7 @@ components:
         dnsServers: { type: array, items: { type: string }, description: "IPv6 DNS servers given (8 at most). Empty: this node's global or ULA IPv6 addresses on the receiving interface" }
         domains: { type: array, items: { type: string }, description: "DNS search list (6 at most)" }
         refreshHours: { type: integer, minimum: 1, maximum: 168, description: "Information refresh time (option 32), 24 by default" }
+        relays: { type: array, items: { type: string }, description: "IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and one with another private address is accepted. Kept when left out" }
 
     DHCP6Status:
       type: object
@@ -4238,7 +4239,7 @@ components:
         ip: { type: string }
         duid: { type: string }
         iaid: { type: string, description: "Interface of the device that asked (hexadecimal)" }
-        mac: { type: string, description: "Empty when not known" }
+        mac: { type: string, description: "MAC address seen by the node or given by the relay, else the one written in the DUID; empty when not known" }
         hostname: { type: string }
         deviceName: { type: string, description: "Name given to the device by a user (page Appareils)" }
         state: { type: string, enum: [bound, released, expired, declined] }

@@ -216,7 +216,7 @@ func (s *Server) listLeases6(w http.ResponseWriter, r *http.Request) {
 	out := []leaseResp6{}
 	for _, l := range s.dhcp.Engine6.Leases() {
 		sc := s.dhcp.Engine6.Scope(l.ScopeID)
-		if sc == nil || (q.Get("scope") != "" && l.ScopeID != q.Get("scope")) || (q.Get("mac") != "" && l.MAC != q.Get("mac")) {
+		if sc == nil || (q.Get("scope") != "" && l.ScopeID != q.Get("scope")) || (q.Get("mac") != "" && l.ClaimedMAC() != q.Get("mac")) {
 			continue
 		}
 		if st := q.Get("state"); st != "" && l.State != st {
@@ -226,8 +226,8 @@ func (s *Server) listLeases6(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		ip := l.IP.String()
-		lr := leaseResp6{ScopeID: l.ScopeID, ScopeName: sc.Name, IP: ip, DUID: l.DUID, IAID: l.IAID, MAC: l.MAC, Hostname: l.Hostname,
-			DeviceName: cmp.Or(names[l.MAC], names[ip]), State: l.State, Starts: l.Starts, Ends: l.Ends, Relay: l.Relay,
+		lr := leaseResp6{ScopeID: l.ScopeID, ScopeName: sc.Name, IP: ip, DUID: l.DUID, IAID: l.IAID, MAC: l.ClaimedMAC(), Hostname: l.Hostname,
+			DeviceName: cmp.Or(names[l.DeviceMAC()], names[ip]), State: l.State, Starts: l.Starts, Ends: l.Ends, Relay: l.Relay,
 			Reserved: reserved[l.ScopeID+"|"+ip], ServedBy: served(l.Owner)}
 		if l.DNSName != "" {
 			n := l.DNSName
@@ -252,7 +252,7 @@ func (s *Server) releaseLease6(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.record(r, "dhcp.v6.lease.release", ip.String(), audit.Success, map[string]any{"duid": l.DUID, "mac": l.MAC, "hostname": l.Hostname})
+	s.record(r, "dhcp.v6.lease.release", ip.String(), audit.Success, map[string]any{"duid": l.DUID, "mac": l.ClaimedMAC(), "hostname": l.Hostname})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -264,7 +264,7 @@ func (s *Server) reserveLease6(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		res, err := s.dhcp.Conf6.SaveReservation(r.Context(), "", dhcp6.ReservationInput{ScopeID: l.ScopeID, IP: ip.String(),
-			DUID: l.DUID, MAC: l.MAC, Hostname: l.Hostname, Description: "créée depuis un bail"})
+			DUID: l.DUID, MAC: l.DeviceMAC(), Hostname: l.Hostname, Description: "créée depuis un bail"})
 		if err != nil {
 			s.fail(w, r, err)
 			return

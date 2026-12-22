@@ -438,11 +438,13 @@ domaine de recherche** (DHCPv6 *Information-Request*, RFC 3736), réglé en bas 
 - Cochez les interfaces servies. Serveurs DNS vides : Leazone donne ses propres IPv6 globales ou ULA sur
   l'interface d'arrivée (pas les lien-local).
 - Le routeur doit annoncer le drapeau **O** (*other configuration*) dans ses RA, sinon les clients ne demandent
-  rien. Les requêtes relayées (*Relay-Forward*) sont acceptées.
+  rien. Les requêtes relayées (*Relay-Forward*) sont acceptées depuis un relais en adresse privée ou lien-local, ou dans
+  un réseau de l'hôte ou d'une étendue.
 - Sans étendue IPv6, les demandes d'adresse (*Solicit/Request*) sont comptées puis ignorées, pour laisser répondre
   un autre serveur s'il y en a un.
 - Port UDP **547** (`LEAZONE_DHCP6_PORT` pour les tests), réseau de l'hôte et `CAP_NET_BIND_SERVICE` comme pour le
-  DHCP IPv4. Limite : 2 réponses/s par client (20 d'affilée), 100/s par relais. En HA, réglages partagés, les deux nœuds répondent
+  DHCP IPv4. Limite : 2 réponses/s par client (20 d'affilée), 100/s par relais ; par interface,
+  200/s en direct et 500/s par relais. En HA, réglages partagés, les deux nœuds répondent
   (même contenu).
 
 ### IPv6 : donner des adresses (DHCPv6 avec état)
@@ -466,11 +468,17 @@ une adresse dans ce réseau, ou recevoir les demandes d'un relais.
 - Une seule étendue active par réseau (la première dans l'ordre des adresses est utilisée).
 - Si votre fournisseur change votre préfixe, utilisez une adresse locale (ULA, `fd…`) pour l'étendue.
 - Chaque bail peut créer un **AAAA** et son **PTR** (`ip6.arpa`), comme en IPv4. Un appareil garde le même nom en IPv4
-  et en IPv6 si Leazone le reconnaît (même MAC, ou identifiant RFC 4361). Sinon le nom reste à son bail IPv4.
-- La MAC n'est pas toujours dans le DUID : Leazone la prend alors dans l'option 79 du relais ou dans la table des
-  voisins de l'hôte. Pour une réservation, le DUID est plus sûr.
-- Clients directs : seules les demandes multicast depuis une adresse lien-local sont acceptées. Relais : adresse privée,
-  ou dans un réseau de l'hôte ou d'une étendue. Limites : 2/s par client, 100/s par relais, 200/s par interface.
+  et en IPv6 si Leazone le reconnaît à sa MAC. Sinon le nom reste à son bail IPv4.
+- La MAC vient de la table des voisins de l'hôte, ou de l'option 79 du relais : un client écrit ce qu'il veut dans son
+  DUID. Celle du DUID ne sert qu'à l'affichage et à trouver l'adresse réservée ; elle ne donne pas le nom d'une
+  réservation ni celui d'un autre appareil, sauf derrière un relais qui n'envoie pas l'option 79 (activez-la).
+- Un appareil dont le DUID contient la MAC d'une autre de ses cartes : réservez-le par son DUID pour garder le nom de la
+  réservation.
+- Clients directs : seules les demandes multicast depuis une adresse lien-local sont acceptées.
+- **Relais** : un relais n'est pas authentifié. Sur un réseau de l'hôte, seul un routeur est accepté (la première demande
+  peut attendre quelques secondes) ; dans le réseau d'une étendue, il ne sert que ce réseau et son adresse doit être
+  hors de la plage ; sinon son adresse doit être privée. Pour n'accepter que les vôtres (conseillé), ou pour un relais
+  refusé, donnez leurs adresses : `relays` dans `PUT /api/v1/dhcp/v6`. Un relais refusé est signalé dans *Journaux > DHCP*.
 - *Libérer* un bail : l'appareil peut garder l'adresse jusqu'à son prochain renouvellement.
 
 **En HA**, même principe qu'en IPv4 : chaque nœud donne la moitié des adresses et sert la moitié des clients (en

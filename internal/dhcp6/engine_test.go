@@ -148,6 +148,9 @@ func (v *env) sendOn(e *Engine, ifIndex int, m dhcpv6.DHCPv6) *dhcpv6.Message {
 	if !ok {
 		v.t.Fatalf("not a request: %s", m)
 	}
+	if r.Relay == "" { // the kernel sees the address of the card
+		r.MAC = macInDUID(hexColons(r.Msg.GetOneOption(dhcpv6.OptionClientID).ToBytes()))
+	}
 	return e.Handle(ctx, r, serverID, info).Reply
 }
 

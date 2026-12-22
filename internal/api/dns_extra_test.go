@@ -15,6 +15,7 @@ func TestDHCP6Settings(t *testing.T) {
 			DNSServers   []string
 			Domains      []string
 			RefreshHours int
+			Relays       []string
 		}
 		Status struct{ Enabled bool }
 	}
@@ -30,6 +31,18 @@ func TestDHCP6Settings(t *testing.T) {
 	}
 	if !v.Settings.Enabled || v.Settings.DNSServers[0] != "fd00::53" || v.Settings.Domains[0] != "maison.lan" || v.Settings.RefreshHours != 12 || !v.Status.Enabled {
 		t.Fatalf("saved: %+v", v)
+	}
+	// The interface does not know the relays yet: it keeps them.
+	body := map[string]any{"enabled": true, "interfaces": []string{"eth0"}, "relays": []string{"FD00::1"}}
+	c.do("PUT", "/api/v1/dhcp/v6", body, nil)
+	delete(body, "relays")
+	c.do("PUT", "/api/v1/dhcp/v6", body, nil)
+	if c.do("GET", "/api/v1/dhcp/v6", nil, &v); len(v.Settings.Relays) != 1 || v.Settings.Relays[0] != "fd00::1" {
+		t.Fatalf("relays: %+v", v)
+	}
+	body["relays"] = []string{}
+	if c.do("PUT", "/api/v1/dhcp/v6", body, &v); len(v.Settings.Relays) != 0 {
+		t.Fatalf("relays kept: %+v", v)
 	}
 }
 

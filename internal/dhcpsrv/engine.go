@@ -41,7 +41,7 @@ type scopeRT struct {
 	byCID    map[string]*dhcpconf.Reservation
 	reserved map[uint32]*dhcpconf.Reservation
 	cursor   uint32
-	free     freeList
+	free     FreeList[uint32]
 }
 
 // excluded reports whether ip is in one of the scope exclusions.

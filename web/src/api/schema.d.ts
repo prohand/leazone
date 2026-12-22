@@ -9200,7 +9200,7 @@ export interface components {
             interface?: string | null;
             /** @description Relay mode: accept requests relayed with a giaddr in this network */
             relay?: boolean;
-            /** @description Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. */
+            /** @description Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address. */
             relayAgents?: string[];
             /** @default true */
             ddnsEnabled?: boolean;
@@ -9255,6 +9255,8 @@ export interface components {
             domains: string[];
             /** @description Information refresh time (option 32), 24 by default */
             refreshHours: number;
+            /** @description IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and one with another private address is accepted. Kept when left out */
+            relays?: string[];
         };
         DHCP6Status: {
             enabled: boolean;
@@ -9345,7 +9347,7 @@ export interface components {
             duid: string;
             /** @description Interface of the device that asked (hexadecimal) */
             iaid: string;
-            /** @description Empty when not known */
+            /** @description MAC address seen by the node or given by the relay, else the one written in the DUID; empty when not known */
             mac: string;
             hostname: string;
             /** @description Name given to the device by a user (page Appareils) */

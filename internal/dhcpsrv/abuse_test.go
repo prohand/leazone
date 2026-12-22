@@ -396,7 +396,7 @@ func TestFreeAddressesFollowInterfaces(t *testing.T) {
 	dora(t, e, mac(1), 10) // fills the list
 	var next netip.Addr
 	e.mu.Lock()
-	next = dhcpconf.FromU32(e.scopes[firstScope(e, "eth0.10")].free.ips[0])
+	next = dhcpconf.FromU32(e.scopes[firstScope(e, "eth0.10")].free.list[1].k)
 	e.mu.Unlock()
 	e.SetInterfaces([]netif.Interface{iface(10, "eth0.10", "10.0.10.2/24"), iface(11, "x", next.String()+"/24")}, map[string]bool{"eth0.10": true})
 	if ip, _ := dora(t, e, mac(2), 10); ip == next || !ip.IsValid() {

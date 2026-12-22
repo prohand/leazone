@@ -2,6 +2,7 @@ package dhcp6
 
 import (
 	"net"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -153,13 +154,13 @@ func TestAdmit(t *testing.T) {
 	s := New(0, nil)
 	s.Engine = v.e
 	try := func(relay bool, dst, src string) bool {
-		r := Request{}
+		r := Request{IfIndex: 2}
 		if relay {
-			r.Relay = src
+			r.Relay, r.Hops = src, []Hop{{Src: netip.MustParseAddr(src), Link: netip.MustParseAddr("fd00:20::1")}}
 		}
-		ok := s.admit(r, &ipv6.ControlMessage{IfIndex: 2, Dst: net.ParseIP(dst)}, &net.UDPAddr{IP: net.ParseIP(src)})
+		release, ok := s.admit(nil, r, &ipv6.ControlMessage{IfIndex: 2, Dst: net.ParseIP(dst)}, &net.UDPAddr{IP: net.ParseIP(src)})
 		if ok {
-			<-s.workers
+			release()
 		}
 		return ok
 	}
@@ -181,8 +182,12 @@ func TestAdmit(t *testing.T) {
 	}
 	// A flood with forged addresses is cut for the interface.
 	n := 0
+	s.present = map[int]bool{2: true}
 	for i := range 2000 {
-		if try(false, "ff02::1:2", net.IP{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, byte(i >> 8), byte(i)}.String()) {
+		s.last.Store(0)
+		s.handle(nil, []byte{byte(dhcpv6.MessageTypeSolicit)}, &ipv6.ControlMessage{IfIndex: 2, Dst: allServers},
+			&net.UDPAddr{IP: net.IP{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, byte(i >> 8), byte(i)}})
+		if s.last.Load() != 0 {
 			n++
 		}
 	}

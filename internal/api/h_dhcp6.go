@@ -43,6 +43,14 @@ func (s *Server) putDHCP6(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if in.Relays == nil { // left out (older interface): kept
+		old, err := dhcp6.Load(r.Context(), s.db)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		in.Relays = old.Relays
+	}
 	c, errs := dhcp6.Normalize(in)
 	if len(errs) > 0 {
 		s.fail(w, r, auth.ErrValidation(errs))
@@ -56,6 +64,6 @@ func (s *Server) putDHCP6(w http.ResponseWriter, r *http.Request) {
 		s.dhcp6.Apply(c)
 	}
 	s.record(r, "dhcp.v6.update", "dhcpv6", audit.Success, map[string]any{"enabled": c.Enabled, "interfaces": c.Interfaces,
-		"dnsServers": c.DNSServers, "domains": c.Domains})
+		"dnsServers": c.DNSServers, "domains": c.Domains, "relays": c.Relays})
 	s.getDHCP6(w, r)
 }

@@ -33,10 +33,10 @@ const loadBalanceMax = dhcpsrv.LoadBalanceMaxSecs * time.Second
 // Request is a received message that asks for an address.
 type Request struct {
 	Msg     *dhcpv6.Message
-	IfIndex int        // receiving interface
-	Link    netip.Addr // link-address of the relay nearest to the client, invalid when direct
-	Relay   string     // address of the relay, "" when direct
-	MAC     string     // client link-layer address: from the relay (RFC 6939) or the kernel
+	IfIndex int    // receiving interface
+	Relay   string // address of the relay, "" when direct
+	Hops    []Hop  // the relays it came through, from us to the client
+	MAC     string // link-layer address of a direct client seen by the kernel, "" when unknown
 }
 
 // Result is what to answer.
@@ -49,25 +49,25 @@ type Result struct {
 // address or is malformed. src is the sender.
 func NewRequest(pkt dhcpv6.DHCPv6, ifIndex int, src netip.Addr) (Request, bool) {
 	r := Request{IfIndex: ifIndex}
-	hops := 0
+	from := src.WithZone("")
 	for {
 		rel, isRelay := pkt.(*dhcpv6.RelayMessage)
 		if !isRelay {
 			break
 		}
-		if hops++; hops > maxHops || rel.MessageType != dhcpv6.MessageTypeRelayForward {
+		if len(r.Hops) == maxHops || rel.MessageType != dhcpv6.MessageTypeRelayForward {
 			return r, false
 		}
 		r.Relay = src.WithZone("").String()
-		// The relay nearest to the client that knows its network wins
-		// (RFC 8415 §13.1): it is the innermost one.
+		h := Hop{Src: from}
 		if a, ok := netip.AddrFromSlice(rel.LinkAddr); ok && a.Is6() && a.IsGlobalUnicast() {
-			r.Link = a
+			h.Link = a
 		}
-		r.MAC = ""
 		if ht, lla := rel.Options.ClientLinkLayerAddress(); ht == iana.HWTypeEthernet && len(lla) == 6 {
-			r.MAC = lla.String()
+			h.MAC = lla.String()
 		}
+		r.Hops = append(r.Hops, h)
+		from, _ = netip.AddrFromSlice(rel.PeerAddr)
 		if pkt = rel.Options.RelayMessage(); pkt == nil {
 			return r, false
 		}
@@ -76,13 +76,13 @@ func NewRequest(pkt dhcpv6.DHCPv6, ifIndex int, src netip.Addr) (Request, bool) 
 	if !ok {
 		return r, false
 	}
+	r.Msg = msg
 	switch msg.MessageType {
 	case dhcpv6.MessageTypeSolicit, dhcpv6.MessageTypeRequest, dhcpv6.MessageTypeRenew, dhcpv6.MessageTypeRebind,
 		dhcpv6.MessageTypeConfirm, dhcpv6.MessageTypeRelease, dhcpv6.MessageTypeDecline:
 	default:
 		return r, false
 	}
-	r.Msg = msg
 	return r, true
 }
 
@@ -91,46 +91,44 @@ func hexColons(b []byte) string {
 	return strings.ReplaceAll(fmt.Sprintf("% x", b), " ", ":")
 }
 
-// duidMAC returns the Ethernet address inside a DUID-LLT or DUID-LL.
-func duidMAC(d dhcpv6.DUID) string {
-	switch v := d.(type) {
-	case *dhcpv6.DUIDLLT:
-		if v.HWType == iana.HWTypeEthernet && len(v.LinkLayerAddr) == 6 {
-			return v.LinkLayerAddr.String()
-		}
-	case *dhcpv6.DUIDLL:
-		if v.HWType == iana.HWTypeEthernet && len(v.LinkLayerAddr) == 6 {
-			return v.LinkLayerAddr.String()
-		}
+// macInDUID returns the Ethernet address inside a DUID-LLT or DUID-LL written
+// as in a lease, "" if none.
+func macInDUID(s string) string {
+	// DUID-LL: type 3, hardware type 1, address. DUID-LLT: type 1, hardware
+	// type 1, time (4 bytes), address.
+	if m, ok := strings.CutPrefix(s, "00:03:00:01:"); ok && len(m) == 17 {
+		return m
+	}
+	if m, ok := strings.CutPrefix(s, "00:01:00:01:"); ok && len(m) == 29 {
+		return m[12:]
 	}
 	return ""
 }
 
-// link returns the enabled scope of the client's network (e.mu held): the
-// one holding the relay's link-address, or an address of the receiving
-// interface (the first by address when there are several).
-func (e *Engine) link(r Request) (*scopeRT, string) {
+// link returns the enabled scope of the client's network and its MAC address
+// as known here (e.mu held). The scope is the one its relay names (see route),
+// or holds an address of the receiving interface (the first by address when
+// there are several).
+func (e *Engine) link(r Request) (s *scopeRT, mac, iface string, bad netip.Addr) {
 	it, direct := e.ifaces[r.IfIndex]
-	iface := it.Name
-	for _, s := range e.ordered {
-		if !s.Enabled {
-			continue
-		}
-		if r.Relay != "" {
-			if r.Link.IsValid() && s.prefix.Contains(r.Link) {
-				return s, iface
+	iface = it.Name
+	if r.Relay != "" {
+		s, mac, bad = e.route(r)
+		return s, mac, iface, bad
+	}
+	if direct {
+		for _, s := range e.ordered {
+			if !s.Enabled {
+				continue
 			}
-			continue
-		}
-		if direct {
 			for _, a := range it.Addresses {
 				if s.prefix.Contains(a.Prefix.Addr().WithZone("")) {
-					return s, iface
+					return s, r.MAC, iface, netip.Addr{}
 				}
 			}
 		}
 	}
-	return nil, iface
+	return nil, "", iface, netip.Addr{}
 }
 
 // ia is the answer to one identity association.
@@ -185,10 +183,7 @@ func (e *Engine) Handle(ctx context.Context, r Request, serverID dhcpv6.DUID, in
 		}
 	}
 
-	who := Lease{DUID: hexColons(duid), MAC: r.MAC, Relay: r.Relay}
-	if who.MAC == "" {
-		who.MAC = duidMAC(m.Options.ClientID())
-	}
+	who := Lease{DUID: hexColons(duid), Relay: r.Relay}
 	if f := m.Options.FQDN(); f != nil && f.DomainName != nil && len(f.DomainName.Labels) > 0 {
 		who.Hostname = dhcpconf.Hostname(f.DomainName.Labels[0])
 	}
@@ -198,7 +193,13 @@ func (e *Engine) Handle(ctx context.Context, r Request, serverID dhcpv6.DUID, in
 	}
 
 	e.mu.Lock()
-	s, iface := e.link(r)
+	s, mac, iface, bad := e.link(r)
+	if bad.IsValid() {
+		e.mu.Unlock()
+		e.refusedRelay(bad)
+		return Result{}
+	}
+	who.MAC = mac
 	if s == nil {
 		e.ignored(&who, iface, r)
 		e.mu.Unlock()
@@ -356,8 +357,8 @@ func (e *Engine) bind(s *scopeRT, c Lease, ip netip.Addr, now time.Time, idx int
 	}
 	// The client moved: its other addresses in this scope end now.
 	moved := false
-	for _, o := range e.leases[s.ID] {
-		if o.IP != ip && o.State == StateBound && o.sameClient(&l) {
+	for _, o := range e.clientLeases(s, &l) {
+		if o.IP != ip && o.State == StateBound {
 			n := *o
 			n.State, n.Ends, n.DNSName = StateReleased, now, ""
 			e.store(&n)
@@ -478,6 +479,15 @@ func (e *Engine) giveBack(s *scopeRT, who Lease, ias []*dhcpv6.OptIANA, decline 
 			if cur == nil || cur.State != StateBound || !cur.Active(now) || !cur.sameClient(&c) {
 				continue
 			}
+			// Anyone on the network can copy a DUID: the message must come from
+			// the device that has the lease, as far as this node can see.
+			if cur.MAC != "" && cur.MAC != c.MAC && (c.MAC != "" || c.Relay == "") {
+				e.log.Info("DHCPv6: lease given back by another device, ignored", "ip", ip, "duid", c.DUID, "mac", c.MAC, "leasedTo", cur.MAC)
+				continue
+			}
+			if decline && now.Sub(cur.Starts) > declineWindow {
+				continue // in use for long: not a client that checks its new address
+			}
 			found = true
 			a.addr = ip
 			ch.ended = append(ch.ended, hookCall{s.Scope, *cur})
@@ -485,7 +495,11 @@ func (e *Engine) giveBack(s *scopeRT, who Lease, ias []*dhcpv6.OptIANA, decline 
 			n.State, n.Ends, n.DNSName = StateReleased, now, ""
 			if decline {
 				// Another host answers on this address: kept aside for a while.
-				n = Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(declineHold)}
+				hold := declineHold
+				if r := s.reserved[ip]; r != nil && r.matches(&c) {
+					hold = reservedHold // it gets another address only until then
+				}
+				n = Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(hold)}
 				e.log.Warn("DHCPv6 DECLINE: address already used on the network", "ip", ip, "duid", c.DUID, "scope", s.Name)
 			}
 			e.store(&n)
@@ -522,10 +536,13 @@ func (e *Engine) shorten(ctx context.Context, weak []weakLease, out []ia) {
 	e.w.Wait(ctx)
 }
 
+// maxNoted bounds the "ignored" events remembered.
+const maxNoted = 10000
+
 // ignored logs why a client gets nothing, once a minute (e.mu held).
 func (e *Engine) ignored(who *Lease, iface string, r Request) {
 	now := e.Now()
-	if at, ok := e.noted[who.DUID]; (ok && now.Sub(at) < time.Minute) || len(e.noted) >= 10000 {
+	if at, ok := e.noted[who.DUID]; (ok && now.Sub(at) < time.Minute) || len(e.noted) >= maxNoted {
 		return
 	}
 	e.noted[who.DUID] = now

@@ -453,7 +453,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	known := &devices.Store{DB: n.db}
 	v6 := dhcp6.New(cfg.DHCP6Port, log)
 	v6.SetDUID(dhcp6.NodeDUID(nodeID))
-	v6.Engine, v6.Neighbor = dhcpEngine6, dhcp6.KernelNeighbor
+	v6.Engine, v6.Neighbor, v6.Router = dhcpEngine6, dhcp6.KernelNeighbor, dhcp6.KernelRouter
 	checker := &update.Checker{Current: version.Version, Log: log,
 		Enabled: func() bool {
 			c, cancel := context.WithTimeout(context.Background(), 5*time.Second)

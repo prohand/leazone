@@ -55,8 +55,12 @@ func (e *Engine) setLease(l *Lease) {
 	}
 	m[u] = l
 	x.add(l)
-	if s := e.scopes[l.ScopeID]; s != nil && !l.Active(e.Now()) {
-		s.free.push(u)
+	if s := e.scopes[l.ScopeID]; s != nil {
+		if l.Active(e.Now()) {
+			s.free.Take(u)
+		} else {
+			s.free.Push(u)
+		}
 	}
 	e.version.Add(1)
 }
@@ -96,49 +100,11 @@ func (e *Engine) clientLeases(scopeID, mac, cid string) []*Lease {
 	return out
 }
 
-// freeList holds addresses a new client may take: never used ones first,
-// then the leases that ended, oldest first. It is a guess, checked again when
-// an address is taken from it. Finding addresses means reading the range or
-// the leases: done once for many clients, not for each request.
-type freeList struct {
-	ips    []uint32
-	queued map[uint32]bool
-	more   bool      // never-used addresses were left out
-	next   time.Time // no new search before
-}
-
-const (
-	freeBatch = 1024        // never-used addresses found by one search
-	freeEvery = time.Second // between two searches that found few addresses
-)
-
-func (f *freeList) push(ip uint32) {
-	// With never-used addresses left, the next search comes as soon as the
-	// list is empty: they go first.
-	if f.queued == nil || f.more || f.queued[ip] {
-		return
-	}
-	f.queued[ip] = true
-	f.ips = append(f.ips, ip)
-}
-
-func (f *freeList) pop() (uint32, bool) {
-	if len(f.ips) == 0 {
-		return 0, false
-	}
-	ip := f.ips[0]
-	f.ips = f.ips[1:]
-	delete(f.queued, ip)
-	return ip, true
-}
-
 // fill searches the free addresses of a scope (e.mu held).
 func (e *Engine) fill(s *scopeRT, now time.Time) {
-	f := &s.free
-	if !f.more && now.Before(f.next) && f.next.Sub(now) <= freeEvery {
+	if !s.free.Search(now) {
 		return
 	}
-	*f = freeList{queued: map[uint32]bool{}, next: now.Add(freeEvery)}
 	leases := e.leases[s.ID]
 	give := func(ip uint32) bool {
 		return s.reserved[ip] == nil && e.allocatable(s, ip, "", "") && e.Owns(s.ID, ip)
@@ -150,14 +116,9 @@ func (e *Engine) fill(s *scopeRT, now time.Time) {
 			i += min(end, s.end) - ip
 			continue
 		}
-		if leases[ip] != nil || !give(ip) {
-			continue
-		}
-		if len(f.ips) == freeBatch {
-			f.more = true
+		if leases[ip] == nil && give(ip) && !s.free.Add(ip) {
 			return
 		}
-		f.push(ip)
 	}
 	var ended []*Lease
 	for ip, l := range leases {
@@ -172,21 +133,16 @@ func (e *Engine) fill(s *scopeRT, now time.Time) {
 		return a.IP.Compare(b.IP)
 	})
 	for _, l := range ended {
-		f.push(dhcpconf.U32(l.IP))
+		s.free.Push(dhcpconf.U32(l.IP))
 	}
 }
 
-// takeFree takes a free address of the range for a client (e.mu held).
+// takeFree finds a free address of the range for a client (e.mu held).
 func (e *Engine) takeFree(s *scopeRT, mac, cid string, now time.Time, skip map[uint32]bool) (netip.Addr, bool) {
+	usable := func(ip uint32) bool { return e.usable(s, ip, mac, cid, now) && e.Owns(s.ID, ip) }
+	keep := func(ip uint32) bool { return !skip[ip] }
 	for range 2 {
-		for {
-			ip, ok := s.free.pop()
-			if !ok {
-				break
-			}
-			if skip[ip] || !e.usable(s, ip, mac, cid, now) || !e.Owns(s.ID, ip) {
-				continue
-			}
+		if ip, ok := s.free.First(usable, keep); ok {
 			if e.leaseAt(s.ID, ip) == nil {
 				s.cursor = (ip - s.start + 1) % (s.end - s.start + 1)
 			}
@@ -202,7 +158,7 @@ func (e *Engine) takeFree(s *scopeRT, mac, cid string, now time.Time, skip map[u
 func (e *Engine) resetFree() {
 	e.gen++
 	for _, s := range e.scopes {
-		s.free = freeList{}
+		s.free = FreeList[uint32]{}
 	}
 }
 

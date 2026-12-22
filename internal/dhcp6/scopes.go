@@ -97,8 +97,16 @@ func (r *Reservation) label() string {
 	return r.DUID
 }
 
-func (r *Reservation) matches(duid, mac string) bool {
-	return (r.DUID != "" && r.DUID == duid) || (r.MAC != "" && r.MAC == mac)
+// matches reports whether the reservation is for the client of l, taking the
+// MAC address in its DUID at its word.
+func (r *Reservation) matches(l *Lease) bool {
+	return (r.DUID != "" && r.DUID == l.DUID) || (r.MAC != "" && (r.MAC == l.MAC || r.MAC == macInDUID(l.DUID)))
+}
+
+// Holds reports whether the lease is held by the device of the reservation:
+// what its name and an address in use depend on.
+func (r *Reservation) Holds(l *Lease) bool {
+	return (r.DUID != "" && r.DUID == l.DUID) || (r.MAC != "" && r.MAC == l.DeviceMAC())
 }
 
 // ReservationInput is what a user provides.

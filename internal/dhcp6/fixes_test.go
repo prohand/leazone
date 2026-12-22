@@ -8,8 +8,6 @@ import (
 
 	"github.com/insomniacslk/dhcp/dhcpv6"
 	"golang.org/x/net/ipv6"
-
-	"github.com/prohand/leazone/internal/ratelimit"
 )
 
 // A device without its MAC address in its DUID, reserved by MAC: it keeps its
@@ -91,11 +89,11 @@ func TestForgedSendersKeepLimiterFree(t *testing.T) {
 	s := New(0, nil)
 	s.Engine = v.e
 	s.present = map[int]bool{2: true}
-	s.limit, s.relayLimit = ratelimit.New[string](1, 5, 10), ratelimit.New[string](1, 5, 10)
+	s.limit, s.relayLimit = newLinkLimits(1, 5, 10), newLinkLimits(1, 5, 10)
 	// admitted: past the limiter (the packet itself is truncated).
 	admitted := func(mt dhcpv6.MessageType, ifIndex int, src net.IP) bool {
 		s.last.Store(0)
-		s.handle(nil, []byte{byte(mt)}, &ipv6.ControlMessage{IfIndex: ifIndex}, &net.UDPAddr{IP: src})
+		s.handle(nil, []byte{byte(mt)}, &ipv6.ControlMessage{IfIndex: ifIndex, Dst: allServers}, &net.UDPAddr{IP: src})
 		return s.last.Load() != 0
 	}
 	for i := range 50 {
