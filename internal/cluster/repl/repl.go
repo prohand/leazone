@@ -330,7 +330,7 @@ func (s *Store) installTriggers(ctx context.Context) error {
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put),
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, put))
-		if !localDeletes[t.name] {
+		if !localDeletes[t.name] && !unionTables[t.name] {
 			stmts = append(stmts, fmt.Sprintf(`CREATE TRIGGER repl_%s_d AFTER DELETE ON %s WHEN %s BEGIN %s; END`, t.name, t.name, guard, del))
 		}
 	}
@@ -953,90 +953,6 @@ func (s *Store) Conflicts(ctx context.Context) ([]Conflict, error) {
 	return out, rows.Err()
 }
 
-// Reapply applies a saved conflict as a normal local change (on the
-// primary, so it is journaled and replicated) and marks it done.
-func (s *Store) Reapply(ctx context.Context, id string) error {
-	var c Conflict
-	err := s.db.QueryRowContext(ctx, `SELECT tbl, pk, op, COALESCE(row, '') FROM conflicts WHERE id = ? AND status = 'pending'`, id).
-		Scan(&c.Table, &c.PK, &c.Op, &c.Row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return store.ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	t := s.byName[c.Table]
-	if t == nil {
-		return fmt.Errorf("table inconnue %s", c.Table)
-	}
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		if c.Op == "delete" {
-			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), c.PK); err != nil {
-				return err
-			}
-		} else {
-			row, err := decodeRow(c.Row)
-			if err != nil {
-				return err
-			}
-			if err := s.upsert(ctx, tx, t, row); err != nil {
-				return err
-			}
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, id)
-		return err
-	})
-}
-
-// ApplyLocal applies a change as a local write (journaled on the primary).
-func (s *Store) ApplyLocal(ctx context.Context, c proto.Change) error {
-	t := s.byName[c.Table]
-	if t == nil {
-		return fmt.Errorf("table inconnue %s", c.Table)
-	}
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		if c.Op == "delete" {
-			_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), c.PK)
-			return err
-		}
-		row, err := decodeRow(c.Row)
-		if err != nil {
-			return err
-		}
-		return s.upsert(ctx, tx, t, row)
-	})
-}
-
-// applyChange applies one change inside tx.
-func (s *Store) applyChange(ctx context.Context, tx *sql.Tx, c proto.Change) error {
-	t := s.byName[c.Table]
-	if t == nil {
-		return fmt.Errorf("table inconnue %s", c.Table)
-	}
-	if c.Op == "delete" {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), c.PK)
-		return err
-	}
-	row, err := decodeRow(c.Row)
-	if err != nil {
-		return err
-	}
-	return s.upsert(ctx, tx, t, row)
-}
-
-// ApplyLocalBatch applies changes in order as local writes, in one
-// transaction: all or none. The error names the change that failed.
-func (s *Store) ApplyLocalBatch(ctx context.Context, changes []proto.Change) error {
-	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range changes {
-			if err := s.applyChange(ctx, tx, c); err != nil {
-				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
-			}
-		}
-		return nil
-	})
-}
-
 // PendingConflicts returns the pending conflicts in the order they were
 // made (epoch, then journal position).
 func (s *Store) PendingConflicts(ctx context.Context) ([]Conflict, error) {
@@ -1057,31 +973,6 @@ func (s *Store) PendingConflicts(ctx context.Context) ([]Conflict, error) {
 		return out[i].Seq < out[j].Seq
 	})
 	return out, nil
-}
-
-// ReapplyAll applies every pending conflict, oldest first, as local changes
-// (on the primary) in one transaction, and marks them re-applied. All or
-// none: the error names the change that failed.
-func (s *Store) ReapplyAll(ctx context.Context) (int, error) {
-	list, err := s.PendingConflicts(ctx)
-	if err != nil || len(list) == 0 {
-		return 0, err
-	}
-	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range list {
-			if err := s.applyChange(ctx, tx, proto.Change{Table: c.Table, PK: c.PK, Op: c.Op, Row: c.Row}); err != nil {
-				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, c.ID); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return len(list), nil
 }
 
 // MarkReapplied marks conflicts as re-applied (done on the primary).
@@ -1256,13 +1147,15 @@ func (s *Store) TrimOutbox(ctx context.Context, keep int) error {
 
 // unionTables keep every row ever seen on either node: a used TOTP
 // counter or recovery code must never become usable again, so their
-// deletions are not carried by the full exchange (anti-replay).
+// deletions are never carried (anti-replay): the reset that made one may be
+// lost, and the code valid again on the other node.
 var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true}
 
 // rowTime is the column that dates a state row, to order it against a
 // deletion (a row written after the deletion wins). Tables without one:
-// the deletion wins while it is remembered.
-var rowTime = map[string]string{"sessions": "last_seen_at", "login_guard": "updated_at", "webauthn_usage": "last_used_at",
+// the deletion wins while it is remembered. The sessions have none: the use
+// of a session on a node cut off does not bring it back.
+var rowTime = map[string]string{"login_guard": "updated_at", "webauthn_usage": "last_used_at",
 	"user_activity": "last_login_at"}
 
 // tombstoneKeep is how long deletions are remembered for a full exchange.
@@ -1494,7 +1387,7 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				return err
 			}
 			if r.Op == "delete" {
-				if localDeletes[t.name] {
+				if localDeletes[t.name] || unionTables[t.name] {
 					continue // sent by an older node
 				}
 				pk, err := t.pkArg(row[t.pk])
@@ -1529,12 +1422,51 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				}
 				continue
 			}
+			if t.name == "sessions" {
+				if ok, err := s.acceptSession(ctx, tx, row); err != nil {
+					return fmt.Errorf("state %s: %w", t.name, err)
+				} else if !ok {
+					continue
+				}
+			}
 			if err := s.mergeUpsert(ctx, tx, t, row); err != nil {
 				return fmt.Errorf("state %s: %w", t.name, err)
 			}
 		}
 		return nil
 	})
+}
+
+// acceptSession checks a session sent by the peer. One deleted here never
+// comes back. One unknown on the primary, opened on the peer before the last
+// change of its account (password, role, second factors reset, deactivation),
+// missed the revocation that came with it: it is kept revoked, and sent back
+// so.
+func (s *Store) acceptSession(ctx context.Context, tx *sql.Tx, row map[string]any) (bool, error) {
+	var gone, known, primary bool
+	id := row["id_hash"]
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM state_tombstones WHERE tbl = 'sessions' AND pk = ?1),
+		EXISTS (SELECT 1 FROM sessions WHERE id_hash = ?1), record = 1 FROM repl_state WHERE id = 1`, id).Scan(&gone, &known, &primary); err != nil || gone {
+		return false, err
+	}
+	if known || !primary || row["revoked_at"] != nil {
+		return true, nil
+	}
+	var changed int64
+	err := tx.QueryRowContext(ctx, `SELECT max(password_changed_at, updated_at) FROM users WHERE id = ?`, row["user_id"]).Scan(&changed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil // removed with the orphans
+	}
+	if created, ok := intOf(row["created_at"]); err != nil || ok && created >= changed {
+		return err == nil, err
+	}
+	row["revoked_at"] = time.Now().UnixMilli()
+	b, err := json.Marshal(row)
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO state_outbox(tbl, op, row) VALUES ('sessions', 'upsert', ?)`, string(b))
+	return true, err
 }
 
 // touch merges the local columns of a config row (the larger value wins;

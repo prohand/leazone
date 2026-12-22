@@ -76,7 +76,8 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
       refresh()
       const n = v?.reapplied ?? 0
       toast.success(
-        n > 1 ? t("{n} modifications réappliquées sur le primaire.", { n }) : n === 1 ? t("1 modification réappliquée sur le primaire.") : t("Aucun conflit en attente."),
+        n > 1 ? t("{n} modifications réappliquées sur le primaire.", { n }) : n === 1 ? t("1 modification réappliquée sur le primaire.") : v?.left ? t("Aucune modification réappliquée.") : t("Aucun conflit en attente."),
+        v?.left ? { description: t("Les changements d'accès restent en attente : refaites-les à la main s'ils sont toujours voulus.") } : undefined,
       )
     },
   })
@@ -233,7 +234,8 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
           <>
             {t("Elles seront appliquées sur le primaire dans l'ordre où elles ont été faites, puis copiées sur tous les nœuds. Elles")}{" "}
             <strong>{t("remplacent")}</strong>{" "}
-            {t("les modifications plus récentes des mêmes éléments, et une suppression perdue supprime l'élément. Tout ou rien : si une seule échoue, aucune n'est appliquée. Après une restauration de sauvegarde, préférez « Tout ignorer ».")}
+            {t("les modifications plus récentes des mêmes éléments, et une suppression perdue supprime l'élément. Tout ou rien : si une seule échoue, aucune n'est appliquée. Après une restauration de sauvegarde, préférez « Tout ignorer ».")}{" "}
+            {t("Les changements d'accès (jetons d'API, seconds facteurs, liaisons SSO, clés TSIG, réglages d'accès) restent en attente, et un accès retiré depuis ne revient pas.")}
           </>
         }
         confirmLabel={t("Tout réappliquer")}

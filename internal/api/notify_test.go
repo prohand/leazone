@@ -110,8 +110,8 @@ func TestNotificationSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(file), "jeton-très-secret") || !strings.Contains(string(file), "notify") {
-		t.Fatal("backup without the notification settings, or with the secret in clear")
+	if strings.Contains(string(file), "jeton-très-secret") || strings.Contains(string(file), "notify") {
+		t.Fatal("notification settings in clear in the backup")
 	}
 	h2 := newHarness(t, nil)
 	if _, err := h2.srv.backup.Restore(context.Background(), file, pw, false); err != nil {

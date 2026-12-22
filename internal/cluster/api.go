@@ -343,9 +343,14 @@ func (n *Node) Reload(ctx context.Context) {
 	n.applyDHCPPolicy()
 }
 
-// Conflicts lists the changes lost by this node as a former primary.
+// Conflicts lists the changes lost by this node as a former primary, without
+// the secrets of their rows.
 func (n *Node) Conflicts(ctx context.Context) ([]repl.Conflict, error) {
-	return n.d.Repl.Conflicts(ctx)
+	list, err := n.d.Repl.Conflicts(ctx)
+	for i := range list {
+		list[i] = list[i].Redacted()
+	}
+	return list, err
 }
 
 // Reapply applies a conflict on the primary (forwarded when needed).
@@ -362,6 +367,9 @@ func (n *Node) Reapply(ctx context.Context, id string) error {
 	}
 	if c == nil {
 		return store.ErrNotFound
+	}
+	if repl.GivesAccess(c.Change()) {
+		return repl.ErrAccessChange
 	}
 	if n.IsPrimary() {
 		done, err := n.BeginWrite()
@@ -382,18 +390,22 @@ func (n *Node) Reapply(ctx context.Context, id string) error {
 	if primary == nil {
 		return errors.New("aucun primaire joignable")
 	}
-	if err := n.post(ctx, primary.addr+"/cluster/v1/reapply", proto.Change{Table: c.Table, PK: c.PK, Op: c.Op, Row: c.Row}, nil); err != nil {
+	if err := n.post(ctx, primary.addr+"/cluster/v1/reapply", c.Change(), nil); err != nil {
 		return err
 	}
 	return n.d.Repl.MarkReapplied(ctx, []string{id}) // done on the primary
 }
 
 // ReapplyAll applies every pending conflict of this node on the primary,
-// oldest first, in one go (all or none). It returns how many.
+// oldest first, in one go (all or none). It returns how many. Those that give
+// an access stay pending (repl.GivesAccess).
 func (n *Node) ReapplyAll(ctx context.Context) (int, error) {
 	list, err := n.d.Repl.PendingConflicts(ctx)
-	if err != nil || len(list) == 0 {
+	if err != nil {
 		return 0, err
+	}
+	if list = repl.Reappliable(list); len(list) == 0 {
+		return 0, nil
 	}
 	if n.IsPrimary() {
 		done, err := n.BeginWrite()
@@ -417,7 +429,7 @@ func (n *Node) ReapplyAll(ctx context.Context) (int, error) {
 	changes := make([]proto.Change, 0, len(list))
 	ids := make([]string, 0, len(list))
 	for _, c := range list {
-		changes = append(changes, proto.Change{Table: c.Table, PK: c.PK, Op: c.Op, Row: c.Row})
+		changes = append(changes, c.Change())
 		ids = append(ids, c.ID)
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)

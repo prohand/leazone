@@ -5932,7 +5932,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Changes made on this node while it was primary that were never replicated (admin) */
+        /** Changes made on this node while it was primary that were never replicated (admin); hashes and sealed values are masked */
         get: {
             parameters: {
                 query?: never;
@@ -5995,7 +5995,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Re-apply every pending conflict of this node on the primary, oldest first, all or none (admin, step-up) */
+        /**
+         * Re-apply every pending conflict of this node on the primary, oldest first, all or none (admin, step-up)
+         * @description The changes that give or modify an access (API token, second factor, SSO link, TSIG key, access settings) are not re-applied and stay pending. An account keeps its current password when more recent, stays disabled, and keeps the lower role; deleted since, it comes back disabled. A zone keeps its current transfer rule.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -6014,6 +6017,8 @@ export interface paths {
                         "application/json": {
                             /** @description Number of changes re-applied */
                             reapplied?: number;
+                            /** @description Number of changes still pending because they give an access */
+                            left?: number;
                         };
                     };
                 };
@@ -6043,7 +6048,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply the lost change on the primary (admin, step-up) */
+        /** Apply the lost change on the primary (admin, step-up), refused (409) when it gives an access; same rules as for all of them */
         post: {
             parameters: {
                 query?: never;

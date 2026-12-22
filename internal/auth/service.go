@@ -482,6 +482,11 @@ func (s *Service) ResetMFAExcept(ctx context.Context, userID, exceptPublicID str
 			now, userID, exceptPublicID); err != nil {
 			return err
 		}
+		// Dates the reset for the sessions opened on a node cut off (see
+		// repl.acceptSession).
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET updated_at = ? WHERE id = ?`, now, userID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM login_guard WHERE key = (SELECT 'mfa:' || username FROM users WHERE id = ?)`,
 			userID); err != nil {
 			return err

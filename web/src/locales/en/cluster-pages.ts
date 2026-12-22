@@ -14,6 +14,11 @@ export const clusterPages: Record<string, string> = {
   "Aucun conflit en attente.": "No pending conflict.",
   "{n} modifications réappliquées sur le primaire.": "{n} changes applied again on the primary.",
   "1 modification réappliquée sur le primaire.": "1 change applied again on the primary.",
+  "Aucune modification réappliquée.": "No change applied again.",
+  "Les changements d'accès restent en attente : refaites-les à la main s'ils sont toujours voulus.":
+    "Access changes stay pending: make them again by hand if they are still wanted.",
+  "Les changements d'accès (jetons d'API, seconds facteurs, liaisons SSO, clés TSIG, réglages d'accès) restent en attente, et un accès retiré depuis ne revient pas.":
+    "Access changes (API tokens, second factors, SSO links, TSIG keys, access settings) stay pending, and an access removed since does not come back.",
   "{n} en attente": "{n} pending",
   "Modifications faites sur ce nœud pendant qu'il était primaire mais jamais transmises avant la bascule. Elles ne sont pas appliquées automatiquement.":
     "Changes made on this node while it was primary, but never sent before the failover. They are not applied automatically.",

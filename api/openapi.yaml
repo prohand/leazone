@@ -2261,7 +2261,7 @@ paths:
               schema: { $ref: "#/components/schemas/ClusterView" }
   /cluster/conflicts:
     get:
-      summary: Changes made on this node while it was primary that were never replicated (admin)
+      summary: Changes made on this node while it was primary that were never replicated (admin); hashes and sealed values are masked
       responses:
         "200":
           description: OK
@@ -2285,6 +2285,10 @@ paths:
   /cluster/conflicts/reapply:
     post:
       summary: Re-apply every pending conflict of this node on the primary, oldest first, all or none (admin, step-up)
+      description: >
+        The changes that give or modify an access (API token, second factor, SSO link, TSIG key, access settings) are
+        not re-applied and stay pending. An account keeps its current password when more recent, stays disabled, and
+        keeps the lower role; deleted since, it comes back disabled. A zone keeps its current transfer rule.
       responses:
         "200":
           description: OK
@@ -2294,12 +2298,13 @@ paths:
                 type: object
                 properties:
                   reapplied: { type: integer, description: "Number of changes re-applied" }
+                  left: { type: integer, description: "Number of changes still pending because they give an access" }
         "409": { description: "Nothing re-applied (no primary, or a change cannot be applied: named in detail)" }
   /cluster/conflicts/{id}/reapply:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Apply the lost change on the primary (admin, step-up)
+      summary: Apply the lost change on the primary (admin, step-up), refused (409) when it gives an access; same rules as for all of them
       responses:
         "200":
           description: OK

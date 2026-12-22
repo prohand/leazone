@@ -347,9 +347,10 @@ func (s *Service) ListSessions(ctx context.Context, userID string) ([]*Session, 
 	return out, rows.Err()
 }
 
-// PurgeSessions deletes sessions that ended more than a day ago.
+// PurgeSessions deletes sessions expired for more than a day. A revoked one is
+// kept until then: a node cut off meanwhile still has it, not revoked.
 func (s *Service) PurgeSessions(ctx context.Context) error {
 	cut := s.Now().Add(-24 * time.Hour).UnixMilli()
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ? OR revoked_at < ?`, cut, cut)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, cut)
 	return err
 }
