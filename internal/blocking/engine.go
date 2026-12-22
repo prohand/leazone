@@ -35,6 +35,10 @@ func (p Parsed) hashed() *hashedList {
 	for i, d := range p.Allow {
 		h.allow[i] = hashOf(d)
 	}
+	for _, l := range []*[]uint64{&h.deny, &h.allow} { // a name repeated counts once
+		slices.Sort(*l)
+		*l = slices.Clip(slices.Compact(*l))
+	}
 	return h
 }
 
@@ -155,10 +159,19 @@ func (e *Engine) setPause(t time.Time) {
 	}
 }
 
-// origin tells where a query of client received on local comes from.
+// origin tells where a query of client received on local comes from: the
+// network of the server the client is on. The client chooses the address it
+// asks, so local only counts when the client is on none of them (it comes
+// through a router) or when it does not tell (link-local address).
 func (e *Engine) origin(client, local netip.Addr) origin {
 	o := origin{client: client}
 	if lp := e.locals.Load(); lp != nil {
+		if a := e.localOf(client); a.IsValid() && !client.IsLinkLocalUnicast() {
+			// The same network on several interfaces: the one asked.
+			if p := (*lp)[local].Prefix; p != (*lp)[a].Prefix {
+				local = a
+			}
+		}
 		if inf, ok := (*lp)[local]; ok {
 			o.vlan, o.iface = inf.VLAN, inf.Name
 		}

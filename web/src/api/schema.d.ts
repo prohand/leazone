@@ -8506,7 +8506,7 @@ export interface components {
             type: "webhook" | "ntfy" | "email" | "syslog";
             name: string;
             enabled: boolean;
-            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default */
+            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. With an API token, the path and the query of a webhook address are replaced by "…"; sent back as such, the saved address is kept */
             url?: string;
             /** @description webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret) */
             header?: string;

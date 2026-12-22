@@ -72,3 +72,29 @@ func TestNameFromIPv6Address(t *testing.T) {
 		}
 	}
 }
+
+// An API token and the audit log get the server of a webhook, not its whole
+// address, which is often all it takes to post.
+func TestWebhookURLNotDisclosed(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	var tok struct{ Token string }
+	c.do("POST", "/api/v1/me/tokens", map[string]any{"name": "r", "scope": "read"}, &tok)
+	tc := h.client()
+	tc.origin, tc.token = "", tok.Token
+	in := map[string]any{"channels": []map[string]any{{"type": "webhook", "name": "Chat", "enabled": true, "url": "https://hooks.example/T0/s3cret-path"}}}
+	if s := c.do("PUT", "/api/v1/settings/notifications", in, nil); s != 200 {
+		t.Fatalf("save: %d", s)
+	}
+	for who, client := range map[string]*testClient{"session": c, "token": tc} {
+		var raw json.RawMessage
+		if s := client.do("GET", "/api/v1/settings/notifications", nil, &raw); s != 200 || strings.Contains(string(raw), "s3cret-path") != (who == "session") {
+			t.Fatalf("%s: %d %s", who, s, raw)
+		}
+	}
+	var raw json.RawMessage
+	c.do("GET", "/api/v1/audit", nil, &raw)
+	if strings.Contains(string(raw), "s3cret-path") || !strings.Contains(string(raw), "hooks.example") {
+		t.Fatalf("audit log: %s", raw)
+	}
+}

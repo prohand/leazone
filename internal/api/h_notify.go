@@ -46,6 +46,11 @@ func (s *Server) getNotify(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// A webhook address is often a secret by itself. An API token never
+	// changes these settings (step-up): it does not need it.
+	if p := current(r); p == nil || p.Token != nil {
+		v.Settings = v.Settings.Masked()
+	}
 	writeJSON(w, http.StatusOK, v)
 }
 
@@ -66,8 +71,9 @@ func (s *Server) putNotify(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// The views carry no secret (only whether one is set).
-	s.record(r, "settings.update", "notifications", audit.Success, map[string]any{"before": before, "after": out})
+	// The views carry no secret (only whether one is set) once the webhook
+	// addresses are masked.
+	s.record(r, "settings.update", "notifications", audit.Success, map[string]any{"before": before.Masked(), "after": out.Masked()})
 	writeJSON(w, http.StatusOK, notifyView{Settings: out, Events: notify.EventTypes})
 }
 

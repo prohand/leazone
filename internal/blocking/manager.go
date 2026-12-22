@@ -7,8 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +20,10 @@ import (
 
 // MaxListSize is the largest list accepted (bytes).
 const MaxListSize = 100 << 20
+
+// maxTotal bounds the domains of all lists together: about 40 bytes each
+// while the lists are loaded.
+const maxTotal = 12_000_000
 
 // Manager loads the configuration into the engine and downloads the lists.
 // Each node downloads on its own (lists are not replicated, only their
@@ -47,7 +53,7 @@ type cachedList struct {
 // NewManager builds a manager storing downloads under dataDir/blocklists.
 func NewManager(db *store.DB, engine *Engine, dataDir string, log *slog.Logger) *Manager {
 	return &Manager{Store: NewStore(db), Engine: engine, db: db, dir: filepath.Join(dataDir, "blocklists"), log: log,
-		Client: &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}},
+		Client: listClient(),
 		cache:  map[string]cachedList{}, src: map[string]string{}, wakeup: make(chan struct{}, 1)}
 }
 
@@ -98,6 +104,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 	}
 	m.src = src
 	keep := map[string]bool{}
+	total := 0
 	if c.Enabled {
 		for _, l := range lists {
 			if !l.Enabled {
@@ -107,6 +114,12 @@ func (m *Manager) Reload(ctx context.Context) error {
 			p, ok := m.parsed(l)
 			if !ok {
 				missing = true
+				continue
+			}
+			if total += len(p.deny) + len(p.allow); total > maxTotal {
+				total -= len(p.deny) + len(p.allow)
+				m.log.Warn("block list left out: too many domains in all", "list", l.Name)
+				_ = m.Store.SetListState(ctx, l.ID, nil, l.Entries, "liste non appliquée : trop de domaines avec les autres listes (12 millions au total)")
 				continue
 			}
 			c.Lists = append(c.Lists, NamedList{Name: l.Name, hashed: p})
@@ -142,6 +155,9 @@ func (m *Manager) parsed(l *List) (*hashedList, bool) {
 	p, err := Parse(f, l.Format)
 	if err != nil {
 		m.log.Warn("block list unreadable", "list", l.Name, "err", err)
+		if errors.Is(err, errTooLong) {
+			_ = m.Store.SetListState(context.Background(), l.ID, nil, l.Entries, err.Error())
+		}
 		return nil, false
 	}
 	h := p.hashed()
@@ -248,7 +264,7 @@ func (m *Manager) recentFailure(id string) bool {
 // download fetches a list into a temporary file, for the caller to move or
 // remove, and returns its name ("" on error) and its entry count.
 func (m *Manager) download(ctx context.Context, l *List) (file string, entries int, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithValue(ctx, hopsKey{}, &hops{}), 2*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.URL, nil)
 	if err != nil {
@@ -257,11 +273,17 @@ func (m *Manager) download(ctx context.Context, l *List) (file string, entries i
 	req.Header.Set("User-Agent", "Leazone")
 	resp, err := m.Client.Do(req)
 	if err != nil {
+		// Without the address nor the text of the server: this goes to the
+		// alerts too.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return "", 0, fmt.Errorf("téléchargement impossible : %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", 0, fmt.Errorf("le serveur a répondu %s", resp.Status)
+		return "", 0, fmt.Errorf("le serveur a répondu %s", strings.TrimSpace(fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))))
 	}
 	if err := os.MkdirAll(m.dir, 0o750); err != nil {
 		return "", 0, err
@@ -305,6 +327,7 @@ func (m *Manager) Forget(id string) { _ = os.Remove(m.file(id)) }
 
 // Run refreshes lists when due and cleans files of deleted lists.
 func (m *Manager) Run(ctx context.Context) {
+	m.interrupted()
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
 	for {
@@ -318,6 +341,22 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-t.C:
 		case <-m.wakeup:
 		}
+	}
+}
+
+// interrupted removes the temporary files of downloads that the end of the
+// program cut short. If it is the content of the list that ended it, the
+// retry waits like after any failure, instead of a loop of restarts.
+func (m *Manager) interrupted() {
+	m.dlMu.Lock()
+	defer m.dlMu.Unlock()
+	files, _ := filepath.Glob(filepath.Join(m.dir, "*.tmp"))
+	for _, f := range files {
+		id, _, _ := strings.Cut(filepath.Base(f), ".")
+		if fi, err := os.Stat(f); err == nil && fi.Size() > 0 && !fi.ModTime().After(time.Now()) {
+			failures.Store(id, fi.ModTime())
+		}
+		_ = os.Remove(f)
 	}
 }
 

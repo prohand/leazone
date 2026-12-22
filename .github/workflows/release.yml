@@ -7,6 +7,9 @@ name: Release
 # Only commits of main are published: a tag on another branch, or a manual run
 # from another branch, is refused. The checks pass first, and the publishing job
 # uses the "release" environment (approval by the reviewers set on GitHub).
+# These rules are in this file, and a tag runs the copy of its own commit: only
+# a tag ruleset on v* (Settings > Rules, see README "Mises à jour") keeps an
+# account that can push tags from publishing something else.
 # Tags: 1.2.3, 1.2 and latest (only when this version is the highest
 # released one: a fix published for an older branch does not move latest
 # back). Each image has an SBOM and a provenance attestation, and is signed

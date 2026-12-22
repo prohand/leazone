@@ -593,6 +593,8 @@ Les pages *Blocage* et *DNSSEC* n'apparaissent que si le module est actif.
    **La liste blanche gagne toujours.** Les exceptions AdBlock (`@@||domaine^`) sont respectées.
 3. **Où bloquer** : par réseau client (ex : `192.168.30.0/24`), par VLAN ou par interface.
    La règle la plus précise gagne (réseau, puis VLAN, puis interface), sinon le réglage par défaut.
+   Le VLAN et l'interface sont ceux du réseau de l'adresse du client. Pour un client derrière un routeur, ce sont ceux de
+   l'adresse de Leazone qu'il interroge : préférez alors une règle par réseau client.
    Une règle peut être **limitée à certaines heures** (ex : VLAN des enfants bloqué de 21 h à 7 h, tous les jours),
    à l'heure du serveur (variable `TZ`). Hors de ces heures, la règle suivante ou le réglage par défaut s'applique.
 4. **Réponse** : `NXDOMAIN` (défaut) ou adresse nulle `0.0.0.0` / `::`. La réponse porte le code EDE « Blocked ».
@@ -603,6 +605,8 @@ est bloqué et par quelle liste. Les statistiques (% bloqué, domaines les plus 
 En HA, chaque nœud télécharge les listes lui-même (seul l'abonnement est répliqué).
 
 > Le conteneur télécharge les listes : il lui faut un accès HTTPS sortant (proxy : `HTTPS_PROXY` est respecté).
+> Une liste a au plus 100 Mo et 5 millions de domaines (12 millions pour toutes les listes). Elle peut venir d'un serveur
+> de votre réseau, mais une redirection d'un serveur d'Internet vers une adresse interne est refusée.
 
 ### Blocage par service et recherche sécurisée
 
@@ -722,8 +726,9 @@ Canaux : **webhook** (JSON, compatible Slack/Mattermost/Discord), **ntfy**, **e-
 autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat bientôt expiré, liste de
 blocage pas à jour, sauvegarde en échec, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
 désactivé au départ). Un message « résolu » suit quand le problème disparaît ; la même alerte
-n'est pas renvoyée avant 30 min (réglable). Les mots de passe et jetons des canaux sont chiffrés et jamais
-réaffichés.
+n'est pas renvoyée avant 30 min (réglable). Au plus 10 messages par heure pour les nouveaux appareils : les suivants
+sont regroupés. Les mots de passe et jetons des canaux sont chiffrés et jamais réaffichés ; un jeton d'API et le
+journal d'audit ne voient que le serveur d'une adresse de webhook.
 
 ### Prometheus
 
@@ -1170,7 +1175,15 @@ cosign verify ghcr.io/prohand/leazone:1.2.3 --certificate-identity-regexp '^http
 ```
 
 Cette vérification n'accepte que les images signées par le workflow de publication lancé depuis `main` ou depuis un
-tag de version : une image construite depuis une autre branche est refusée.
+tag de version. Elle ne dit pas que le commit du tag est dans `main` : le contrôle fait par le workflow vient du fichier
+du commit marqué. Pour n'accepter que les publications lancées depuis `main` (*Run workflow*), remplacez
+`(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)` par `heads/main`.
+
+> **À régler sur GitHub par qui publie le projet** : *Settings > Rules > Rulesets > New tag ruleset*, cible `v*`, avec
+> *Restrict creations*, *Restrict updates* et *Restrict deletions*, et seulement les responsables des publications dans
+> *Bypass list*. Sans cette règle, un compte qui peut pousser un tag peut faire signer une image qui n'est pas passée par `main`.
+> Avec elle, publiez en poussant le tag : lancé à la main, le workflow ne peut plus le créer lui-même (l'image est publiée,
+> mais l'étape *Tag and GitHub release* échoue tant qu'un responsable n'a pas créé le tag).
 
 Pour suivre les correctifs sans changer de version mineure, mettez `LEAZONE_IMAGE=ghcr.io/prohand/leazone:1.2` dans `compose/.env`.
 
