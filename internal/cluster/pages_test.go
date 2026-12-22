@@ -146,6 +146,7 @@ func TestLeaseBacklogShippedInParts(t *testing.T) {
 	if calls != 3 || len(got) == 0 || len(got) == 100 {
 		t.Fatalf("%d shipments, %d addresses", calls, len(got))
 	}
+	followerOf(n) // still alive, however slow this machine is
 	if !n.shipLeases(context.Background()) || calls != 4 || len(got) != 100 || got["10.0.0.100"] != 201 {
 		t.Fatalf("%d shipments, %d addresses, %d", calls, len(got), got["10.0.0.100"])
 	}
