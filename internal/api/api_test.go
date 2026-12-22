@@ -158,6 +158,9 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if getenv("LEAZONE_DATA_DIR") == "" {
+		cfg.DataDir = t.TempDir() // never the /data of this machine
+	}
 	spec, _ := apispec.JSON()
 	ui := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>Leazone</title>")},
 		"assets/app.js": {Data: []byte("console.log(1)")}}
