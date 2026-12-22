@@ -125,11 +125,16 @@ type peer struct {
 	// nodeID is the last node ID seen at this address (persisted): it
 	// changes when the peer is reinstalled.
 	nodeID string
-	// Full lease/state exchange: needed after the peer was down,
-	// incompatible or restarted; retried until it succeeds.
+	// Full lease exchange: needed after the peer was down, incompatible or
+	// restarted; retried until it succeeds.
 	needExchange  bool
 	exchanging    bool
 	exchangeAfter time.Time
+	// The same for the state (sessions, audit log, history...), apart: its
+	// size or a failure must not hold back the DHCP leases.
+	needState    bool
+	statePulling bool
+	stateAfter   time.Time
 	// unknownSince: first exchange of the current round that found leases
 	// of scopes unknown here (configuration behind).
 	unknownSince time.Time
@@ -231,16 +236,16 @@ func New(d Deps) (*Node, error) {
 		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1), shipSem6: make(chan struct{}, 1)}
 	def := DefaultSettings()
 	n.settings.Store(&def)
-	n.client = &http.Client{Transport: &http.Transport{TLSClientConfig: ca.ClientConfig(cert, pki.AnyNode), Proxy: nil,
+	n.client = &http.Client{Transport: &http.Transport{DialTLSContext: ca.Dialer(cert, pki.AnyNode), Proxy: nil,
 		MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second}
-	n.wclient = &http.Client{Transport: &http.Transport{TLSClientConfig: wca.ClientConfig(wcert, pki.OnlyWitness), Proxy: nil,
+	n.wclient = &http.Client{Transport: &http.Transport{TLSClientConfig: wca.ClientConfig(wcert, pki.OnlyWitness), Proxy: nil, DisableCompression: true,
 		MaxIdleConnsPerHost: 2, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second}
 	for _, a := range d.Config.Peers {
 		if a == d.Config.ClusterAddr {
 			n.dropSelf(a)
 			continue
 		}
-		n.peers[a] = &peer{addr: a, needExchange: true}
+		n.peers[a] = &peer{addr: a, needExchange: true, needState: true}
 	}
 	switch {
 	case strings.HasPrefix(d.Config.Witness, "https://"):
@@ -519,7 +524,7 @@ func (n *Node) heartbeats(ctx context.Context) {
 // peerStatus records a peer status (n.mu held).
 func (n *Node) peerStatus(p *peer, self, st proto.NodeStatus) {
 	if !p.status.StartedAt.IsZero() && !st.StartedAt.Equal(p.status.StartedAt) {
-		p.needExchange = true // restarted: what it had not shipped yet is only in its database
+		p.needExchange, p.needState = true, true // restarted: what it had not shipped yet is only in its database
 	}
 	p.status = st
 	p.compat = compare(self, st)
@@ -535,21 +540,28 @@ func (n *Node) peerStatus(p *peer, self, st proto.NodeStatus) {
 // exchangeRetry is the delay before a failed full exchange is tried again.
 const exchangeRetry = 5 * time.Second
 
+// stateRetry is the same for the state, much larger and less urgent.
+const stateRetry = 30 * time.Second
+
 // transitions runs full exchanges when a peer comes (back) online or
 // becomes compatible, and retries them until they succeed.
 func (n *Node) transitions(ctx context.Context) {
 	n.mu.Lock()
-	var back []*peer
+	var back, state []*peer
 	now := time.Now()
 	for _, p := range n.peers {
 		if !p.alive(n.deadAfter()) || !p.compat.ok {
-			p.needExchange = true // exchange again once it is reachable and compatible
+			p.needExchange, p.needState = true, true // exchange again once it is reachable and compatible
 			continue
+		}
+		if p.needState && !p.statePulling && !now.Before(p.stateAfter) {
+			p.statePulling, p.needState = true, false
+			state = append(state, p)
 		}
 		if p.needExchange && !p.exchanging && !now.Before(p.exchangeAfter) {
 			p.exchanging = true
 			back = append(back, p)
-			n.log().Info("peer online: exchanging leases and state", "peer", p.status.Name)
+			n.log().Info("peer online: exchanging leases", "peer", p.status.Name)
 		}
 	}
 	n.mu.Unlock()
@@ -574,9 +586,21 @@ func (n *Node) transitions(ctx context.Context) {
 			}
 			n.mu.Unlock()
 			if err != nil {
-				n.log().Warn("full exchange with the peer failed, will retry", "err", err)
+				n.log().Warn("full exchange with the peer failed, no new DHCP address until it succeeds, will retry", "err", err)
 			} else {
 				n.applyDHCPPolicy() // the peer's leases are known: new addresses again
+			}
+		}(p)
+	}
+	for _, p := range state {
+		go func(p *peer) {
+			err := n.stateExchange(context.WithoutCancel(ctx), p)
+			n.mu.Lock()
+			p.statePulling, p.needState = false, p.needState || err != nil
+			p.stateAfter = time.Now().Add(stateRetry)
+			n.mu.Unlock()
+			if err != nil {
+				n.log().Warn("sessions, audit and history of the peer not received, will retry", "err", err)
 			}
 		}(p)
 	}
@@ -1048,7 +1072,8 @@ func (n *Node) maybeFailback(ctx context.Context, mySeq uint64) {
 // Failback hands the primary role back to the preferred primary.
 func (n *Node) Failback(ctx context.Context) error { return n.failback(ctx, 10*time.Second) }
 
-// failback waits up to wait for the target to have every change.
+// failback waits up to wait for the writes in progress and for the target to
+// have every change.
 func (n *Node) failback(ctx context.Context, wait time.Duration) error {
 	n.mu.Lock()
 	if n.role != proto.RolePrimary {
@@ -1076,12 +1101,17 @@ func (n *Node) failback(ctx context.Context, wait time.Duration) error {
 		n.handingOff = false
 		n.mu.Unlock()
 	}()
+	deadline := time.Now().Add(wait)
 	// New writes are refused (handingOff); let those in progress commit.
-	n.writeMu.Lock()
-	n.writeMu.Unlock() //nolint:staticcheck // empty critical section: waits for writers
+	for !n.writeMu.TryLock() {
+		if time.Now().After(deadline) {
+			return errors.New("une modification de la configuration est toujours en cours")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	n.writeMu.Unlock() // nothing to do under it: it waited for the writers
 	// Wait for the target to have everything.
 	lastEpoch, seq := n.position(ctx)
-	deadline := time.Now().Add(wait)
 	for {
 		n.mu.Lock()
 		acked := target.acked
@@ -1228,7 +1258,7 @@ func (n *Node) dhcpPolicy() (owns func(string, uint32) bool, serves func(byte) b
 
 // exchangePending reports whether this node may not know all the leases
 // yet (n.mu held): before the first heartbeat round (peers unknown), or
-// while a live compatible peer waits for its full lease/state exchange.
+// while a live compatible peer waits for its full lease exchange.
 func (n *Node) exchangePending() bool {
 	if len(n.peers) > 0 && !n.heardRound {
 		return true

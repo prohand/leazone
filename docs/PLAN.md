@@ -349,7 +349,7 @@ Les modifs faites pendant la panne sont sur le primaire actuel, donc **reçues**
 - Baux, sessions, anti-rejeu TOTP, compteurs passkeys, codes de secours utilisés, verrous de connexion, audit.
 - Envoi par lots toutes les 100 ms (sauf nouveau bail : immédiat, avant ACK).
 - Fusion : horloge logique hybride (HLC) par ligne, la plus récente gagne ; règles spéciales (max, union) indiquées au § 3.
-- Au retour d'un nœud : échange complet de l'état avant de servir le DHCP « partenaire ».
+- Au retour d'un nœud : échange complet des baux (par pages ; le reste de l’état à part) avant de servir le DHCP « partenaire ».
 
 ### 8.8 IP virtuelle (VIP)
 - Suit le rôle primaire. Mode par défaut **ARP gratuit** : ajout de l'IP sur l'interface (`NET_ADMIN`) + 3 GARP (`NET_RAW`). Retrait à la rétrogradation.

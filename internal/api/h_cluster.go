@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 
@@ -35,9 +36,27 @@ func (b *bufferedWriter) Header() http.Header         { return b.h }
 func (b *bufferedWriter) Write(p []byte) (int, error) { return b.body.Write(p) }
 func (b *bufferedWriter) WriteHeader(code int)        { b.status = code }
 
+// failedReader ends a body read before its handler: its error, if any.
+type failedReader struct{ err error }
+
+func (f failedReader) Read([]byte) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	return 0, io.EOF
+}
+
 // clusterWrite runs a config change on the primary only, and answers once
 // the change is safe (applied by the secondary or committed at the witness).
 func (s *Server) clusterWrite(w http.ResponseWriter, r *http.Request, h http.HandlerFunc) {
+	// The whole body first: a client that sends it slowly must not hold the
+	// role change below.
+	limit := int64(maxBody)
+	if r.URL.Path == "/api/v1/restore" {
+		limit = maxBackup + 4096
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(raw), failedReader{err}))
 	// The node stays primary (and journaling) until the handler has
 	// committed: a role change waits for it.
 	done, err := s.cluster.BeginWrite()

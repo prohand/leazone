@@ -23,6 +23,7 @@ import (
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/cluster"
+	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/notify"
 	"gopkg.in/yaml.v3"
@@ -75,6 +76,53 @@ func (h *harness) secondary() {
 		h.t.Fatal(err)
 	}
 	h.srv.cluster = n
+}
+
+// The body of a change is read before the node is kept primary for it: a
+// client that sends it slowly holds no failback. What the handler gets is
+// unchanged, an interrupted body included.
+func TestBodyReadBeforeClusterWrite(t *testing.T) {
+	h := newHarness(t, nil)
+	rs, err := repl.Open(context.Background(), h.srv.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := cluster.New(cluster.Deps{Config: &config.Config{NodeName: "n1", ClusterKey: strings.Repeat("k3y-", 11)}, DB: h.srv.db,
+		Repl: rs, NodeID: "node-test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), ConfigApplied: func(context.Context) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminClient(t, h) // an account: the node has a configuration
+	if err := n.Promote(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.cluster = n
+	for _, end := range []error{io.EOF, io.ErrUnexpectedEOF} {
+		pr, pw := io.Pipe()
+		started, done := make(chan string), make(chan struct{})
+		go func() {
+			h.srv.clusterWrite(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/v1/me/password", pr), func(_ http.ResponseWriter, r *http.Request) {
+				b, err := io.ReadAll(r.Body)
+				if (err == nil) != (end == io.EOF) {
+					t.Errorf("end of the body: %v, want %v", err, end)
+				}
+				started <- string(b)
+			})
+			close(done)
+		}()
+		_, _ = pw.Write([]byte(`{"a"`))
+		select {
+		case <-started:
+			t.Fatal("handler started before the end of the body")
+		case <-time.After(50 * time.Millisecond):
+		}
+		_, _ = pw.Write([]byte(`:1}`))
+		pw.CloseWithError(end)
+		if got := <-started; got != `{"a":1}` {
+			t.Fatalf("body %q", got)
+		}
+		<-done
+	}
 }
 
 // A secondary refuses the configuration changes with a problem document, but

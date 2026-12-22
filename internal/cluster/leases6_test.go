@@ -109,7 +109,7 @@ func TestLeases6WaitForScopes(t *testing.T) {
 	if l := n.d.DHCP6.Leases(); len(l) != 2 {
 		t.Fatalf("leases %+v", l)
 	}
-	out, _ := n.hAllLeases6(nil)
+	out, _ := n.hAllLeases6(httptest.NewRequest(http.MethodGet, "/cluster/v1/leases6", nil))
 	if got := out.([]proto.LeaseUpdate6); len(got) != 2 || got[0].Owner != "id-a" || got[0].HLC != 5 {
 		t.Fatalf("leases sent %+v", got)
 	}

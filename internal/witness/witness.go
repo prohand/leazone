@@ -159,6 +159,20 @@ func (st *persisted) newEpoch(r proto.LeaseRequest) uint64 {
 	return e + 1
 }
 
+// plausible reports whether the positions of a request can be real: an epoch
+// grows by one at each election and a seq by one at each change. A made-up one
+// recorded here would shut out every node, or leave no epoch above it. The
+// first request a witness gets (new, or state file lost) sets the start.
+func (st *persisted) plausible(r proto.LeaseRequest) bool {
+	top := r.TopEpoch()
+	if r.Seq > proto.MaxPosition || r.ToSeq > proto.MaxPosition || top > proto.MaxPosition {
+		return false
+	}
+	return *st == (persisted{}) || proto.PlausibleEpoch(top, max(st.Epoch, st.CommittedEpoch))
+}
+
+const implausible = "numéro de mandat ou de modification anormal"
+
 // Renew extends the lease of the current primary and records its last
 // committed change.
 func (w *Witness) Renew(r proto.LeaseRequest) proto.LeaseResponse {
@@ -166,6 +180,9 @@ func (w *Witness) Renew(r proto.LeaseRequest) proto.LeaseResponse {
 	defer w.mu.Unlock()
 	if r.NodeID != w.st.PrimaryID || r.Epoch != w.st.Epoch {
 		return w.resp(false, "ce nœud n'est plus le primaire")
+	}
+	if !w.st.plausible(r) {
+		return w.resp(false, implausible)
 	}
 	next := w.st
 	next.raise(r.LastEpoch, r.Seq)
@@ -183,6 +200,9 @@ func (w *Witness) Acquire(r proto.LeaseRequest) proto.LeaseResponse {
 	now := w.now()
 	if w.st.PrimaryID != "" && w.st.PrimaryID != r.NodeID && now.Before(w.expires) {
 		return w.resp(false, "le primaire actuel ("+w.st.PrimaryName+") est toujours en vie")
+	}
+	if !w.st.plausible(r) {
+		return w.resp(false, implausible)
 	}
 	if w.st.behind(r.LastEpoch, r.Seq) {
 		return w.resp(false, "ce nœud n'a pas toutes les modifications validées : il ne peut pas devenir primaire")
@@ -205,6 +225,9 @@ func (w *Witness) Transfer(r proto.LeaseRequest) proto.LeaseResponse {
 	defer w.mu.Unlock()
 	if r.NodeID != w.st.PrimaryID || r.Epoch != w.st.Epoch {
 		return w.resp(false, "seul le primaire actuel peut céder son rôle")
+	}
+	if !w.st.plausible(r) {
+		return w.resp(false, implausible)
 	}
 	if r.ToSeq < w.st.Committed || r.ToSeq < r.Seq {
 		return w.resp(false, "le nœud cible n'est pas à jour")

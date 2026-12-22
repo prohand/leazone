@@ -434,7 +434,7 @@ func (n *Node) ReapplyAll(ctx context.Context) (int, error) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if err := n.doLong(cctx, http.MethodPost, primary.addr+"/cluster/v1/reapply-batch", changes, nil); err != nil {
+	if _, err := n.doLong(cctx, http.MethodPost, primary.addr+"/cluster/v1/reapply-batch", changes, nil); err != nil {
 		return 0, err
 	}
 	if err := n.d.Repl.MarkReapplied(ctx, ids); err != nil {

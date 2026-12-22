@@ -23,6 +23,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1161,47 +1162,107 @@ var rowTime = map[string]string{"login_guard": "updated_at", "webauthn_usage": "
 // tombstoneKeep is how long deletions are remembered for a full exchange.
 const tombstoneKeep = 30 * 24 * time.Hour
 
-// FullState returns every state row (initial exchange after a (re)join),
-// then the deletions made here (op "delete" with the time "_deletedAt"),
-// so that the peer drops the rows deleted while it was away.
-func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
-	var out []proto.StateRow
-	names := make([]string, 0, len(s.state))
-	for n := range s.state {
-		names = append(names, n)
+// StatePage returns state rows for a full exchange (after a (re)join), of
+// about size bytes at most once encoded (at least one row), from the cursor of
+// the page before ("" for the first). The next cursor is empty at the end.
+//
+// The rows of the sessions and of the other small tables come first, then the
+// deletions made here (op "delete" with the time "_deletedAt"), so that the
+// peer drops the rows deleted while it was away, then the audit log and the
+// history, whose size has no limit. The cursor is a table and a rowid: a row
+// written meanwhile is after it, or shipped by the outbox.
+func (s *Store) StatePage(ctx context.Context, cursor string, size int) (out []proto.StateRow, next string, err error) {
+	var order []string
+	for _, n := range StateTables {
+		if !localDeletes[n] {
+			order = append(order, n)
+		}
 	}
-	sort.Strings(names)
-	for _, n := range names {
-		rows, err := s.dump(ctx, s.db, s.state[n])
+	order = append(order, tombstones, "audit_log", "history")
+	from, at := 0, int64(0)
+	if cursor == "" {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < ?`, time.Now().Add(-tombstoneKeep).UnixMilli()); err != nil {
+			return nil, "", err
+		}
+	} else {
+		name, id, _ := strings.Cut(cursor, ":")
+		if from = slices.Index(order, name); from < 0 {
+			return nil, "", fmt.Errorf("unknown page %q", cursor)
+		}
+		if at, err = strconv.ParseInt(id, 10, 64); err != nil {
+			return nil, "", fmt.Errorf("unknown page %q", cursor)
+		}
+	}
+	out = []proto.StateRow{}
+	left := size
+	for ; from < len(order); from, at = from+1, 0 {
+		full, last, err := s.statePart(ctx, order[from], at, &left, &out)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		for _, r := range rows {
-			out = append(out, proto.StateRow{Table: n, Op: "upsert", Row: r})
+		if full {
+			return out, fmt.Sprintf("%s:%d", order[from], last), nil
 		}
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < ?`, time.Now().Add(-tombstoneKeep).UnixMilli()); err != nil {
-		return nil, err
+	return out, "", nil
+}
+
+const tombstones = "state_tombstones"
+
+// statePart adds to out the rows of one table after the rowid at, while they
+// fit in left bytes. When full, last is the rowid of the last row taken.
+func (s *Store) statePart(ctx context.Context, name string, at int64, left *int, out *[]proto.StateRow) (full bool, last int64, err error) {
+	// The rowid is an INTEGER PRIMARY KEY or stable while the database is open.
+	q := `SELECT rowid, tbl, pk, at FROM state_tombstones WHERE rowid > ? ORDER BY rowid`
+	if name != tombstones {
+		q = fmt.Sprintf(`SELECT NEW.rowid, %s FROM %s AS NEW WHERE NEW.rowid > ? ORDER BY NEW.rowid`, s.state[name].rowJSON("NEW"), name)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT tbl, pk, at FROM state_tombstones ORDER BY tbl, pk`)
+	last = at
+	rows, err := s.db.QueryContext(ctx, q, at)
 	if err != nil {
-		return nil, err
+		return false, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var tbl, pk string
-		var at int64
-		if err := rows.Scan(&tbl, &pk, &at); err != nil {
-			return nil, err
+		var id int64
+		r := proto.StateRow{Table: name, Op: "upsert"}
+		if name == tombstones {
+			var pk string
+			var del int64
+			if err := rows.Scan(&id, &r.Table, &pk, &del); err != nil {
+				return false, 0, err
+			}
+			t := s.state[r.Table]
+			if t == nil || unionTables[r.Table] || localDeletes[r.Table] {
+				continue
+			}
+			b, _ := json.Marshal(map[string]any{t.pk: pk, "_deletedAt": del})
+			r.Op, r.Row = "delete", string(b)
+		} else if err := rows.Scan(&id, &r.Row); err != nil {
+			return false, 0, err
 		}
-		t := s.state[tbl]
-		if t == nil || unionTables[tbl] || localDeletes[tbl] {
-			continue
+		b, err := json.Marshal(r)
+		if err != nil {
+			return false, 0, err
 		}
-		b, _ := json.Marshal(map[string]any{t.pk: pk, "_deletedAt": at})
-		out = append(out, proto.StateRow{Table: tbl, Op: "delete", Row: string(b)})
+		if *left -= len(b) + 1; *left < 0 && len(*out) > 0 {
+			return true, last, nil
+		}
+		*out, last = append(*out, r), id
 	}
-	return out, rows.Err()
+	return false, 0, rows.Err()
+}
+
+// maxFullState bounds a full state sent at once (an answer is read up to
+// 256 MiB).
+const maxFullState = 192 << 20
+
+// FullState returns the state in one piece, for a peer of an older version
+// that does not ask for pages. What is over maxFullState (end of the audit log
+// and history) is left out: the peer would get nothing at all.
+func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
+	rows, _, err := s.StatePage(ctx, "", maxFullState)
+	return rows, err
 }
 
 // ApplyFullState merges the full state of the peer (FullState). Unlike
@@ -1210,12 +1271,26 @@ func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
 // removes the row here unless it was written again afterwards. The union
 // tables (anti-replay) keep every row.
 func (s *Store) ApplyFullState(ctx context.Context, rows []proto.StateRow) error {
-	known, err := s.knownRows(ctx)
+	apply, err := s.FullStateMerger(ctx)
 	if err != nil {
 		return err
 	}
+	return apply(ctx, rows)
+}
+
+// FullStateMerger returns ApplyFullState for the pages of one exchange: what
+// is already here is read once.
+func (s *Store) FullStateMerger(ctx context.Context) (func(context.Context, []proto.StateRow) error, error) {
+	known, err := s.knownRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, rows []proto.StateRow) error { return s.applyFullState(ctx, rows, known) }, nil
+}
+
+func (s *Store) applyFullState(ctx context.Context, rows []proto.StateRow, known func(proto.StateRow) bool) error {
 	var keep []proto.StateRow
-	err = func() error {
+	err := func() error {
 		for _, r := range rows {
 			if known(r) {
 				continue
