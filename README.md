@@ -247,7 +247,8 @@ Protections contre les abus (sans réglage) :
   jamais limité ;
 - au plus 1000 requêtes récursives en cours (100 par client, 500 par réseau IPv6 /64), au-delà SERVFAIL ; les 250
   dernières places sont réservées aux clients qui ont moins de 10 requêtes en attente ;
-- au plus 512 connexions TCP (32 par adresse).
+- au plus 512 connexions TCP (32 par adresse) ;
+- une requête sans le bit RD (récursion demandée) ne reçoit que les noms des zones locales, sinon REFUSED.
 
 ### 2. Zones
 
@@ -359,6 +360,10 @@ les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur
 - Fonctionne avec la validation DNSSEC (module DNSSEC). Une délégation dans une zone locale reste une simple
   référence (les serveurs racine ne la connaissent pas).
 - *Vider le cache* (tout) oublie aussi les délégations apprises.
+- Les noms privés (inverses des adresses privées, `.local`, `.internal`, `home.arpa`…) ne sortent pas : sans zone locale
+  ni redirecteur conditionnel, Leazone répond qu'ils n'existent pas.
+- Un domaine public délégué à un serveur de noms à une **adresse privée** n'est pas résolu (n'importe quel domaine pourrait
+  sinon faire interroger votre réseau) : ajoutez un redirecteur conditionnel vers ce serveur.
 
 ### 4. Cache
 

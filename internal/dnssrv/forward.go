@@ -218,23 +218,62 @@ func (u *upstream) exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 			c.Net = "tcp"
 			r, _, err = c.ExchangeContext(ctx, q, addr)
 		}
-		return r, err
+		return checkAnswer(q, r, err)
 	case dnsconf.ProtoTCP:
 		c := &dns.Client{Net: "tcp", Timeout: tryTimeout}
 		r, _, err := c.ExchangeContext(ctx, q, addr)
-		return r, err
+		return checkAnswer(q, r, err)
 	case dnsconf.ProtoDoT:
-		return u.exchangeDoT(ctx, q, addr)
+		r, err := u.exchangeDoT(ctx, q, addr)
+		return checkAnswer(q, r, err)
 	case dnsconf.ProtoDoH:
-		return u.exchangeDoH(ctx, q)
+		r, err := u.exchangeDoH(ctx, q)
+		return checkAnswer(q, r, err)
 	}
 	return nil, fmt.Errorf("protocole inconnu %q", u.cfg.Protocol)
+}
+
+// answersTo tells whether r is an answer to q: same id, same question. An
+// error without its question (some servers leave it out) is one too.
+func answersTo(q, r *dns.Msg) bool {
+	if r.Id != q.Id || !r.Response {
+		return false
+	}
+	if len(r.Question) == 0 {
+		return r.Rcode != dns.RcodeSuccess && r.Rcode != dns.RcodeNameError
+	}
+	a, b := q.Question[0], r.Question[0]
+	return len(r.Question) == 1 && a.Qtype == b.Qtype && a.Qclass == b.Qclass && strings.EqualFold(a.Name, b.Name)
+}
+
+func checkAnswer(q, r *dns.Msg, err error) (*dns.Msg, error) {
+	if err != nil {
+		return nil, err
+	}
+	if !answersTo(q, r) {
+		return nil, errors.New("réponse à une autre question")
+	}
+	if r.Rcode > 0xF {
+		// Extended codes (RFC 6891) are errors of the exchange, not answers
+		// for the client. It might read the low bits only: NOERROR.
+		return nil, fmt.Errorf("réponse %s", dns.RcodeToString[r.Rcode])
+	}
+	return r, nil
 }
 
 // exchangeUDPTwice sends a query over UDP, and again after udpResend: one lost
 // packet must not make the only forwarder fail. The socket and the id do not
 // change, so a late answer to the first copy is still good.
 func exchangeUDPTwice(ctx context.Context, c *dns.Client, q *dns.Msg, addr string) (*dns.Msg, error) {
+	return exchangeUDPLoop(ctx, c, q, addr, udpResend)
+}
+
+// exchangeUDPOnce sends a query over UDP and waits for its answer.
+func exchangeUDPOnce(ctx context.Context, c *dns.Client, q *dns.Msg, addr string) (*dns.Msg, error) {
+	return exchangeUDPLoop(ctx, c, q, addr, 0)
+}
+
+func exchangeUDPLoop(ctx context.Context, c *dns.Client, q *dns.Msg, addr string, resend time.Duration) (*dns.Msg, error) {
 	conn, err := c.DialContext(ctx, addr)
 	if err != nil {
 		return nil, err
@@ -246,17 +285,19 @@ func exchangeUDPTwice(ctx context.Context, c *dns.Client, q *dns.Msg, addr strin
 		end = time.Now().Add(c.Timeout)
 	}
 	_ = conn.SetWriteDeadline(end)
-	for resent := false; ; resent = true {
+	for resent := resend == 0; ; resent = true {
 		if err := conn.WriteMsg(q); err != nil {
 			return nil, err
 		}
 		until := end
-		if t := time.Now().Add(udpResend); !resent && t.Before(end) {
+		if t := time.Now().Add(resend); !resent && t.Before(end) {
 			until = t
 		}
 		_ = conn.SetReadDeadline(until)
 		r, err := conn.ReadMsg()
-		for err == nil && r.Id != q.Id { // not the answer: a forged one, maybe
+		// Anything else is not the answer: a forged one, maybe, for another of
+		// the queries running. An unreadable one has no question to compare.
+		for err == nil && !answersTo(q, r) || err != nil && r != nil && r.Id != q.Id {
 			r, err = conn.ReadMsg()
 		}
 		var ne net.Error

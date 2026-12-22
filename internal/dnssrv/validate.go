@@ -107,7 +107,7 @@ func (v *validator) fetch(ctx context.Context, name string, qtype uint16) (*dns.
 	if err != nil {
 		if errors.Is(err, errBusy) || errors.Is(err, errLimited) {
 			s.local = true
-		} else if ctx.Err() != nil {
+		} else if errors.Is(err, errQueryBudget) || ctx.Err() != nil {
 			s.stop()
 		} else {
 			s.failed = true

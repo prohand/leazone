@@ -142,6 +142,7 @@ type authResult struct {
 	cnameOut   string // CNAME target outside local zones that still needs resolving
 	authorized bool
 	referral   bool // msg is a referral to a delegated sub-zone
+	delegated  bool // cnameOut is in a sub-zone delegated by a local zone
 	expired    bool // the name is in a secondary zone without usable content
 }
 
@@ -174,7 +175,7 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 				ref.Authoritative = false
 				return authResult{msg: ref, authorized: true, referral: true}
 			}
-			return authResult{msg: m, cnameOut: name, authorized: true}
+			return authResult{msg: m, cnameOut: name, delegated: true, authorized: true}
 		}
 		// A DNAME above the name (only in secondary zones) redirects it.
 		if d := z.dname(name); d != nil {

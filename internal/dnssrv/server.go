@@ -140,6 +140,8 @@ type Engine struct {
 	// Lines that any query can cause.
 	resolveLog, bogusLog logGate
 
+	own atomic.Pointer[map[netip.Addr]bool] // addresses listened on
+
 	// Dynamic updates: TSIG keys, signatures seen, what applies them.
 	tsig    tsigState
 	updater Updater
@@ -239,8 +241,9 @@ func (e *Engine) countClient(client netip.Addr, scarce bool) (free func(), ok bo
 // has too many queries waiting.
 type recursionSlot struct {
 	client  netip.Addr
-	tool    bool   // query of the lookup tool
-	release func() // nil = not taken
+	tool    bool         // query of the lookup tool
+	release func()       // nil = not taken
+	queries atomic.Int64 // left for the recursive resolver
 }
 
 type recursionSlotKey struct{}
@@ -300,6 +303,7 @@ func New(log *slog.Logger, port int) *Engine {
 		upstream: make(chan struct{}, maxInflight),
 		lookups:  make(chan struct{}, maxToolLookups),
 		perCli:   map[netip.Addr]int{}, perNet: map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
+	e.iter.own = e.listensOn
 	e.anchors, _ = ParseAnchors(RootAnchors)
 	e.st.Store(&state{zones: &zoneSet{zones: map[string]*zoneData{}}, fwd: &forwarders{}})
 	return e
@@ -520,15 +524,20 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	ctx = withStaleTimer(ctx)
 	slot := &recursionSlot{client: client}
 	slot.tool, _ = ctx.Value(toolKey{}).(bool)
+	slot.queries.Store(maxClientQueries)
 	ctx = context.WithValue(ctx, recursionSlotKey{}, slot)
 	defer slot.giveBack()
 	zones := st.zonesFor(client)
-	recurse := e.mayRecurse(st, client)
+	// Without the RD bit, nothing is asked elsewhere: neither our own
+	// iterative queries, sent back to us by a delegation, nor the servers of
+	// others start a resolution here.
+	mayRecurse := e.mayRecurse(st, client)
+	recurse := mayRecurse && r.RecursionDesired
 
 	// 1. Local zones answer everyone. A delegation inside a local zone is
 	// only a referral for clients that may not recurse (or when no forwarder
 	// serves it): the others get it resolved like any recursive query.
-	res := zones.answer(q.Name, q.Qtype, !recurse)
+	res := zones.answer(q.Name, q.Qtype, !mayRecurse)
 	if res.authorized && !(res.referral && recurse && st.upstreamFor(q.Name, true)) {
 		if res.expired {
 			e.failed.Add(1)
@@ -543,7 +552,9 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		if do {
 			zones.addDNSSEC(m, q.Name, q.Qtype)
 		}
-		if res.cnameOut == "" || !recurse {
+		// The target may be in a sub-zone delegated by a local zone: the root
+		// servers do not know it (see upstreamFor).
+		if res.cnameOut == "" || !recurse || res.delegated && !st.upstreamFor(res.cnameOut, true) {
 			return finish(SourceLocal)
 		}
 		// A local CNAME points outside: resolve the target like a recursive
@@ -574,7 +585,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	if !recurse {
 		e.refused.Add(1)
 		m.Rcode = dns.RcodeRefused
-		m.RecursionAvailable = false
+		m.RecursionAvailable = mayRecurse
 		return finish(SourceRefused)
 	}
 
@@ -634,6 +645,8 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 	v := e.validator.Load()
 	if len(st.fwd.pickConditional(q.Name)) > 0 {
 		v = nil
+	} else if zone := privateZone(q.Name); st.recursive && zone != "" {
+		return emptyZone(q, zone), false, SourceLocal, nil, nil
 	}
 	cd := clientCD
 	if v != nil {
@@ -1156,6 +1169,11 @@ func (e *Engine) SetListeners(addrs []ListenAddr) {
 		}
 		want[a.IP.String()] = a
 	}
+	own := map[netip.Addr]bool{}
+	for _, a := range want {
+		own[a.IP.Unmap()] = true
+	}
+	e.own.Store(&own)
 	for ip, l := range e.listeners {
 		if _, ok := want[ip]; !ok {
 			l.stop()
@@ -1172,6 +1190,12 @@ func (e *Engine) SetListeners(addrs []ListenAddr) {
 		e.listeners[ip] = l
 		e.start(l)
 	}
+}
+
+// listensOn tells whether a is an address of this server.
+func (e *Engine) listensOn(a netip.Addr) bool {
+	own := e.own.Load()
+	return own != nil && (*own)[a]
 }
 
 // Retry restarts listeners whose bind failed (port freed, address back...).
