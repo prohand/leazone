@@ -130,13 +130,15 @@ type Engine struct {
 	inflight chan struct{}
 	clientMu sync.Mutex
 	perCli   map[netip.Addr]int
-	upstream chan struct{} // resolutions running, those no client waits for included
+	perNet   map[netip.Addr]int // by IPv6 /64
+	lookups  chan struct{}      // of the lookup tool
+	upstream chan struct{}      // resolutions running, those no client waits for included
 	tcp      *connLimits
 
 	probing atomic.Bool // a ProbeForwarders call is running
 
-	// Resolution failures are logged at most every resolveLogEvery.
-	resolveLogAt, resolveLogSkip atomic.Int64
+	// Lines that any query can cause.
+	resolveLog, bogusLog logGate
 
 	// Dynamic updates: TSIG keys, signatures seen, what applies them.
 	tsig    tsigState
@@ -161,6 +163,19 @@ const (
 	// and per client: beyond, SERVFAIL at once.
 	maxInflight       = 1000
 	maxInflightClient = 100
+	// An IPv6 host has as many addresses as it wants in its /64: they cannot
+	// take more than half of the slots.
+	maxInflightNet = 500
+	// From this many slots taken on, those left are for the clients with few
+	// queries waiting (reservedFor at most), and no expired answer is
+	// refreshed.
+	reserveFrom = maxInflight * 3 / 4
+	reservedFor = 10
+	// Lookups of the test tool, all users together. They never count for the
+	// client whose view they take.
+	maxToolLookups = 20
+	// Aliases of one answer looked up in the block lists.
+	maxFilteredCNAMEs = 16
 )
 
 // rrlKey is the source network a client is limited with.
@@ -180,21 +195,42 @@ func (e *Engine) acquireRecursion(client netip.Addr) (release func(), ok bool) {
 	default:
 		return nil, false
 	}
-	e.clientMu.Lock()
-	if e.perCli[client] >= maxInflightClient {
-		e.clientMu.Unlock()
+	free, ok := e.countClient(client, len(e.inflight) > reserveFrom)
+	if !ok {
 		<-e.inflight
 		return nil, false
 	}
+	return func() {
+		free()
+		<-e.inflight
+	}, true
+}
+
+// countClient counts one more resolution for client, unless it has too many;
+// scarce: few slots are left.
+func (e *Engine) countClient(client netip.Addr, scarce bool) (free func(), ok bool) {
+	network := clientKey(client)
+	e.clientMu.Lock()
+	defer e.clientMu.Unlock()
+	n := e.perCli[client]
+	if n >= maxInflightClient || scarce && n >= reservedFor || network != client && e.perNet[network] >= maxInflightNet {
+		return nil, false
+	}
 	e.perCli[client]++
-	e.clientMu.Unlock()
+	if network != client {
+		e.perNet[network]++
+	}
 	return func() {
 		e.clientMu.Lock()
+		defer e.clientMu.Unlock()
 		if e.perCli[client]--; e.perCli[client] <= 0 {
 			delete(e.perCli, client)
 		}
-		e.clientMu.Unlock()
-		<-e.inflight
+		if network != client {
+			if e.perNet[network]--; e.perNet[network] <= 0 {
+				delete(e.perNet, network)
+			}
+		}
 	}, true
 }
 
@@ -203,10 +239,13 @@ func (e *Engine) acquireRecursion(client netip.Addr) (release func(), ok bool) {
 // has too many queries waiting.
 type recursionSlot struct {
 	client  netip.Addr
+	tool    bool   // query of the lookup tool
 	release func() // nil = not taken
 }
 
 type recursionSlotKey struct{}
+
+type toolKey struct{} // context of a query of the lookup tool
 
 // takeSlot takes the slot of the query of ctx, once for all its lookups.
 func (e *Engine) takeSlot(ctx context.Context) bool {
@@ -214,9 +253,38 @@ func (e *Engine) takeSlot(ctx context.Context) bool {
 	if s == nil || s.release != nil {
 		return true
 	}
-	release, ok := e.acquireRecursion(s.client)
+	acquire := func() (func(), bool) { return e.acquireRecursion(s.client) }
+	if s.tool {
+		acquire = e.acquireLookup
+	}
+	release, ok := acquire()
 	s.release = release
 	return ok
+}
+
+// acquireLookup takes a slot for a query of the lookup tool.
+func (e *Engine) acquireLookup() (release func(), ok bool) {
+	select {
+	case e.lookups <- struct{}{}:
+		return func() { <-e.lookups }, true
+	default:
+		return nil, false
+	}
+}
+
+// countRefresh counts a resolution that may go on after the answer to the
+// query of ctx (an expired answer was given instead).
+func (e *Engine) countRefresh(ctx context.Context) (free func(), ok bool) {
+	s, _ := ctx.Value(recursionSlotKey{}).(*recursionSlot)
+	switch {
+	case len(e.upstream) > reserveFrom:
+		return nil, false
+	case s == nil:
+		return func() {}, true
+	case s.tool:
+		return e.acquireLookup()
+	}
+	return e.countClient(s.client, false)
 }
 
 func (s *recursionSlot) giveBack() {
@@ -230,7 +298,8 @@ func New(log *slog.Logger, port int) *Engine {
 	e := &Engine{log: log, port: port, cache: newCache(), iter: newIterator(), listeners: map[string]*listener{}, sigs: newSigCache(),
 		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), xfrRate: ratelimit.New[netip.Addr](transferRate, transferBurst, 4096), inflight: make(chan struct{}, maxInflight),
 		upstream: make(chan struct{}, maxInflight),
-		perCli:   map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
+		lookups:  make(chan struct{}, maxToolLookups),
+		perCli:   map[netip.Addr]int{}, perNet: map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
 	e.anchors, _ = ParseAnchors(RootAnchors)
 	e.st.Store(&state{zones: &zoneSet{zones: map[string]*zoneData{}}, fwd: &forwarders{}})
 	return e
@@ -314,7 +383,7 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 	} else if v := e.validator.Load(); v == nil || len(changed) > 0 || !slices.Equal(v.anchors, e.anchors) {
 		// Otherwise the keys and verdicts already checked are kept.
 		v := newValidator(e.anchors, func(ctx context.Context, name string, qtype uint16) (*dns.Msg, error) {
-			m, _, err := e.forward(ctx, dns.Question{Name: name, Qtype: qtype, Qclass: dns.ClassINET}, true, true)
+			m, _, _, err := e.forward(ctx, dns.Question{Name: name, Qtype: qtype, Qclass: dns.ClassINET}, true, true)
 			return m, err
 		})
 		v.distrust = func(q dns.Question) { e.cache.distrust(q, true, true) }
@@ -367,12 +436,12 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 			if rr.Header().Rrtype == dns.TypeRRSIG {
 				continue
 			}
-			qi.Answer = strings.TrimSpace(strings.TrimPrefix(rr.String(), rr.Header().String()))
+			qi.Answer = shortValue(rr)
 			if rr.Header().Rrtype != r.Question[0].Qtype {
 				qi.Answer = dns.TypeToString[rr.Header().Rrtype] + " " + qi.Answer
 			}
 			if len(qi.Answer) > 120 {
-				qi.Answer = qi.Answer[:120]
+				qi.Answer = strings.Clone(qi.Answer[:120])
 			}
 			break
 		}
@@ -450,15 +519,17 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	st := e.st.Load()
 	ctx = withStaleTimer(ctx)
 	slot := &recursionSlot{client: client}
+	slot.tool, _ = ctx.Value(toolKey{}).(bool)
 	ctx = context.WithValue(ctx, recursionSlotKey{}, slot)
 	defer slot.giveBack()
 	zones := st.zonesFor(client)
+	recurse := e.mayRecurse(st, client)
 
 	// 1. Local zones answer everyone. A delegation inside a local zone is
 	// only a referral for clients that may not recurse (or when no forwarder
 	// serves it): the others get it resolved like any recursive query.
-	res := zones.answer(q.Name, q.Qtype, !e.mayRecurse(st, client))
-	if res.authorized && !(res.referral && e.mayRecurse(st, client) && st.upstreamFor(q.Name, true)) {
+	res := zones.answer(q.Name, q.Qtype, !recurse)
+	if res.authorized && !(res.referral && recurse && st.upstreamFor(q.Name, true)) {
 		if res.expired {
 			e.failed.Add(1)
 			m.Rcode = dns.RcodeServerFailure
@@ -472,7 +543,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		if do {
 			zones.addDNSSEC(m, q.Name, q.Qtype)
 		}
-		if res.cnameOut == "" || !e.mayRecurse(st, client) {
+		if res.cnameOut == "" || !recurse {
 			return finish(SourceLocal)
 		}
 		// A local CNAME points outside: resolve the target like a recursive
@@ -500,7 +571,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	}
 
 	// 2. Recursion is limited to the allowed networks.
-	if !e.mayRecurse(st, client) {
+	if !recurse {
 		e.refused.Add(1)
 		m.Rcode = dns.RcodeRefused
 		m.RecursionAvailable = false
@@ -568,28 +639,43 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 	if v != nil {
 		cd = true // get the signed data even if the forwarder finds it bogus
 	}
-	up, src, err = e.forward(ctx, q, do || v != nil, cd)
+	var held *heldMsg
+	up, held, src, err = e.forward(ctx, q, do || v != nil, cd)
 	if err != nil {
 		return nil, false, SourceError, nil, err
 	}
 	// An expired answer goes through the same checks as any other: a name
 	// blocked since, or signatures expired since, are not served.
 	if v != nil && !clientCD {
-		status, why := v.checkCached(ctx, q, up)
+		if up.Rcode != dns.RcodeSuccess && up.Rcode != dns.RcodeNameError {
+			up.Answer, up.Ns = nil, nil // an error: its records are not checked
+		}
+		status, why := v.checkCached(ctx, q, up, held)
 		if status == vBogus {
 			e.bogus.Add(1)
-			e.log.Info("DNSSEC: bogus answer", "name", q.Name, "type", dns.TypeToString[q.Qtype], "reason", why)
+			if n, ok := e.bogusLog.pass(); ok {
+				e.log.Info("DNSSEC: bogus answer", "name", q.Name, "type", dns.TypeToString[q.Qtype], "reason", why, "similar_not_logged", n)
+			}
 			m.Answer, m.Ns, m.Extra = nil, nil, nil
 			m.Rcode = dns.RcodeServerFailure
 			m.Authoritative, m.AuthenticatedData = false, false
-			return nil, false, SourceError, &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeDNSBogus, ExtraText: why}, nil
+			code := dns.ExtendedErrorCodeDNSBogus
+			if why == errValidation.Error() { // nothing proven wrong
+				code = dns.ExtendedErrorCodeDNSSECIndeterminate
+			}
+			return nil, false, SourceError, &dns.EDNS0_EDE{InfoCode: code, ExtraText: why}, nil
 		}
 		secure = status == vSecure
 	}
 	if e.blocker != nil && !allowed {
 		// CNAME cloaking: a tracker hidden behind a CNAME is blocked too.
+		seen := map[string]bool{}
 		for _, rr := range up.Answer {
-			if c, ok := rr.(*dns.CNAME); ok {
+			if c, ok := rr.(*dns.CNAME); ok && !seen[strings.ToLower(c.Target)] {
+				if len(seen) >= maxFilteredCNAMEs {
+					return nil, false, SourceError, nil, errTooManyCNAMEs
+				}
+				seen[strings.ToLower(c.Target)] = true
 				if blocked, null := e.blocker.Filter(c.Target, client, local, false); blocked {
 					e.blocked.Add(1)
 					return nil, false, SourceBlocked, blockedReply(m, orig, null), nil
@@ -667,6 +753,10 @@ var errBusy = errors.New("trop de résolutions en cours")
 // recursive queries waiting.
 var errLimited = errors.New("trop de requêtes récursives en attente")
 
+// errTooManyCNAMEs is returned for an answer with more aliases than any real
+// chain has.
+var errTooManyCNAMEs = errors.New("trop d'alias dans la réponse")
+
 // unusable reports an upstream answer that an expired one may replace: a
 // SERVFAIL, except when the upstream says that DNSSEC validation failed
 // (extended errors 5 to 12, RFC 8914): that name must fail.
@@ -687,26 +777,34 @@ func unusable(r *dns.Msg) bool {
 
 // forward answers from the cache or the upstreams, merging identical
 // concurrent queries. When the upstreams fail or are slow, an expired cache
-// entry is the answer (SourceStale).
-func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns.Msg, string, error) {
+// entry is the answer (SourceStale). The message returned is a copy of the
+// answer as received.
+func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns.Msg, *heldMsg, string, error) {
 	q.Name = dns.Fqdn(q.Name)
 	// In this order: Load changes the upstreams, then flushes the cache. An
 	// answer of the previous ones is never kept.
 	gen := e.cache.generation()
 	st := e.st.Load()
-	if m := e.cache.get(q, do, cd); m != nil {
-		return m, SourceCache, nil
+	if m, h := e.cache.get(q, do, cd); m != nil {
+		return m, h, SourceCache, nil
 	}
-	stale, wait := e.cache.stale(q, do, cd)
+	stale, old, wait := e.cache.stale(q, do, cd)
 	if stale != nil && wait {
-		return stale, SourceStale, nil
+		return stale, old, SourceStale, nil
 	}
 	if !e.takeSlot(ctx) {
 		if stale != nil {
-			return stale, SourceStale, nil
+			return stale, old, SourceStale, nil
 		}
 		e.limited.Add(1)
-		return nil, "", errLimited
+		return nil, nil, "", errLimited
+	}
+	free := func() {}
+	if stale != nil {
+		var ok bool
+		if free, ok = e.countRefresh(ctx); !ok {
+			return stale, old, SourceStale, nil // refreshed another time
+		}
 	}
 	key := cacheKey(q, do, cd) + "|" + strconv.FormatUint(gen, 10)
 	// The shared call serves every merged caller: it must not stop when
@@ -744,8 +842,9 @@ func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns
 		if unusable(r) {
 			e.cache.refreshFailed(q, do, cd)
 		}
-		e.cache.setIf(gen, q, do, cd, r)
-		return r, nil
+		h := hold(r)
+		e.cache.setIf(gen, q, do, cd, h)
+		return h, nil
 	})
 	var timeout <-chan time.Time // never without an expired answer
 	if stale != nil {
@@ -753,24 +852,40 @@ func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns
 		defer t.Stop()
 		timeout = t.C
 	}
+	// leave stops waiting: the resolution still counts for the client.
+	leave := func() {
+		go func() {
+			<-ch
+			free()
+		}()
+	}
 	var res singleflight.Result
 	select {
 	case res = <-ch:
+		free()
 	case <-timeout:
 		// The next clients do not wait either; a refresh that ends well
 		// replaces the entry.
 		e.cache.refreshFailed(q, do, cd)
-		return stale, SourceStale, nil
+		leave()
+		return stale, old, SourceStale, nil
 	case <-ctx.Done():
-		return nil, "", ctx.Err()
+		if stale == nil {
+			if f, ok := e.countRefresh(ctx); ok {
+				free = f
+			}
+		}
+		leave()
+		return nil, nil, "", ctx.Err()
 	}
-	if stale != nil && (res.Err != nil || unusable(res.Val.(*dns.Msg))) {
-		return stale, SourceStale, nil
+	if stale != nil && (res.Err != nil || unusable(res.Val.(*heldMsg).m)) {
+		return stale, old, SourceStale, nil
 	}
 	if res.Err != nil {
-		return nil, "", res.Err
+		return nil, nil, "", res.Err
 	}
-	return res.Val.(*dns.Msg).Copy(), SourceForwarder, nil
+	h := res.Val.(*heldMsg)
+	return h.m.Copy(), h, SourceForwarder, nil
 }
 
 // logResolveFailure logs a query no upstream answered, with the error of
@@ -780,10 +895,8 @@ func (e *Engine) logResolveFailure(q dns.Question, err error) {
 	if errors.Is(err, errNoForwarder) {
 		return
 	}
-	now := time.Now().UnixNano()
-	last := e.resolveLogAt.Load()
-	if now-last < int64(resolveLogEvery) || !e.resolveLogAt.CompareAndSwap(last, now) {
-		e.resolveLogSkip.Add(1)
+	skipped, ok := e.resolveLog.pass()
+	if !ok {
 		return
 	}
 	msg := "DNS: aucun redirecteur n'a répondu"
@@ -791,10 +904,63 @@ func (e *Engine) logResolveFailure(q dns.Question, err error) {
 		msg = "DNS: résolution récursive impossible"
 	}
 	e.log.Warn(msg, "name", q.Name, "type", dns.TypeToString[q.Qtype],
-		"err", err.Error(), "similar_failures_not_logged", e.resolveLogSkip.Swap(0))
+		"err", err.Error(), "similar_failures_not_logged", skipped)
 }
 
-const resolveLogEvery = 10 * time.Second
+// logGate lets one line through every logEvery: the messages any query can
+// cause must not push the others out of the logs, whose size is bounded.
+type logGate struct{ last, skipped atomic.Int64 }
+
+const logEvery = 10 * time.Second
+
+// pass tells whether to log a line, and how many were left out since the last.
+func (g *logGate) pass() (skipped int64, ok bool) {
+	now := time.Now().UnixNano()
+	last := g.last.Load()
+	if now-last < int64(logEvery) || !g.last.CompareAndSwap(last, now) {
+		g.skipped.Add(1)
+		return 0, false
+	}
+	return g.skipped.Swap(0), true
+}
+
+// shortValue is the value of a record for the query log: the text of a large
+// one is not made for its first characters.
+func shortValue(rr dns.RR) string {
+	if n := dns.Len(rr); n > 1024 || !printable(rr) {
+		return fmt.Sprintf("(%d octets)", n)
+	}
+	return strings.TrimSpace(strings.TrimPrefix(rr.String(), rr.Header().String()))
+}
+
+// printable tells whether the text of a record is made in a reasonable time:
+// miekg/dns builds long lists of types or parameters in quadratic time.
+func printable(rr dns.RR) bool {
+	const most = 256
+	switch v := rr.(type) {
+	case *dns.NSEC:
+		return len(v.TypeBitMap) <= most
+	case *dns.NSEC3:
+		return len(v.TypeBitMap) <= most
+	case *dns.CSYNC:
+		return len(v.TypeBitMap) <= most
+	case *dns.SVCB:
+		return len(v.Value) <= most
+	case *dns.HTTPS:
+		return len(v.Value) <= most
+	case *dns.HIP:
+		return len(v.RendezvousServers) <= most
+	}
+	return true
+}
+
+// recordText is the text of a record for the lookup tool.
+func recordText(rr dns.RR) string {
+	if !printable(rr) {
+		return rr.Header().String() + shortValue(rr)
+	}
+	return rr.String()
+}
 
 // LookupResult is returned by Lookup (UI test tool).
 type LookupResult struct {
@@ -817,14 +983,14 @@ func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16, client n
 	q := new(dns.Msg)
 	q.SetQuestion(dns.Fqdn(name), qtype)
 	start := time.Now()
-	r, src := e.handle(ctx, q, client)
+	r, src := e.handle(context.WithValue(ctx, toolKey{}, true), q, client)
 	res := LookupResult{Rcode: dns.RcodeToString[r.Rcode], Source: src, Answers: []string{}, Authority: []string{},
 		LatencyMs: float64(time.Since(start).Microseconds()) / 1000}
 	for _, rr := range r.Answer {
-		res.Answers = append(res.Answers, rr.String())
+		res.Answers = append(res.Answers, recordText(rr))
 	}
 	for _, rr := range r.Ns {
-		res.Authority = append(res.Authority, rr.String())
+		res.Authority = append(res.Authority, recordText(rr))
 	}
 	st := e.st.Load()
 	res.View = st.views.of(client).name

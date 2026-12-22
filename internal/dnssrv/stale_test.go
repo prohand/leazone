@@ -227,7 +227,7 @@ func TestServeStaleValidated(t *testing.T) {
 	wantStale(t, m, dns.ExtendedErrorCodeStaleAnswer)
 	// The answer held is forged: validation refuses it, stale or not.
 	q := dns.Question{Name: "www.maison.lan.", Qtype: dns.TypeA, Qclass: dns.ClassINET}
-	forged, _ := e.cache.stale(q, true, true)
+	forged, _, _ := e.cache.stale(q, true, true)
 	forged.Answer[0].(*dns.A).A = net.IPv4(6, 6, 6, 6)
 	shift.Store(0)
 	e.cache.set(q, true, true, forged)
@@ -253,19 +253,19 @@ func TestStaleCacheLimits(t *testing.T) {
 	put("a.", 10)
 	put("b.", 10)
 	now = now.Add(time.Minute)
-	if m, _ := c.stale(q("a."), false, false); m == nil {
+	if m, _, _ := c.stale(q("a."), false, false); m == nil {
 		t.Fatal("expired entry lost")
 	}
 	put("c.", 10) // drops the least recently used: b
-	if m, _ := c.stale(q("b."), false, false); m != nil || c.len() != 2 {
+	if m, _, _ := c.stale(q("b."), false, false); m != nil || c.len() != 2 {
 		t.Fatalf("limit not applied: %d entries", c.len())
 	}
 	put("a.", 0) // the name changed to TTL 0: the old answer goes away
-	if m, _ := c.stale(q("a."), false, false); m != nil || c.len() != 1 {
+	if m, _, _ := c.stale(q("a."), false, false); m != nil || c.len() != 1 {
 		t.Fatal("outdated entry kept")
 	}
 	now = now.Add(2 * time.Hour)
-	if c.get(q("c."), false, false) != nil || c.len() != 0 || c.bytes != 0 {
+	if cached(c, q("c."), false, false) != nil || c.len() != 0 || c.bytes != 0 {
 		t.Fatalf("entry past the maximum age kept: %d entries, %d bytes", c.len(), c.bytes)
 	}
 }

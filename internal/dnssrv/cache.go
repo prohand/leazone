@@ -2,6 +2,8 @@ package dnssrv
 
 import (
 	"container/list"
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,8 +37,7 @@ type cache struct {
 type cacheEntry struct {
 	key     string
 	qname   string
-	msg     *dns.Msg
-	size    int
+	msg     *heldMsg
 	stored  time.Time
 	expires time.Time
 	// Until retryAt, a failed or slow refresh of this expired answer is not
@@ -55,9 +56,97 @@ const (
 	bogusTTL = 30 * time.Second
 )
 
-// maxEntryBytes is the average size allowed per entry: the memory stays
-// bounded when many answers are large (up to 64 KB over TCP).
+// maxEntryBytes is the average memory allowed per entry: it stays bounded
+// when many answers are large (up to 64 KB over TCP).
 const maxEntryBytes = 4096
+
+// A larger answer is not kept: every hit copies the whole answer.
+const (
+	maxCachedRecords = 512
+	maxCachedBytes   = 256 << 10
+)
+
+// heldMsg is an answer as an upstream gave it, shared by the cache and the
+// queries that wait for it: it is copied before any change.
+type heldMsg struct {
+	m    *dns.Msg
+	size int // memory it takes, about
+	once sync.Once
+	sum  string
+}
+
+func hold(m *dns.Msg) *heldMsg { return &heldMsg{m: m, size: memSize(m)} }
+
+func (h *heldMsg) cacheable() bool {
+	return len(h.m.Answer)+len(h.m.Ns)+len(h.m.Extra) <= maxCachedRecords && h.size <= maxCachedBytes
+}
+
+// memSize estimates the memory a parsed message takes. It is not its size on
+// the wire: an empty TXT string is 1 byte there and 16 here.
+func memSize(m *dns.Msg) int {
+	n := 200
+	for _, sec := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
+		for _, rr := range sec {
+			n += 120 + 2*dns.Len(rr)
+			switch v := rr.(type) {
+			case *dns.TXT:
+				n += 16 * len(v.Txt)
+			case *dns.SPF:
+				n += 16 * len(v.Txt)
+			case *dns.AVC:
+				n += 16 * len(v.Txt)
+			case *dns.NINFO:
+				n += 16 * len(v.ZSData)
+			case *dns.HIP:
+				n += 16 * len(v.RendezvousServers)
+			case *dns.APL:
+				n += 64 * len(v.Prefixes)
+			case *dns.SVCB:
+				n += 64 * len(v.Value)
+			case *dns.HTTPS:
+				n += 64 * len(v.Value)
+			case *dns.OPT:
+				n += 64 * len(v.Option)
+			case *dns.NSEC:
+				n += 2 * len(v.TypeBitMap)
+			case *dns.NSEC3:
+				n += 2 * len(v.TypeBitMap)
+			case *dns.CSYNC:
+				n += 2 * len(v.TypeBitMap)
+			}
+		}
+	}
+	return n
+}
+
+// digest identifies the content of the answer, whatever the TTLs: they
+// decrease along the way. It is computed once, on the wire format: the text of
+// some records takes a time that grows with the square of their size.
+func (h *heldMsg) digest() string {
+	h.once.Do(func() {
+		sum := sha256.New()
+		sum.Write([]byte{byte(h.m.Rcode >> 8), byte(h.m.Rcode)})
+		buf := make([]byte, 0xFFFF+512)
+		for _, sec := range [][]dns.RR{h.m.Answer, h.m.Ns} {
+			for _, rr := range sec {
+				ttl, err := dns.PackDomainName(rr.Header().Name, buf, 0, nil, false)
+				if err != nil {
+					return
+				}
+				n, err := dns.PackRR(rr, buf, 0, nil, false)
+				if err != nil {
+					return
+				}
+				ttl += 4 // after the type and class
+				copy(buf[ttl:ttl+4], []byte{0, 0, 0, 0})
+				sum.Write(buf[:n])
+			}
+			sum.Write([]byte{0})
+		}
+		h.sum = hex.EncodeToString(sum.Sum(nil))
+	})
+	return h.sum
+}
 
 func newCache() *cache {
 	return &cache{ll: list.New(), items: map[string]*list.Element{}, now: time.Now}
@@ -153,7 +242,8 @@ func (c *cache) generation() uint64 {
 
 // setIf keeps an answer, unless the cache was flushed since generation gave
 // gen: the answer may come from upstreams no longer in use.
-func (c *cache) setIf(gen uint64, q dns.Question, do, cd bool, m *dns.Msg) {
+func (c *cache) setIf(gen uint64, q dns.Question, do, cd bool, h *heldMsg) {
+	m := h.m
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.max <= 0 || c.gen != gen {
@@ -161,7 +251,7 @@ func (c *cache) setIf(gen uint64, q dns.Question, do, cd bool, m *dns.Msg) {
 	}
 	key := cacheKey(q, do, cd)
 	ttl, ok := c.ttlOf(q.Qtype, m)
-	if !ok || ttl == 0 {
+	if !ok || ttl == 0 || !h.cacheable() {
 		// Not to be kept. A real answer still replaces the one held, which
 		// is out of date.
 		if el, held := c.items[key]; held && (m.Rcode == dns.RcodeSuccess || m.Rcode == dns.RcodeNameError) {
@@ -170,23 +260,25 @@ func (c *cache) setIf(gen uint64, q dns.Question, do, cd bool, m *dns.Msg) {
 		return
 	}
 	now := c.now()
-	e := &cacheEntry{key: key, qname: strings.ToLower(q.Name), msg: m.Copy(), size: m.Len(), stored: now, expires: now.Add(time.Duration(ttl) * time.Second)}
+	e := &cacheEntry{key: key, qname: strings.ToLower(q.Name), msg: h, stored: now, expires: now.Add(time.Duration(ttl) * time.Second)}
 	if el, ok := c.items[key]; ok {
 		c.remove(el)
 	}
 	c.items[key] = c.ll.PushFront(e)
-	c.bytes += e.size
+	c.bytes += e.msg.size
 	c.shrink()
 }
 
-// get returns a copy of the cached answer with decremented TTLs.
-func (c *cache) get(q dns.Question, do, cd bool) *dns.Msg {
+// get returns a copy of the cached answer with decremented TTLs, and the
+// answer held.
+func (c *cache) get(q dns.Question, do, cd bool) (*dns.Msg, *heldMsg) {
+	key := cacheKey(q, do, cd)
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	el, ok := c.items[cacheKey(q, do, cd)]
+	el, ok := c.items[key]
 	if !ok {
+		c.mu.Unlock()
 		c.misses.Add(1)
-		return nil
+		return nil, nil
 	}
 	e := el.Value.(*cacheEntry)
 	now := c.now()
@@ -194,58 +286,62 @@ func (c *cache) get(q dns.Question, do, cd bool) *dns.Msg {
 		if !now.Before(e.expires.Add(c.staleFor)) {
 			c.remove(el)
 		}
+		c.mu.Unlock()
 		c.misses.Add(1)
-		return nil
+		return nil, nil
 	}
 	c.ll.MoveToFront(el)
-	c.hits.Add(1)
+	h := e.msg
 	elapsed := uint32(now.Sub(e.stored) / time.Second)
 	remaining := uint32(e.expires.Sub(now) / time.Second)
-	m := e.msg.Copy()
-	for _, sec := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
-		for _, rr := range sec {
-			if rr.Header().Rrtype == dns.TypeOPT {
-				continue
-			}
-			ttl := c.clamp(rr.Header().Ttl)
-			if ttl > elapsed {
-				ttl -= elapsed
-			} else {
-				ttl = 0
-			}
-			if ttl > remaining+1 {
-				ttl = remaining + 1
-			}
-			rr.Header().Ttl = ttl
+	minTTL, maxTTL := c.minTTL, c.maxTTL
+	c.mu.Unlock() // the copy grows with the answer: the others do not wait for it
+	c.hits.Add(1)
+	m := h.m.Copy()
+	setTTLs(m, func(ttl uint32) uint32 {
+		if ttl = min(max(ttl, minTTL), maxTTL); ttl > elapsed {
+			ttl -= elapsed
+		} else {
+			ttl = 0
 		}
-	}
-	return m
+		return min(ttl, remaining+1)
+	})
+	return m, h
 }
 
-// stale returns a copy of an expired answer still held (nil: none), and
-// whether its last refresh failed too recently to try another one.
-func (c *cache) stale(q dns.Question, do, cd bool) (m *dns.Msg, wait bool) {
+// setTTLs changes the TTL of every record of m.
+func setTTLs(m *dns.Msg, f func(uint32) uint32) {
+	for _, sec := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
+		for _, rr := range sec {
+			if h := rr.Header(); h.Rrtype != dns.TypeOPT {
+				h.Ttl = f(h.Ttl)
+			}
+		}
+	}
+}
+
+// stale returns a copy of an expired answer still held (nil: none), the
+// answer held, and whether its last refresh failed too recently to try another
+// one.
+func (c *cache) stale(q dns.Question, do, cd bool) (m *dns.Msg, h *heldMsg, wait bool) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	el, ok := c.items[cacheKey(q, do, cd)]
 	if !ok {
-		return nil, false
+		c.mu.Unlock()
+		return nil, nil, false
 	}
 	e := el.Value.(*cacheEntry)
 	now := c.now()
 	if e.bogus || now.Before(e.expires) || !now.Before(e.expires.Add(c.staleFor)) {
-		return nil, false
+		c.mu.Unlock()
+		return nil, nil, false
 	}
 	c.ll.MoveToFront(el)
-	m = e.msg.Copy()
-	for _, sec := range [][]dns.RR{m.Answer, m.Ns, m.Extra} {
-		for _, rr := range sec {
-			if rr.Header().Rrtype != dns.TypeOPT {
-				rr.Header().Ttl = staleTTL
-			}
-		}
-	}
-	return m, now.Before(e.retryAt)
+	h, wait = e.msg, now.Before(e.retryAt)
+	c.mu.Unlock()
+	m = h.m.Copy()
+	setTTLs(m, func(uint32) uint32 { return staleTTL })
+	return m, h, wait
 }
 
 // refreshFailed notes that the expired answer held could not be refreshed
@@ -281,7 +377,7 @@ func (c *cache) shrink() {
 func (c *cache) remove(el *list.Element) {
 	e := el.Value.(*cacheEntry)
 	c.ll.Remove(el)
-	c.bytes -= e.size
+	c.bytes -= e.msg.size
 	delete(c.items, e.key)
 }
 

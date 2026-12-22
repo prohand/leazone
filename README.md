@@ -245,8 +245,9 @@ Protections contre les abus (sans réglage) :
 - limitation du débit de réponses pour les clients hors des *réseaux autorisés* : 20 réponses/s par réseau /24
   (IPv4) ou /56 (IPv6), au-delà une réponse sur deux est tronquée et les autres ignorées. Le réseau local n'est
   jamais limité ;
-- au plus 1000 requêtes récursives en cours (100 par client), au-delà SERVFAIL ; au plus 512 connexions TCP
-  (32 par adresse).
+- au plus 1000 requêtes récursives en cours (100 par client, 500 par réseau IPv6 /64), au-delà SERVFAIL ; les 250
+  dernières places sont réservées aux clients qui ont moins de 10 requêtes en attente ;
+- au plus 512 connexions TCP (32 par adresse).
 
 ### 2. Zones
 
@@ -621,7 +622,9 @@ Option séparée (*Paramètres > Modules*). Leazone vérifie lui-même la chaîn
 - réponse signée et valide : bit **AD** pour les clients qui le demandent ;
 - domaine non signé (prouvé par la zone parente) : réponse normale, sans AD ;
 - signature fausse ou absente là où elle est obligatoire : **SERVFAIL** (code EDE « DNSSEC Bogus »).
-  Un client peut passer outre avec le bit CD (`dig +cd`).
+  Un client peut passer outre avec le bit CD (`dig +cd`) ;
+- validation trop longue (plus de 8 s, ou bien plus de calculs que n'en demande un vrai domaine) : **SERVFAIL** aussi
+  (code EDE « DNSSEC Indeterminate »), réessayé à la requête suivante.
 
 > Les redirecteurs doivent transmettre les données DNSSEC (1.1.1.1, 9.9.9.9, 8.8.8.8 le font). Un redirecteur
 > qui les supprime rend tous les domaines signés « bogus » : désactivez alors la validation.
