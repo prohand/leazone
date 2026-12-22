@@ -59,9 +59,6 @@ type Server struct {
 	Log  *slog.Logger
 	// Engine assigns the addresses (nil: stateless only).
 	Engine *Engine
-	// Neighbor returns the MAC address of a neighbor known by the kernel, ""
-	// if none (nil: not asked).
-	Neighbor func(ifIndex int, ip netip.Addr) string
 	// Router reports whether the kernel knows a neighbor as a router (nil:
 	// not checked).
 	Router func(ifIndex int, ip netip.Addr) bool
@@ -70,6 +67,7 @@ type Server struct {
 	cfg      Config
 	pc       *ipv6.PacketConn
 	conn     net.PacketConn
+	senders  *senders // nil: the MAC addresses of the clients are unknown
 	listenEr string
 	joined   map[string]int // name -> index (multicast group joined)
 	present  map[int]bool   // indexes of the configured interfaces on this node
@@ -156,6 +154,14 @@ func (s *Server) Apply(cfg Config) {
 		return
 	}
 	if s.pc == nil {
+		// Before the UDP socket: it must see every packet that one gets.
+		snd, sndErr := openSenders(s.Port)
+		opened := false
+		defer func() {
+			if !opened {
+				snd.close()
+			}
+		}()
 		conn, err := net.ListenPacket("udp6", net.JoinHostPort("::", strconv.Itoa(s.Port)))
 		if err != nil {
 			s.listenEr = err.Error()
@@ -167,11 +173,15 @@ func (s *Server) Apply(cfg Config) {
 			s.listenEr = err.Error()
 			return
 		}
-		s.conn, s.pc, s.listenEr = conn, pc, ""
+		opened = true
+		s.conn, s.pc, s.senders, s.listenEr = conn, pc, snd, ""
 		s.joined, s.ifErr = map[string]int{}, map[string]string{}
 		go s.serve(pc)
 		if s.Log != nil {
 			s.Log.Info("DHCPv6 server listening", "port", s.Port)
+			if sndErr != nil {
+				s.Log.Warn("DHCPv6: MAC addresses of the clients unknown, reservations by MAC and shared names limited: add the NET_RAW capability", "err", sndErr)
+			}
 		}
 	}
 	// Join the group on the interfaces added (or created) since, leave the removed ones.
@@ -227,7 +237,8 @@ func (s *Server) closeLocked() {
 			s.Log.Info("DHCPv6 server stopped")
 		}
 	}
-	s.conn, s.pc, s.listenEr = nil, nil, ""
+	s.senders.close()
+	s.conn, s.pc, s.senders, s.listenEr = nil, nil, nil, ""
 	s.joined, s.ifErr, s.present = map[string]int{}, map[string]string{}, map[int]bool{}
 }
 
@@ -344,6 +355,10 @@ func (s *Server) handle(pc *ipv6.PacketConn, data []byte, cm *ipv6.ControlMessag
 	// address may come from anywhere. A relay may reach this node on any
 	// interface.
 	from, sender := addrOf(ua), addrOf(ua).String()
+	s.mu.Lock()
+	snd := s.senders
+	s.mu.Unlock()
+	mac := snd.take(cm.IfIndex, from, data)
 	relayed := len(data) > 0 && dhcpv6.MessageType(data[0]) == dhcpv6.MessageTypeRelayForward
 	limit, all := s.limit, s.ifaceLimit
 	switch {
@@ -369,6 +384,11 @@ func (s *Server) handle(pc *ipv6.PacketConn, data []byte, cm *ipv6.ControlMessag
 	}
 	if s.Engine.Enabled() {
 		if req, ok := NewRequest(pkt, cm.IfIndex, from); ok {
+			if req.Relay == "" {
+				// Many systems (Linux) have a DUID without the MAC address,
+				// and a client writes what it wants there.
+				req.MAC = mac
+			}
 			release, ok := s.admit(pc, req, cm, ua)
 			if !ok {
 				s.stateful.Add(1)
@@ -410,15 +430,6 @@ func (s *Server) replyTo(ua *net.UDPAddr, relayed bool) *net.UDPAddr {
 		return ua
 	}
 	return &net.UDPAddr{IP: ua.IP, Zone: ua.Zone, Port: s.Port - 1} // clients listen on 546
-}
-
-// KernelNeighbor looks in the neighbor table (NDP) of the host.
-func KernelNeighbor(ifIndex int, ip netip.Addr) string {
-	list, err := netlink.NeighList(ifIndex, netlink.FAMILY_V6)
-	if err != nil {
-		return ""
-	}
-	return neighborMAC(list, ip)
 }
 
 // KernelRouter tells whether the host knows a neighbor as a router (RFC 4861
@@ -505,11 +516,8 @@ func (s *Server) isRouter(pc *ipv6.PacketConn, ifIndex int, a netip.Addr) (yes, 
 	return was, was
 }
 
-// How long a neighbor has to answer the kernel.
-const (
-	neighborTries = 5
-	neighborWait  = 50 * time.Millisecond
-)
+// neighborWait: time between two looks at the neighbor table.
+const neighborWait = 50 * time.Millisecond
 
 // routerWait: the kernel checks a neighbor 5 seconds after it is used.
 var routerWait = 8 * time.Second
@@ -520,21 +528,6 @@ func (s *Server) solicit(pc *ipv6.PacketConn, ifIndex int, a netip.Addr) {
 	if pc != nil {
 		_, _ = pc.WriteTo(nil, &ipv6.ControlMessage{IfIndex: ifIndex}, &net.UDPAddr{IP: a.AsSlice(), Port: 9})
 	}
-}
-
-// clientMAC returns the MAC address of a client on the link. The kernel may
-// have to ask for it first.
-func (s *Server) clientMAC(pc *ipv6.PacketConn, ifIndex int, a netip.Addr) string {
-	if s.Neighbor == nil {
-		return ""
-	}
-	mac := s.Neighbor(ifIndex, a)
-	for i := 0; mac == "" && i < neighborTries; i++ {
-		s.solicit(pc, ifIndex, a)
-		time.Sleep(neighborWait)
-		mac = s.Neighbor(ifIndex, a)
-	}
-	return mac
 }
 
 func neighborMAC(list []netlink.Neigh, ip netip.Addr) string {
@@ -584,11 +577,6 @@ func (s *Server) assign(pc *ipv6.PacketConn, pkt dhcpv6.DHCPv6, req Request, cm 
 	duid dhcpv6.DUID, inf Info) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if req.Relay == "" {
-		// Many systems (Linux) have a DUID without the MAC address, and a
-		// client writes what it wants there.
-		req.MAC = s.clientMAC(pc, cm.IfIndex, addrOf(ua))
-	}
 	res := s.Engine.Handle(ctx, req, duid, inf)
 	if res.Reply == nil {
 		s.stateful.Add(1)

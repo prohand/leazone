@@ -36,7 +36,7 @@ type Request struct {
 	IfIndex int    // receiving interface
 	Relay   string // address of the relay, "" when direct
 	Hops    []Hop  // the relays it came through, from us to the client
-	MAC     string // link-layer address of a direct client seen by the kernel, "" when unknown
+	MAC     string // link-layer address a direct client sent from, "" when unknown
 }
 
 // Result is what to answer.
