@@ -563,7 +563,8 @@ appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais 
 
 1. Dans Technitium : *Administration > Sessions > Create Token* (ou utilisez un compte et son mot de passe).
 2. Dans Leazone : URL (ex : `http://10.0.0.5:5380`), jeton, puis **Prévisualiser** : rien n'est écrit.
-3. Vérifiez la liste, puis **Importer**.
+3. Vérifiez la liste, puis **Importer** : seul ce que montrait l'aperçu est créé. Une zone, un redirecteur ou une étendue
+   modifié entre-temps dans Technitium est signalé en erreur ; refaites alors un aperçu.
 
 | Importé | Détail |
 |---|---|

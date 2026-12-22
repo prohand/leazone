@@ -9486,6 +9486,8 @@ export interface components {
             forwarders?: boolean;
             /** @default true */
             dhcp?: boolean;
+            /** @description The approved list of the preview: only what it held is created, whatever the server answers now (the rest is reported as errors). Without it, everything found is imported. */
+            approved?: string[];
         };
         ImportItem: {
             /** @enum {string} */
@@ -9503,6 +9505,8 @@ export interface components {
             created?: number;
             skipped?: number;
             errors?: number;
+            /** @description Preview: identifiers of what would be created, to send with the import. Empty after an import. */
+            approved?: string[];
         };
         ClusterSettings: {
             /** @default 1000 */

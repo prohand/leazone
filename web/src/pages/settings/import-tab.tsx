@@ -129,8 +129,9 @@ export function ImportTab() {
     })
   }
 
+  // Only what the preview showed is imported.
   const doImport = () =>
-    run.mutateAsync(toInput(form, false)).then(
+    run.mutateAsync({ ...toInput(form, false), approved: report?.approved ?? [] }).then(
       (r) => {
         setReport(r)
         setPreviewOf(null)
