@@ -373,14 +373,29 @@ func (e *Engine) Explain(name string, client netip.Addr) (Decision, bool) {
 	return d, true
 }
 
-// localOf returns the address of the server on the network of client.
+// localOf returns the address of the server on the network of client. When
+// several interfaces are on that network, always the same one: a VLAN first
+// (it may have a rule of its own), then the lowest address.
 func (e *Engine) localOf(client netip.Addr) netip.Addr {
 	var best netip.Addr
-	bits := -1
+	var of IfInfo
 	if lp := e.locals.Load(); lp != nil {
 		for a, inf := range *lp {
-			if inf.Prefix.IsValid() && inf.Prefix.Contains(client) && inf.Prefix.Bits() > bits {
-				best, bits = a, inf.Prefix.Bits()
+			if !inf.Prefix.IsValid() || !inf.Prefix.Contains(client) {
+				continue
+			}
+			better := !best.IsValid()
+			switch d := inf.Prefix.Bits() - of.Prefix.Bits(); {
+			case better:
+			case d != 0:
+				better = d > 0
+			case (inf.VLAN != 0) != (of.VLAN != 0):
+				better = inf.VLAN != 0
+			default:
+				better = a.Less(best)
+			}
+			if better {
+				best, of = a, inf
 			}
 		}
 	}
