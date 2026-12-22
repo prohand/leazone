@@ -1184,7 +1184,7 @@ paths:
                   removed: { type: integer }
   /dns/lookup:
     post:
-      summary: Resolve a name like a client would (test tool)
+      summary: Resolve a name like a client would (test tool). At most 4 lookups at once for a user, all its tokens included (429 beyond).
       requestBody:
         required: true
         content:
@@ -1202,6 +1202,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LookupResult" }
+        "429": { $ref: "#/components/responses/Problem" }
   /dns/views:
     get:
       summary: Views of the DNS (split-horizon), networks whose clients get their own records

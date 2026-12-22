@@ -132,6 +132,7 @@ type Engine struct {
 	perCli   map[netip.Addr]int
 	perNet   map[netip.Addr]int // by IPv6 /64
 	lookups  chan struct{}      // of the lookup tool
+	perUser  map[string]int     // idem, by user
 	upstream chan struct{}      // resolutions running, those no client waits for included
 	tcp      *connLimits
 
@@ -176,9 +177,10 @@ const (
 	// refreshed.
 	reserveFrom = maxInflight * 3 / 4
 	reservedFor = 10
-	// Lookups of the test tool, all users together. They never count for the
-	// client whose view they take.
-	maxToolLookups = 20
+	// Lookups of the test tool, all users together and for each. They never
+	// count for the client whose view they take.
+	maxToolLookups     = 20
+	maxToolLookupsUser = 4
 	// Aliases of one answer looked up in the block lists.
 	maxFilteredCNAMEs = 16
 )
@@ -244,14 +246,27 @@ func (e *Engine) countClient(client netip.Addr, scarce bool) (free func(), ok bo
 // has too many queries waiting.
 type recursionSlot struct {
 	client  netip.Addr
-	tool    bool         // query of the lookup tool
+	tool    *toolQuery   // set for a query of the lookup tool
 	release func()       // nil = not taken
 	queries atomic.Int64 // left for the recursive resolver
 }
 
 type recursionSlotKey struct{}
 
-type toolKey struct{} // context of a query of the lookup tool
+type toolKey struct{} // context of a query of the lookup tool (*toolQuery)
+
+// toolQuery is a query of the lookup tool.
+type toolQuery struct {
+	user    string // who asks ("" = no limit of its own)
+	refused bool   // not resolved: too many lookups running
+	why     error  // reason of the last slot refused
+}
+
+// Lookups refused by LookupAs.
+var (
+	ErrUserLookups = errors.New("Trop de recherches DNS en cours pour votre compte : attendez la fin des précédentes.")
+	ErrLookups     = errors.New("Trop de recherches DNS en cours sur ce serveur : réessayez dans un instant.")
+)
 
 // takeSlot takes the slot of the query of ctx, once for all its lookups.
 func (e *Engine) takeSlot(ctx context.Context) bool {
@@ -260,8 +275,8 @@ func (e *Engine) takeSlot(ctx context.Context) bool {
 		return true
 	}
 	acquire := func() (func(), bool) { return e.acquireRecursion(s.client) }
-	if s.tool {
-		acquire = e.acquireLookup
+	if s.tool != nil {
+		acquire = func() (func(), bool) { return e.acquireLookup(s.tool) }
 	}
 	release, ok := acquire()
 	s.release = release
@@ -269,13 +284,28 @@ func (e *Engine) takeSlot(ctx context.Context) bool {
 }
 
 // acquireLookup takes a slot for a query of the lookup tool.
-func (e *Engine) acquireLookup() (release func(), ok bool) {
-	select {
-	case e.lookups <- struct{}{}:
-		return func() { <-e.lookups }, true
-	default:
+func (e *Engine) acquireLookup(t *toolQuery) (release func(), ok bool) {
+	e.clientMu.Lock()
+	defer e.clientMu.Unlock()
+	if t.user != "" && e.perUser[t.user] >= maxToolLookupsUser {
+		t.why = ErrUserLookups
 		return nil, false
 	}
+	select {
+	case e.lookups <- struct{}{}:
+	default:
+		t.why = ErrLookups
+		return nil, false
+	}
+	e.perUser[t.user]++
+	return func() {
+		e.clientMu.Lock()
+		defer e.clientMu.Unlock()
+		if e.perUser[t.user]--; e.perUser[t.user] <= 0 {
+			delete(e.perUser, t.user)
+		}
+		<-e.lookups
+	}, true
 }
 
 // countRefresh counts a resolution that may go on after the answer to the
@@ -287,8 +317,8 @@ func (e *Engine) countRefresh(ctx context.Context) (free func(), ok bool) {
 		return nil, false
 	case s == nil:
 		return func() {}, true
-	case s.tool:
-		return e.acquireLookup()
+	case s.tool != nil:
+		return e.acquireLookup(s.tool)
 	}
 	return e.countClient(s.client, false)
 }
@@ -299,13 +329,24 @@ func (s *recursionSlot) giveBack() {
 	}
 }
 
+// handOver returns the slot of the query of ctx, which ends, for a resolution
+// that goes on without it.
+func handOver(ctx context.Context) (free func()) {
+	s, _ := ctx.Value(recursionSlotKey{}).(*recursionSlot)
+	if s == nil || s.release == nil {
+		return func() {}
+	}
+	free, s.release = s.release, nil
+	return free
+}
+
 // New creates an engine listening on the given port (53 in production).
 func New(log *slog.Logger, port int) *Engine {
 	e := &Engine{log: log, port: port, cache: newCache(), iter: newIterator(), listeners: map[string]*listener{}, sigs: newSigCache(),
 		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), xfrRate: ratelimit.New[netip.Addr](transferRate, transferBurst, 4096), inflight: make(chan struct{}, maxInflight),
 		upstream: make(chan struct{}, maxInflight),
 		lookups:  make(chan struct{}, maxToolLookups), started: time.Now(),
-		perCli: map[netip.Addr]int{}, perNet: map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
+		perCli: map[netip.Addr]int{}, perNet: map[netip.Addr]int{}, perUser: map[string]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
 	e.tcp.outside = newConnLimits(maxTCPConnsOutside, maxTCPConnsPerIP)
 	e.tcp.local = func(ip netip.Addr) bool { return e.mayRecurse(e.st.Load(), ip) }
 	e.iter.own = e.listensOn
@@ -543,7 +584,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	st := e.st.Load()
 	ctx = withStaleTimer(ctx)
 	slot := &recursionSlot{client: client}
-	slot.tool, _ = ctx.Value(toolKey{}).(bool)
+	slot.tool, _ = ctx.Value(toolKey{}).(*toolQuery)
 	slot.queries.Store(maxClientQueries)
 	ctx = context.WithValue(ctx, recursionSlotKey{}, slot)
 	defer slot.giveBack()
@@ -830,6 +871,9 @@ func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns
 			return stale, old, SourceStale, nil
 		}
 		e.limited.Add(1)
+		if s, ok := ctx.Value(recursionSlotKey{}).(*recursionSlot); ok && s.tool != nil {
+			s.tool.refused = true
+		}
 		return nil, nil, "", errLimited
 	}
 	free := func() {}
@@ -904,9 +948,7 @@ func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns
 		return stale, old, SourceStale, nil
 	case <-ctx.Done():
 		if stale == nil {
-			if f, ok := e.countRefresh(ctx); ok {
-				free = f
-			}
+			free = handOver(ctx)
 		}
 		leave()
 		return nil, nil, "", ctx.Err()
@@ -1017,6 +1059,13 @@ type LookupResult struct {
 // Lookup resolves a name as client would (view, recursion rights, blocking);
 // the zero address is the host itself.
 func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16, client netip.Addr) LookupResult {
+	res, _ := e.LookupAs(ctx, "", name, qtype, client)
+	return res
+}
+
+// LookupAs is Lookup for a user, who can only have a few running: the slots of
+// the tool are shared by all. The error is ErrUserLookups or ErrLookups.
+func (e *Engine) LookupAs(ctx context.Context, user, name string, qtype uint16, client netip.Addr) (LookupResult, error) {
 	if !client.IsValid() {
 		client = netip.MustParseAddr("127.0.0.1")
 	}
@@ -1024,7 +1073,8 @@ func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16, client n
 	q := new(dns.Msg)
 	q.SetQuestion(dns.Fqdn(name), qtype)
 	start := time.Now()
-	r, src := e.handle(context.WithValue(ctx, toolKey{}, true), q, client)
+	tool := &toolQuery{user: user}
+	r, src := e.handle(context.WithValue(ctx, toolKey{}, tool), q, client)
 	res := LookupResult{Rcode: dns.RcodeToString[r.Rcode], Source: src, Answers: []string{}, Authority: []string{},
 		LatencyMs: float64(time.Since(start).Microseconds()) / 1000}
 	for _, rr := range r.Answer {
@@ -1047,7 +1097,10 @@ func (e *Engine) Lookup(ctx context.Context, name string, qtype uint16, client n
 			}
 		}
 	}
-	return res
+	if tool.refused {
+		return res, tool.why
+	}
+	return res, nil
 }
 
 // FlushCache empties the cache (name == "") or one name and its sub-names.

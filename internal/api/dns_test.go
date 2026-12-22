@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -91,6 +93,44 @@ func TestDNSZonesRecordsLookup(t *testing.T) {
 	// Deleting a zone needs a recent step-up.
 	h.clock = 6 * time.Minute
 	c.expect("DELETE", "/api/v1/dns/zones/"+z.ID, nil, 403, TStepUp)
+}
+
+// One user cannot take all the lookups of the test tool.
+func TestDNSLookupsPerUser(t *testing.T) {
+	h := newHarness(t, nil)
+	admin := adminClient(t, h)
+	h.user("ro", auth.RoleReadonly)
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0") // never answers
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	if s := admin.do("POST", "/api/v1/dns/forwarders", map[string]any{"protocol": "udp", "address": "127.0.0.1",
+		"port": pc.LocalAddr().(*net.UDPAddr).Port}, nil); s != 201 {
+		t.Fatalf("create forwarder: %d", s)
+	}
+	status := make(chan int)
+	const n = 7
+	var ro [n]*testClient
+	for i := range ro {
+		ro[i] = h.client()
+		ro[i].login("ro", "user password 123")
+	}
+	for i := range ro {
+		go func() {
+			status <- ro[i].do("POST", "/api/v1/dns/lookup", map[string]string{"name": fmt.Sprintf("slow%d.example.org", i), "type": "A"}, nil)
+		}()
+	}
+	got := map[int]int{}
+	for range n {
+		got[<-status]++
+	}
+	if got[http.StatusOK] != 4 || got[http.StatusTooManyRequests] != n-4 {
+		t.Fatalf("statuses: %v", got)
+	}
+	if s := admin.do("POST", "/api/v1/dns/lookup", map[string]string{"name": "slow.example.org", "type": "A"}, nil); s != http.StatusOK {
+		t.Fatalf("another user: %d", s)
+	}
 }
 
 func TestDNSForwardersAndListeners(t *testing.T) {

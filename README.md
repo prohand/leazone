@@ -248,6 +248,8 @@ Protections contre les abus (sans réglage) :
   jamais limité ;
 - au plus 1000 requêtes récursives en cours (100 par client, 500 par réseau IPv6 /64), au-delà SERVFAIL ; les 250
   dernières places sont réservées aux clients qui ont moins de 10 requêtes en attente ;
+- l'outil de recherche DNS de l'interface a ses 20 places à lui, 4 au plus par utilisateur (jetons compris), au-delà
+  réponse 429 ;
 - au plus 512 connexions TCP pour les *réseaux autorisés* et 256 pour les autres clients (32 par adresse) ; quand toutes
   sont prises, une nouvelle connexion remplace la plus longtemps inactive ;
 - une requête sans le bit RD (récursion demandée) ne reçoit que les noms des zones locales, sinon REFUSED.

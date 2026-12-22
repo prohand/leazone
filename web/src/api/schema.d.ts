@@ -2989,7 +2989,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolve a name like a client would (test tool) */
+        /** Resolve a name like a client would (test tool). At most 4 lookups at once for a user, all its tokens included (429 beyond). */
         post: {
             parameters: {
                 query?: never;
@@ -3018,6 +3018,7 @@ export interface paths {
                         "application/json": components["schemas"]["LookupResult"];
                     };
                 };
+                429: components["responses"]["Problem"];
             };
         };
         delete?: never;
