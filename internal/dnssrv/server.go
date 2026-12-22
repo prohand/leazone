@@ -138,7 +138,10 @@ type Engine struct {
 	probing atomic.Bool // a ProbeForwarders call is running
 
 	// Lines that any query can cause.
-	resolveLog, bogusLog logGate
+	resolveLog, bogusLog, transferLog, notifyLog, tsigLog logGate
+
+	started  time.Time    // no update signed before is accepted (see checkTSIG)
+	writable atomic.Int64 // idem, unix time this server may write since
 
 	own atomic.Pointer[map[netip.Addr]bool] // addresses listened on
 
@@ -301,8 +304,10 @@ func New(log *slog.Logger, port int) *Engine {
 	e := &Engine{log: log, port: port, cache: newCache(), iter: newIterator(), listeners: map[string]*listener{}, sigs: newSigCache(),
 		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), xfrRate: ratelimit.New[netip.Addr](transferRate, transferBurst, 4096), inflight: make(chan struct{}, maxInflight),
 		upstream: make(chan struct{}, maxInflight),
-		lookups:  make(chan struct{}, maxToolLookups),
-		perCli:   map[netip.Addr]int{}, perNet: map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
+		lookups:  make(chan struct{}, maxToolLookups), started: time.Now(),
+		perCli: map[netip.Addr]int{}, perNet: map[netip.Addr]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
+	e.tcp.outside = newConnLimits(maxTCPConnsOutside, maxTCPConnsPerIP)
+	e.tcp.local = func(ip netip.Addr) bool { return e.mayRecurse(e.st.Load(), ip) }
 	e.iter.own = e.listensOn
 	e.anchors, _ = ParseAnchors(RootAnchors)
 	e.st.Store(&state{zones: &zoneSet{zones: map[string]*zoneData{}}, fwd: &forwarders{}})
@@ -935,6 +940,14 @@ func (g *logGate) pass() (skipped int64, ok bool) {
 		return 0, false
 	}
 	return g.skipped.Swap(0), true
+}
+
+// logName is a name chosen by a client, as written in the logs.
+func logName(s string) string {
+	if len(s) > 80 {
+		return s[:80] + "..."
+	}
+	return s
 }
 
 // shortValue is the value of a record for the query log: the text of a large

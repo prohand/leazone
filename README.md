@@ -247,7 +247,8 @@ Protections contre les abus (sans réglage) :
   jamais limité ;
 - au plus 1000 requêtes récursives en cours (100 par client, 500 par réseau IPv6 /64), au-delà SERVFAIL ; les 250
   dernières places sont réservées aux clients qui ont moins de 10 requêtes en attente ;
-- au plus 512 connexions TCP (32 par adresse) ;
+- au plus 512 connexions TCP pour les *réseaux autorisés* et 256 pour les autres clients (32 par adresse) ; quand toutes
+  sont prises, une nouvelle connexion remplace la plus longtemps inactive ;
 - une requête sans le bit RD (récursion demandée) ne reçoit que les noms des zones locales, sinon REFUSED.
 
 ### 2. Zones
@@ -325,6 +326,8 @@ END
 ```
 
 - Une mise à jour sans signature, avec une mauvaise clé, une heure décalée de plus de 5 min ou rejouée est refusée.
+  Celles signées avant le démarrage de Leazone, ou avant que ce nœud devienne primaire, le sont aussi : si l'horloge du
+  client retarde, ses mises à jour sont refusées pendant ce retard (5 min au plus) après un redémarrage.
 - Seuls les enregistrements ajoutés à la main peuvent changer ; jamais ceux du DHCP, ni le SOA ou les NS de la zone.
 - En HA, seul le primaire accepte les mises à jour (le secondaire répond REFUSED).
 - Variante par l'API : un **jeton d'API limité à des zones** (*Mon compte > Jetons*) ne peut lire et modifier que

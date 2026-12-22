@@ -123,11 +123,13 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 	z := st.zones.zones[name]
 	// The same answer whether the zone exists or not: nothing to learn here.
 	if rule, ok := st.transfers[name]; !ok || z == nil || z.expired() || !rule.allows(client, t) {
-		key := ""
-		if t != nil {
-			key = t.Name
+		if n, ok := e.transferLog.pass(); ok {
+			key := ""
+			if t != nil {
+				key = t.Name
+			}
+			e.log.Info("DNS transfer refused", "zone", logName(name), "type", kind, "client", client, "key", key, "similar_not_logged", n)
 		}
-		e.log.Info("DNS transfer refused", "zone", name, "type", kind, "client", client, "key", key)
 		reply(dns.RcodeRefused)
 		return
 	}
@@ -152,7 +154,9 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 	}
 	key := clientKey(client)
 	if !e.xfrRate.Allow(key) || !e.xfrSlots.take(key) {
-		e.log.Warn("DNS transfer refused: too many transfers", "zone", name, "client", client)
+		if n, ok := e.transferLog.pass(); ok {
+			e.log.Warn("DNS transfer refused: too many transfers", "zone", name, "client", client, "similar_not_logged", n)
+		}
 		reply(dns.RcodeRefused)
 		return
 	}
@@ -235,7 +239,9 @@ func (e *Engine) serveNotify(w dns.ResponseWriter, r *dns.Msg, client netip.Addr
 		case s == nil:
 			m.Rcode = dns.RcodeNotAuth
 		case !slices.Contains(s.Primaries, client):
-			e.log.Info("DNS NOTIFY refused: not a primary of the zone", "zone", name, "client", client)
+			if n, ok := e.notifyLog.pass(); ok {
+				e.log.Info("DNS NOTIFY refused: not a primary of the zone", "zone", name, "client", client, "similar_not_logged", n)
+			}
 			m.Rcode = dns.RcodeRefused
 		default:
 			m.Authoritative = true

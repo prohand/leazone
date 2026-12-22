@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"sync"
@@ -57,6 +58,11 @@ type seenMAC struct {
 	until   int64 // unix time it can be forgotten
 	running bool  // of an update not answered yet
 }
+
+// NotWritable notes that this server cannot apply an update now (secondary of
+// a cluster): the updates signed until now will be refused later too, as the
+// other server may have applied them.
+func (e *Engine) NotWritable(now time.Time) { e.writable.Store(now.Unix()) }
 
 // SetTSIGKeys replaces the accepted keys. Load applies them to the transfers.
 func (e *Engine) SetTSIGKeys(keys []TSIGKey) {
@@ -221,6 +227,13 @@ func (e *Engine) updateDone(key, mac string) {
 // already used is refused too.
 func (e *Engine) checkTSIG(w dns.ResponseWriter, r, m *dns.Msg, client netip.Addr, once bool) (k *TSIGKey, sign func(*dns.Msg), ok bool) {
 	what := dns.OpcodeToString[r.Opcode]
+	// Anybody can send a bad signature, with a key name of its own.
+	log := func(level slog.Level, msg string, args ...any) {
+		if n, ok := e.tsigLog.pass(); ok {
+			e.log.Log(context.Background(), level, "DNS message refused: "+msg,
+				append([]any{"opcode", what, "client", client, "similar_not_logged", n}, args...)...)
+		}
+	}
 	sign = func(*dns.Msg) {}
 	// Exactly one TSIG, last of the additional section (RFC 8945 §5.1).
 	// miekg/dns verifies the FIRST TSIG record while IsTsig returns the
@@ -236,7 +249,7 @@ func (e *Engine) checkTSIG(w dns.ResponseWriter, r, m *dns.Msg, client netip.Add
 		return nil, sign, true
 	}
 	if tsigs > 1 || r.Extra[len(r.Extra)-1].Header().Rrtype != dns.TypeTSIG {
-		e.log.Info("DNS message refused: malformed TSIG section", "opcode", what, "client", client, "tsig_records", tsigs)
+		log(slog.LevelInfo, "malformed TSIG section", "tsig_records", tsigs)
 		m.Rcode = dns.RcodeFormatError
 		_ = w.WriteMsg(m)
 		return nil, nil, false
@@ -258,21 +271,21 @@ func (e *Engine) checkTSIG(w dns.ResponseWriter, r, m *dns.Msg, client netip.Add
 	switch err := w.TsigStatus(); err {
 	case nil:
 	case dns.ErrSecret, dns.ErrKeyAlg:
-		e.log.Info("DNS message refused: unknown TSIG key", "opcode", what, "client", client, "key", name)
+		log(slog.LevelInfo, "unknown TSIG key", "key", logName(name))
 		refuse(dns.RcodeNotAuth, dns.RcodeBadKey)
 		return nil, nil, false
 	case dns.ErrTime:
-		e.log.Info("DNS message refused: TSIG time out of window", "opcode", what, "client", client, "key", name)
+		log(slog.LevelInfo, "TSIG time out of window", "key", logName(name))
 		refuse(dns.RcodeNotAuth, dns.RcodeBadTime)
 		return nil, nil, false
 	default:
-		e.log.Info("DNS message refused: bad TSIG signature", "opcode", what, "client", client, "key", name, "err", err)
+		log(slog.LevelInfo, "bad TSIG signature", "key", logName(name), "err", err)
 		refuse(dns.RcodeNotAuth, dns.RcodeBadSig)
 		return nil, nil, false
 	}
 	diff := now - int64(t.TimeSigned)
 	if diff < -tsigWindow || diff > tsigWindow {
-		e.log.Info("DNS message refused: TSIG time out of window", "opcode", what, "client", client, "key", name)
+		log(slog.LevelInfo, "TSIG time out of window", "key", logName(name))
 		refuse(dns.RcodeNotAuth, dns.RcodeBadTime)
 		return nil, nil, false
 	}
@@ -282,6 +295,14 @@ func (e *Engine) checkTSIG(w dns.ResponseWriter, r, m *dns.Msg, client netip.Add
 		return nil, nil, false
 	}
 	if once {
+		// The signatures used are only known to this process: an update signed
+		// before it started, or before this server took over as primary, may
+		// have been applied already.
+		if since := max(e.started.Unix(), e.writable.Load()); r.Opcode == dns.OpcodeUpdate && int64(t.TimeSigned) < since {
+			log(slog.LevelWarn, "update signed before this server started or became primary", "key", name)
+			refuse(dns.RcodeRefused, 0)
+			return nil, nil, false
+		}
 		seen, running, full := e.replayed(name, t.MAC, now, r.Opcode == dns.OpcodeUpdate)
 		if running {
 			// The client sent its update again, not answered yet (UDP): the
@@ -289,7 +310,7 @@ func (e *Engine) checkTSIG(w dns.ResponseWriter, r, m *dns.Msg, client netip.Add
 			return nil, nil, false
 		}
 		if seen || full {
-			e.log.Warn("DNS message refused: signature already used", "opcode", what, "client", client, "key", name, "cache_full", full)
+			log(slog.LevelWarn, "signature already used", "key", name, "cache_full", full)
 			refuse(dns.RcodeRefused, 0)
 			return nil, nil, false
 		}

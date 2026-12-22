@@ -232,6 +232,7 @@ func (m *Manager) applyListeners(ctx context.Context, st dnsconf.Settings) error
 // renews signatures and maintains DNSSEC keys until ctx is done.
 func (m *Manager) Run(ctx context.Context) {
 	go m.runTransfers(ctx)
+	go m.watchRole(ctx)
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
 	var lastMaintain time.Time
@@ -257,6 +258,29 @@ func (m *Manager) Run(ctx context.Context) {
 					m.log.Error("DNS reload", "err", err)
 				}
 			}
+		}
+	}
+}
+
+// watchRole tells the engine while this node cannot write: once primary, it
+// must refuse the dynamic updates signed before, which the previous primary
+// may have applied.
+func (m *Manager) watchRole(ctx context.Context) {
+	if m.BeginWrite == nil {
+		return
+	}
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		if done, err := m.BeginWrite(); err != nil {
+			m.Engine.NotWritable(time.Now())
+		} else {
+			done()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }
