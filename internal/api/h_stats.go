@@ -2,10 +2,14 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/cluster/proto"
@@ -138,27 +142,138 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = "all"
 	}
-	ctx := r.Context()
-	leave, err := statsGate.enter(ctx, gateKey(r))
+	if statsPeriods[period].bucket == time.Hour {
+		off = 0 // no effect on hourly buckets
+	}
+	out, err := s.sharedStats(r, period, off, scope)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+const (
+	// statsMaxAge is how long a report serves the same request again, and
+	// statsKept the number of reports kept meanwhile.
+	statsMaxAge = 5 * time.Second
+	statsKept   = 32
+	// statsTimeout ends a build, which goes on without the one who asked.
+	statsTimeout = 2 * time.Minute
+)
+
+// sharedReports keeps the last reports. They hold nothing that depends on
+// the caller: every role that reads the statistics sees the same ones.
+type sharedReports struct {
+	flight singleflight.Group
+	mu     sync.Mutex
+	gen    int // changes with forget: a build in progress is not kept
+	m      map[string]keptReport
+}
+
+type keptReport struct {
+	at  time.Time // start of the build
+	out *statsResp
+}
+
+func (c *sharedReports) get(key string) *statsResp {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if k, ok := c.m[key]; ok && time.Since(k.at) < statsMaxAge {
+		return k.out
+	}
+	return nil
+}
+
+func (c *sharedReports) put(gen int, key string, at time.Time, out *statsResp) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen != c.gen {
+		return
+	}
+	for k, v := range c.m {
+		if time.Since(v.at) >= statsMaxAge {
+			delete(c.m, k)
+		}
+	}
+	if c.m == nil {
+		c.m = map[string]keptReport{}
+	}
+	if len(c.m) < statsKept {
+		c.m[key] = keptReport{at, out}
+	}
+}
+
+// forget drops the reports (the statistics were erased).
+func (c *sharedReports) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	c.m = nil
+}
+
+// sharedStats returns the report asked, built once for all those who ask for
+// the same one at the same time or just after.
+func (s *Server) sharedStats(r *http.Request, period string, off int, scope string) (*statsResp, error) {
+	c := &s.reports
+	c.mu.Lock()
+	gen := c.gen
+	c.mu.Unlock()
+	names := s.qlog == nil || s.qlog.Settings().DNSQueries
+	key := fmt.Sprintf("%d|%t|%s|%d|%s", gen, names, period, off, scope)
+	if out := c.get(key); out != nil {
+		return out, nil
+	}
+	ctx := r.Context()
+	leave, err := statsGate.enter(ctx, gateKey(r))
+	if err != nil {
+		return nil, err
+	}
 	defer leave()
+	done := c.flight.DoChan(key, func() (any, error) {
+		if out := c.get(key); out != nil {
+			return out, nil
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statsTimeout)
+		defer cancel()
+		leave, err := statsBuilds.enter(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		defer leave()
+		at := time.Now()
+		out, err := s.buildStats(ctx, period, off, scope)
+		if err != nil {
+			return nil, err
+		}
+		c.put(gen, key, at, out)
+		return out, nil
+	})
+	select {
+	case res := <-done:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.(*statsResp), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *Server) buildStats(ctx context.Context, period string, off int, scope string) (*statsResp, error) {
 	from, to, bucket := statsRange(time.Now(), period, off)
 	// The hours of the previous period too (same length, just before): one
 	// read for both, split by Aggregate.
 	prevFrom := from.Add(-to.Sub(from))
 	self, err := s.localStatsHours(ctx, prevFrom.Unix(), to.Unix())
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return nil, err
 	}
 	names := true
 	if s.qlog != nil {
 		names = s.qlog.Settings().DNSQueries
 	}
-	out := statsResp{Node: s.cfg.NodeName, Period: period, Scope: scope, Nodes: []statsNode{},
+	out := &statsResp{Node: s.cfg.NodeName, Period: period, Scope: scope, Nodes: []statsNode{},
 		RetentionDays: int(querylog.StatsRetention / (24 * time.Hour)), Names: names, ClientNames: map[string]string{},
 		Scopes: []dashScope{}, HA: []haNode{}, Failovers: []proto.EpochStart{}}
 	selfNode := statsNode{Name: s.cfg.NodeName, Self: true}
@@ -205,8 +320,7 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !known {
-			s.fail(w, r, dnsconf.Validation{"node": "nœud inconnu"})
-			return
+			return nil, dnsconf.Validation{"node": "nœud inconnu"}
 		}
 	}
 	var lists [][]stats.Hour
@@ -229,13 +343,11 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	all := stats.Sum(lists...)
 	out.Report = stats.Aggregate(all, from, to, bucket, 20)
 	out.Previous = prevOf(stats.Aggregate(all, prevFrom, from, bucket, 1))
-	leave() // a client that reads slowly does not hold the others
 	if s.dhcp != nil {
 		out.ClientNames = s.clientNames(ctx, out.DNS.TopClients)
 		scopes, err := s.dhcp.Conf.Scopes(ctx)
 		if err != nil {
-			s.fail(w, r, err)
-			return
+			return nil, err
 		}
 		usage := s.dhcp.Engine.Usage()
 		for _, sc := range scopes {
@@ -244,7 +356,7 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 				Size: u.Size, Used: u.Used, Percent: u.Percent, AlertThreshold: u.AlertThreshold, Alert: u.Alert})
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // localStatsHours returns the hours of this node in [from, to).

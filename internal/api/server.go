@@ -92,6 +92,7 @@ type Server struct {
 
 	streams eventStreams
 	dash    sharedDash
+	reports sharedReports // GET /stats
 	// perUser and selfUser bound the changes of one user (see tooFast).
 	perUser, selfUser *ratelimit.Limiter[string]
 }

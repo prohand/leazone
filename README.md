@@ -543,7 +543,8 @@ appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais 
 
 - Donnez un **nom**, une **note** et des **étiquettes** à un appareil (ici ou depuis sa fiche). Le nom remplace le nom
   d'hôte dans les baux, le journal DNS, les statistiques et le tableau de bord ; le DNS n'est pas modifié. Ces textes
-  sont dans la sauvegarde et partagés entre les deux nœuds.
+  sont dans la sauvegarde et partagés entre les deux nœuds. Une IPv6 qui contient une adresse MAC ne prend le nom de
+  l'appareil que si le réseau local le confirme (table des voisins) : derrière un routeur, l'adresse est affichée seule.
 - Filtres par état, VLAN et étiquette, recherche, export CSV. **Oublier** retire un appareil absent : il est annoncé
   comme nouveau s'il revient.
 - **MAC aléatoire** : adresse privée choisie par le téléphone ou l'ordinateur. Elle n'a pas de fabricant et peut
@@ -731,7 +732,11 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 - Stockés dans `/data/logs.db`, **par nœud** (non synchronisés).
 - Rétention réglable : 7 jours et 500 Mo par défaut ; les plus anciens partent en premier.
 - Journalisation DNS désactivable (vie privée, ou très gros trafic). Sous forte charge, des entrées peuvent être
-  sautées plutôt que de ralentir le DNS : le compteur « non écrites » l'indique.
+  sautées plutôt que de ralentir le DNS : le compteur « Perdues » l'indique.
+- Un client qui pose plus de 100 questions par seconde (3000 d'un coup) reçoit ses réponses, mais le surplus n'est pas
+  journalisé : il ne remplit pas le journal à la place des autres. La page le nomme.
+- Quand il reste moins de 128 Mo (ou 10 % d'un petit disque) sur le disque des données, les journaux sont suspendus et
+  reprennent seuls dès qu'il y a de la place. La page l'affiche et une alerte part (*Notifications*).
 
 ### Alertes (*Paramètres > Notifications*)
 

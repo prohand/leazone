@@ -92,24 +92,43 @@ export function RetentionCard() {
             <Skeleton className="h-12 w-full" />
           )
         ) : (
-          <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            {fig(
-              t("Entrées"),
-              fmtInt.format((s.dnsEntries ?? 0) + (s.dhcpEntries ?? 0)),
-              `${fmtInt.format(s.dnsEntries ?? 0)} DNS · ${fmtInt.format(s.dhcpEntries ?? 0)} DHCP`,
+          <>
+            {s.paused && (
+              <p className="mb-4 flex items-start gap-2 text-sm text-warning" role="status" data-testid="logs-paused">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                {t("Journaux suspendus : il ne reste que {n} Mo sur le disque des données. Libérez de la place ; ils reprennent seuls.", {
+                  n: fmtInt.format(Math.floor((s.freeBytes ?? 0) / 1048576)),
+                })}
+              </p>
             )}
-            {fig(t("Taille"), formatMb(s.sizeBytes), cfg ? t("sur {n} Mo au plus", { n: fmtInt.format(cfg.maxSizeMb ?? 500) }) : undefined)}
-            {fig(t("Plus ancienne"), <span className="text-base">{s.oldest ? formatDateTime(s.oldest) : "—"}</span>)}
-            {fig(
-              t("Perdues"),
-              <span className="inline-flex items-center gap-1.5">
-                {dropped > 0 && <TriangleAlert className="size-4" aria-hidden />}
-                {fmtInt.format(dropped)}
-              </span>,
-              dropped > 0 ? t("trop d'entrées d'un coup depuis le démarrage") : t("aucune depuis le démarrage"),
-              dropped > 0 ? "warning" : undefined,
+            <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              {fig(
+                t("Entrées"),
+                fmtInt.format((s.dnsEntries ?? 0) + (s.dhcpEntries ?? 0)),
+                `${fmtInt.format(s.dnsEntries ?? 0)} DNS · ${fmtInt.format(s.dhcpEntries ?? 0)} DHCP`,
+              )}
+              {fig(t("Taille"), formatMb(s.sizeBytes), cfg ? t("sur {n} Mo au plus", { n: fmtInt.format(cfg.maxSizeMb ?? 500) }) : undefined)}
+              {fig(t("Plus ancienne"), <span className="text-base">{s.oldest ? formatDateTime(s.oldest) : "—"}</span>)}
+              {fig(
+                t("Perdues"),
+                <span className="inline-flex items-center gap-1.5">
+                  {dropped > 0 && <TriangleAlert className="size-4" aria-hidden />}
+                  {fmtInt.format(dropped)}
+                </span>,
+                dropped > 0 ? t("non écrites depuis le démarrage") : t("aucune depuis le démarrage"),
+                dropped > 0 ? "warning" : undefined,
+              )}
+            </dl>
+            {(s.limited ?? 0) > 0 && (
+              <p className="mt-4 text-sm text-muted-foreground" data-testid="logs-limited">
+                {t("Un client pose trop de questions : {n} n'ont pas été journalisées depuis le démarrage. Dernier concerné : {client}, le {date}. Il reçoit toujours ses réponses.", {
+                  n: fmtInt.format(s.limited ?? 0),
+                  client: s.limitedClient ?? "",
+                  date: formatDateTime(s.limitedAt),
+                })}
+              </p>
             )}
-          </dl>
+          </>
         )}
       </CardContent>
       {cfg && <SettingsDialog open={editing} onOpenChange={setEditing} initial={cfg} />}

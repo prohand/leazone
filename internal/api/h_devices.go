@@ -206,13 +206,14 @@ func (s *Server) inventory(ctx context.Context) ([]*inventoryItem, error) {
 	}
 
 	own := s.ownAddresses()
+	var seen map[netip.Addr][]string
 	for ip, at := range s.activity.Recent(now) {
 		if own[ip] {
 			continue
 		}
 		mac := owner[ip.String()]
 		if mac == "" {
-			mac = devices.MACOf(ip)
+			mac = confirmedMAC(ip, &seen)
 		}
 		id, source := mac, "dhcp"
 		if mac == "" {

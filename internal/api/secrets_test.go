@@ -69,8 +69,8 @@ func TestDoHURLNotDisclosed(t *testing.T) {
 	}
 }
 
-// A name deduced from the MAC address written in an IPv6 address gives way to
-// what the network shows.
+// The MAC address written in an IPv6 address gives the name of a device only
+// when the network confirms it.
 func TestNameFromIPv6Address(t *testing.T) {
 	h := newHarness(t, nil)
 	if _, err := h.srv.devices.SetLabel(context.Background(), "b8:27:eb:01:02:03", devices.Label{Name: "Camera"}); err != nil {
@@ -86,7 +86,7 @@ func TestNameFromIPv6Address(t *testing.T) {
 	for _, tc := range []struct {
 		macs []string
 		want string
-	}{{nil, "Camera"}, {[]string{"b8:27:eb:01:02:03"}, "Camera"}, {[]string{"02:00:00:00:00:66"}, ""}} {
+	}{{nil, ""}, {[]string{"b8:27:eb:01:02:03"}, "Camera"}, {[]string{"02:00:00:00:00:66"}, ""}} {
 		neighbors = func() map[netip.Addr][]string { return map[netip.Addr][]string{a: tc.macs} }
 		if got := h.srv.hostNames(context.Background(), map[string]bool{ip: true})[ip]; got != tc.want {
 			t.Errorf("neighbor %v: %q, want %q", tc.macs, got, tc.want)

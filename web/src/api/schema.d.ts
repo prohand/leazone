@@ -7303,7 +7303,7 @@ export interface paths {
         };
         /**
          * Statistics of this node over a period (any role)
-         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only).
+         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only). The same report is kept 5 seconds and shared by the callers; 429 while too many are built.
          */
         get: {
             parameters: {
@@ -10097,7 +10097,7 @@ export interface components {
             /** Format: date-time */
             time?: string;
             client?: string;
-            /** @description Name given to the device, else host name of the client's active DHCP lease (now, not at the time of the query). Absent when there is neither. */
+            /** @description Name given to the device, else host name of the client's active DHCP lease (now, not at the time of the query). Absent when there is neither. For an IPv6 address made from a MAC address (EUI-64), only when the neighbor table of the node confirms it. */
             clientName?: string;
             name?: string;
             /** @description Type asked by the client (QTYPE) */
@@ -10147,8 +10147,18 @@ export interface components {
             sizeBytes?: number;
             /** Format: date-time */
             oldest?: string | null;
-            /** @description Entries not written (too many at once) since start */
+            /** @description Entries not written since start: too many at once, client over its limit, low disk space */
             dropped?: number;
+            /** @description Part of dropped: DNS queries of clients over the limit (100 per second and 3000 in a row; 1000 and 30000 for an IPv4 /24 or an IPv6 /64). The client is still answered */
+            limited?: number;
+            /** @description Last client over the limit */
+            limitedClient?: string;
+            /** Format: date-time */
+            limitedAt?: string | null;
+            /** @description Nothing is written: too little space left on the data disk. Resumes by itself */
+            paused?: boolean;
+            /** @description Space left on the data disk (0 = unknown) */
+            freeBytes?: number;
         };
         /** @description Only the fields of the type are used and kept. */
         BackupDestinationFields: {
