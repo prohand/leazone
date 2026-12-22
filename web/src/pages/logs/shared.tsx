@@ -1,11 +1,13 @@
 import * as React from "react"
 import { useSearchParams } from "react-router"
 import { Loader2, Search, X } from "lucide-react"
+import { FormError } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useDebounced } from "@/hooks/use-debounced"
+import { errorMessage } from "@/lib/errors"
 import { isPeriod, isoToLocal, logTime, periods, type Period } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { t, tr } from "@/lib/i18n"
@@ -149,7 +151,9 @@ export function UrlSelect({
   className?: string
 }) {
   const v = params.get(name) ?? ""
-  const value = options.some((o) => o.value === v) ? v : "all"
+  const value = v || "all"
+  // A value that is not in the list (link, deleted scope) still filters: shown as it is.
+  const shown = value === "all" || options.some((o) => o.value === v) ? options : [...options, { value: v, label: v }]
   return (
     <Select value={value} onValueChange={(nv) => setParam({ [name]: nv === "all" ? undefined : nv })}>
       <SelectTrigger className={cn("w-full sm:w-auto sm:min-w-36", className)} aria-label={label}>
@@ -157,7 +161,7 @@ export function UrlSelect({
       </SelectTrigger>
       <SelectContent>
         <SelectItem value="all">{allLabel}</SelectItem>
-        {options.map((o) => (
+        {shown.map((o) => (
           <SelectItem key={o.value} value={o.value}>
             {o.label}
           </SelectItem>
@@ -239,12 +243,15 @@ export function LoadMore({
   onLoad,
   auto,
   count,
+  error,
 }: {
   hasMore: boolean
   loading: boolean
   onLoad: () => void
   auto: boolean
   count: number
+  /** Failure of the last "load more" (the rows already shown stay). */
+  error?: unknown
 }) {
   const ref = React.useRef<HTMLDivElement>(null)
   const cb = React.useRef(onLoad)
@@ -259,13 +266,14 @@ export function LoadMore({
     return () => io.disconnect()
   }, [hasMore, auto])
   return (
-    <div ref={ref} className="flex items-center justify-between gap-2">
+    <div ref={ref} className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-xs text-muted-foreground">
         {tr(
           `${count} entrée${count > 1 ? "s" : ""}${hasMore ? ` affichée${count > 1 ? "s" : ""}` : ""}`,
           `${count} ${count === 1 ? "entry" : "entries"}${hasMore ? " shown" : ""}`,
         )}
       </p>
+      {!!error && <FormError message={t("Chargement impossible : {e}", { e: errorMessage(error) })} />}
       {hasMore && (
         <Button variant="outline" onClick={onLoad} disabled={loading}>
           {loading && <Loader2 className="animate-spin" />}

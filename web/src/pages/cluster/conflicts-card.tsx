@@ -123,7 +123,7 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
           <p className="text-sm text-muted-foreground">{t("Un administrateur peut les examiner et les réappliquer.")}</p>
         ) : list.isPending ? (
           <BlockSpinner />
-        ) : list.isError ? (
+        ) : list.isLoadingError ? (
           <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : items.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("Aucun conflit.")}</p>

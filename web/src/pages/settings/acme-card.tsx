@@ -88,7 +88,7 @@ export function AcmeCard() {
         <CardContent>
           <BlockSpinner />
         </CardContent>
-      ) : acme.isError ? (
+      ) : acme.isLoadingError ? (
         <CardContent>
           <LoadError error={acme.error} onRetry={() => void acme.refetch()} retrying={acme.isFetching} />
         </CardContent>

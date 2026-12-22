@@ -233,14 +233,15 @@ function RestoreCard() {
   const [file, setFile] = React.useState<{ name: string; size: number; content: string } | null>(null)
   const [fileError, setFileError] = React.useState("")
   const [password, setPassword] = React.useState("")
-  const [checked, setChecked] = React.useState<RestoreResult | null>(null)
   const [confirming, setConfirming] = React.useState(false)
 
   const check = useMutation({
     mutationFn: (v: { content: string; password: string }) => api.post("/restore", { body: { ...v, dryRun: true } }),
     meta: { silent: true },
-    onSuccess: (r) => setChecked(r ?? {}),
   })
+  // Read from the mutation, not copied to a state: after check.reset() (other
+  // file, other password), the answer of an earlier check is ignored.
+  const checked: RestoreResult | null = check.isSuccess ? (check.data ?? {}) : null
   const restore = useMutation({
     mutationFn: (v: { content: string; password: string }) => api.post("/restore", { body: { ...v, dryRun: false } }),
     meta: { silent: true },
@@ -250,7 +251,7 @@ function RestoreCard() {
       })
       setFile(null)
       setPassword("")
-      setChecked(null)
+      check.reset()
       if (fileRef.current) fileRef.current.value = ""
       // Everything may have changed: reload every query.
       void qc.invalidateQueries()
@@ -258,7 +259,6 @@ function RestoreCard() {
   })
 
   const reset = () => {
-    setChecked(null)
     check.reset()
     restore.reset()
   }
@@ -266,10 +266,11 @@ function RestoreCard() {
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     reset()
     setFileError("")
+    // Not the previous file while the new one is read.
+    setFile(null)
     const f = e.target.files?.[0]
-    if (!f) return setFile(null)
+    if (!f) return
     if (f.size > MAX_FILE) {
-      setFile(null)
       setFileError(t("Fichier trop gros (32 Mo au plus)."))
       return
     }
@@ -450,7 +451,7 @@ function AutoBackupsCard() {
       <CardContent>
         {list.isPending ? (
           <Skeleton className="h-16 w-full" />
-        ) : list.isError ? (
+        ) : list.isLoadingError ? (
           <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : !list.data?.enabled ? (
           <p className="text-sm text-muted-foreground" data-testid="auto-backups-off">

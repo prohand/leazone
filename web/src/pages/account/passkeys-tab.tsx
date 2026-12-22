@@ -76,7 +76,7 @@ export function PasskeysTab() {
         <CardContent>
           {list.isPending ? (
             <BlockSpinner />
-          ) : list.isError ? (
+          ) : list.isLoadingError ? (
             <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
           ) : items.length === 0 ? (
             <EmptyState icon={Fingerprint} title={t("Aucune passkey")} description={t("Ajoutez-en une ci-dessus.")} />

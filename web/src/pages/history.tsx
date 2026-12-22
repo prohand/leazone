@@ -99,7 +99,7 @@ export default function HistoryPage() {
                     ))}
                   </TableRow>
                 ))
-              ) : list.isError ? (
+              ) : list.isError && rows.length === 0 ? (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={6} className="p-0">
                     <TableError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
@@ -144,6 +144,13 @@ export default function HistoryPage() {
                     </TableCell>
                   </TableRow>
                 ))
+              )}
+              {list.isFetchNextPageError && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={6} className="p-0">
+                    <TableError error={list.error} />
+                  </TableCell>
+                </TableRow>
               )}
             </TableBody>
           </Table>
@@ -196,7 +203,7 @@ function EntryDialog({ id, newest, onClose }: { id: string; newest: boolean; onC
         </DialogDescription>
       </DialogHeader>
       <div className="-mx-1 space-y-3 overflow-y-auto px-1" tabIndex={0} role="group" aria-label={t("Valeurs avant et après")}>
-        {entry.isError ? (
+        {entry.isLoadingError ? (
           <LoadError error={entry.error} onRetry={() => void entry.refetch()} retrying={entry.isFetching} />
         ) : !e ? (
           <Skeleton className="h-32 w-full" />

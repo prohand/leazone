@@ -53,7 +53,7 @@ const words = (s: string) => s.split(/[\s,;]+/).filter(Boolean)
 export function SsoCard() {
   const q = useQuery({ queryKey: qk.ssoSettings, queryFn: () => api.get("/settings/sso") })
   if (q.isPending) return <BlockSpinner />
-  if (q.isError) return <LoadError error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+  if (q.isLoadingError) return <LoadError error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
   return <SsoForm view={q.data} />
 }
 

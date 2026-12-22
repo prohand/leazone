@@ -78,7 +78,7 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
       <Card className="gap-4" data-testid="dhcp-events-chart">
         <CardHeader>
           <CardTitle>{t("Événements DHCP")}</CardTitle>
-          <CardDescription>{bucket >= 86400 ? t("Par jour et par type, sur ce nœud.") : t("Par heure et par type, sur ce nœud.")}</CardDescription>
+          <CardDescription>{bucket >= 86400 ? t("Par jour et par type.") : t("Par heure et par type.")}</CardDescription>
         </CardHeader>
         <CardContent>
           {s && (

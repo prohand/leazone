@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { Download, Info, TriangleAlert } from "lucide-react"
 import { useSearchParams } from "react-router"
-import { statsQuery } from "@/api/queries"
+import { clusterQuery, statsQuery } from "@/api/queries"
 import type { Stats, StatsPeriod } from "@/api/types"
 import { PageHeader } from "@/components/page-header"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { downloadCsv, fileDate } from "@/lib/csv"
 import { countLabel } from "@/lib/dhcp"
 import { t, tr } from "@/lib/i18n"
+import { statsNode, statsNodes } from "@/lib/stats-nodes"
 import { day } from "./common"
 import { DhcpStats } from "./dhcp-tab"
 import { DnsStats } from "./dns-tab"
@@ -31,8 +32,17 @@ export default function StatsPage() {
   const tabParam = params.get("tab")
   const p = params.get("period")
   const period: StatsPeriod = periods.some((x) => x.value === p) ? (p as StatsPeriod) : "7d"
-  const node = params.get("node") || "all"
-  const q = useQuery({ ...statsQuery(period, node), placeholderData: (prev) => prev })
+  // The nodes come from the cluster state: the statistics only list the ones asked for.
+  const cluster = useQuery(clusterQuery)
+  const nodes = statsNodes(cluster.data)
+  const asked = params.get("node") || "all"
+  const node = statsNode(asked, cluster.data)
+  const q = useQuery({
+    ...statsQuery(period, node),
+    placeholderData: (prev) => prev,
+    // A node id is checked first: the server refuses an unknown one.
+    enabled: asked === "all" || asked === "self" || !cluster.isPending,
+  })
   const s = q.data
   const tab = tabParam === "dhcp" ? "dhcp" : tabParam === "ha" && s?.cluster !== false ? "ha" : "dns"
   const missing = (s?.nodes ?? []).filter((n) => !n.included)
@@ -68,15 +78,15 @@ export default function StatsPage() {
         }
         actions={
           <>
-            {s?.cluster && (
+            {nodes.length > 0 && (
               <Select value={node} onValueChange={(v) => set("node", v)}>
                 <SelectTrigger className="w-48" aria-label={t("Nœud")} size="sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t("Tout le cluster")}</SelectItem>
-                  {(s.nodes ?? []).map((n) => (
-                    <SelectItem key={n.id || "self"} value={n.self ? "self" : (n.id ?? "")}>
+                  {nodes.map((n) => (
+                    <SelectItem key={n.value} value={n.value}>
                       {n.name}
                       {n.self ? t(" (ce nœud)") : ""}
                     </SelectItem>

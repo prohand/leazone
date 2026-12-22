@@ -139,7 +139,8 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
   const [form, setForm] = React.useState<Form>(() => toForm(initial))
   const [local, setLocal] = React.useState<Record<string, string>>({})
   const save = useMutation({
-    mutationFn: (body: LogSettings) => api.put("/logs/settings", { body }),
+    // The API replaces all the log settings: start from what is stored now (historyDays is set in Paramètres > Sauvegarde).
+    mutationFn: async (patch: Partial<LogSettings>) => api.put("/logs/settings", { body: { ...(await api.get("/logs/settings")), ...patch } }),
     meta: { silent: true },
     onSuccess: (c) => {
       qc.setQueryData(qk.logSettings, c)
@@ -169,8 +170,7 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
     if (!/^\d+$/.test(form.retentionDays.trim()) || days < 1 || days > 365) errs.retentionDays = t("Entre 1 et 365 jours.")
     if (!/^\d+$/.test(form.maxSizeMb.trim()) || mb < 10 || mb > 100000) errs.maxSizeMb = t("Entre 10 et 100 000 Mo.")
     if (Object.keys(errs).length) return setLocal(errs)
-    // historyDays is set in Paramètres > Sauvegarde.
-    save.mutate({ ...initial, dnsQueries: form.dnsQueries, dhcpEvents: form.dhcpEvents, retentionDays: days, maxSizeMb: mb })
+    save.mutate({ dnsQueries: form.dnsQueries, dhcpEvents: form.dhcpEvents, retentionDays: days, maxSizeMb: mb })
   }
 
   return (

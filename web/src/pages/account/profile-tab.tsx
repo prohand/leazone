@@ -28,7 +28,7 @@ export function ProfileTab() {
         <CardContent>
           {me.isPending ? (
             <Skeleton className="h-20 w-full" />
-          ) : me.isError ? (
+          ) : me.isLoadingError ? (
             <LoadError error={me.error} onRetry={() => void me.refetch()} retrying={me.isFetching} />
           ) : (
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">

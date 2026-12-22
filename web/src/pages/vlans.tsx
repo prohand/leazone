@@ -65,7 +65,7 @@ export default function VlansPage() {
     [list.data],
   )
   const untagged = list.data?.untaggedScopes ?? []
-  const empty = !list.isPending && !list.isError && vlans.length === 0 && untagged.length === 0
+  const empty = !list.isPending && !list.isLoadingError && vlans.length === 0 && untagged.length === 0
 
   return (
     <>
@@ -90,7 +90,7 @@ export default function VlansPage() {
       <DhcpStatusBanner />
       {list.isPending ? (
         <BlockSpinner />
-      ) : list.isError ? (
+      ) : list.isLoadingError ? (
         <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
       ) : empty ? (
         <EmptyState

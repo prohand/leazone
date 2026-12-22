@@ -94,7 +94,8 @@ export default function ClusterPage() {
   })
 
   if (query.isPending) return <BlockSpinner />
-  if (query.isError || !view) {
+  // A failed refresh keeps the page (and the dialogs open in it): see `stale`.
+  if (!view) {
     return (
       <>
         <PageHeader title={t("Cluster")} />
@@ -117,6 +118,11 @@ export default function ClusterPage() {
   const other = nodes.find((n) => !n.self)
   const gaps = view.gaps ?? []
   const pending = view.conflicts ?? 0
+  // The last refresh failed: what is shown may no longer be true. Said on the
+  // page and in the dialogs that change the role of the nodes.
+  const stale = (query.isError || query.isPaused) &&
+    t("État du {d}, peut-être dépassé : la dernière actualisation a échoué.", { d: formatDateTime(new Date(query.dataUpdatedAt).toISOString()) })
+  const staleNote = stale && <span className="mb-2 block font-medium text-warning">{stale}</span>
 
   return (
     <>
@@ -143,6 +149,11 @@ export default function ClusterPage() {
         }
       />
 
+      {stale && (
+        <p role="status" className="mb-4 flex items-start gap-2 text-sm text-warning" data-testid="cluster-stale">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {stale}
+        </p>
+      )}
       <SummaryCard view={view} />
       <TopologyCard view={view} />
 
@@ -197,9 +208,12 @@ export default function ClusterPage() {
         onOpenChange={(o) => !o && setConfirm(null)}
         title={t("Forcer la resynchro ?")}
         description={
-          isPrimary
-            ? t("Les nœuds secondaires vont recopier toute la configuration depuis ce nœud. DNS et DHCP continuent de fonctionner pendant la copie.")
-            : t("Ce nœud va recopier toute la configuration depuis le primaire. DNS et DHCP continuent de fonctionner pendant la copie.")
+          <>
+            {staleNote}
+            {isPrimary
+              ? t("Les nœuds secondaires vont recopier toute la configuration depuis ce nœud. DNS et DHCP continuent de fonctionner pendant la copie.")
+              : t("Ce nœud va recopier toute la configuration depuis le primaire. DNS et DHCP continuent de fonctionner pendant la copie.")}
+          </>
         }
         confirmLabel={t("Forcer la resynchro")}
         onConfirm={() => resync.mutateAsync()}
@@ -210,6 +224,7 @@ export default function ClusterPage() {
         title={t("Rebasculer vers l'autre nœud ?")}
         description={
           <>
+            {staleNote}
             {t("Le rôle primaire passe à")} {other?.name ? <strong>{other.name}</strong> : t("l'autre nœud")}.{" "}
             {t("Les modifications sont gelées quelques secondes, le temps de tout copier. Ensuite, la configuration se modifie sur l'autre nœud.")}
           </>
@@ -224,6 +239,7 @@ export default function ClusterPage() {
         title={t("Promouvoir ce nœud en primaire ?")}
         description={
           <span className="block space-y-2">
+            {staleNote}
             <span className="block">
               {t("À faire seulement si le primaire est vraiment arrêté (panne, machine éteinte), quand le cluster ne peut pas basculer seul (pas de témoin, ou témoin injoignable).")}
             </span>

@@ -94,7 +94,7 @@ export function PoliciesTab() {
       </div>
       {policies.isPending ? (
         <BlockSpinner />
-      ) : policies.isError ? (
+      ) : policies.isLoadingError ? (
         <LoadError error={policies.error} onRetry={() => void policies.refetch()} retrying={policies.isFetching} />
       ) : (
         <div className="rounded-lg border">

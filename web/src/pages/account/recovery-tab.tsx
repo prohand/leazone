@@ -40,7 +40,7 @@ export function RecoveryTab() {
       <CardContent className="space-y-4">
         {status.isPending ? (
           <Skeleton className="h-10 w-40" />
-        ) : status.isError ? (
+        ) : status.isLoadingError ? (
           <LoadError error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
         ) : (
           <div>

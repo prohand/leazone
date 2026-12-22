@@ -193,7 +193,7 @@ export function ServicesTab() {
   })
 
   if (data.isPending) return <BlockSpinner />
-  if (data.isError) return <LoadError error={data.error} onRetry={() => void data.refetch()} retrying={data.isFetching} />
+  if (data.isLoadingError) return <LoadError error={data.error} onRetry={() => void data.refetch()} retrying={data.isFetching} />
 
   const { catalog, global: everywhere, rules } = data.data
   const names = new Map(catalog.map((s) => [s.id, s.name]))

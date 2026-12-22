@@ -23,16 +23,18 @@ RUN npm run build
 
 # ---- 2. Go binary ----------------------------------------------------------
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
-ARG TARGETOS
-ARG TARGETARCH
-ARG VERSION=0.0.0-dev
-ARG COMMIT=unknown
-ARG BUILD_DATE=unknown
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /src/web/dist ./web/dist
+# After the module download: these values change with each build and platform,
+# the layers above are then shared.
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=0.0.0-dev
+ARG COMMIT=unknown
+ARG BUILD_DATE=unknown
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/prohand/leazone/internal/version.Version=${VERSION} \
         -X github.com/prohand/leazone/internal/version.Commit=${COMMIT} \

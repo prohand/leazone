@@ -67,7 +67,7 @@ export function CreateClusterCard() {
   const [cred, setCred] = React.useState<ClusterCredentials | null>(null)
 
   if (info.isPending) return <BlockSpinner />
-  if (info.isError) return <LoadError error={info.error} onRetry={() => void info.refetch()} retrying={info.isFetching} />
+  if (info.isLoadingError) return <LoadError error={info.error} onRetry={() => void info.refetch()} retrying={info.isFetching} />
   const setup = info.data
   if (setup.pending) return <PendingClusterCard />
 

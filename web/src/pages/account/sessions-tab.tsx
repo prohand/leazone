@@ -39,7 +39,7 @@ export function SessionsTab() {
       <CardContent>
         {list.isPending ? (
           <BlockSpinner />
-        ) : list.isError ? (
+        ) : list.isLoadingError ? (
           <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : (
           <div className="rounded-lg border">

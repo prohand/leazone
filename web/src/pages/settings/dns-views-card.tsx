@@ -51,7 +51,7 @@ export function DnsViewsCard() {
       <CardContent>
         {list.isPending ? (
           <BlockSpinner />
-        ) : list.isError ? (
+        ) : list.isLoadingError ? (
           <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : items.length === 0 ? (
           <EmptyState icon={Network} title={t("Aucune vue")} description={t("Tous les réseaux reçoivent les mêmes réponses.")} />
