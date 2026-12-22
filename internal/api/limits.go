@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -29,20 +30,24 @@ const (
 	maxEventStreamsUser = 20
 )
 
-// connLimiter is a listener that closes the connections over the limits.
+// connLimiter is a listener that bounds the connections. At the limit, the
+// connection idle for the longest time (of the client, or of all when the
+// server is full) makes room for the new one: programs that open one for each
+// request and leave it open are common. Only when all are in use is the new
+// one refused.
 type connLimiter struct {
 	net.Listener
 	// exempt tells the addresses with no limit of their own: the reverse
 	// proxies, which carry the requests of everybody.
 	exempt func(netip.Addr) bool
 
-	mu    sync.Mutex
-	total int
-	byIP  map[netip.Addr]int
+	mu   sync.Mutex
+	all  map[*limitedConn]struct{}
+	byIP map[netip.Addr]int
 }
 
 func limitConns(ln net.Listener, exempt func(netip.Addr) bool) *connLimiter {
-	return &connLimiter{Listener: ln, exempt: exempt, byIP: map[netip.Addr]int{}}
+	return &connLimiter{Listener: ln, exempt: exempt, all: map[*limitedConn]struct{}{}, byIP: map[netip.Addr]int{}}
 }
 
 func (l *connLimiter) Accept() (net.Conn, error) {
@@ -51,37 +56,96 @@ func (l *connLimiter) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		ip := connAddr(c)
-		if !l.take(ip) {
-			c.Close()
-			continue
+		if lc := l.take(c, connAddr(c)); lc != nil {
+			return lc, nil
 		}
-		return &limitedConn{Conn: c, l: l, ip: ip}, nil
+		c.Close()
 	}
 }
 
-func (l *connLimiter) take(ip netip.Addr) bool {
+// take counts c, a connection of ip (nil: refused).
+func (l *connLimiter) take(c net.Conn, ip netip.Addr) *limitedConn {
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	var closing []*limitedConn
+	defer func() {
+		l.mu.Unlock()
+		for _, o := range closing {
+			o.Conn.Close()
+		}
+	}()
+	// room closes the oldest idle connection that match tells.
+	room := func(match func(*limitedConn) bool) bool {
+		var old *limitedConn
+		for o := range l.all {
+			if !o.idle.IsZero() && match(o) && (old == nil || o.idle.Before(old.idle)) {
+				old = o
+			}
+		}
+		if old == nil {
+			return false
+		}
+		l.drop(old)
+		closing = append(closing, old)
+		return true
+	}
 	limit := maxConnsPerIP
-	if l.total >= maxConns/2 {
+	if len(l.all) >= maxConns/2 {
 		limit = maxConnsPerIPLow
 	}
-	if l.total >= maxConns || (l.byIP[ip] >= limit && !l.exempt(ip)) {
-		return false
+	if l.byIP[ip] >= limit && !l.exempt(ip) && !room(func(o *limitedConn) bool { return o.ip == ip }) {
+		return nil
 	}
-	l.total++
+	if len(l.all) >= maxConns && !room(func(*limitedConn) bool { return true }) {
+		return nil
+	}
+	lc := &limitedConn{Conn: c, l: l, ip: ip}
+	l.all[lc] = struct{}{}
 	l.byIP[ip]++
-	return true
+	return lc
 }
 
-func (l *connLimiter) give(ip netip.Addr) {
+// drop stops counting c (l.mu held).
+func (l *connLimiter) drop(c *limitedConn) {
+	if _, ok := l.all[c]; !ok {
+		return
+	}
+	delete(l.all, c)
+	if l.byIP[c.ip]--; l.byIP[c.ip] <= 0 {
+		delete(l.byIP, c.ip)
+	}
+}
+
+// connState is the http.Server hook: it notes the connections that wait for
+// their next request.
+func (l *connLimiter) connState(c net.Conn, st http.ConnState) {
+	if t, ok := c.(*tls.Conn); ok {
+		c = t.NetConn()
+	}
+	lc, ok := c.(*limitedConn)
+	if !ok {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.total--
-	if l.byIP[ip]--; l.byIP[ip] <= 0 {
-		delete(l.byIP, ip)
+	lc.idle = time.Time{}
+	if st == http.StateIdle {
+		lc.idle = time.Now()
 	}
+}
+
+type limitedConn struct {
+	net.Conn
+	l    *connLimiter
+	ip   netip.Addr
+	idle time.Time // waiting for a request since (zero: in use); l.mu
+}
+
+func (c *limitedConn) Close() error {
+	err := c.Conn.Close()
+	c.l.mu.Lock()
+	defer c.l.mu.Unlock()
+	c.l.drop(c)
+	return err
 }
 
 // connAddr is the client address of a connection, grouped by /64 in IPv6.
@@ -98,19 +162,6 @@ func connAddr(c net.Conn) netip.Addr {
 		}
 	}
 	return ip
-}
-
-type limitedConn struct {
-	net.Conn
-	l    *connLimiter
-	ip   netip.Addr
-	once sync.Once
-}
-
-func (c *limitedConn) Close() error {
-	err := c.Conn.Close()
-	c.once.Do(func() { c.l.give(c.ip) })
-	return err
 }
 
 // writeDeadlines gives each write of an answer its own time limit

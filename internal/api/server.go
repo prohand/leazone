@@ -196,7 +196,8 @@ func (s *Server) ListenAndServe(ctx context.Context, ln net.Listener) error {
 		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: maxHTTPStreams, WriteByteTimeout: writeTimeout},
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
 	}
-	ln = limitConns(ln, func(ip netip.Addr) bool { return inPrefixes(ip, s.cfg.Proxies()) })
+	limited := limitConns(ln, func(ip netip.Addr) bool { return inPrefixes(ip, s.cfg.Proxies()) })
+	srv.ConnState = limited.connState
 	srv.RegisterOnShutdown(func() { s.stopOnce.Do(func() { close(s.stopping) }) })
 	// ServeTLS returns as soon as Shutdown starts: wait for the end of the
 	// grace period (requests in progress) before returning.
@@ -208,7 +209,7 @@ func (s *Server) ListenAndServe(ctx context.Context, ln net.Listener) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	err := srv.ServeTLS(ln, "", "")
+	err := srv.ServeTLS(limited, "", "")
 	if err == http.ErrServerClosed {
 		<-stopped
 		return nil

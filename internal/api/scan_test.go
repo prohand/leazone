@@ -173,30 +173,76 @@ func TestExpiredChallengeNotCounted(t *testing.T) {
 func TestConnLimiter(t *testing.T) {
 	proxy := netip.MustParseAddr("10.0.0.254")
 	l := limitConns(nil, func(a netip.Addr) bool { return a == proxy })
-	host := netip.MustParseAddr("10.0.0.1")
-	n := 0
-	for l.take(host) {
-		n++
+	take := func(ip netip.Addr) *limitedConn {
+		a, b := net.Pipe()
+		t.Cleanup(func() { a.Close(); b.Close() })
+		return l.take(a, ip)
 	}
-	if n != maxConnsPerIP {
-		t.Fatalf("%d connections for one client", n)
+	host := netip.MustParseAddr("10.0.0.1")
+	var conns []*limitedConn
+	for c := take(host); c != nil; c = take(host) {
+		conns = append(conns, c)
+	}
+	if len(conns) != maxConnsPerIP {
+		t.Fatalf("%d connections for one client", len(conns))
+	}
+	// Two idle ones: the oldest makes room, then the other, then no more.
+	l.connState(conns[5], http.StateIdle)
+	time.Sleep(2 * time.Millisecond)
+	l.connState(conns[3], http.StateIdle)
+	for _, i := range []int{5, 3} {
+		if take(host) == nil {
+			t.Fatal("refused although a connection is idle")
+		}
+		if _, err := conns[i].Conn.Write([]byte("x")); err == nil {
+			t.Fatalf("idle connection %d still open", i)
+		}
+		conns[i].Close() // counted once
+	}
+	if take(host) != nil || len(l.all) != maxConnsPerIP || l.byIP[host] != maxConnsPerIP {
+		t.Fatalf("over the limit: %d", len(l.all))
 	}
 	for i := 0; i < maxConns/2; i++ {
-		if !l.take(proxy) {
+		if take(proxy) == nil {
 			t.Fatalf("proxy refused at %d", i)
 		}
 	}
 	other := netip.MustParseAddr("10.0.0.2")
-	n = 0
-	for l.take(other) {
-		n++
+	n := 0
+	var last *limitedConn
+	for c := take(other); c != nil; c = take(other) {
+		n, last = n+1, c
 	}
 	if n != maxConnsPerIPLow {
 		t.Fatalf("%d connections for one client on a busy server", n)
 	}
-	l.give(other)
-	if !l.take(other) {
+	last.Close()
+	if take(other) == nil {
 		t.Fatal("closed connection still counted")
+	}
+}
+
+// A program that opens a connection for each request and leaves it open is
+// always answered.
+func TestIdleConnectionsMakeRoom(t *testing.T) {
+	h := newHarness(t, nil)
+	addr, cookie := serve(t, h)
+	for _, h2 := range []bool{false, true} {
+		for i := 0; i < maxConnsPerIP+20; i++ {
+			tr := &http.Transport{ForceAttemptHTTP2: h2, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // test
+			defer tr.CloseIdleConnections()
+			req, _ := http.NewRequest("GET", "https://"+addr+"/api/v1/auth/session", nil)
+			req.Header.Set("Cookie", cookie)
+			resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Do(req)
+			if err != nil {
+				t.Fatalf("request %d (HTTP/2: %v): %v", i, h2, err)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				t.Fatalf("request %d: %d", i, resp.StatusCode)
+			}
+		}
 	}
 }
 
