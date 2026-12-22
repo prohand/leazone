@@ -364,13 +364,16 @@ les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur
 - Les redirecteurs **globaux** sont alors ignorés ; les **conditionnels** restent utilisés.
 - Le serveur doit pouvoir sortir en **UDP et TCP 53** vers Internet (pare-feu, box).
 - Requêtes en clair (pas de DoT/DoH vers les serveurs des domaines) : c'est le fonctionnement normal du DNS.
-- Protections : identifiant et port source au hasard, seules les données de la zone du serveur interrogé sont
-  gardées, limites de délégations, de CNAME et de requêtes par nom, 8 s maximum par résolution.
+- Protections : identifiant, port source et casse des lettres du nom au hasard, seules les données de la zone du serveur
+  interrogé sont gardées, limites de délégations, de CNAME et de requêtes par nom, 8 s maximum par résolution.
+- Chaque serveur ne reçoit que la partie du nom dont il a besoin (RFC 9156) : la racine voit `com`, pas `www.exemple.com`.
 - Fonctionne avec la validation DNSSEC (module DNSSEC). Une délégation dans une zone locale reste une simple
   référence (les serveurs racine ne la connaissent pas).
 - *Vider le cache* (tout) oublie aussi les délégations apprises.
 - Les noms privés (inverses des adresses privées, `.local`, `.internal`, `home.arpa`…) ne sortent pas : sans zone locale
   ni redirecteur conditionnel, Leazone répond qu'ils n'existent pas.
+- Un nom sans domaine (`nas`, `imprimante`) n'est pas demandé non plus à la racine, sauf pour les types d'un domaine de
+  premier niveau (NS, SOA, DS, DNSKEY…).
 - Un domaine public délégué à un serveur de noms à une **adresse privée** n'est pas résolu (n'importe quel domaine pourrait
   sinon faire interroger votre réseau) : ajoutez un redirecteur conditionnel vers ce serveur.
 

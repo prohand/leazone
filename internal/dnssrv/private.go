@@ -45,6 +45,23 @@ func privateZone(name string) string {
 	return ""
 }
 
+// localOnly returns the zone q is answered from without asking the servers of
+// the Internet, "" if they are asked: a private zone or, for a name of a single
+// label, the root. Such a name is a host of the local network, looked up
+// without its domain: only the records a top-level domain has as a zone are
+// resolved.
+func localOnly(q dns.Question) string {
+	if zone := privateZone(q.Name); zone != "" || dns.CountLabel(q.Name) != 1 {
+		return zone
+	}
+	switch q.Qtype {
+	case dns.TypeNS, dns.TypeSOA, dns.TypeDS, dns.TypeDNSKEY, dns.TypeCDS, dns.TypeCDNSKEY,
+		dns.TypeRRSIG, dns.TypeNSEC, dns.TypeNSEC3PARAM, dns.TypeZONEMD:
+		return ""
+	}
+	return "."
+}
+
 // emptyZone answers q from a private zone, which has no name.
 func emptyZone(q dns.Question, zone string) *dns.Msg {
 	m := new(dns.Msg)

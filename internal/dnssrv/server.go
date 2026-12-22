@@ -665,7 +665,7 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 	v := e.validator.Load()
 	if len(st.fwd.pickConditional(q.Name)) > 0 {
 		v = nil
-	} else if zone := privateZone(q.Name); st.recursive && zone != "" {
+	} else if zone := localOnly(q); st.recursive && zone != "" {
 		return emptyZone(q, zone), false, SourceLocal, nil, nil
 	}
 	cd := clientCD
