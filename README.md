@@ -604,7 +604,8 @@ Les pages *Blocage* et *DNSSEC* n'apparaissent que si le module est actif.
 3. **Où bloquer** : par réseau client (ex : `192.168.30.0/24`), par VLAN ou par interface.
    La règle la plus précise gagne (réseau, puis VLAN, puis interface), sinon le réglage par défaut.
    Le VLAN et l'interface sont ceux du réseau de l'adresse du client. Pour un client derrière un routeur, ce sont ceux de
-   l'adresse de Leazone qu'il interroge : préférez alors une règle par réseau client.
+   l'interface par laquelle le serveur lui répond (sa table de routage), quelle que soit l'adresse de Leazone interrogée :
+   préférez alors une règle par réseau client.
    Une règle peut être **limitée à certaines heures** (ex : VLAN des enfants bloqué de 21 h à 7 h, tous les jours),
    à l'heure du serveur (variable `TZ`). Hors de ces heures, la règle suivante ou le réglage par défaut s'applique.
 4. **Réponse** : `NXDOMAIN` (défaut) ou adresse nulle `0.0.0.0` / `::`. La réponse porte le code EDE « Blocked ».
@@ -616,7 +617,10 @@ En HA, chaque nœud télécharge les listes lui-même (seul l'abonnement est ré
 
 > Le conteneur télécharge les listes : il lui faut un accès HTTPS sortant (proxy : `HTTPS_PROXY` est respecté).
 > Une liste a au plus 100 Mo et 5 millions de domaines (12 millions pour toutes les listes). Elle peut venir d'un serveur
-> de votre réseau, mais une redirection d'un serveur d'Internet vers une adresse interne est refusée.
+> de votre réseau si son adresse le dit : une adresse IP, un nom local (`nas`, `.lan`, `.local`, `.internal`,
+> `.home.arpa`…) ou un nom d'une zone de Leazone. Un nom public qui mène à une adresse interne est refusé, comme une
+> redirection d'un serveur d'Internet vers une adresse interne (derrière un proxy, une redirection vers un serveur dont le
+> nom ne peut pas être vérifié l'est aussi).
 
 ### Blocage par service et recherche sécurisée
 

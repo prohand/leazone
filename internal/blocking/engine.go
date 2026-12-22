@@ -113,6 +113,7 @@ type snapshot struct {
 	ifaces      map[string]rule
 	rules       []svcRule // services blocked and safe search
 	settings    Settings
+	placed      bool // a policy or a rule is for a VLAN or an interface
 }
 
 // Engine decides whether a name is blocked. It is safe for concurrent use.
@@ -122,6 +123,13 @@ type Engine struct {
 	paused  atomic.Int64 // unix ms
 	locals  atomic.Pointer[map[netip.Addr]IfInfo]
 	Now     func() time.Time
+	// Route returns the interface the answers to an address leave by
+	// ("" = unknown). nil: the address asked tells instead (tests).
+	Route func(netip.Addr) string
+
+	routeMu sync.Mutex
+	routes  map[netip.Addr]string // answers of Route, all since routed
+	routed  time.Time
 
 	queries, blocked, rewritten atomic.Uint64
 	topMu                       sync.Mutex
@@ -159,22 +167,72 @@ func (e *Engine) setPause(t time.Time) {
 	}
 }
 
+// The answers of Route are kept for routeTTL, maxRoutes at most.
+const (
+	routeTTL  = 30 * time.Second
+	maxRoutes = 4096
+)
+
+func (e *Engine) routeTo(client netip.Addr) string {
+	e.routeMu.Lock()
+	defer e.routeMu.Unlock()
+	now := e.Now()
+	if d := now.Sub(e.routed); e.routes == nil || d < 0 || d > routeTTL || len(e.routes) >= maxRoutes {
+		e.routes, e.routed = map[netip.Addr]string{}, now
+	}
+	name, ok := e.routes[client]
+	if !ok {
+		name = e.Route(client)
+		e.routes[client] = name
+	}
+	return name
+}
+
 // origin tells where a query of client received on local comes from: the
 // network of the server the client is on. The client chooses the address it
-// asks, so local only counts when the client is on none of them (it comes
-// through a router) or when it does not tell (link-local address).
+// asks: it does not count. A client that comes through a router (or whose
+// network is on several interfaces) belongs to the interface the server
+// answers it by. A link-local address exists on every interface: the zone of
+// local tells the one it was received on.
 func (e *Engine) origin(client, local netip.Addr) origin {
 	o := origin{client: client}
-	if lp := e.locals.Load(); lp != nil {
-		if a := e.localOf(client); a.IsValid() && !client.IsLinkLocalUnicast() {
-			// The same network on several interfaces: the one asked.
-			if p := (*lp)[local].Prefix; p != (*lp)[a].Prefix {
-				local = a
+	lp := e.locals.Load()
+	if lp == nil {
+		return o
+	}
+	place := func(inf IfInfo) origin {
+		o.vlan, o.iface = inf.VLAN, inf.Name
+		return o
+	}
+	named := func(name string) origin {
+		for _, inf := range *lp {
+			if name != "" && inf.Name == name {
+				return place(inf)
 			}
 		}
-		if inf, ok := (*lp)[local]; ok {
-			o.vlan, o.iface = inf.VLAN, inf.Name
+		return o
+	}
+	if client.Is6() && client.IsLinkLocalUnicast() {
+		if e.Route != nil || local.Zone() != "" {
+			return named(local.Zone())
 		}
+		return place((*lp)[local])
+	}
+	a := e.localOf(client)
+	if a.IsValid() {
+		shared := false
+		for _, inf := range *lp {
+			shared = shared || inf.Prefix == (*lp)[a].Prefix && inf.Name != (*lp)[a].Name
+		}
+		if !shared || (e.Route == nil && (*lp)[local].Prefix != (*lp)[a].Prefix) {
+			return place((*lp)[a])
+		}
+	}
+	switch {
+	case e.Route == nil:
+		return place((*lp)[local])
+	case e.snap.Load().placed: // else nobody needs it
+		return named(e.routeTo(client))
 	}
 	return o
 }
@@ -342,9 +400,8 @@ func (e *Engine) Rewrite(name string, client, local netip.Addr) (target string, 
 }
 
 // Explain is the "test a domain" tool. client may be invalid: the policies
-// are then not looked at, nor the rules of a given target. The interface of a
-// client is guessed from the networks of the server. It returns the decision
-// and whether it is the one this client gets.
+// are then not looked at, nor the rules of a given target. It returns the
+// decision and whether it is the one this client gets.
 func (e *Engine) Explain(name string, client netip.Addr) (Decision, bool) {
 	s, now := e.snap.Load(), e.Now()
 	o, v := origin{client: client}, verdict{true, rankDefault}
@@ -497,6 +554,7 @@ func (e *Engine) Load(c Config) {
 	e.setPause(c.Pause)
 	s := &snapshot{settings: c.Settings, manualDeny: map[string]bool{}, manualAllow: map[string]bool{},
 		vlans: map[int]rule{}, ifaces: map[string]rule{}, rules: compileRules(c.Services)}
+	s.placed = slices.ContainsFunc(s.rules, func(r svcRule) bool { return r.vlan != 0 || r.iface != "" })
 	for _, r := range c.Rules {
 		d := r.Domain
 		if n, ok := NormalizeDomain(d); ok {
@@ -522,6 +580,7 @@ func (e *Engine) Load(c Config) {
 			s.ifaces[p.Target] = rule{p.Enabled, p.Schedule}
 		}
 	}
+	s.placed = s.placed || len(s.vlans)+len(s.ifaces) > 0
 	sort.SliceStable(s.nets, func(i, j int) bool { return s.nets[i].prefix.Bits() > s.nets[j].prefix.Bits() })
 	if c.Enabled {
 		for i, l := range c.Lists {

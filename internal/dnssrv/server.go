@@ -434,7 +434,11 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		return
 	}
 	start := time.Now()
-	resp, src := e.handleFrom(context.Background(), r, client, addrOf(w.LocalAddr()))
+	local := addrOf(w.LocalAddr())
+	if client.IsLinkLocalUnicast() {
+		local = local.WithZone(zoneOf(w.RemoteAddr())) // the interface it is on
+	}
+	resp, src := e.handleFrom(context.Background(), r, client, local)
 	if resp == nil {
 		return
 	}
@@ -480,6 +484,17 @@ func addrOf(a net.Addr) netip.Addr {
 		return ip.Unmap()
 	}
 	return netip.Addr{}
+}
+
+// zoneOf returns the interface of a link-local address, which addrOf leaves out.
+func zoneOf(a net.Addr) string {
+	switch v := a.(type) {
+	case *net.UDPAddr:
+		return v.Zone
+	case *net.TCPAddr:
+		return v.Zone
+	}
+	return ""
 }
 
 // handle builds the response for a query from client. It returns the source.

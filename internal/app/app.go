@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/vishvananda/netlink"
+
 	apispec "github.com/prohand/leazone/api"
 
 	"github.com/prohand/leazone/internal/api"
@@ -220,6 +222,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	blockEngine := blocking.NewEngine()
 	engine.SetBlocker(blockEngine)
 	bm := blocking.NewManager(n.db, blockEngine, cfg.DataDir, log)
+	bm.LocalZone = func(ctx context.Context, host string) bool { return localDomain(ctx, dm.Store, host) }
 	setLocals := func(ifs []netif.Interface) {
 		m := map[netip.Addr]blocking.IfInfo{}
 		for _, it := range ifs {
@@ -231,6 +234,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	}
 	setLocals(watcher.Interfaces())
 	watcher.Subscribe(setLocals)
+	blockEngine.Route = func(a netip.Addr) string { return routeInterface(watcher.Interfaces(), a) }
 	if err := bm.Reload(ctx); err != nil {
 		return fmt.Errorf("blocage : %w", err)
 	}
@@ -494,6 +498,51 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	err = srv.ListenAndServe(ctx, ln)
 	log.Info("stopped")
 	return err
+}
+
+// routeInterface returns the interface the kernel uses to reach a ("" = none).
+func routeInterface(ifs []netif.Interface, a netip.Addr) string {
+	routes, err := netlink.RouteGet(a.AsSlice())
+	if err != nil || len(routes) == 0 {
+		return ""
+	}
+	for _, it := range ifs {
+		if it.Index == routes[0].LinkIndex {
+			return it.Name
+		}
+	}
+	return ""
+}
+
+// localDomain reports whether host is in a domain of the network: a zone of
+// Leazone, or a domain asked to a DNS server on a private address.
+func localDomain(ctx context.Context, conf *dnsconf.Store, host string) bool {
+	in := func(domain string) bool {
+		d := strings.ToLower(strings.Trim(domain, "."))
+		return d != "" && (host == d || strings.HasSuffix(host, "."+d))
+	}
+	if zones, err := conf.Zones(ctx); err == nil {
+		for _, z := range zones {
+			if in(z.Name) {
+				return true
+			}
+		}
+	}
+	if zones, err := conf.SecondaryZones(ctx); err == nil {
+		for _, z := range zones {
+			if in(z.Name) {
+				return true
+			}
+		}
+	}
+	if list, err := conf.Forwarders(ctx); err == nil {
+		for _, f := range list {
+			if a, err := netip.ParseAddr(f.Address); err == nil && f.Enabled && (a.IsPrivate() || a.IsLoopback()) && in(f.Domain) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hostAddresses lists the addresses DHCP must never hand out although they
