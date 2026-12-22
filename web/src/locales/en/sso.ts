@@ -104,6 +104,7 @@ export const sso: Record<string, string> = {
   "Lié à {label}": "Linked to {label}",
   "Dissocier du fournisseur d'identité": "Unlink from the identity provider",
   "Dissocier {user} ?": "Unlink {user}?",
-  "Il ne pourra plus se connecter avec {label}. Ses sessions ouvertes de cette façon seront fermées.": "This user will no longer be able to sign in with {label}. The sessions opened this way will be closed.",
+  "Il ne pourra plus se connecter avec {label}. Ses sessions ouvertes de cette façon seront fermées, et les jetons d'API créés depuis elles révoqués.": "This user will no longer be able to sign in with {label}. The sessions opened this way will be closed, and the API tokens created from them revoked.",
+  "Il sera aussi dissocié du fournisseur d'identité.": "They will also be unlinked from the identity provider.",
   "Ce compte n'a pas de mot de passe : il ne pourra plus se connecter tant que vous ne lui en donnez pas un (« Réinitialiser le mot de passe »), sauf avec une passkey.": "This account has no password: it will not be able to sign in until you give it one (\"Reset password\"), except with a passkey.",
 }

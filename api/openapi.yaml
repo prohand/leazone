@@ -413,7 +413,7 @@ paths:
         "409": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
     delete:
-      summary: Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it.
+      summary: Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it and revokes the API tokens created from them.
       responses:
         "204": { description: Unlinked }
         "409": { $ref: "#/components/responses/Problem" }
@@ -674,7 +674,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     patch:
-      summary: Update role or disable a user (admin, step-up required). A role change or a deactivation ends the user's sessions.
+      summary: Update role or disable a user (admin, step-up required). A role change or a deactivation ends the user's sessions and revokes their API tokens.
       requestBody:
         required: true
         content:
@@ -698,14 +698,14 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens; the user must set up MFA again.
+      summary: Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens, and unlinks the identity provider (except for an account without a password); the user must set up MFA again.
       responses:
         "204": { description: Done }
   /users/{id}/sso:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     delete:
-      summary: Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it.
+      summary: Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it and revokes the API tokens created from them.
       responses:
         "204": { description: Unlinked }
         "409": { $ref: "#/components/responses/Problem" }
@@ -713,7 +713,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     post:
-      summary: Set a temporary password (admin, step-up required). Revokes the user's sessions and API tokens.
+      summary: Set a temporary password (admin, step-up required). Revokes the user's sessions and API tokens, and unlinks the identity provider when the account already had a password.
       responses:
         "200":
           description: OK

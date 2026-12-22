@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -29,6 +30,13 @@ type APIToken struct {
 	LastUsedAt *time.Time
 }
 
+// maxTokens is the number of usable tokens of one user, and maxOldTokens the
+// number of revoked or expired ones kept (nothing shows them).
+const (
+	maxTokens    = 50
+	maxOldTokens = 50
+)
+
 // ErrBadToken is returned for any unusable token.
 var ErrBadToken = errors.New("jeton invalide, expiré ou révoqué")
 
@@ -39,7 +47,8 @@ func (s *Service) CreateToken(ctx context.Context, userID, name, scope string, e
 
 // CreateZoneToken is CreateToken for a token limited to the records of some
 // DNS zones (zones = their ids, nil = not limited). The caller checks that
-// the zones exist.
+// the zones exist. With a session in ctx (WithSession), the token remembers
+// whether the SSO provider opened it.
 func (s *Service) CreateZoneToken(ctx context.Context, userID, name, scope string, expires *time.Time, zones []string) (string, *APIToken, error) {
 	name = strings.TrimSpace(name)
 	errs := map[string]string{}
@@ -74,8 +83,32 @@ func (s *Service) CreateZoneToken(ctx context.Context, userID, name, scope strin
 		b, _ := json.Marshal(zones)
 		zj = string(b)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens(id, user_id, name, prefix, secret_hash, scope, created_at, expires_at, zones)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, userID, name, prefix, hashToken(secret), scope, t.CreatedAt.UnixMilli(), exp, zj)
+	via := ""
+	if se, _ := ctx.Value(boundSession{}).(*Session); se != nil {
+		via = se.Via
+	}
+	now := t.CreatedAt.UnixMilli()
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if err := s.bindCredential(ctx, tx, userID); err != nil {
+			return err
+		}
+		var usable int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_tokens WHERE user_id = ? AND revoked_at IS NULL
+			AND (expires_at IS NULL OR expires_at > ?)`, userID, now).Scan(&usable); err != nil {
+			return err
+		}
+		if usable >= maxTokens {
+			return ErrValidation{"name": fmt.Sprintf("%d jetons au maximum : révoquez ceux qui ne servent plus", maxTokens)}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE id IN (SELECT id FROM api_tokens WHERE user_id = ?
+			AND (revoked_at IS NOT NULL OR expires_at <= ?) ORDER BY created_at DESC, id LIMIT -1 OFFSET ?)`,
+			userID, now, maxOldTokens); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(id, user_id, name, prefix, secret_hash, scope, created_at, expires_at, zones, created_via)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, userID, name, prefix, hashToken(secret), scope, now, exp, zj, via)
+		return err
+	})
 	if err != nil {
 		return "", nil, err
 	}

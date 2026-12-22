@@ -978,17 +978,20 @@ jusqu'à ce que les 3 hôtes soient à jour.
   (Google Authenticator, Aegis, Bitwarden…). Règles dans *Paramètres > Sécurité*.
 - **Actions sensibles** (supprimer un utilisateur, changer la sécurité, importer un certificat…) : Leazone redemande
   une passkey ou un code TOTP si la dernière vérification date de plus de 5 minutes.
-- **Blocage** : 5 échecs sur un compte depuis un même réseau, 25 sur un compte au total, ou 20 depuis une IP →
-  blocage 1 min, doublé à chaque nouvel échec (max 1 h). Un inconnu ne bloque donc pas votre compte depuis sa machine.
+- **Blocage** : 5 échecs sur un compte depuis une même IP, 25 sur un compte au total, ou 20 depuis une IP →
+  blocage 1 min, doublé à chaque nouvel échec (max 1 h). En IPv6, 100 échecs depuis un même réseau /64 le bloquent 1 min.
+  Une adresse connectée dans les dernières 24 h n'est bloquée que par ses propres échecs : un inconnu ne bloque donc pas
+  votre compte sur votre poste habituel.
   Au plus 4 vérifications de mot de passe en même temps (4 par IP) : au-delà, « réessayez dans quelques secondes ».
 - **Ajouter une passkey, un TOTP ou un jeton** demande une confirmation récente : passkey/TOTP, ou le mot de passe
   pour un compte qui n'a encore aucun facteur. Après le passage à « passkey seulement », un compte qui n'a qu'un TOTP
   doit donner un code TOTP avant d'enregistrer sa passkey.
 - **Jetons d'API** (*Mon compte > Jetons*) : `Authorization: Bearer lz_…`. Un jeton « lecture » ne fait que des GET,
-  et un jeton n'a jamais plus de droits que son propriétaire. Il est révoqué si le rôle change, et refusé tant que
-  le propriétaire n'a pas le second facteur exigé par la politique.
+  et un jeton n'a jamais plus de droits que son propriétaire. Il est révoqué si le rôle change ou si le compte est
+  désactivé, et refusé tant que le propriétaire n'a pas le second facteur exigé par la politique. 50 jetons par compte.
 - **Audit** : journal chaîné et signé (clé dérivée de la clé de données, partagée en HA). Conservation réglable dans
-  *Paramètres > Sécurité* (365 jours par défaut). La tête de chaîne est écrite chaque heure dans les journaux du
+  *Paramètres > Sécurité* (365 jours par défaut, 1 million d'entrées au maximum). Les refus venant de clients non connectés
+  sont limités à 500 par heure, les suivants sont seulement comptés (`suppressed`). La tête de chaîne est écrite chaque heure dans les journaux du
   conteneur (`audit chain head`) : gardez ces journaux, ils révèlent une suppression des dernières lignes.
 - **API** : spec OpenAPI sur `/api/v1/openapi.json` (source : [api/openapi.yaml](api/openapi.yaml)).
 
@@ -1024,7 +1027,13 @@ doit partir de cette adresse.
 - **Actions sensibles** : un compte sans passkey ni TOTP se reconnecte chez le fournisseur, qui doit prouver que la
   connexion est récente (`auth_time`). Google ne le permet pas : gardez une passkey ou un TOTP dans Leazone.
 - **Fournisseur en panne** : les mots de passe et les passkeys marchent toujours, et il reste toujours au moins un
-  administrateur actif avec un mot de passe. Les commandes de secours ci-dessous aussi.
+  administrateur actif avec un mot de passe. Exception : si le fournisseur fait la double authentification et que le compte
+  lié n'a ni passkey ni TOTP dans Leazone, son mot de passe seul ne suffit pas. Gardez une passkey ou un TOTP sur un compte
+  administrateur, sinon utilisez `reset-mfa` ci-dessous.
+- **SSO désactivé, fournisseur changé ou compte dissocié** : les sessions ouvertes par le fournisseur se ferment, et les
+  jetons d'API créés depuis elles sont révoqués.
+- **Réinitialiser** le MFA ou le mot de passe d'un compte le dissocie aussi du fournisseur (sauf s'il n'avait pas de mot de
+  passe) : il devra lier son compte à nouveau.
 - **Haute disponibilité** : les réglages et les liaisons sont répliqués. Une connexion commencée juste avant une bascule est
   à recommencer. Sur le nœud secondaire, un compte déjà lié peut se connecter ; lier un compte demande le primaire.
 - Se déconnecter de Leazone ne déconnecte pas du fournisseur.

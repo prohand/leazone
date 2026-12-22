@@ -791,7 +791,7 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 			return control.Response{Message: "utilisateur introuvable : " + req.Args["user"]}
 		}
 		pw := ids.Password(20)
-		if err := n.auth.SetPassword(ctx, u.ID, pw, ""); err != nil {
+		if err := n.auth.ResetPassword(ctx, u.ID, pw, ""); err != nil {
 			return control.Response{Message: err.Error()}
 		}
 		// Unlock the account in case it was locked by failed attempts.

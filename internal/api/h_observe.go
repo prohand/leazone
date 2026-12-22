@@ -290,7 +290,7 @@ func (s *Server) hostNames(ctx context.Context, want map[string]bool) map[string
 }
 
 func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request) {
-	d, err := s.buildDashboard(r)
+	d, err := s.sharedDashboard(r, 0)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -300,6 +300,12 @@ func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request) {
 
 // events streams the dashboard every 2 s and lease changes (SSE).
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	done, ok := s.streams.open(current(r).User.ID)
+	if !ok {
+		writeProblem(w, Problem{Type: TRateLimited, Status: http.StatusTooManyRequests, Detail: errTooManyStreams.Error(), RetryAfter: 60})
+		return
+	}
+	defer done()
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
@@ -326,8 +332,6 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		lastLeases = s.dhcp.Engine.Version()
 	}
 	lastPing := time.Now()
-	// Sessions end: re-check the caller every minute.
-	recheck := time.Now()
 	for first := true; ; first = false {
 		if !first {
 			select {
@@ -338,13 +342,17 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			case <-tick.C:
 			}
 		}
-		if time.Since(recheck) > time.Minute {
-			recheck = time.Now()
+		// The session or the token may have ended, or the network may no
+		// longer be allowed.
+		if !first {
+			if !s.addressAllowed(r) {
+				return
+			}
 			if p, err := s.authenticate(r); err != nil || p == nil {
 				return
 			}
 		}
-		d, err := s.buildDashboard(r)
+		d, err := s.sharedDashboard(r, 1500*time.Millisecond)
 		if err == nil && !send("dashboard", d) {
 			return
 		}

@@ -40,13 +40,13 @@ func TestBruteForceParallelBurst(t *testing.T) {
 }
 
 func TestIPKeyGroupsIPv6(t *testing.T) {
-	if a, b := ipKey("2001:db8:1:2::1"), ipKey("2001:db8:1:2:ffff::9"); a != b || a != "ip:2001:db8:1:2::/64" {
+	if a, b := netKey("2001:db8:1:2::1"), netKey("2001:db8:1:2:ffff::9"); a != b || a != "ip:2001:db8:1:2::/64" {
 		t.Fatalf("same /64 counted apart: %s %s", a, b)
 	}
-	if ipKey("2001:db8:1:3::1") == ipKey("2001:db8:1:2::1") {
+	if netKey("2001:db8:1:3::1") == netKey("2001:db8:1:2::1") {
 		t.Fatal("different /64 counted together")
 	}
-	if ipKey("10.0.0.1") != "ip:10.0.0.1" {
+	if ipKey("10.0.0.1") != "ip:10.0.0.1" || netKey("10.0.0.1") != "ip:10.0.0.1" || ipKey("2001:db8::1") != "ip:2001:db8::1" {
 		t.Fatal("IPv4 key changed")
 	}
 }

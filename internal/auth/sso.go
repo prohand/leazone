@@ -269,10 +269,26 @@ func (s *Service) SetSSO(ctx context.Context, in SSOInput, publicURL, exceptSess
 	// Saved: the sessions it no longer accepts must end even when the client
 	// of this request is gone.
 	ctx = context.WithoutCancel(ctx)
-	if before.Enabled && (!st.Enabled || st.Issuer != before.Issuer) {
-		// The provider is no longer trusted at all.
-		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE login_via != '' AND public_id != ? AND revoked_at IS NULL`,
-			s.Now().UnixMilli(), exceptSession); err != nil {
+	now := s.Now().UnixMilli()
+	switch {
+	case before.Enabled && (!st.Enabled || st.Issuer != before.Issuer):
+		// The provider is no longer trusted at all: neither are the sessions
+		// it opened nor the API tokens created from them.
+		if err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE login_via != '' AND public_id != ? AND revoked_at IS NULL`,
+				now, exceptSession); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE created_via != '' AND revoked_at IS NULL`, now)
+			return err
+		}); err != nil {
+			return before, st, SavedError{err}
+		}
+	case before.mfaTrust() != "" && before.mfaTrust() != st.mfaTrust():
+		// The provider is no longer trusted for the second factor, or not in
+		// the same way: the sessions that skipped the local one end.
+		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE login_via = ? AND public_id != ? AND revoked_at IS NULL`,
+			now, ViaSSOMFA, exceptSession); err != nil {
 			return before, st, SavedError{err}
 		}
 	}
@@ -280,6 +296,17 @@ func (s *Service) SetSSO(ctx context.Context, in SSOInput, publicURL, exceptSess
 		return before, st, SavedError{err}
 	}
 	return before, st, nil
+}
+
+// mfaTrust identifies the way the provider is trusted for the second factor
+// ("" = it is not).
+func (st SSOSettings) mfaTrust() string {
+	if !st.Enabled || !st.TrustMFA {
+		return ""
+	}
+	acr := slices.Clone(st.ACRValues)
+	slices.Sort(acr)
+	return "mfa " + strings.Join(slices.Compact(acr), " ")
 }
 
 func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
@@ -330,13 +357,43 @@ func (s *Service) SSOLoginLevel(u *User, m MFAStatus, id *SSOIdentity) Level {
 	return s.LoginLevel(u, m)
 }
 
+// currentSSO checks that the settings a verified identity was accepted with
+// still hold: the provider may answer long after an administrator turned it
+// off. The caller holds s.sso.mu, so that SetSSO closes what was opened
+// before it.
+func (s *Service) currentSSO(ctx context.Context, id *SSOIdentity) error {
+	st, err := s.SSO(ctx)
+	if err != nil {
+		return err
+	}
+	if !st.Enabled || st.Issuer != id.Issuer || (id.MFA && st.mfaTrust() != id.trust) {
+		return ssoErr(SSOOff, "réglages modifiés pendant la connexion")
+	}
+	return nil
+}
+
 // CreateSSOSession starts the session of a login at the provider.
 func (s *Service) CreateSSOSession(ctx context.Context, userID string, level Level, id *SSOIdentity, ip, ua string) (string, *Session, error) {
 	via := ViaSSO
 	if id.MFA {
 		via = ViaSSOMFA
 	}
-	token, se, err := s.createSession(ctx, userID, level, via, ip, ua)
+	s.sso.mu.Lock()
+	defer s.sso.mu.Unlock()
+	if err := s.currentSSO(ctx, id); err != nil {
+		return "", nil, err
+	}
+	token, se, err := s.createSession(ctx, userID, level, via, ip, ua, func(tx *sql.Tx) error {
+		var linked bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sso_links l JOIN users u ON u.id = l.user_id
+			WHERE l.user_id = ? AND l.issuer = ? AND l.subject = ? AND u.disabled = 0)`, userID, id.Issuer, id.Subject).Scan(&linked); err != nil {
+			return err
+		}
+		if !linked {
+			return ssoErr(SSONotLinked, "liaison supprimée pendant la connexion")
+		}
+		return nil
+	})
 	if err == nil && level == LevelFull && id.Fresh {
 		// As after a password: a login just made counts as a step-up. Not
 		// when the provider only reused its own session.
@@ -428,6 +485,12 @@ func (s *Service) SSOLink(ctx context.Context, userID string) (*SSOLink, error) 
 	return &l, nil
 }
 
+// SSOTrusted is ssoTrusted for the login: the password alone must then not
+// enroll a factor of its own.
+func (s *Service) SSOTrusted(ctx context.Context, userID string) (bool, error) {
+	return s.ssoTrusted(ctx, userID)
+}
+
 // ssoTrusted tells whether the provider stands for the second factor of the
 // user: it is on, trusted for it, and linked to the account.
 func (s *Service) ssoTrusted(ctx context.Context, userID string) (bool, error) {
@@ -468,8 +531,9 @@ func (s *Service) LinkSSO(ctx context.Context, userID string, id *SSOIdentity) e
 	})
 }
 
-// UnlinkSSO removes the link of an account and ends the sessions opened by
-// the provider (except one public id). With own, the user does it: refused
+// UnlinkSSO removes the link of an account, ends the sessions opened by the
+// provider (except one public id) and revokes the API tokens created from
+// them. With own, the user does it: refused
 // when it would lock them out.
 func (s *Service) UnlinkSSO(ctx context.Context, userID string, own bool, exceptPublicID string) error {
 	if own {
@@ -496,11 +560,19 @@ func (s *Service) UnlinkSSO(ctx context.Context, userID string, own bool, except
 		if n, _ := res.RowsAffected(); n == 0 {
 			return store.ErrNotFound
 		}
+		now := s.Now().UnixMilli()
+		if _, err = tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND created_via != '' AND revoked_at IS NULL`,
+			now, userID); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND login_via != '' AND public_id != ?
-			AND revoked_at IS NULL`, s.Now().UnixMilli(), userID, exceptPublicID)
+			AND revoked_at IS NULL`, now, userID, exceptPublicID)
 		return err
 	})
 }
+
+// SSOIdentityKey is the counter of the accounts asked by one identity.
+func SSOIdentityKey(id *SSOIdentity) string { return "sso:" + hashToken(id.Issuer+" "+id.Subject) }
 
 // CreateSSOUser creates the account of an identity seen for the first time,
 // without password. An existing user name is refused, never taken over.

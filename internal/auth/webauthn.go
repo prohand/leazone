@@ -6,6 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -178,8 +181,14 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, rp RP, u *User,
 	}
 	p := &Passkey{ID: ids.New(), UserID: u.ID, Name: name, CredentialID: cred.ID, Credential: *cred,
 		CreatedAt: s.Now(), BackupEligible: cred.Flags.BackupEligible}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO webauthn_credentials(id, user_id, name, credential_id, data, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, p.ID, u.ID, name, cred.ID, string(data), p.CreatedAt.UnixMilli())
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if err := s.bindCredential(ctx, tx, u.ID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO webauthn_credentials(id, user_id, name, credential_id, data, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, p.ID, u.ID, name, cred.ID, string(data), p.CreatedAt.UnixMilli())
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -314,8 +323,9 @@ func (s *Service) DeletePasskey(ctx context.Context, userID, id string) error {
 // the logins under way at the SSO provider (oidc.go). Each challenge is
 // single use and bound to a kind and (when known) a user.
 // Anonymous callers can fill it (passwordless login), so it is bounded per
-// owner (client network or user) and globally; when full, the oldest
-// challenges go first. Anonymous challenges and the challenges of a known
+// owner (client address or user), per client network (groupKey: a host with
+// many addresses only evicts its neighbours) and globally; when full, the
+// oldest challenges go first. Anonymous challenges and the challenges of a known
 // user have separate quotas: a flood of anonymous requests never evicts
 // the challenge of a user who is logging in or enrolling.
 type ceremonyStore[T any] struct {
@@ -324,12 +334,13 @@ type ceremonyStore[T any] struct {
 	items   map[string]*list.Element // id -> element of anon or user
 	anon    *list.List               // *ceremony without a user, oldest first
 	user    *list.List               // *ceremony bound to a user, oldest first
-	byOwner map[string][]string      // owner -> ids, oldest first
+	byOwner map[string][]string      // owner or client network -> ids, oldest first
 }
 
 type ceremony[T any] struct {
 	id      string
 	owner   string
+	group   string // network of an anonymous owner ("" for a user)
 	kind    string
 	userID  string
 	data    T
@@ -341,7 +352,23 @@ const (
 	ceremonyMaxAnon  = 5000
 	ceremonyMaxUser  = 10000
 	ceremonyPerOwner = 20
+	ceremonyPerGroup = 500
 )
+
+// groupKey is the wider network of an anonymous owner ("ip:..."): /48 in
+// IPv6, /24 in IPv4.
+func groupKey(owner string) string {
+	a, err := netip.ParseAddr(strings.TrimPrefix(owner, "ip:"))
+	if err != nil {
+		return "net:"
+	}
+	bits := 24
+	if a.Is6() {
+		bits = 48
+	}
+	p, _ := a.Prefix(bits)
+	return "net:" + p.String()
+}
 
 func newCeremonyStore() *ceremonyStore[webauthn.SessionData] {
 	return newChallengeStore[webauthn.SessionData](ceremonyTTL)
@@ -373,13 +400,23 @@ func (c *ceremonyStore[T]) put(owner, kind, userID string, data T) string {
 	if pending := c.byOwner[owner]; len(pending) >= ceremonyPerOwner {
 		c.remove(pending[0])
 	}
+	group := ""
+	if userID == "" {
+		group = groupKey(owner)
+		if pending := c.byOwner[group]; len(pending) >= ceremonyPerGroup {
+			c.remove(pending[0])
+		}
+	}
 	l, limit := c.listOf(userID)
 	if l.Len() >= limit {
 		c.remove(l.Front().Value.(*ceremony[T]).id)
 	}
 	id := ids.New()
-	c.items[id] = l.PushBack(&ceremony[T]{id: id, owner: owner, kind: kind, userID: userID, data: data, expires: now.Add(c.ttl)})
+	c.items[id] = l.PushBack(&ceremony[T]{id: id, owner: owner, group: group, kind: kind, userID: userID, data: data, expires: now.Add(c.ttl)})
 	c.byOwner[owner] = append(c.byOwner[owner], id)
+	if group != "" {
+		c.byOwner[group] = append(c.byOwner[group], id)
+	}
 	return id
 }
 
@@ -392,17 +429,16 @@ func (c *ceremonyStore[T]) remove(id string) *ceremony[T] {
 	delete(c.items, id)
 	l, _ := c.listOf(e.Value.(*ceremony[T]).userID)
 	v := l.Remove(e).(*ceremony[T])
-	owned := c.byOwner[v.owner]
-	for i, x := range owned {
-		if x == id {
-			owned = append(owned[:i:i], owned[i+1:]...)
-			break
+	for _, k := range []string{v.owner, v.group} {
+		if k == "" {
+			continue
 		}
-	}
-	if len(owned) == 0 {
-		delete(c.byOwner, v.owner)
-	} else {
-		c.byOwner[v.owner] = owned
+		owned := slices.DeleteFunc(c.byOwner[k], func(x string) bool { return x == id })
+		if len(owned) == 0 {
+			delete(c.byOwner, k)
+		} else {
+			c.byOwner[k] = owned
+		}
 	}
 	return v
 }

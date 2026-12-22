@@ -247,6 +247,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	level := s.auth.LoginLevel(u, m)
+	if level == auth.LevelMFASetup {
+		if err := s.ssoSecondFactor(r.Context(), u, ""); err != nil {
+			if errors.As(err, new(clientError)) {
+				s.recordAs(r, u.Username, "auth.login.failure", u.Username, audit.Failure, map[string]any{"method": "password", "reason": "sso_required"})
+			}
+			s.fail(w, r, err)
+			return
+		}
+	}
 	s.startSession(w, r, u, level, "password")
 }
 
@@ -272,10 +281,10 @@ func (s *Server) recordLoginFailure(r *http.Request, rawName string, err error) 
 	var rl *auth.RateLimitError
 	if errors.As(err, &rl) {
 		details["reason"] = "rate_limited"
-		s.audit.RecordThrottled(r.Context(), "login:"+auth.IPKey(e.IP), rateLimitedAuditWindow, e)
+		s.audit.RecordThrottled(r.Context(), "login:"+auth.NetKey(e.IP), rateLimitedAuditWindow, e)
 		return
 	}
-	s.audit.Record(r.Context(), e)
+	s.audit.RecordAnonymous(r.Context(), e)
 }
 
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *auth.User, level auth.Level, method string) {
@@ -283,7 +292,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *auth.Us
 	if p := current(r); p != nil && p.Session != nil {
 		_ = s.auth.RevokeSession(r.Context(), p.Session)
 	}
-	token, se, err := s.auth.CreateSession(r.Context(), u.ID, level, client(r).IP.String(), r.UserAgent())
+	token, se, err := s.auth.CreateLoginSession(r.Context(), u, level, client(r).IP.String(), r.UserAgent())
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -369,9 +378,17 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	u, err := s.auth.FinishPasskeyLogin(r.Context(), rp, nil, auth.CeremonyLogin, in.CeremonyID, in.Credential)
+	// An unknown or expired challenge guesses nothing, and other clients can
+	// push one out: not counted.
+	if err != nil && !errors.Is(err, auth.ErrCeremony) {
+		if gerr := s.auth.GuardFail(r.Context(), ipk); gerr != nil {
+			s.fail(w, r, gerr)
+			return
+		}
+		s.audit.RecordAnonymous(r.Context(), audit.Entry{IP: client(r).IP.String(), Action: "auth.login.failure", Result: audit.Failure,
+			Details: map[string]any{"method": "passkey"}})
+	}
 	if err != nil {
-		_ = s.auth.GuardFail(r.Context(), ipk)
-		s.recordAs(r, "", "auth.login.failure", "", audit.Failure, map[string]any{"method": "passkey"})
 		s.fail(w, r, err)
 		return
 	}
@@ -455,7 +472,10 @@ func (s *Server) guardedAttempt(w http.ResponseWriter, r *http.Request, action s
 	defer release()
 	if err := check(); err != nil {
 		if errors.Is(err, auth.ErrPasskeyRefused) || errors.Is(err, auth.ErrCeremony) {
-			_ = s.auth.GuardFail(r.Context(), keys...)
+			if gerr := s.auth.GuardFail(r.Context(), keys...); gerr != nil {
+				s.fail(w, r, gerr)
+				return false
+			}
 			s.record(r, action, p.User.Username, audit.Failure, details)
 		}
 		s.fail(w, r, err)
@@ -516,7 +536,10 @@ func (s *Server) codeCheck(w http.ResponseWriter, r *http.Request, action string
 	defer release()
 	if err := check(in.Code); err != nil {
 		if errors.Is(err, auth.ErrBadCode) {
-			_ = s.auth.GuardFail(r.Context(), keys...)
+			if gerr := s.auth.GuardFail(r.Context(), keys...); gerr != nil {
+				s.fail(w, r, gerr)
+				return false
+			}
 			s.record(r, action, p.User.Username, audit.Failure, nil)
 		}
 		s.fail(w, r, err)

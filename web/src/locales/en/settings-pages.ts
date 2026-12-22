@@ -373,7 +373,7 @@ export const settingsPages: Record<string, string> = {
   "Réactiver {user} ?": "Enable {user} again?",
   "Désactiver {user} ?": "Disable {user}?",
   "L'utilisateur pourra de nouveau se connecter.": "The user will be able to sign in again.",
-  "L'utilisateur ne pourra plus se connecter. Ses jetons d'API ne marcheront plus.": "The user will no longer be able to sign in. Their API tokens will stop working.",
+  "L'utilisateur ne pourra plus se connecter. Ses jetons d'API seront révoqués.": "The user will no longer be able to sign in. Their API tokens will be revoked.",
   "Comptes qui peuvent ouvrir l'interface ou utiliser l'API.": "Accounts that can open the interface or use the API.",
   "Ajouter un utilisateur": "Add a user",
   "Rechercher un utilisateur…": "Search for a user…",

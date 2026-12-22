@@ -214,7 +214,7 @@ export default function UsersPage() {
                   <DropdownMenuItem onSelect={() => setPending({ kind: "reset-password", user: u })}>
                     {t("Réinitialiser le mot de passe")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem disabled={!u.mfaEnabled} onSelect={() => setPending({ kind: "reset-mfa", user: u })}>
+                  <DropdownMenuItem disabled={!u.mfaEnabled && u.ssoLabel == null} onSelect={() => setPending({ kind: "reset-mfa", user: u })}>
                     {t("Réinitialiser le MFA")}
                   </DropdownMenuItem>
                   {u.ssoLabel != null && (
@@ -261,7 +261,9 @@ export default function UsersPage() {
       case "reset-mfa":
         return {
           title: t("Réinitialiser le MFA de {user} ?", { user: u.username ?? "" }),
-          description: t("Toutes ses passkeys, son TOTP et ses codes de secours seront supprimés. Il devra configurer le MFA à sa prochaine connexion."),
+          description:
+            t("Toutes ses passkeys, son TOTP et ses codes de secours seront supprimés. Il devra configurer le MFA à sa prochaine connexion.") +
+            (u.ssoLabel != null && u.hasPassword ? " " + t("Il sera aussi dissocié du fournisseur d'identité.") : ""),
           confirmLabel: t("Réinitialiser"),
           destructive: true,
           onConfirm: () => resetMfa.mutateAsync(id),
@@ -270,7 +272,7 @@ export default function UsersPage() {
         return {
           title: t("Dissocier {user} ?", { user: u.username ?? "" }),
           description: u.hasPassword
-            ? t("Il ne pourra plus se connecter avec {label}. Ses sessions ouvertes de cette façon seront fermées.", { label: u.ssoLabel ?? "" })
+            ? t("Il ne pourra plus se connecter avec {label}. Ses sessions ouvertes de cette façon seront fermées, et les jetons d'API créés depuis elles révoqués.", { label: u.ssoLabel ?? "" })
             : t("Ce compte n'a pas de mot de passe : il ne pourra plus se connecter tant que vous ne lui en donnez pas un (« Réinitialiser le mot de passe »), sauf avec une passkey."),
           confirmLabel: t("Dissocier"),
           destructive: true,
@@ -279,7 +281,9 @@ export default function UsersPage() {
       case "reset-password":
         return {
           title: t("Réinitialiser le mot de passe de {user} ?", { user: u.username ?? "" }),
-          description: t("Un mot de passe temporaire sera créé et ses sessions seront fermées."),
+          description:
+            t("Un mot de passe temporaire sera créé et ses sessions seront fermées.") +
+            (u.ssoLabel != null && u.hasPassword ? " " + t("Il sera aussi dissocié du fournisseur d'identité.") : ""),
           confirmLabel: t("Réinitialiser"),
           destructive: false,
           onConfirm: () => resetPassword.mutateAsync(u),
@@ -289,7 +293,7 @@ export default function UsersPage() {
           title: u.disabled ? t("Réactiver {user} ?", { user: u.username ?? "" }) : t("Désactiver {user} ?", { user: u.username ?? "" }),
           description: u.disabled
             ? t("L'utilisateur pourra de nouveau se connecter.")
-            : t("L'utilisateur ne pourra plus se connecter. Ses jetons d'API ne marcheront plus."),
+            : t("L'utilisateur ne pourra plus se connecter. Ses jetons d'API seront révoqués."),
           confirmLabel: u.disabled ? t("Réactiver") : t("Désactiver"),
           destructive: !u.disabled,
           onConfirm: () => update.mutateAsync({ id, disabled: !u.disabled }),

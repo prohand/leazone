@@ -214,6 +214,15 @@ func (s *Server) renamePasskey(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	pks, err := s.auth.ListPasskeys(r.Context(), current(r).User.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if i := slices.IndexFunc(pks, func(p *auth.Passkey) bool { return p.ID == r.PathValue("id") }); i >= 0 && pks[i].Name == auth.SanitizeName(in.Name, 64) {
+		writeJSON(w, http.StatusOK, toPasskey(pks[i])) // nothing changes
+		return
+	}
 	pk, err := s.auth.RenamePasskey(r.Context(), current(r).User.ID, r.PathValue("id"), in.Name)
 	if err != nil {
 		s.fail(w, r, err)

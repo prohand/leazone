@@ -182,7 +182,7 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	if u.ID == current(r).User.ID {
 		except = current(r).Session.PublicID
 	}
-	if err := s.auth.SetPassword(r.Context(), u.ID, pw, except); err != nil {
+	if err := s.auth.ResetPassword(r.Context(), u.ID, pw, except); err != nil {
 		s.fail(w, r, err)
 		return
 	}

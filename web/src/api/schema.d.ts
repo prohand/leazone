@@ -947,7 +947,7 @@ export interface paths {
                 502: components["responses"]["Problem"];
             };
         };
-        /** Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it. */
+        /** Unlink the own account from the identity provider (step-up required). Ends the sessions opened by it and revokes the API tokens created from them. */
         delete: {
             parameters: {
                 query?: never;
@@ -1667,7 +1667,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Update role or disable a user (admin, step-up required). A role change or a deactivation ends the user's sessions. */
+        /** Update role or disable a user (admin, step-up required). A role change or a deactivation ends the user's sessions and revokes their API tokens. */
         patch: {
             parameters: {
                 query?: never;
@@ -1710,7 +1710,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens; the user must set up MFA again. */
+        /** Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens, and unlinks the identity provider (except for an account without a password); the user must set up MFA again. */
         post: {
             parameters: {
                 query?: never;
@@ -1749,7 +1749,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it. */
+        /** Unlink a user from the identity provider (admin, step-up required). Ends the sessions opened by it and revokes the API tokens created from them. */
         delete: {
             parameters: {
                 query?: never;
@@ -1787,7 +1787,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set a temporary password (admin, step-up required). Revokes the user's sessions and API tokens. */
+        /** Set a temporary password (admin, step-up required). Revokes the user's sessions and API tokens, and unlinks the identity provider when the account already had a password. */
         post: {
             parameters: {
                 query?: never;
