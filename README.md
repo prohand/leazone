@@ -478,7 +478,7 @@ une adresse dans ce réseau, ou recevoir les demandes d'un relais.
 - **Relais** : un relais n'est pas authentifié. Sur un réseau de l'hôte, seul un routeur est accepté (la première demande
   peut attendre quelques secondes) ; dans le réseau d'une étendue, il ne sert que ce réseau et son adresse doit être
   hors de la plage ; sinon son adresse doit être privée. Pour n'accepter que les vôtres (conseillé), ou pour un relais
-  refusé, donnez leurs adresses : `relays` dans `PUT /api/v1/dhcp/v6`. Un relais refusé est signalé dans *Journaux > DHCP*.
+  refusé, donnez leurs adresses dans *Relais autorisés* (carte *IPv6 (DHCPv6)*). Un relais refusé est signalé dans *Journaux > DHCP*.
 - *Libérer* un bail : l'appareil peut garder l'adresse jusqu'à son prochain renouvellement.
 
 **En HA**, même principe qu'en IPv4 : chaque nœud donne la moitié des adresses et sert la moitié des clients (en
