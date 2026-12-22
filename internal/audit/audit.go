@@ -19,6 +19,7 @@
 package audit
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -30,7 +31,8 @@ import (
 	"fmt"
 	"hash"
 	"log/slog"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,6 +62,10 @@ const (
 	maxDetailString = 1024
 	maxDetails      = 16 << 10
 )
+
+// maxEntries bounds the log whatever the retention (about 500 MB): it shares
+// its disk with the leases and the settings. A variable for the tests.
+var maxEntries = 1_000_000
 
 // DefaultRetentionDays is how long entries are kept by default.
 const DefaultRetentionDays = 365
@@ -98,6 +104,9 @@ type Log struct {
 	thMu     sync.Mutex
 	throttle map[string]*throttled
 	dropped  int
+	// Entries written since anonSince for requests of anybody (see allowAnonymous).
+	anonSince time.Time
+	anonCount int
 
 	maintMu    sync.Mutex
 	lastVerify time.Time
@@ -139,10 +148,54 @@ type throttled struct {
 
 const maxThrottleKeys = 10000
 
+// maxAnonymous is the number of entries per hour that requests without a
+// login may write. They are kept for months and copied to the other node:
+// without a limit, a client that changes address could fill the disk.
+const maxAnonymous = 500
+
+// allowAnonymous takes one entry of the hourly budget (l.thMu held). What is
+// refused is counted, and reported by the next entry (suppressedOther).
+func (l *Log) allowAnonymous(now time.Time) bool {
+	if d := now.Sub(l.anonSince); d >= time.Hour || d < 0 {
+		l.anonSince, l.anonCount = now, 0
+	}
+	if l.anonCount >= maxAnonymous {
+		if l.dropped++; l.dropped == 1 {
+			l.log.Warn("audit: too many refused anonymous requests, the next ones are only counted", "maxPerHour", maxAnonymous)
+		}
+		return false
+	}
+	l.anonCount++
+	return true
+}
+
+// RecordAnonymous is Record for an event that a client without a login can
+// cause at will (refused logins), within an hourly budget.
+func (l *Log) RecordAnonymous(ctx context.Context, e Entry) {
+	l.thMu.Lock()
+	if !l.allowAnonymous(l.Now()) {
+		l.thMu.Unlock()
+		return
+	}
+	dropped := l.dropped
+	l.dropped = 0
+	l.thMu.Unlock()
+	if dropped > 0 {
+		d := maps.Clone(e.Details)
+		if d == nil {
+			d = map[string]any{}
+		}
+		d["suppressedOther"] = dropped
+		e.Details = d
+	}
+	l.Record(ctx, e)
+}
+
 // RecordThrottled records e at most once per window for key (for example
 // refused logins of one client): the entry tells how many were skipped
 // since the previous one ("suppressed"). It keeps a flood of identical
-// events from filling the disk.
+// events from filling the disk. The entries also share the hourly budget of
+// RecordAnonymous.
 func (l *Log) RecordThrottled(ctx context.Context, key string, window time.Duration, e Entry) {
 	now := l.Now()
 	l.thMu.Lock()
@@ -163,6 +216,10 @@ func (l *Log) RecordThrottled(ctx context.Context, key string, window time.Durat
 			l.thMu.Unlock()
 			return
 		}
+	}
+	if !l.allowAnonymous(now) {
+		l.thMu.Unlock()
+		return
 	}
 	skipped := 0
 	if t != nil {
@@ -481,17 +538,17 @@ func (l *Log) ensureMarker(ctx context.Context, q querier, node string, key []by
 		}
 		l.log.Info("audit purge anchor signed (migration)", "node", node)
 	}
-	rows, err := chainRows(ctx, q, node)
-	if err != nil {
-		return err
-	}
-	chain, _ := walk(rows, a.Hash)
-	head := a.Hash
-	for _, i := range chain {
-		if v, _ := parseHash(rows[i].hash); v == 2 {
-			break
+	head, signed := a.Hash, false
+	w := newWalker(a.Hash, func(r row) {
+		if v, _ := parseHash(r.hash); v == 2 {
+			signed = true
 		}
-		head = rows[i].hash
+		if !signed {
+			head = r.hash
+		}
+	})
+	if err := eachLink(ctx, q, node, w.add); err != nil {
+		return err
 	}
 	nm := marker{V1Head: head}
 	nm.MAC = nm.mac(key, node)
@@ -506,26 +563,26 @@ type rowsQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// chainRows returns the links of a node chain.
-func chainRows(ctx context.Context, q querier, node string) ([]row, error) {
+// eachLink calls fn with the links of the entries of a node, in local order.
+// The rows are read one at a time: the log has no size limit of its own.
+func eachLink(ctx context.Context, q querier, node string, fn func(row)) error {
 	rq, ok := q.(rowsQuerier)
 	if !ok {
-		return nil, errors.New("audit: querier cannot list rows")
+		return errors.New("audit: querier cannot list rows")
 	}
 	rs, err := rq.QueryContext(ctx, `SELECT seq, id, ts, prev_hash, hash FROM audit_log WHERE node_id = ? ORDER BY seq`, node)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rs.Close()
-	var rows []row
 	for rs.Next() {
 		var r row
 		if err := rs.Scan(&r.seq, &r.id, &r.ts, &r.prev, &r.hash); err != nil {
-			return nil, err
+			return err
 		}
-		rows = append(rows, r)
+		fn(r)
 	}
-	return rows, rs.Err()
+	return rs.Err()
 }
 
 func keyringBox(dek []byte) *secrets.Box {
@@ -707,38 +764,50 @@ const (
 	stUnknown               // HMAC with a key this node does not have
 )
 
-// walk follows a node chain from start (the anchor hash, "" at first) by
-// the prev_hash links: the order does not depend on the local numbering
-// (entries of the other node may arrive out of order). Rows not reached
-// are returned as orphans.
-func walk(rows []row, start string) (chain, orphans []int) {
-	next := make(map[string][]int, len(rows))
-	for i, r := range rows {
-		next[r.prev] = append(next[r.prev], i)
+// chainWalker follows a node chain from an anchor hash ("" at first) by the
+// prev_hash links: the order does not depend on the local numbering (entries
+// of the other node may arrive out of order). Only the entries that do not
+// follow yet are kept in memory.
+type chainWalker struct {
+	cur     string // hash of the last entry of the chain
+	waiting map[string][]row
+	on      func(row) // called with each entry of the chain, in chain order
+}
+
+func newWalker(start string, on func(row)) *chainWalker {
+	return &chainWalker{cur: start, waiting: map[string][]row{}, on: on}
+}
+
+// add takes the next entry in local order.
+func (w *chainWalker) add(r row) {
+	if r.prev != w.cur {
+		w.waiting[r.prev] = append(w.waiting[r.prev], r)
+		return
 	}
-	on := make([]bool, len(rows))
-	cur := start
 	for {
-		i := -1
-		for _, j := range next[cur] {
-			if !on[j] {
-				i = j
-				break
-			}
+		w.on(r)
+		w.cur = r.hash
+		next := w.waiting[w.cur]
+		if len(next) == 0 {
+			return
 		}
-		if i < 0 {
-			break
-		}
-		on[i] = true
-		chain = append(chain, i)
-		cur = rows[i].hash
-	}
-	for i := range rows {
-		if !on[i] {
-			orphans = append(orphans, i)
+		r = next[0]
+		if len(next) == 1 {
+			delete(w.waiting, w.cur)
+		} else {
+			w.waiting[w.cur] = next[1:]
 		}
 	}
-	return chain, orphans
+}
+
+// orphans are the entries that were not reached, in local order.
+func (w *chainWalker) orphans() []row {
+	var out []row
+	for _, rs := range w.waiting {
+		out = append(out, rs...)
+	}
+	slices.SortFunc(out, func(a, b row) int { return cmp.Compare(a.seq, b.seq) })
+	return out
 }
 
 // Head is the last entry of a node chain.
@@ -823,19 +892,133 @@ func (l *Log) VerifyReport(ctx context.Context) (Report, error) {
 	l.mu.Lock()
 	signing := l.box != nil
 	l.mu.Unlock()
-	rs, err := l.db.QueryContext(ctx, `SELECT seq, id, ts, node_id, actor, ip, action, target, result, details, prev_hash, hash
-		FROM audit_log ORDER BY seq`)
+	nodes, err := l.chainNodes(ctx)
 	if err != nil {
 		return rep, err
 	}
-	byNode := map[string][]row{}
+	brokenSeq := int64(-1)
+	broken := func(r row, reason string) {
+		if brokenSeq < 0 || r.seq < brokenSeq {
+			brokenSeq, rep.BrokenID, rep.Reason = r.seq, r.id, reason
+		}
+	}
+	for _, node := range nodes {
+		if err := l.verifyNode(ctx, node, keys, signing, &rep, broken); err != nil {
+			return rep, err
+		}
+	}
+	for _, node := range nodes {
+		if h, ok := rep.Heads[node]; ok {
+			l.log.Info("audit chain head", "node", node, "id", h.ID, "hash", h.Hash)
+		}
+	}
+	if rep.BrokenID != "" {
+		l.log.Error("audit chain broken", "id", rep.BrokenID, "reason", rep.Reason)
+	}
+	return rep, nil
+}
+
+// chainNodes lists the nodes that have entries, sorted.
+func (l *Log) chainNodes(ctx context.Context) ([]string, error) {
+	rs, err := l.db.QueryContext(ctx, `SELECT DISTINCT node_id FROM audit_log ORDER BY node_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var nodes []string
+	for rs.Next() {
+		var n string
+		if err := rs.Scan(&n); err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes, rs.Err()
+}
+
+// verifyNode checks the chain of one node (see VerifyReport), reading its
+// entries one at a time.
+func (l *Log) verifyNode(ctx context.Context, node string, keys map[string][]byte, signing bool, rep *Report, broken func(row, string)) error {
+	a, err := readAnchor(ctx, l.db, node)
+	if err != nil {
+		return err
+	}
+	// open: unsigned entries are still accepted (written before
+	// signing started on this chain).
+	open, v1Head := true, ""
+	anchorBad, markerBad := false, false
+	if signing {
+		m, err := readMarker(ctx, l.db, node)
+		if err != nil {
+			return err
+		}
+		// This node signs its own records with a key it has.
+		signedOK := func(st macStatus) bool { return st == macOK || (st == macUnknownKey && node != l.nodeID) }
+		anchorBad = a.present && !signedOK(checkMAC(keys, a.MAC, func(k []byte) string { return a.mac(k, node) }))
+		markerBad = !m.present || !signedOK(checkMAC(keys, m.MAC, func(k []byte) string { return m.mac(k, node) }))
+		v, _ := parseHash(a.Hash)
+		v1Head = m.V1Head
+		open = v1Head != "" && v1Head != a.Hash && v != 2
+	}
+	// first is the first entry of the chain, else of the node.
+	var first, last row
+	chained := false
+	badStart := func() {
+		if anchorBad {
+			broken(first, "ancre de purge non signée ou modifiée")
+		}
+		if markerBad {
+			broken(first, "repère de début de signature absent ou modifié")
+		}
+	}
+	keyed := false
+	w := newWalker(a.Hash, func(r row) {
+		if !chained {
+			chained, first = true, r
+			badStart()
+		}
+		last = r
+		switch r.st {
+		case stBad:
+			broken(r, "contenu modifié")
+		case stV1:
+			if keyed {
+				broken(r, "entrée non signée après des entrées signées")
+			} else if !open {
+				broken(r, "entrée non signée après l'activation de la signature")
+			}
+		case stV2, stUnknown:
+			if open && signing {
+				// The first signed entry follows the last unsigned one.
+				broken(r, "début de chaîne non signé modifié")
+				open = false
+			}
+			if r.st == stV2 {
+				keyed = true
+			} else if node == l.nodeID || keyed {
+				// This node's own entries are always signed with a key it has.
+				broken(r, "signée avec une clé inconnue")
+			} else {
+				rep.Unverified++
+			}
+		}
+		if v1Head != "" && r.hash == v1Head {
+			open = false
+		}
+	})
+	rs, err := l.db.QueryContext(ctx, `SELECT seq, id, ts, node_id, actor, ip, action, target, result, details, prev_hash, hash
+		FROM audit_log WHERE node_id = ? ORDER BY seq`, node)
+	if err != nil {
+		return err
+	}
+	defer rs.Close()
+	read := false
 	for rs.Next() {
 		var e Entry
 		var r row
 		var details string
 		if err := rs.Scan(&r.seq, &e.ID, &r.ts, &e.NodeID, &e.Actor, &e.IP, &e.Action, &e.Target, &e.Result, &details, &r.prev, &r.hash); err != nil {
-			rs.Close()
-			return rep, err
+			return err
 		}
 		e.TS = time.UnixMilli(r.ts)
 		r.id = e.ID
@@ -851,108 +1034,30 @@ func (l *Log) VerifyReport(ctx context.Context) (Report, error) {
 				r.st = stV2
 			}
 		}
-		byNode[e.NodeID] = append(byNode[e.NodeID], r)
+		if !read {
+			read, first = true, r
+		}
 		rep.Checked++
+		w.add(r)
 	}
-	rs.Close()
 	if err := rs.Err(); err != nil {
-		return rep, err
+		return err
 	}
-	brokenSeq := int64(-1)
-	broken := func(r row, reason string) {
-		if brokenSeq < 0 || r.seq < brokenSeq {
-			brokenSeq, rep.BrokenID, rep.Reason = r.seq, r.id, reason
-		}
+	if read && !chained {
+		badStart()
 	}
-	nodes := make([]string, 0, len(byNode))
-	for n := range byNode {
-		nodes = append(nodes, n)
+	if open && signing && chained {
+		broken(first, "entrées non signées réécrites (fin de l'ancienne chaîne introuvable)")
 	}
-	sort.Strings(nodes)
-	for _, node := range nodes {
-		rows := byNode[node]
-		a, err := readAnchor(ctx, l.db, node)
-		if err != nil {
-			return rep, err
-		}
-		chain, orphans := walk(rows, a.Hash)
-		first := rows[0]
-		if len(chain) > 0 {
-			first = rows[chain[0]]
-		}
-		// open: unsigned entries are still accepted (written before
-		// signing started on this chain).
-		open, v1Head := true, ""
-		if signing {
-			m, err := readMarker(ctx, l.db, node)
-			if err != nil {
-				return rep, err
-			}
-			// This node signs its own records with a key it has.
-			signedOK := func(st macStatus) bool { return st == macOK || (st == macUnknownKey && node != l.nodeID) }
-			if a.present && !signedOK(checkMAC(keys, a.MAC, func(k []byte) string { return a.mac(k, node) })) {
-				broken(first, "ancre de purge non signée ou modifiée")
-			}
-			if !m.present || !signedOK(checkMAC(keys, m.MAC, func(k []byte) string { return m.mac(k, node) })) {
-				broken(first, "repère de début de signature absent ou modifié")
-			}
-			v, _ := parseHash(a.Hash)
-			v1Head = m.V1Head
-			open = v1Head != "" && v1Head != a.Hash && v != 2
-		}
-		keyed := false
-		for _, i := range chain {
-			r := rows[i]
-			switch r.st {
-			case stBad:
-				broken(r, "contenu modifié")
-			case stV1:
-				if keyed {
-					broken(r, "entrée non signée après des entrées signées")
-				} else if !open {
-					broken(r, "entrée non signée après l'activation de la signature")
-				}
-			case stV2, stUnknown:
-				if open && signing {
-					// The first signed entry follows the last unsigned one.
-					broken(r, "début de chaîne non signé modifié")
-					open = false
-				}
-				if r.st == stV2 {
-					keyed = true
-				} else if node == l.nodeID || keyed {
-					// This node's own entries are always signed with a key it has.
-					broken(r, "signée avec une clé inconnue")
-				} else {
-					rep.Unverified++
-				}
-			}
-			if v1Head != "" && r.hash == v1Head {
-				open = false
-			}
-		}
-		if open && signing && len(chain) > 0 {
-			broken(first, "entrées non signées réécrites (fin de l'ancienne chaîne introuvable)")
-		}
-		for _, i := range orphans {
-			if r := rows[i]; r.ts > a.MaxTS {
-				broken(r, "chaîne interrompue (entrée supprimée ou insérée)")
-			}
-		}
-		if len(chain) > 0 {
-			h := rows[chain[len(chain)-1]]
-			rep.Heads[node] = Head{ID: h.id, Hash: h.hash}
+	for _, r := range w.orphans() {
+		if r.ts > a.MaxTS {
+			broken(r, "chaîne interrompue (entrée supprimée ou insérée)")
 		}
 	}
-	for _, node := range nodes {
-		if h, ok := rep.Heads[node]; ok {
-			l.log.Info("audit chain head", "node", node, "id", h.ID, "hash", h.Hash)
-		}
+	if chained {
+		rep.Heads[node] = Head{ID: last.id, Hash: last.hash}
 	}
-	if rep.BrokenID != "" {
-		l.log.Error("audit chain broken", "id", rep.BrokenID, "reason", rep.Reason)
-	}
-	return rep, nil
+	return nil
 }
 
 // logHeads writes the newest entry of each node to the application log
@@ -986,20 +1091,19 @@ func (l *Log) Purge(ctx context.Context, retention time.Duration) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := l.Now().Add(-retention).UnixMilli()
-	rs, err := l.db.QueryContext(ctx, `SELECT DISTINCT node_id FROM audit_log`)
+	nodes, err := l.chainNodes(ctx)
 	if err != nil {
 		return 0, err
 	}
-	var nodes []string
-	for rs.Next() {
-		var n string
-		if err := rs.Scan(&n); err != nil {
-			rs.Close()
-			return 0, err
-		}
-		nodes = append(nodes, n)
+	// Over maxEntries, the oldest entries go before their time.
+	var over sql.NullInt64
+	if err := l.db.QueryRowContext(ctx, `SELECT ts FROM audit_log ORDER BY ts DESC LIMIT 1 OFFSET ?`, maxEntries).Scan(&over); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
 	}
-	rs.Close()
+	if over.Valid && over.Int64 >= cutoff {
+		l.log.Warn("audit log too large: its oldest entries are deleted before the end of their retention", "maxEntries", maxEntries)
+		cutoff = over.Int64 + 1
+	}
 	total := 0
 	for _, node := range nodes {
 		n, err := l.purgeNode(ctx, node, cutoff)
@@ -1034,39 +1138,24 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 			node, cutoff, a.MaxTS).Scan(&old); err != nil || !old {
 			return err
 		}
-		rs, err := tx.QueryContext(ctx, `SELECT seq, id, ts, prev_hash, hash FROM audit_log WHERE node_id = ? ORDER BY seq`, node)
-		if err != nil {
-			return err
-		}
-		var rows []row
-		for rs.Next() {
-			var r row
-			if err := rs.Scan(&r.seq, &r.id, &r.ts, &r.prev, &r.hash); err != nil {
-				rs.Close()
-				return err
-			}
-			rows = append(rows, r)
-		}
-		rs.Close()
-		if err := rs.Err(); err != nil {
-			return err
-		}
-		chain, orphans := walk(rows, a.Hash)
 		na := a
 		var del []int64
-		for _, i := range chain {
-			r := rows[i]
-			if r.ts >= cutoff {
-				break
+		done := false // an entry to keep was reached
+		w := newWalker(a.Hash, func(r row) {
+			if done = done || r.ts >= cutoff; done {
+				return
 			}
 			del = append(del, r.seq)
 			na.ID, na.Hash, na.TS = r.id, r.hash, r.ts
 			na.MaxTS = max(na.MaxTS, r.ts)
+		})
+		if err := eachLink(ctx, tx, node, w.add); err != nil {
+			return err
 		}
 		// Old entries off the chain: copies of purged entries sent back by
 		// the other node, or the remains of a chain broken long ago.
-		for _, i := range orphans {
-			if r := rows[i]; r.ts < cutoff || r.ts <= na.MaxTS {
+		for _, r := range w.orphans() {
+			if r.ts < cutoff || r.ts <= na.MaxTS {
 				del = append(del, r.seq)
 				na.MaxTS = max(na.MaxTS, r.ts)
 			}
