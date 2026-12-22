@@ -320,15 +320,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	dhcpEngine6.SetHostAddresses(hostAddresses(cfg))
 	if cfg.Clustered() {
 		// The DHCP sockets open below, before the cluster node has started
-		// and set the HA policy (cluster.New derives keys, which takes a
-		// while): until then, hand out no new address.
+		// and set the HA policy: until then, hand out no new address.
 		holdDHCP(dhcpEngine)
 		holdDHCP(dhcpEngine6)
 	}
-	if err := hm.Reload(ctx); err != nil {
-		return fmt.Errorf("DHCP: %w", err)
-	}
-	go hm.Run(ctx)
 
 	// Hourly statistics: saved every minute, and once more on the way out
 	// (this defer runs before the one that closes the log database).
@@ -375,8 +370,20 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	// Alerts to the administrators (Paramètres > Notifications).
 	n.notify = notify.New(n.db, n.box, cfg.NodeName, log)
 
+	startDHCP := func() error {
+		if err := hm.Reload(ctx); err != nil {
+			return fmt.Errorf("DHCP: %w", err)
+		}
+		go hm.Run(ctx)
+		return nil
+	}
+
 	// High availability.
-	if cfg.Clustered() {
+	if !cfg.Clustered() {
+		if err := startDHCP(); err != nil {
+			return err
+		}
+	} else {
 		vipM, err := vip.New(cfg.VIP, cfg.VIPInterface, log)
 		if err != nil {
 			return err
@@ -401,6 +408,12 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		clusterNode.Store(node)
 		// Cluster-wide alerts are sent by the primary only (see notify.Scope).
 		n.notify.Primary = node.IsPrimary
+		// After cluster.New, which sets the lease synchronization hooks of
+		// the engines, and before the node talks to its peers, which needs
+		// the scopes.
+		if err := startDHCP(); err != nil {
+			return err
+		}
 		if err := node.Start(ctx); err != nil {
 			return fmt.Errorf("cluster: %w", err)
 		}

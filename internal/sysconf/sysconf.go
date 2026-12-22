@@ -318,13 +318,18 @@ func (m *Manager) SetHTTPListen(ctx context.Context, listen string) error {
 	if err != nil {
 		return ValidationError{"httpListen": "format attendu : 8443, :8443 ou 192.168.1.2:8443"}
 	}
-	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+	p, err := strconv.Atoi(port)
+	if err != nil || p < 1 || p > 65535 {
 		return ValidationError{"httpListen": "port invalide (1 à 65535)"}
 	}
 	if host != "" {
 		a, err := netip.ParseAddr(host)
 		if err != nil {
 			return ValidationError{"httpListen": "adresse IP invalide : " + host}
+		}
+		// Released when the node stops: it could not listen at the next start.
+		if a.Unmap() == m.activeVIP() {
+			return ValidationError{"httpListen": host + " est l'IP virtuelle, pas une adresse de ce serveur : indiquez le port seul (ex. :8443), l'interface répond alors aussi à cette adresse"}
 		}
 		if !a.IsLoopback() && !m.localAddr(a) {
 			return ValidationError{"httpListen": host + " n'est pas une adresse de ce serveur"}
@@ -334,8 +339,37 @@ func (m *Manager) SetHTTPListen(ctx context.Context, listen string) error {
 	if err != nil {
 		return err
 	}
+	if m.clusterPortTaken(n, host, p) {
+		return ValidationError{"httpListen": "le port " + port + " est celui du cluster sur ce serveur : choisissez-en un autre"}
+	}
 	n.HTTPListen = listen
 	return m.saveNode(ctx, n)
+}
+
+// clusterPortTaken tells whether the cluster of this node, in effect or at
+// the next start, listens on this host and port: opened first, it would keep
+// the web interface, then the whole node, from starting.
+func (m *Manager) clusterPortTaken(n Node, host string, port int) bool {
+	var listen []string
+	if m.Cfg.Clustered() {
+		listen = append(listen, m.Cfg.ClusterListen)
+	}
+	if n.Cluster != nil {
+		v := viewOf(n.Cluster)
+		listen = append(listen, net.JoinHostPort(v.Address, strconv.Itoa(v.Port)))
+	}
+	for _, l := range listen {
+		h, p, err := net.SplitHostPort(l)
+		if err != nil || p != strconv.Itoa(port) {
+			continue
+		}
+		a, aerr := netip.ParseAddr(h)
+		b, berr := netip.ParseAddr(host)
+		if aerr != nil || berr != nil || a.IsUnspecified() || a.Unmap() == b.Unmap() {
+			return true // every address of the host, on one side or the other
+		}
+	}
+	return false
 }
 
 // localAddr tells whether a is an address of an interface of the host.

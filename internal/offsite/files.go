@@ -25,6 +25,9 @@ var (
 // partSuffix ends the name of a file being written.
 const partSuffix = ".part"
 
+// oldSuffix ends the name of a file being replaced (see replace).
+const oldSuffix = ".old"
+
 func (s *Service) tag() string {
 	h := sha256.Sum256([]byte("leazone-backup:" + s.NodeID))
 	return hex.EncodeToString(h[:4])
@@ -86,6 +89,9 @@ func (s *Service) expired(list []entry, keep int, sent string) []string {
 	}
 	for _, e := range list {
 		base, part := strings.CutSuffix(e.name, partSuffix)
+		if !part {
+			base, part = strings.CutSuffix(e.name, oldSuffix)
+		}
 		if m := copyRe.FindStringSubmatch(base); part && m != nil && m[2] == s.tag() && base != sent {
 			out = append(out, e.name)
 		}

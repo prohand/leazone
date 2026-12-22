@@ -238,6 +238,9 @@ func (s *Service) send(ctx context.Context, d stored, name string, data []byte) 
 	st.Place, st.TriedAt, st.Error, st.Warning = d.place(), s.now().UTC(), "", ""
 
 	secret, err := s.secret(d)
+	if err == nil && len(data) > MaxFile {
+		err = errors.New("sauvegarde trop grosse (32 Mo au plus) : la copie ne pourrait pas être relue pour une restauration")
+	}
 	warning := ""
 	if err == nil {
 		err = s.use(ctx, d.Fields, secret, sendTimeout, func(ctx context.Context, t target) error {

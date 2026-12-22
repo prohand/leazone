@@ -9,6 +9,7 @@ package stats
 
 import (
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -183,8 +184,45 @@ type Recorder struct {
 	mu     sync.Mutex
 	series [seriesLen]slot
 	hours  [hours]*Hour
+	past   *past // see Summary; nil: to compute
 	start  time.Time
 	Now    func() time.Time
+}
+
+// past sums the hours of the last 24 before the current one. They hold
+// nearly all the names and no longer change (or past is dropped), while the
+// dashboard asks for a summary every 2 seconds.
+type past struct {
+	start           int64 // of the current hour
+	sum             *Hour // counters, latency and types only
+	doms, clis, blk ranked
+}
+
+// ranked is a counter map with its entries, most frequent first.
+type ranked struct {
+	all  map[string]uint64
+	list []Count
+}
+
+func rank(m map[string]uint64) ranked { return ranked{m, top(m, len(m))} }
+
+// top returns the n most frequent names of r and m together: those of m, and
+// the first ones of r that m does not have.
+func (r ranked) top(m map[string]uint64, n int) []Count {
+	out := make([]Count, 0, len(m)+n)
+	for k, v := range m {
+		out = append(out, Count{k, v + r.all[k]})
+	}
+	size := len(out) + n
+	for _, c := range r.list {
+		if len(out) == size {
+			break
+		}
+		if _, ok := m[c.Name]; !ok {
+			out = append(out, c)
+		}
+	}
+	return first(out, n)
 }
 
 // New returns an empty recorder.
@@ -247,6 +285,9 @@ func (r *Recorder) Record(q Query) {
 // hourAt returns the bucket of the hour starting at hs, created when
 // needed; nil for an hour older than the one in its slot (r.mu held).
 func (r *Recorder) hourAt(hs int64) *Hour {
+	if r.past != nil && hs != r.past.start {
+		r.past = nil
+	}
 	i := (hs / 3600) % hours
 	h := r.hours[i]
 	if h != nil && h.Start > hs {
@@ -363,6 +404,7 @@ func (r *Recorder) Hours(since int64) []Hour {
 func (r *Recorder) ForgetNames() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.past = nil
 	for _, h := range r.hours {
 		if h != nil {
 			h.Domains, h.Clients, h.BlockedNames = map[string]uint64{}, map[string]uint64{}, map[string]uint64{}
@@ -376,6 +418,7 @@ func (r *Recorder) Restore(list []Hour) {
 	now := r.Now().Unix()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.past = nil
 	for _, h := range list {
 		if h.Start%3600 != 0 || now-h.Start >= hours*3600 || h.Start > now {
 			continue
@@ -527,27 +570,43 @@ func (r *Recorder) Summary(n int) Summary {
 	if hourQ > 0 {
 		out.CacheHitRate = float64(int(float64(hourC)/float64(hourQ)*1000+0.5)) / 10
 	}
-	doms, clis, blk := map[string]uint64{}, map[string]uint64{}, map[string]uint64{}
-	lat := make([]uint64, len(LatencyBounds)+1)
-	types := map[string]uint64{}
+	curHour := now - now%3600
+	if r.past == nil || r.past.start != curHour {
+		sum := newHour(curHour)
+		r.addHours(sum, now-24*3600+1, curHour)
+		r.past = &past{start: curHour, sum: sum, doms: rank(sum.Domains), clis: rank(sum.Clients), blk: rank(sum.BlockedNames)}
+	}
+	p, cur := r.past, newHour(curHour)
+	r.addHours(cur, curHour, math.MaxInt64)
+	out.Queries24h = p.sum.Queries + cur.Queries
+	out.Blocked24h = p.sum.Blocked + cur.Blocked
+	out.Failed24h = p.sum.Failed + cur.Failed
+	out.NXDomain24h = p.sum.Rcodes["NXDOMAIN"] + cur.Rcodes["NXDOMAIN"]
+	addHist(cur.Latency, p.sum.Latency)
+	merge(cur.Types, p.sum.Types)
+	out.LatencyP50Ms, out.LatencyP95Ms = Percentile(cur.Latency, 0.5), Percentile(cur.Latency, 0.95)
+	out.Types24h = top(cur.Types, 12)
+	out.TopDomains, out.TopClients, out.TopBlocked = p.doms.top(cur.Domains, n), p.clis.top(cur.Clients, n), p.blk.top(cur.BlockedNames, n)
+	return out
+}
+
+// addHours adds to dst what Summary shows of the hours that start in
+// [from, to) (r.mu held).
+func (r *Recorder) addHours(dst *Hour, from, to int64) {
 	for _, h := range r.hours {
-		if h == nil || now-h.Start >= 24*3600 {
+		if h == nil || h.Start < from || h.Start >= to {
 			continue
 		}
-		out.Queries24h += h.Queries
-		out.Blocked24h += h.Blocked
-		out.Failed24h += h.Failed
-		out.NXDomain24h += h.Rcodes["NXDOMAIN"]
-		addHist(lat, h.Latency)
-		merge(types, h.Types)
-		merge(doms, h.Domains)
-		merge(clis, h.Clients)
-		merge(blk, h.BlockedNames)
+		dst.Queries += h.Queries
+		dst.Blocked += h.Blocked
+		dst.Failed += h.Failed
+		addHist(dst.Latency, h.Latency)
+		merge(dst.Rcodes, h.Rcodes)
+		merge(dst.Types, h.Types)
+		merge(dst.Domains, h.Domains)
+		merge(dst.Clients, h.Clients)
+		merge(dst.BlockedNames, h.BlockedNames)
 	}
-	out.LatencyP50Ms, out.LatencyP95Ms = Percentile(lat, 0.5), Percentile(lat, 0.95)
-	out.Types24h = top(types, 12)
-	out.TopDomains, out.TopClients, out.TopBlocked = top(doms, n), top(clis, n), top(blk, n)
-	return out
 }
 
 func merge(dst, src map[string]uint64) {
@@ -561,6 +620,11 @@ func top(m map[string]uint64, n int) []Count {
 	for k, v := range m {
 		out = append(out, Count{k, v})
 	}
+	return first(out, n)
+}
+
+// first sorts out, most frequent first, and cuts it to n entries.
+func first(out []Count, n int) []Count {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Count != out[j].Count {
 			return out[i].Count > out[j].Count

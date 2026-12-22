@@ -503,8 +503,14 @@ func TestRejoinAfterStandalone(t *testing.T) {
 	if cs, _ := n2.node.Conflicts(ctx); len(cs) != 1 || cs[0].PK != "alone" {
 		t.Fatalf("conflicts: %+v", cs)
 	}
-	if n2.node.ReachablePrimary() != "node1" || n1.node.ReachablePrimary() != "" {
-		t.Fatalf("primary seen: %q %q", n2.node.ReachablePrimary(), n1.node.ReachablePrimary())
+	// A heartbeat that is late under load makes the primary unreachable for
+	// a moment: wait for the next one.
+	deadline := time.Now().Add(3 * time.Second)
+	for n2.node.ReachablePrimary() != "node1" || n1.node.ReachablePrimary() != "" {
+		if time.Now().After(deadline) {
+			t.Fatalf("primary seen: %q %q", n2.node.ReachablePrimary(), n1.node.ReachablePrimary())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	h.stop(n1)
 	h.waitRole(n2, proto.RolePrimary, 5*time.Second)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -727,5 +728,165 @@ func TestSnapshotUniqueMoved(t *testing.T) {
 	sameConfig(t, a, b)
 	if count(bdb, `SELECT COUNT(*) FROM dhcp_leases`) != 1 {
 		t.Fatal("lease of an unchanged scope lost")
+	}
+}
+
+// A transaction without foreign key checks that is cancelled gives its
+// connection back with the checks on: otherwise a later delete on that
+// connection does not cascade.
+func TestCancelledApplyKeepsForeignKeys(t *testing.T) {
+	db, s := node(t)
+	bg := context.Background()
+	db.SetMaxOpenConns(1) // the connection checked is the one used
+	for i := range 60 {
+		ctx, cancel := context.WithCancel(bg)
+		time.AfterFunc(time.Duration(200+i*20)*time.Microsecond, cancel)
+		err := s.withApplying(ctx, true, func(tx *sql.Tx) error {
+			for {
+				var n int
+				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM settings`).Scan(&n); err != nil {
+					return err
+				}
+			}
+		})
+		cancel()
+		if err == nil {
+			t.Fatal("cancelled transaction committed")
+		}
+		if count(db, `PRAGMA foreign_keys`) != 1 {
+			t.Fatalf("round %d: foreign key checks left off", i)
+		}
+	}
+	if count(db, `SELECT applying FROM repl_state`) != 0 {
+		t.Fatal("cancelled transaction not rolled back")
+	}
+}
+
+// Hashes reads the tables again after any change of a config row, journaled
+// or not: a hash kept too long could hand the primary role to a node whose
+// configuration differs.
+func TestHashesNeverStale(t *testing.T) {
+	ctx := context.Background()
+	db, s := node(t)
+	pdb, primary := node(t)
+	primary.BeginEpoch(ctx, 1, "A", "node1", "bootstrap")
+	seed(t, pdb)
+	last := ""
+	check := func(what string, changed bool) {
+		t.Helper()
+		tables, all, err := s.Hashes(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh := &Store{db: db, config: s.config} // nothing kept
+		ft, fa, err := fresh.Hashes(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if all != fa || !maps.Equal(tables, ft) {
+			t.Fatalf("%s: stale hash", what)
+		}
+		if changed != (all != last) {
+			t.Fatalf("%s: hash changed: %v", what, all != last)
+		}
+		last = all
+	}
+	check("empty", true)
+	seed(t, db)
+	check("journaled writes", true)
+	s.SetRecording(ctx, false, 0)
+	exec(t, db, `UPDATE zones SET ttl = 7 WHERE id = 'z1'`)
+	check("write on a secondary", true)
+	other, err := store.Open(db.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, other, `UPDATE settings SET value = '{}' WHERE key = 'dns'`)
+	other.Close()
+	check("write of another process", true)
+	exec(t, db, `UPDATE records SET source = 'dhcp' WHERE id = 'r1'`)
+	check("row out of the filter", true)
+	exec(t, db, `UPDATE records SET source = 'manual' WHERE id = 'r1'`)
+	check("row back in the filter", true)
+	exec(t, db, `DELETE FROM zones WHERE id = 'z1'`)
+	check("delete, with cascade", true)
+	ch, _ := primary.ChangesAfter(ctx, 0, 100)
+	if err := s.ApplySnapshot(ctx, &proto.Snapshot{}); err != nil {
+		t.Fatal(err)
+	}
+	check("empty snapshot", true)
+	if err := s.Apply(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	check("changes of the primary", true)
+	sameConfig(t, primary, s)
+	snap, _ := primary.Snapshot(ctx)
+	snap.Tables["zones"][0]["ttl"] = 8 // same position, other content
+	if err := s.ApplySnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	check("snapshot at the same position", true)
+	tables, _ := s.Export(ctx)
+	tables["zones"][0]["ttl"] = 9
+	if err := s.CheckRestore(ctx, tables, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("dry run of a restore", false)
+	if err := s.Restore(ctx, tables, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("restore", true)
+
+	// What is not config does not make it read again.
+	rev := s.hashRev
+	exec(t, db, `UPDATE records SET data = '{"ip":"10.0.0.3"}' WHERE id = 'r2'`)
+	auditRow(t, db, "a1")
+	check("state", false)
+	if s.hashRev != rev {
+		t.Fatal("tables read again without a config change")
+	}
+}
+
+// A full exchange leaves out the audit and history entries already here,
+// and only those.
+func TestFullExchangeSkipsKnownEntries(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	b.SetRecording(ctx, false, 0) // secondary
+	entry := func(db *store.DB, id, target string) {
+		exec(t, db, `INSERT INTO history(id, epoch, pos, ts, node_id, actor, ip, action, target, tables, rows, changes)
+			VALUES (?, 1, 1, 1, 'A', 'a', '', 'x', ?, ',zones,', 1, '[]')`, id, target)
+	}
+	for _, id := range []string{"x1", "x2"} {
+		auditRow(t, adb, id)
+		entry(adb, id, "t")
+	}
+	auditRow(t, bdb, "own") // the same entries have another seq on b
+	auditRow(t, bdb, "x1")
+	entry(bdb, "x1", "t")
+	entry(bdb, "x2", "old") // same entry, other content: taken from a
+	rows, err := a.FullState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	known, err := b.knownRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := 0
+	for _, r := range rows {
+		if !known(r) {
+			left++
+		}
+	}
+	if len(rows) != 4 || left != 2 {
+		t.Fatalf("%d rows of %d to apply", left, len(rows))
+	}
+	if err := b.ApplyFullState(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	if count(bdb, `SELECT COUNT(*) FROM audit_log`) != 3 || count(bdb, `SELECT COUNT(*) FROM history WHERE target = 't'`) != 2 {
+		t.Fatal("entries of the peer missing")
 	}
 }

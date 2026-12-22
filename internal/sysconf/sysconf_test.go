@@ -173,3 +173,37 @@ func TestUpdateClusterHoldingVIP(t *testing.T) {
 		t.Fatal("address of the node accepted as the virtual IP")
 	}
 }
+
+// An address or a port the web interface could not listen on at the next
+// start is refused: the node would not start any more.
+func TestHTTPListenConflicts(t *testing.T) {
+	ctx := context.Background()
+	env := map[string]string{"LEAZONE_CLUSTER_KEY": "0123456789abcdef0123456789abcdef", "LEAZONE_ALLOW_PLAIN_SECRETS": "true",
+		"LEAZONE_CLUSTER_ADDR": "https://192.168.1.2:7443", "LEAZONE_CLUSTER_PEERS": "https://192.168.1.3:7443",
+		"LEAZONE_VIP": "192.168.1.10/24", "LEAZONE_VIP_INTERFACE": "eth0"}
+	m := newManager(t, env, "192.168.1.2/24")
+	ifs := append(m.Ifaces(), netif.Interface{Name: "eth0", Addresses: []netif.Address{{Prefix: netip.MustParsePrefix("192.168.1.10/24")}}})
+	m.Ifaces = func() []netif.Interface { return ifs } // primary: holds the virtual IP
+	for listen, ok := range map[string]bool{"192.168.1.10:8443": false, ":7443": false, "7443": false, "192.168.1.2:7443": false,
+		":8443": true, "192.168.1.2:9443": true} {
+		if err := m.SetHTTPListen(ctx, listen); (err == nil) != ok {
+			t.Errorf("%s: %v", listen, err)
+		}
+	}
+	// Cluster created from the interface, in effect at the next start.
+	m = newManager(t, nil, "192.168.1.2/24")
+	if err := m.SetHTTPListen(ctx, ":7443"); err != nil {
+		t.Fatalf("single node: %v", err)
+	}
+	if err := m.SetHTTPListen(ctx, ":8443"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateCluster(ctx, ClusterRequest{Address: "192.168.1.2", Peer: "192.168.1.3"}); err != nil {
+		t.Fatal(err)
+	}
+	for listen, ok := range map[string]bool{":7443": false, "192.168.1.2:7443": false, "127.0.0.1:7443": true, ":9443": true} {
+		if err := m.SetHTTPListen(ctx, listen); (err == nil) != ok {
+			t.Errorf("cluster pending, %s: %v", listen, err)
+		}
+	}
+}

@@ -20,9 +20,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prohand/leazone/internal/cluster/proto"
@@ -78,7 +80,18 @@ type Store struct {
 	config []*table
 	state  map[string]*table
 	byName map[string]*table
+
+	// Last result of Hashes and the revision (hashRev) it was read at.
+	hashMu  sync.Mutex
+	hashRev string
+	hashes  map[string]string
+	hashAll string
 }
+
+// revKey is the meta row the triggers increase at each change of a config
+// row, journaled or not (changes received from the peer, writes made on a
+// secondary): Hashes only reads the tables again when it moved.
+const revKey = "config_rev"
 
 // Open inspects the schema and (re)creates the triggers.
 func Open(ctx context.Context, db *store.DB) (*Store, error) {
@@ -287,6 +300,18 @@ func (s *Store) installTriggers(ctx context.Context) error {
 				BEGIN INSERT INTO state_outbox(tbl, op, row) VALUES ('%s', 'touch', json_object('%s', %s, %s)); END`,
 				t.name, strings.Join(local, ", "), t.name, t.name, t.pk, t.pkExpr("NEW"), strings.Join(parts, ", ")))
 		}
+		// Every change of a hashed row moves the revision, whoever makes it.
+		for _, ev := range [][3]string{{"i", "INSERT", "NEW"}, {"u", "UPDATE" + upd, "OLD"}, {"d", "DELETE", "OLD"}} {
+			when := ""
+			if t.filter != "" {
+				when = " WHEN " + ev[2] + "." + t.filter
+				if ev[0] == "u" {
+					when += " OR NEW." + t.filter
+				}
+			}
+			stmts = append(stmts, fmt.Sprintf(`CREATE TRIGGER repl_%s_r%s AFTER %s ON %s%s BEGIN UPDATE meta SET value = value + 1 WHERE key = '%s'; END`,
+				t.name, ev[0], ev[1], t.name, when, revKey))
+		}
 		stmts = append(stmts,
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_i AFTER INSERT ON %s WHEN %s BEGIN %s; %s END`, t.name, t.name, cond("NEW"), ins("upsert", "NEW"), hist(false, true)),
 			fmt.Sprintf(`CREATE TRIGGER repl_%s_u AFTER UPDATE%s ON %s WHEN %s BEGIN %s; %s END`, t.name, upd, t.name, cond("NEW"), ins("upsert", "NEW"), hist(true, true)),
@@ -334,7 +359,8 @@ func (s *Store) installTriggers(ctx context.Context) error {
 				return fmt.Errorf("%w: %s", err, st)
 			}
 		}
-		return nil
+		_, err = tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, '1') ON CONFLICT(key) DO NOTHING`, revKey)
+		return err
 	})
 }
 
@@ -440,12 +466,15 @@ func (s *Store) withConnTx(ctx context.Context, noFK, applying bool, fn func(*sq
 	}
 	defer conn.Close()
 	if noFK {
+		defer conn.ExecContext(context.Background(), `PRAGMA foreign_keys = ON`)
 		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
 			return err
 		}
-		defer conn.ExecContext(context.Background(), `PRAGMA foreign_keys = ON`)
 	}
-	tx, err := conn.BeginTx(ctx, nil)
+	// ctx stops the statements, not the transaction: database/sql would roll
+	// it back in another goroutine, and SQLite ignores the PRAGMA above while
+	// it is open (the connection would go back to the pool without checks).
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
 	}
@@ -646,12 +675,29 @@ func (s *Store) dump(ctx context.Context, q interface {
 	return out, rows.Err()
 }
 
-// Hashes fingerprints each config table, and all of them together.
+// Hashes fingerprints each config table, and all of them together. It is
+// called at every heartbeat: the tables are read only when a config row
+// changed since the last call (revKey), so the result is always the one of
+// the current rows. The revision is read in the same transaction as they are.
 func (s *Store) Hashes(ctx context.Context) (map[string]string, string, error) {
+	s.hashMu.Lock()
+	defer s.hashMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	var rev string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, revKey).Scan(&rev); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, "", err
+	}
+	if rev != "" && rev == s.hashRev {
+		return maps.Clone(s.hashes), s.hashAll, nil
+	}
 	out := map[string]string{}
 	all := sha256.New()
 	for _, t := range s.config {
-		rows, err := s.dump(ctx, s.db, t)
+		rows, err := s.dump(ctx, tx, t)
 		if err != nil {
 			return nil, "", err
 		}
@@ -664,7 +710,8 @@ func (s *Store) Hashes(ctx context.Context) (map[string]string, string, error) {
 		out[t.name] = sum
 		fmt.Fprintf(all, "%s=%s\n", t.name, sum)
 	}
-	return out, hex.EncodeToString(all.Sum(nil))[:16], nil
+	s.hashRev, s.hashes, s.hashAll = rev, out, hex.EncodeToString(all.Sum(nil))[:16]
+	return maps.Clone(out), s.hashAll, nil
 }
 
 // Snapshot captures the whole configuration (rows, position, epochs).
@@ -735,7 +782,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot, extra .
 			}
 			rows.Close()
 			for _, k := range del {
-				if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE CAST(%s AS TEXT) = ?`, t.name, t.pk), k); err != nil {
+				if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), k); err != nil {
 					return err
 				}
 			}
@@ -1270,9 +1317,16 @@ func (s *Store) FullState(ctx context.Context) ([]proto.StateRow, error) {
 // removes the row here unless it was written again afterwards. The union
 // tables (anti-replay) keep every row.
 func (s *Store) ApplyFullState(ctx context.Context, rows []proto.StateRow) error {
+	known, err := s.knownRows(ctx)
+	if err != nil {
+		return err
+	}
 	var keep []proto.StateRow
-	err := func() error {
+	err = func() error {
 		for _, r := range rows {
+			if known(r) {
+				continue
+			}
 			t := s.state[r.Table]
 			if t == nil || unionTables[t.name] || localDeletes[t.name] {
 				if r.Op != "delete" {
@@ -1320,6 +1374,49 @@ func (s *Store) ApplyFullState(ctx context.Context, rows []proto.StateRow) error
 	return s.ApplyState(ctx, keep)
 }
 
+// knownRows tells which rows of the audit log (append-only) and of the
+// history (same content) are already here. A full exchange carries all of
+// them: left out before ApplyState, they do not hold its write lock.
+func (s *Store) knownRows(ctx context.Context) (func(proto.StateRow) bool, error) {
+	audit, history := map[string]bool{}, map[[sha256.Size]byte]bool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM audit_log`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		audit[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	list, err := s.dump(ctx, s.db, s.state["history"])
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range list {
+		history[sha256.Sum256([]byte(r))] = true
+	}
+	return func(r proto.StateRow) bool {
+		switch {
+		case r.Op == "delete":
+			return false
+		case r.Table == "audit_log": // seq is numbered by each node: by id
+			var e struct {
+				ID string `json:"id"`
+			}
+			return json.Unmarshal([]byte(r.Row), &e) == nil && audit[e.ID]
+		case r.Table == "history":
+			return history[sha256.Sum256([]byte(r.Row))]
+		}
+		return false
+	}, nil
+}
+
 // writtenAfter reports whether the local row key of t was written after at
 // (false when it does not exist or cannot be dated).
 func (s *Store) writtenAfter(ctx context.Context, t *table, key string, at int64) (bool, error) {
@@ -1327,8 +1424,12 @@ func (s *Store) writtenAfter(ctx context.Context, t *table, key string, at int64
 	if col == "" {
 		return false, nil
 	}
+	pk, err := t.pkArg(key)
+	if err != nil {
+		return false, err
+	}
 	var v sql.NullInt64
-	err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM %s AS NEW WHERE CAST(%s AS TEXT) = ?`, col, t.name, t.pkExpr("NEW")), key).Scan(&v)
+	err = s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE %s = ?`, col, t.name, t.pk), pk).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -1376,6 +1477,7 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 		return nil
 	}
 	return s.withApplying(ctx, true, func(tx *sql.Tx) error {
+		var accept func(row map[string]any) bool
 		for _, r := range rows {
 			if r.Op == "touch" {
 				if err := s.touch(ctx, tx, r); err != nil {
@@ -1405,9 +1507,12 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				continue
 			}
 			if t.name == "history" {
-				if ok, err := s.acceptHistory(ctx, tx, row); err != nil {
-					return err
-				} else if !ok {
+				if accept == nil {
+					if accept, err = s.acceptHistory(ctx, tx); err != nil {
+						return err
+					}
+				}
+				if !accept(row) {
 					continue
 				}
 			}
@@ -1622,7 +1727,7 @@ func (s *Store) restore(ctx context.Context, tables map[string][]map[string]any,
 			}
 			rows.Close()
 			for _, k := range del {
-				if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE CAST(%s AS TEXT) = ?`, t.name, t.pk), k); err != nil {
+				if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), k); err != nil {
 					return fmt.Errorf("%s: %w", t.name, err)
 				}
 			}
@@ -1709,7 +1814,7 @@ func (s *Store) freeUnique(ctx context.Context, tx *sql.Tx, t *table, r map[stri
 			if done[k] {
 				return fmt.Errorf("UNIQUE constraint failed: %s.%s (rows %s and %s of the received data)", t.name, strings.Join(cols, ", "), k, pk)
 			}
-			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE CAST(%s AS TEXT) = ?`, t.name, t.pk), k); err != nil {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE %s = ?`, t.name, t.pk), k); err != nil {
 				return err
 			}
 		}

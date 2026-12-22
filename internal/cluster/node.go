@@ -186,6 +186,7 @@ type Node struct {
 	shipSem      chan struct{}
 	shipSem6     chan struct{} // the same for the DHCPv6 leases
 	appliedNotif chan struct{}
+	shipErrAt    time.Time // last shipState error logged (shipLoop only)
 	// recordingOn: turning journaling off failed when the node lost the
 	// primary role (retried by asFollower).
 	recordingOn bool
@@ -235,6 +236,10 @@ func New(d Deps) (*Node, error) {
 	n.wclient = &http.Client{Transport: &http.Transport{TLSClientConfig: wca.ClientConfig(wcert, pki.OnlyWitness), Proxy: nil,
 		MaxIdleConnsPerHost: 2, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second}
 	for _, a := range d.Config.Peers {
+		if a == d.Config.ClusterAddr {
+			n.dropSelf(a)
+			continue
+		}
 		n.peers[a] = &peer{addr: a, needExchange: true}
 	}
 	switch {
@@ -248,7 +253,23 @@ func New(d Deps) (*Node, error) {
 	if v, _ := d.DB.Meta(context.Background(), "cluster_nodes"); v != "" {
 		n.loadNodeIDs(v)
 	}
+	// Before the DHCP servers start (they read the hooks without a lock):
+	// no peer is alive yet, so they return at once until Start.
+	if d.DHCP != nil {
+		d.DHCP.Sync = n.syncLeasesNow
+	}
+	if d.DHCP6 != nil {
+		d.DHCP6.Sync = n.syncLeases6Now
+	}
 	return n, nil
+}
+
+// dropSelf leaves out of the peers an address that is the one of this node
+// (n.mu held, or not started). Its own answers would count as a live peer: cut
+// from the other node and from the witness, it would stay primary forever.
+func (n *Node) dropSelf(addr string) {
+	delete(n.peers, addr)
+	n.log().Warn("LEAZONE_CLUSTER_PEERS lists the address of this node: entry ignored, keep only the other nodes", "addr", addr)
 }
 
 // loadNodeIDs restores the node ID last seen at each peer address
@@ -350,10 +371,6 @@ func (n *Node) Start(ctx context.Context) error {
 	go n.loop(ctx, n.decide)
 	go n.follow(ctx)
 	go n.shipLoop(ctx)
-	n.d.DHCP.Sync = n.syncLeasesNow
-	if n.d.DHCP6 != nil {
-		n.d.DHCP6.Sync = n.syncLeases6Now
-	}
 	n.log().Info("cluster node started", "node", n.d.Config.NodeName, "addr", n.d.Config.ClusterAddr,
 		"peers", n.d.Config.Peers, "witness", n.witnessM, "preferred", n.d.Config.PreferredRole)
 	return nil
@@ -482,6 +499,10 @@ func (n *Node) heartbeats(ctx context.Context) {
 					p.compat = compatibility{message: "l'autre nœud refuse nos certificats (clé de cluster ou version du protocole " +
 						"de cluster différente) : mettez les deux nœuds et le témoin dans la même version, avec la même clé"}
 				}
+				return
+			}
+			if st.NodeID == n.d.NodeID && st.StartedAt.Equal(n.started) {
+				n.dropSelf(p.addr) // this very process, under another address
 				return
 			}
 			p.lastOK, p.latency, p.lastErr = time.Now(), time.Since(start), ""
@@ -684,7 +705,7 @@ func (n *Node) asFollower(ctx context.Context) {
 	if n.d.Config.PreferredRole != "primary" {
 		wait += 2 * n.interval() // let the preferred primary win when both start together
 	}
-	peerUp := n.anyAlivePeer()
+	peerUp, alone := n.anyAlivePeer(), len(n.peers) == 0
 	var peerSeq uint64
 	var peerEpoch uint64
 	if peerUp != nil {
@@ -728,6 +749,7 @@ func (n *Node) asFollower(ctx context.Context) {
 	}
 	switch n.witnessM {
 	case "container":
+		sent := time.Now()
 		resp, err := n.witnessCall(ctx, "acquire", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,
 			Epoch: myEpoch, Seq: mySeq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
 		if err != nil || !resp.Granted {
@@ -740,7 +762,7 @@ func (n *Node) asFollower(ctx context.Context) {
 			return
 		}
 		n.mu.Lock()
-		n.witness.lastOK, n.witness.reachable = time.Now(), true
+		n.witness.lastOK, n.witness.reachable = sent, true
 		n.mu.Unlock()
 		_ = n.becomePrimary(ctx, resp.Epoch, n.promoteReason(peerUp))
 	case "ping":
@@ -759,8 +781,9 @@ func (n *Node) asFollower(ctx context.Context) {
 		_ = n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, n.promoteReason(peerUp))
 	default:
 		// No witness: only the preferred primary starts as primary, and only
-		// when it sees its peer (both agree). Otherwise: manual promotion.
-		if n.d.Config.PreferredRole == "primary" && peerUp != nil {
+		// when it sees its peer (both agree) or has none (only its own
+		// address was listed). Otherwise: manual promotion.
+		if n.d.Config.PreferredRole == "primary" && (peerUp != nil || alone) {
 			_ = n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, "démarrage du cluster (sans témoin)")
 			return
 		}
@@ -1015,14 +1038,18 @@ func (n *Node) maybeFailback(ctx context.Context, mySeq uint64) {
 	ready := s.FailbackMode == "auto" && time.Since(n.inSyncSince) >= time.Duration(s.FailbackDelaySec)*time.Second
 	n.mu.Unlock()
 	if ready {
-		if err := n.Failback(ctx); err != nil {
+		// The witness lease is not renewed meanwhile: give up in time.
+		if err := n.failback(ctx, n.leaseDur()-n.leaseMargin()); err != nil {
 			n.log().Warn("automatic failback failed", "err", err)
 		}
 	}
 }
 
 // Failback hands the primary role back to the preferred primary.
-func (n *Node) Failback(ctx context.Context) error {
+func (n *Node) Failback(ctx context.Context) error { return n.failback(ctx, 10*time.Second) }
+
+// failback waits up to wait for the target to have every change.
+func (n *Node) failback(ctx context.Context, wait time.Duration) error {
 	n.mu.Lock()
 	if n.role != proto.RolePrimary {
 		n.mu.Unlock()
@@ -1054,7 +1081,7 @@ func (n *Node) Failback(ctx context.Context) error {
 	n.writeMu.Unlock() //nolint:staticcheck // empty critical section: waits for writers
 	// Wait for the target to have everything.
 	lastEpoch, seq := n.position(ctx)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(wait)
 	for {
 		n.mu.Lock()
 		acked := target.acked
@@ -1116,6 +1143,7 @@ func (n *Node) Promote(ctx context.Context) error {
 	}
 	lastEpoch, seq := n.position(ctx)
 	if n.witnessM == "container" {
+		sent := time.Now()
 		resp, err := n.witnessCall(ctx, "acquire", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,
 			Epoch: epoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
 		if err != nil {
@@ -1124,6 +1152,9 @@ func (n *Node) Promote(ctx context.Context) error {
 		if !resp.Granted {
 			return errors.New("le témoin refuse : " + resp.Reason)
 		}
+		n.mu.Lock()
+		n.witness.lastOK, n.witness.reachable = sent, true
+		n.mu.Unlock()
 		return n.becomePrimary(ctx, resp.Epoch, "promotion manuelle")
 	}
 	return n.becomePrimary(ctx, epoch+1, "promotion manuelle")
