@@ -31,6 +31,7 @@ type env struct {
 	engine  *dnssrv.Engine
 	h       *Handler
 	addr    string
+	srv     *dns.Server
 	zone    *dnsconf.Zone
 	other   *dnsconf.Zone
 	full    string // secret of the key "full" (every name of maison.lan)
@@ -90,6 +91,11 @@ func newEnv(t *testing.T, setup ...func(*Handler)) *env {
 func (e *env) start() {
 	t := e.t
 	t.Helper()
+	if e.srv != nil {
+		if err := e.srv.Shutdown(); err != nil { // waits for the answers in progress
+			t.Fatal(err)
+		}
+	}
 	e.engine = dnssrv.New(quiet, 0)
 	e.engine.SetUpdater(e.h)
 	e.engine.SetSignatures(e.keys.UseSignature)
@@ -101,6 +107,7 @@ func (e *env) start() {
 		t.Fatal(err)
 	}
 	srv := &dns.Server{PacketConn: pc, Handler: e.engine, TsigProvider: e.engine.TsigProvider(), MsgAcceptFunc: dnssrv.AcceptMsg}
+	e.srv = srv
 	go srv.ActivateAndServe()
 	t.Cleanup(func() { srv.Shutdown() })
 	e.addr = pc.LocalAddr().String()
