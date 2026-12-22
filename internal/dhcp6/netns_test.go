@@ -18,6 +18,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
 
+	"github.com/prohand/leazone/internal/ethsrc/ethtest"
 	"github.com/prohand/leazone/internal/netif"
 )
 
@@ -126,7 +127,10 @@ func TestRealLink(t *testing.T) {
 	src, _ := netip.AddrFromSlice(conn.LocalAddr().(*net.UDPAddr).IP)
 	k := client(9)
 	msg := k.msg(dhcpv6.MessageTypeRequest, NodeDUID("srv"), "fd00:77::1555")
-	sendFrame(t, cl.Attrs().Index, ethFrame(evil, src, netip.MustParseAddr("ff02::1:2"), DefaultPort, msg.ToBytes()))
+	frame := ethtest.Frame(evil, netip.AddrPortFrom(src, dhcpv6.DefaultClientPort), netip.MustParseAddrPort("[ff02::1:2]:547"), msg.ToBytes())
+	if err := ethtest.Send(cl.Attrs().Index, frame); err != nil {
+		t.Fatal(err)
+	}
 	for range 100 {
 		if len(e.Leases()) > 1 {
 			break

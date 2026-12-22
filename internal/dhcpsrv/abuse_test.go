@@ -156,6 +156,13 @@ func TestReleaseDeclineNotFromNeighbor(t *testing.T) {
 	if l := leaseOf(e, rip); l.Hostname != "pc" {
 		t.Fatalf("renamed: %+v", l)
 	}
+	// Nor given a name when it has none.
+	bare, _ := dora(t, e, mac(3), 1, gi40)
+	forged = renew(mac(3), bare)
+	forged.UpdateOption(dhcpv4.OptHostName("other"))
+	if r := e.Handle(ctx, Packet{Msg: forged, IfIndex: 1, Dst: us, Src: bare}); !isAck(r) || leaseOf(e, bare).Hostname != "" {
+		t.Fatalf("named: %v %+v", r, leaseOf(e, bare))
+	}
 }
 
 // A device that declines its reserved address waits a few minutes, not an hour.

@@ -9225,7 +9225,7 @@ export interface components {
             interface?: string | null;
             /** @description Relay mode: accept requests relayed with a giaddr in this network */
             relay?: boolean;
-            /** @description Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from a directly served network instead of giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address. */
+            /** @description Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from neither giaddr, the gateway nor the router this host uses to reach giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address. */
             relayAgents?: string[];
             /** @default true */
             ddnsEnabled?: boolean;
@@ -9281,7 +9281,7 @@ export interface components {
             domains: string[];
             /** @description Information refresh time (option 32), 24 by default */
             refreshHours: number;
-            /** @description IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and one with another private address is accepted. Kept when left out */
+            /** @description IPv6 addresses the relays send from (64 at most). When there are some, messages from any other relay are ignored. Empty: a relay on a network of this host must be a router, one inside the network of a scope only speaks for that network, and any other is refused. Kept when left out */
             relays?: string[];
         };
         DHCP6Status: {

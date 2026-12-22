@@ -95,7 +95,7 @@ func TestRelayTrust(t *testing.T) {
 		{"fd00:40::1", "fd00:40::1", true},   // the relay of the network
 		{"fd00:40::1", "fd00:20::1", false},  // another one
 		{"fd00:40::1005", "fd00:40::1", false},
-		{"fd00:99::1", "fd00:40::1", true},
+		{"fd00:99::1", "fd00:40::1", false}, // a private address proves nothing
 		{"2001:db8:9::1", "fd00:40::1", false},
 	} {
 		events = nil
@@ -106,6 +106,16 @@ func TestRelayTrust(t *testing.T) {
 			t.Errorf("%s for %s: events %q", c.src, c.link, events)
 		}
 	}
+	// The address of the relay of vlan40 on an interface where clients are
+	// served: accepted when this host reaches vlan40 through it.
+	for ifIndex, want := range map[int]bool{2: true, 3: false} {
+		v.e.Paths = &dhcpsrv.Paths{Route: func(netip.Addr) (dhcpsrv.Path, bool) { return dhcpsrv.Path{IfIndex: ifIndex}, true }}
+		v.reload()
+		if got := try("fd00:40::1", "fd00:40::1"); got != want {
+			t.Errorf("way to vlan40 by interface %d: %v", ifIndex, got)
+		}
+	}
+	v.e.Paths = nil
 	v.e.SetRelays([]string{"fd00:20::66", "2001:db8:9::1"})
 	for src, want := range map[string]bool{"fd00:20::66": true, "2001:db8:9::1": true, "fd00:20::fe": false, "fd00:99::1": false} {
 		if got := try(src, "fd00:40::1"); got != want {
@@ -121,22 +131,22 @@ func TestNestedRelayForged(t *testing.T) {
 	v.e.OnEvent = func(dhcpsrv.Event) {}
 	forged := relayed(t, client(1).msg(dhcpv6.MessageTypeRequest, serverID, ""), "fd00:40::1", "fe80::1", "00:11:22:00:00:77")
 	// Sent from its link-local address: the relay names the network.
-	if ip := v.via(relayed(t, forged, "fd00:20::1", "fe80::66", "00:11:22:00:00:66"), "fd00:99::1"); !strings.HasPrefix(ip, "fd00:20::") {
+	if ip := v.via(relayed(t, forged, "fd00:20::1", "fe80::66", "00:11:22:00:00:66"), "fd00:20::fe"); !strings.HasPrefix(ip, "fd00:20::") {
 		t.Fatalf("got %q", ip)
 	} else if l := v.lease(ip); l.MAC != "00:11:22:00:00:66" {
 		t.Fatalf("lease %+v", l)
 	}
 	// Sent from an address of its network: the relay leaves link-address
 	// empty (RFC 8415 §19.1.2).
-	for _, peer := range []string{"fd00:20::66", "fe80::66", "2001:db8::66"} {
-		if ip := v.via(relayed(t, forged, "::", peer, ""), "fd00:99::1"); ip != "" {
+	for _, peer := range []string{"fd00:20::66", "fe80::66", "2001:db8::66", "fd00:99::66", "fd00:30::66"} {
+		if ip := v.via(relayed(t, forged, "::", peer, ""), "fd00:20::fe"); ip != "" {
 			t.Fatalf("from %s: got %q", peer, ip)
 		}
 	}
 	// A real relay, then another one.
 	real := relayed(t, client(2).msg(dhcpv6.MessageTypeRequest, serverID, ""), "fd00:40::1", "fe80::2", "00:11:22:00:00:02")
 	for _, link := range []string{"::", "fd00:98::1"} {
-		if ip := v.via(relayed(t, real, link, "fd00:40::1", ""), "fd00:99::1"); !strings.HasPrefix(ip, "fd00:40::") {
+		if ip := v.via(relayed(t, real, link, "fd00:40::1", ""), "fd00:20::fe"); !strings.HasPrefix(ip, "fd00:40::") {
 			t.Fatalf("two relays, link %s: got %q", link, ip)
 		}
 	}

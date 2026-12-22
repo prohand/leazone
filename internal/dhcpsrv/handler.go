@@ -23,6 +23,11 @@ type Packet struct {
 	Dst     netip.Addr // destination address (broadcast or one of ours)
 	Src     netip.Addr // UDP source address (invalid when unknown)
 
+	// FrameMAC is the MAC address that sent the packet over the link, "" when
+	// unknown. Hidden: it should be known and is not (see ethsrc.Reader).
+	FrameMAC string
+	Hidden   bool
+
 	renewing bool // unicast renewal or release of a relayed client: scope chosen by ciaddr
 }
 
@@ -216,20 +221,19 @@ func (e *Engine) isLocal(a netip.Addr) bool {
 // giaddr and the options are written by whoever sent the packet, so:
 //   - the relay must be known: gi in the network of an enabled relayed
 //     scope, or listed in the relay agents of one;
-//   - the packet must come from gi (UDP source address) or from an address
-//     listed in the relay agents of the scope (relays that send from
-//     another interface than the one named in giaddr). Without such a list
-//     any network where DHCP is not served is accepted, as many relays send
-//     from their uplink;
+//   - the packet must come from an address listed in the relay agents of the
+//     scope, from gi (UDP source address) or, without such a list, from the
+//     router this host sends to for gi: many relays send from their uplink;
+//   - unless its address is listed, it must not come in on an interface where
+//     clients are served, except when the way to gi is there;
+//   - once the router on the way to gi is known by its MAC address, the packet
+//     must come from it (see Paths.Sent);
 //   - gi must not be the address of a client: one could name its own address
 //     to pass for a relay;
 //   - link selection (82.5) and subnet selection (118) only count when gi
 //     is listed in the relay agents of the scope they designate: without
 //     that a client could forge them (and giaddr) to get an address of
 //     another network.
-//
-// The receiving interface is not checked: a relay on another routed
-// network reaches us through any of our interfaces.
 func (e *Engine) relayScope(p Packet, gi netip.Addr) (_ *scopeRT, why string) {
 	m := p.Msg
 	var s *scopeRT
@@ -277,12 +281,16 @@ func (e *Engine) relayScope(p Packet, gi netip.Addr) (_ *scopeRT, why string) {
 		return nil, "relais " + gi.String() + " refusé : cette adresse est louée à un client de l'étendue " + s.Name +
 			" (si c'est bien un relais, ajoutez-la aux agents relais supplémentaires)"
 	}
-	if !p.Src.IsValid() || p.Src == gi || p.Src == s.gateway || s.trustsRelay(p.Src) {
+	if !p.Src.IsValid() {
 		return s, ""
 	}
-	// Relays often send from their interface towards us, not from giaddr:
-	// accept that from a routed network. Refused, unless it is a listed relay:
+	path, hasPath := e.pathTo(s, gi)
+	here := hasPath && path.IfIndex == p.IfIndex
 	switch {
+	case s.trustsRelay(p.Src) || (p.Src == gi || p.Src == s.gateway) && (here || !e.servesClients(p.IfIndex)):
+		return e.fromRouter(p, s, gi)
+	case p.Src == gi || p.Src == s.gateway:
+		why = "DHCP relayed request ignored: received on an interface where clients are served, not the one of its relay"
 	case p.Src.IsUnspecified():
 		// A client without an address forging giaddr: a relay has one.
 		why = "DHCP relayed request ignored: sent without a source address"
@@ -296,8 +304,11 @@ func (e *Engine) relayScope(p Packet, gi netip.Addr) (_ *scopeRT, why string) {
 	case len(s.RelayAgents) > 0 && !s.trustsRelay(gi):
 		// The administrator listed where the relays of this scope send from.
 		why = "DHCP relayed request ignored: not one of the relay agents of the scope"
+	case here && path.Via == p.Src:
+		// Relays often send from their interface towards us, not from giaddr.
+		return e.fromRouter(p, s, gi)
 	default:
-		return s, ""
+		why = "DHCP relayed request ignored: neither the relay nor the router towards it"
 	}
 	e.log.Debug(why, "giaddr", gi, "src", p.Src, "scope", s.Name)
 	if p.Src.IsUnspecified() {
@@ -305,6 +316,78 @@ func (e *Engine) relayScope(p Packet, gi netip.Addr) (_ *scopeRT, why string) {
 	}
 	return nil, "relais " + gi.String() + " refusé : la demande vient de " + p.Src.String() +
 		" (si c'est bien votre relais, ajoutez cette adresse aux agents relais supplémentaires de l'étendue " + s.Name + ")"
+}
+
+// fromRouter ends relayScope for a request accepted by its addresses: a
+// machine next to the router could write them too.
+func (e *Engine) fromRouter(p Packet, s *scopeRT, gi netip.Addr) (*scopeRT, string) {
+	from := p.Src
+	path, ok := e.pathTo(s, from)
+	if !ok { // the address of the router on the way to gi
+		path, ok = e.pathTo(s, gi)
+	}
+	if !ok {
+		return s, ""
+	}
+	if yes, sure := e.Paths.Sent(path, p.FrameMAC, p.Hidden); sure && !yes {
+		e.log.Debug("DHCP relayed request ignored: not sent by the router of its relay", "giaddr", gi, "src", p.Src, "mac", p.FrameMAC, "scope", s.Name)
+		return nil, "demande relayée refusée : elle porte l'adresse de votre relais (" + from.String() + "), mais une autre machine l'a envoyée" +
+			frameText(p)
+	}
+	return s, ""
+}
+
+// frameText names the machine that sent a packet, for an event.
+func frameText(p Packet) string {
+	if p.FrameMAC == "" {
+		return ""
+	}
+	return " (MAC " + p.FrameMAC + ")"
+}
+
+// pathKey is the address that stands for the network of a scope in e.Paths.
+func (s *scopeRT) pathKey() netip.Addr {
+	if s.prefix.Contains(s.gateway) {
+		return s.gateway
+	}
+	return s.prefix.Masked().Addr().Next()
+}
+
+// pathKeys lists the addresses whose path is needed.
+func pathKeys(scopes []*scopeRT) []netip.Addr {
+	var out []netip.Addr
+	for _, s := range scopes {
+		if !s.Enabled || !s.Relay {
+			continue
+		}
+		out = append(out, s.pathKey())
+		for _, r := range s.RelayAgents {
+			if a, err := netip.ParseAddr(r); err == nil {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+// pathTo returns how this host reaches a relay of the scope or an address of
+// its network.
+func (e *Engine) pathTo(s *scopeRT, a netip.Addr) (Path, bool) {
+	if p, ok := e.Paths.To(a); ok || !s.prefix.Contains(a) {
+		return p, ok
+	}
+	k := s.pathKey()
+	p, ok := e.Paths.To(k)
+	if p.Via == k {
+		p.Via = a // on the link
+	}
+	return p, ok
+}
+
+// servesClients reports whether clients are served directly on an interface.
+func (e *Engine) servesClients(ifIndex int) bool {
+	it, ok := e.ifaces[ifIndex]
+	return ok && (e.dhcpOn[it.Name] || e.directScope(it) != nil)
 }
 
 // leasedTo reports whether a is the address of a client of the scope: leased,
@@ -399,6 +482,9 @@ func (e *Engine) localAddr(p Packet, s *scopeRT) netip.Addr {
 // Handle processes one request and returns the reply (nil = no answer).
 func (e *Engine) Handle(ctx context.Context, p Packet) *Reply {
 	r, ignored := e.handle(ctx, p)
+	if ignored == later {
+		return nil // see whenChecked
+	}
 	// The lease must be on disk before the client is told about it.
 	e.persisted(ctx)
 	if e.OnEvent != nil {
@@ -410,6 +496,10 @@ func (e *Engine) Handle(ctx context.Context, p Packet) *Reply {
 // maxClientID bounds option 61 (one option; longer ones are split over
 // several, which no client does): it is kept with each lease.
 const maxClientID = 255
+
+// later: what becomes of the request is not known yet, whoever finds out
+// reports it.
+const later = "later"
 
 // unknownClient is the reason logged when a scope serves known clients only.
 const unknownClient = "client inconnu : l'étendue ne sert que les appareils réservés"
@@ -483,9 +573,9 @@ func (e *Engine) handle(ctx context.Context, p Packet) (_ *Reply, ignored string
 		}
 		return r, ""
 	case dhcpv4.MessageTypeDecline:
-		e.decline(ctx, p, s, src, mac, cid)
+		return nil, e.decline(ctx, p, s, src, mac, cid)
 	case dhcpv4.MessageTypeRelease:
-		e.release(ctx, p, s, mac, cid)
+		return nil, e.release(ctx, p, s, mac, cid)
 	case dhcpv4.MessageTypeInform:
 		// The ACK goes to ciaddr by unicast: it must be an address of the
 		// client's network, not any host the sender names.
@@ -628,6 +718,7 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 			}
 		}
 		e.leaseFields(p, l)
+		l.seenFrom(p, sameHolder(cur, mac, cid))
 		if keep {
 			// The lease stays as registered in DNS (name, owner key): the
 			// REQUEST that follows sees the change and updates the records.
@@ -771,9 +862,12 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		l.Hostname, l.DNSName = cur.Hostname, cur.DNSName
 	}
 	e.leaseFields(p, l)
-	if p.renewing && cur != nil && cur.Hostname != "" {
-		l.Hostname = cur.Hostname // renamed through its relay only: the source may be forged
+	if cur != nil && (p.renewing || direct(p) && cur.sameClient(mac, cid) && !cur.fromHolder(p)) {
+		// Renamed through its relay only, the source may be forged; and by the
+		// client itself, not by a neighbor.
+		l.Hostname = cur.Hostname
 	}
+	l.seenFrom(p, sameHolder(cur, mac, cid))
 	nameChanged := cur == nil || cur.Hostname != l.Hostname
 	// The client moved: its other leases of the scope end now. Stored before
 	// the new lease so the peer applies them in this order, and not reported
@@ -840,63 +934,155 @@ func (e *Engine) shorten(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 	return e.reply(p, s, src, dhcpv4.MessageTypeAck, prev.IP, left)
 }
 
-func (e *Engine) decline(ctx context.Context, p Packet, s *scopeRT, src netip.Addr, mac, cid string) {
+// direct reports whether a request comes from a client of a network served
+// directly, not through a relay.
+func direct(p Packet) bool {
+	gi := ipOf(p.Msg.GatewayIPAddr)
+	return !p.renewing && (!gi.IsValid() || gi.IsUnspecified())
+}
+
+// sameHolder returns cur when it is a lease of the client, else nil.
+func sameHolder(cur *Lease, mac, cid string) *Lease {
+	if cur == nil || !cur.sameClient(mac, cid) {
+		return nil
+	}
+	return cur
+}
+
+// otherPort reports whether a relayed request comes from another port of the
+// network than the lease, as told by its relay (option 82).
+func otherPort(p Packet, l *Lease) bool {
+	ri := p.Msg.RelayAgentInfo()
+	if ri == nil {
+		return false
+	}
+	c, r := printable(ri.Get(subCircuitID)), printable(ri.Get(subRemoteID))
+	return c != "" && l.CircuitID != "" && c != l.CircuitID || r != "" && l.RemoteID != "" && r != l.RemoteID
+}
+
+const (
+	notHolder = "ignorée : envoyée par une autre machine que celle du bail"
+	stillUsed = "ignorée : l'appareil du bail répond encore à cette adresse"
+	tooMany   = "ignorée : trop de vérifications en cours"
+)
+
+func (e *Engine) decline(ctx context.Context, p Packet, s *scopeRT, src netip.Addr, mac, cid string) (ignored string) {
 	ip := ipOf(p.Msg.RequestedIPAddress())
 	if !ip.IsValid() || !s.prefix.Contains(ip) {
-		return
+		return ""
 	}
 	if sid := ipOf(p.Msg.ServerIdentifier()); sid.IsValid() && !sid.IsUnspecified() && sid != src {
-		return // an address given by another server
+		return "" // an address given by another server
 	}
-	e.mu.Lock()
-	now := e.Now()
-	cur := e.leaseAt(s.ID, dhcpconf.U32(ip))
 	// Only the client we offered or gave the address to may decline it, just
 	// after it got it: it checks the address before using it. Anyone on the
 	// network can write its MAC address: a lease in use is left alone.
-	if cur == nil || !cur.sameClient(mac, cid) || cur.ClientID != "" && cur.ClientID != cid || !cur.Active(now) ||
-		cur.State != StateOffered && (cur.State != StateBound || now.Sub(cur.Starts) > declineWindow) {
-		e.mu.Unlock()
-		return
+	lease := func(now time.Time) *Lease {
+		cur := e.leaseAt(s.ID, dhcpconf.U32(ip))
+		if cur == nil || !cur.sameClient(mac, cid) || cur.ClientID != "" && cur.ClientID != cid || !cur.Active(now) ||
+			cur.State != StateOffered && (cur.State != StateBound || now.Sub(cur.Starts) > declineWindow) {
+			return nil
+		}
+		return cur
 	}
-	hold := declineHold
-	if r := s.reserved[dhcpconf.U32(ip)]; r != nil && reservationMatches(r, mac, cid) {
-		hold = reservedHold
+	end := func(ctx context.Context) bool {
+		e.mu.Lock()
+		now := e.Now()
+		cur := lease(now)
+		if cur == nil {
+			e.mu.Unlock()
+			return false
+		}
+		hold := declineHold
+		if r := s.reserved[dhcpconf.U32(ip)]; r != nil && reservationMatches(r, mac, cid) {
+			hold = reservedHold
+		}
+		was := *cur
+		e.log.Warn("DHCP DECLINE: address already used on the network", "ip", ip, "mac", mac, "scope", s.Name)
+		e.store(ctx, &Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(hold)})
+		e.mu.Unlock()
+		if was.State == StateBound && e.Hooks != nil {
+			e.Hooks.Ended(ctx, s.Scope, was)
+		}
+		return true
+	}
+	e.mu.Lock()
+	cur := lease(e.Now())
+	if cur == nil {
+		e.mu.Unlock()
+		return ""
 	}
 	was := *cur
-	e.log.Warn("DHCP DECLINE: address already used on the network", "ip", ip, "mac", mac, "scope", s.Name)
-	e.store(ctx, &Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(hold)})
 	e.mu.Unlock()
-	if was.State == StateBound && e.Hooks != nil {
-		e.Hooks.Ended(ctx, s.Scope, was)
+	if direct(p) && !was.fromHolder(p) || otherPort(p, &was) {
+		return "refus d'adresse (DECLINE) " + notHolder + frameText(p)
 	}
+	// Behind a relay, the machine in conflict answers a ping as well as the
+	// client would: nothing to check.
+	if !direct(p) || e.Who == nil {
+		end(ctx)
+		return ""
+	}
+	return e.whenChecked(p, was, "refus d'adresse (DECLINE) ", end)
 }
 
-func (e *Engine) release(ctx context.Context, p Packet, s *scopeRT, mac, cid string) {
+func (e *Engine) release(ctx context.Context, p Packet, s *scopeRT, mac, cid string) (ignored string) {
 	ip := ipOf(p.Msg.ClientIPAddr)
 	if !ip.Is4() {
-		return
+		return ""
 	}
 	// A client releases its address from that address (RFC 2131 §4.4.6). A
 	// neighbor that knows its MAC address does not get further.
 	if gi := ipOf(p.Msg.GatewayIPAddr); (!gi.IsValid() || gi.IsUnspecified()) && p.Src.IsValid() && p.Src != ip {
 		e.log.Debug("DHCP RELEASE ignored: not sent from the released address", "mac", mac, "ip", ip, "src", p.Src, "scope", s.Name)
-		return
+		return ""
 	}
 	e.mu.Lock()
 	cur := e.leaseAt(s.ID, dhcpconf.U32(ip))
 	if cur == nil || !cur.sameClient(mac, cid) || cur.ClientID != "" && cur.ClientID != cid || cur.State != StateBound {
 		e.mu.Unlock()
-		return
+		return ""
 	}
 	was := *cur
-	nl := *cur
-	nl.State, nl.Ends, nl.DNSName = StateReleased, e.Now(), ""
-	e.store(ctx, &nl)
 	e.mu.Unlock()
-	if e.Hooks != nil {
-		e.Hooks.Ended(ctx, s.Scope, was)
+	if direct(p) && !was.fromHolder(p) || otherPort(p, &was) || p.renewing && !e.onItsWay(p, s, ip) {
+		return "libération " + notHolder + frameText(p)
 	}
+	end := func(ctx context.Context) bool {
+		e.mu.Lock()
+		cur := e.leaseAt(s.ID, dhcpconf.U32(ip))
+		if cur == nil || cur.State != StateBound || cur.HLC != was.HLC {
+			e.mu.Unlock() // renewed meanwhile
+			return false
+		}
+		nl := *cur
+		nl.State, nl.Ends, nl.DNSName = StateReleased, e.Now(), ""
+		e.store(ctx, &nl)
+		e.mu.Unlock()
+		if e.Hooks != nil {
+			e.Hooks.Ended(ctx, s.Scope, was)
+		}
+		return true
+	}
+	if direct(p) && e.Who == nil || !direct(p) && e.Pinger == nil {
+		end(ctx)
+		return ""
+	}
+	return e.whenChecked(p, was, "libération ", end)
+}
+
+// onItsWay reports whether a unicast release of a relayed client comes the way
+// that leads to its network: by that interface, or at least from that router.
+func (e *Engine) onItsWay(p Packet, s *scopeRT, ip netip.Addr) bool {
+	if e.Paths == nil {
+		return true
+	}
+	path, ok := e.pathTo(s, ip)
+	if !ok {
+		return false
+	}
+	yes, sure := e.Paths.Sent(path, p.FrameMAC, p.Hidden)
+	return yes || !sure && p.IfIndex == path.IfIndex
 }
 
 // reply builds an OFFER/ACK/NAK with the scope options and its destination.

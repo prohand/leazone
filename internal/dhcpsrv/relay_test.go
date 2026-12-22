@@ -46,6 +46,7 @@ func TestRelaySpoofedGiaddrAndSubnetSelection(t *testing.T) {
 // agent of the scope. A relay sending from its routed uplink is accepted.
 func TestRelaySourceMustBeTheRelay(t *testing.T) {
 	e, _, _ := newEngine(t)
+	setPaths(e, Path{IfIndex: 1, Via: addr("192.168.1.254")}, nil)
 	ctx := context.Background()
 	gi := dhcpv4.WithGatewayIP(net.IPv4(10, 0, 40, 1))
 	for _, src := range []string{"10.0.10.66", "10.0.50.9"} { // direct scope, DHCP-enabled interface
@@ -59,6 +60,12 @@ func TestRelaySourceMustBeTheRelay(t *testing.T) {
 	// Most relays send from their interface towards the server.
 	if r := e.Handle(ctx, Packet{Msg: discover(mac(3), gi), IfIndex: 1, Src: netip.MustParseAddr("192.168.1.254")}); r == nil {
 		t.Fatal("relay sending from its routed uplink ignored")
+	}
+	// Not any machine of a network where DHCP is not served, nor of further.
+	for _, src := range []string{"192.168.1.50", "172.16.0.9"} {
+		if r := e.Handle(ctx, Packet{Msg: discover(mac(4), gi), IfIndex: 1, Src: netip.MustParseAddr(src)}); r != nil {
+			t.Fatalf("relayed request sent from %s answered", src)
+		}
 	}
 	scopes := scopesOf(e)
 	for _, s := range scopes {

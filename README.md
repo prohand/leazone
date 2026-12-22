@@ -419,17 +419,25 @@ En HA, mettez les **deux** nœuds en `helper-address`.
   *agents relais supplémentaires* listent cette adresse. Une requête relayée envoyée depuis un réseau servi en
   direct est ignorée (un poste qui forgerait giaddr) : si votre relais est sur un réseau servi en direct et envoie
   depuis une autre adresse que giaddr, ajoutez cette adresse aux *agents relais supplémentaires* de l'étendue.
-- Tant que cette liste est vide, un relais peut aussi envoyer depuis un réseau que Leazone ne sert pas (son lien montant).
-  Une machine de ce réseau pourrait donc se faire passer pour lui : **listez l'adresse d'envoi de vos relais**. Seuls
-  giaddr, la passerelle de l'étendue et les adresses listées sont alors acceptés ; un relais refusé apparaît dans
-  *Journaux > DHCP* (événement *ignoré*) avec l'adresse à ajouter. Exception : un relais dont giaddr lui-même est
-  listé (adresse hors du réseau de l'étendue) peut encore envoyer depuis un réseau non servi.
+- Tant que cette liste est vide, une requête relayée doit venir de giaddr, de la passerelle de l'étendue ou du **routeur
+  par lequel l'hôte joint le réseau du relais** (table de routage : `ip route get <giaddr>`). Un relais qui envoie depuis
+  une autre adresse est refusé : il apparaît dans *Journaux > DHCP* (événement *ignoré*) avec l'adresse à ajouter aux
+  *agents relais supplémentaires*. Avec une liste, seuls giaddr, la passerelle et les adresses listées sont acceptés
+  (et ce routeur, si giaddr lui-même est listé).
 - Les options de choix du réseau (82.5 *link selection*, 118 *subnet selection*) ne sont prises en compte que si le
   relais est listé dans les *agents relais supplémentaires* de l'étendue qu'elles désignent ; sinon elles sont ignorées
   (un client pourrait les forger).
-- L'interface d'arrivée d'une requête relayée n'est pas contrôlée (un relais sur un autre réseau routé arrive par
-  n'importe quelle interface) : filtrez UDP 67 sur l'interface WAN avec le pare-feu de l'hôte, et gardez le filtre des
-  adresses sources falsifiées du noyau (`net.ipv4.conf.*.rp_filter`, 1 ou 2) actif.
+- Une requête relayée reçue sur une interface où des clients sont servis en direct est refusée, sauf si la route vers le
+  relais passe par là ou si le relais est listé. Avec `NET_RAW`, Leazone connaît aussi la machine qui envoie chaque
+  paquet (MAC de la trame) : une fois le routeur du relais reconnu, une autre machine qui écrit son adresse est refusée.
+  Pas de contrôle de MAC si le routeur n'envoie pas avec la MAC à laquelle il répond (paires HSRP ou VRRP). Filtrez
+  tout de même UDP 67 sur l'interface WAN avec le pare-feu de l'hôte, et gardez le filtre des adresses sources
+  falsifiées du noyau (`net.ipv4.conf.*.rp_filter`, 1 ou 2) actif.
+- Une libération ou un refus d'adresse (DECLINE) est un simple paquet, que n'importe qui peut écrire au nom d'un autre.
+  Avec `NET_RAW`, il doit venir de la machine qui a pris le bail (un répéteur Wi-Fi est reconnu), et le bail est gardé
+  si l'appareil répond encore à son adresse (ARP, ou ping derrière un relais) : une libération prend donc environ
+  2 secondes. Un message refusé est signalé dans *Journaux > DHCP* (*ignoré*), le bail court alors jusqu'à sa fin.
+  Un client relayé change de nom en redemandant son adresse par le relais, pas en renouvelant.
 - Protection contre les inondations : 64 requêtes traitées à la fois (32 par réseau, 48 par interface), 10 requêtes
   d'affilée puis 1/s par adresse MAC, 200/s par interface ou réseau relayé, 1000/s en tout par interface. Au-delà, les
   paquets sont ignorés (les clients réessaient).
@@ -483,7 +491,7 @@ une adresse dans ce réseau, ou recevoir les demandes d'un relais.
 - Clients directs : seules les demandes multicast depuis une adresse lien-local sont acceptées.
 - **Relais** : un relais n'est pas authentifié. Sur un réseau de l'hôte, seul un routeur est accepté (la première demande
   peut attendre quelques secondes) ; dans le réseau d'une étendue, il ne sert que ce réseau et son adresse doit être
-  hors de la plage ; sinon son adresse doit être privée. Pour n'accepter que les vôtres (conseillé), ou pour un relais
+  hors de la plage ; tout autre relais est refusé tant qu'il n'est pas listé. Pour n'accepter que les vôtres (conseillé), ou pour un relais
   refusé, donnez leurs adresses dans *Relais autorisés* (carte *IPv6 (DHCPv6)*). Un relais refusé est signalé dans *Journaux > DHCP*.
 - *Libérer* un bail : l'appareil peut garder l'adresse jusqu'à son prochain renouvellement.
 
@@ -1259,8 +1267,8 @@ désactivez la validation.
   `sudo ss -lunp | grep ':67 '`, puis arrêtez ce service.
 - Mode direct : l'étendue doit avoir son *Interface*, **et** le DHCP doit être activé sur cette interface (*Interfaces*).
 - Mode relais : *Relais* activé sur l'étendue, et l'adresse du relais (giaddr) dans le réseau de l'étendue
-  (sinon ajoutez-la dans *agents relais supplémentaires*). Si le relais est sur un réseau servi en direct et envoie
-  depuis une autre adresse que giaddr, ajoutez aussi cette adresse source. Le pare-feu de l'hôte doit laisser passer UDP 67.
+  (sinon ajoutez-la dans *agents relais supplémentaires*). Si le relais envoie depuis une autre adresse que giaddr et
+  que *Journaux > DHCP* le dit refusé, ajoutez aussi l'adresse indiquée. Le pare-feu de l'hôte doit laisser passer UDP 67.
 - Le conteneur doit être en `network_mode: host` pour recevoir les broadcasts.
 
 **Le DNS ne répond pas aux clients d'un autre réseau**

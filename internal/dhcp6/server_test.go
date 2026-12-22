@@ -173,7 +173,8 @@ func TestAdmit(t *testing.T) {
 		{false, "fd00:20::1", "fe80::5", false}, // unicast
 		{false, "ff02::1:2", "fd00:20::5", false},
 		{false, "2001:db8::1", "2001:db8:9::1", false},
-		{true, "2001:db8::1", "fd00:99::1", true},     // private address
+		{true, "2001:db8::1", "::1", true},            // this host
+		{true, "2001:db8::1", "fd00:99::1", false},    // private address
 		{true, "2001:db8::1", "2001:db8:9::1", false}, // anybody
 	} {
 		if got := try(c.relay, c.dst, c.src); got != c.want {

@@ -42,6 +42,7 @@ import (
 	"github.com/prohand/leazone/internal/dnssec"
 	"github.com/prohand/leazone/internal/dnssrv"
 	"github.com/prohand/leazone/internal/dnsupdate"
+	"github.com/prohand/leazone/internal/ethsrc"
 	"github.com/prohand/leazone/internal/history"
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/netif"
@@ -305,6 +306,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	if p := dhcpsrv.NewPinger(log); p != nil {
 		dhcpEngine.Pinger, hm.PingAvailable = p, true
 	}
+	dhcpEngine.Who, dhcpEngine.Paths = ethsrc.Who, &dhcpsrv.Paths{Route: dhcpsrv.KernelRoute, Who: ethsrc.Who}
+	dhcpEngine6.Paths = &dhcpsrv.Paths{Route: dhcpsrv.KernelRoute}
 	names := &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, DHCP6: dhcpConf6, Reload: dm, Log: log}
 	names.Active, names.Shares = ddns.EngineHolders(dhcpEngine, dhcpEngine6)
 	dhcpEngine.Hooks, dhcpEngine6.Hooks = names, ddns.V6{Updater: names}

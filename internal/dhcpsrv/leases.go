@@ -39,6 +39,35 @@ type Lease struct {
 	DNSName   string     `json:"dnsName"`
 	Owner     string     `json:"-"`
 	HLC       int64      `json:"-"`
+
+	// via: MAC address of the frames of the client, when this node knows it.
+	// It is not always MAC: a Wi-Fi repeater sends with its own.
+	via string
+}
+
+// fromHolder reports whether a packet of a directly served network comes from
+// the machine that has the lease. Its MAC address in the packet is written by
+// the sender; the one of the frame is not (without a frame, there is nothing
+// to check).
+func (l *Lease) fromHolder(p Packet) bool {
+	if p.FrameMAC == "" {
+		return !p.Hidden
+	}
+	return l.holds(p.FrameMAC) || l.MAC == "" && l.via == ""
+}
+
+// holds reports whether mac is one of the machine that has the lease.
+func (l *Lease) holds(mac string) bool { return mac == l.MAC || mac == l.via }
+
+// seenFrom notes the MAC address of the frames of the client. The first one is
+// kept, unless the client itself is seen.
+func (l *Lease) seenFrom(p Packet, prev *Lease) {
+	if prev != nil {
+		l.via = prev.via
+	}
+	if p.FrameMAC != "" && direct(p) && (l.via == "" || p.FrameMAC == l.MAC) {
+		l.via = p.FrameMAC
+	}
 }
 
 // Active reports whether the address is in use at time now.

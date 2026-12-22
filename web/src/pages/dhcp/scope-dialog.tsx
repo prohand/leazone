@@ -932,7 +932,7 @@ export function ScopeDialog({
                     label={t("Agents relais supplémentaires")}
                     htmlFor={form.relayAgents.length > 0 ? "sc-relays" : undefined}
                     error={err("relayAgents")}
-                    help={t("Facultatif : relais de confiance. Ajoutez un relais dont l'adresse (giaddr) est hors du réseau de l'étendue, ou qui envoie depuis une autre adresse que giaddr en étant sur un réseau servi en direct. Les options 82.5 et 118 ne sont suivies que pour ces relais.")}
+                    help={t("Facultatif : relais de confiance. Ajoutez un relais dont l'adresse (giaddr) est hors du réseau de l'étendue, ou l'adresse depuis laquelle il envoie si Journaux > DHCP le dit refusé. Les options 82.5 et 118 ne sont suivies que pour ces relais.")}
                   >
                     <ListInput
                       id="sc-relays"
