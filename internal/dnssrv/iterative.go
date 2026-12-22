@@ -23,7 +23,8 @@ import (
  * returns their answer (RFC 1034 §5.3.3, simplified).
  *
  * Protections against cache poisoning and loops:
- *   - random query id and source port (one socket per query), question checked;
+ *   - random query id, source port (one socket per query) and case of the
+ *     letters of the name, question checked;
  *   - only the records inside the zone of the server asked are kept
  *     (bailiwick); a CNAME leaving it is resolved again from its own zone;
  *   - glue is only taken for name servers inside the zone being left;
@@ -101,12 +102,7 @@ func newIterator() *iterator {
 // port), then over TCP when the answer is truncated.
 func exchangeUDP(ctx context.Context, m *dns.Msg, server netip.AddrPort) (*dns.Msg, error) {
 	c := &dns.Client{Net: "udp", Timeout: iterTryTimeout, UDPSize: ednsSize}
-	r, err := exchangeUDPOnce(ctx, c, m, server.String())
-	if err == nil && r.Truncated {
-		c.Net = "tcp"
-		r, _, err = c.ExchangeContext(ctx, m, server.String())
-	}
-	return r, err
+	return exchangeDatagram(ctx, c, m, server.String(), 0, nil)
 }
 
 // flush forgets the learned zone cuts.

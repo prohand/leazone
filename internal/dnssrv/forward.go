@@ -51,6 +51,8 @@ type link struct {
 	lastErr     string
 	lastLatency time.Duration
 	lastCheck   time.Time
+
+	letters letterCase
 }
 
 // Health is the public health view of a forwarder.
@@ -214,11 +216,7 @@ func (u *upstream) exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 	switch u.cfg.Protocol {
 	case dnsconf.ProtoUDP:
 		c := &dns.Client{Net: "udp", Timeout: tryTimeout, UDPSize: ednsSize}
-		r, err := exchangeUDPTwice(ctx, c, q, addr)
-		if err == nil && r.Truncated {
-			c.Net = "tcp"
-			r, _, err = c.ExchangeContext(ctx, q, addr)
-		}
+		r, err := exchangeDatagram(ctx, c, q, addr, udpResend, &u.letters)
 		return checkAnswer(q, r, err)
 	case dnsconf.ProtoTCP:
 		c := &dns.Client{Net: "tcp", Timeout: tryTimeout}
@@ -260,53 +258,6 @@ func checkAnswer(q, r *dns.Msg, err error) (*dns.Msg, error) {
 		return nil, fmt.Errorf("réponse %s", dns.RcodeToString[r.Rcode])
 	}
 	return r, nil
-}
-
-// exchangeUDPTwice sends a query over UDP, and again after udpResend: one lost
-// packet must not make the only forwarder fail. The socket and the id do not
-// change, so a late answer to the first copy is still good.
-func exchangeUDPTwice(ctx context.Context, c *dns.Client, q *dns.Msg, addr string) (*dns.Msg, error) {
-	return exchangeUDPLoop(ctx, c, q, addr, udpResend)
-}
-
-// exchangeUDPOnce sends a query over UDP and waits for its answer.
-func exchangeUDPOnce(ctx context.Context, c *dns.Client, q *dns.Msg, addr string) (*dns.Msg, error) {
-	return exchangeUDPLoop(ctx, c, q, addr, 0)
-}
-
-func exchangeUDPLoop(ctx context.Context, c *dns.Client, q *dns.Msg, addr string, resend time.Duration) (*dns.Msg, error) {
-	conn, err := c.DialContext(ctx, addr)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	conn.UDPSize = c.UDPSize
-	end, ok := ctx.Deadline()
-	if !ok {
-		end = time.Now().Add(c.Timeout)
-	}
-	_ = conn.SetWriteDeadline(end)
-	for resent := resend == 0; ; resent = true {
-		if err := conn.WriteMsg(q); err != nil {
-			return nil, err
-		}
-		until := end
-		if t := time.Now().Add(resend); !resent && t.Before(end) {
-			until = t
-		}
-		_ = conn.SetReadDeadline(until)
-		r, err := conn.ReadMsg()
-		// Anything else is not the answer: a forged one, maybe, for another of
-		// the queries running. An unreadable one has no question to compare.
-		for err == nil && !answersTo(q, r) || err != nil && r != nil && r.Id != q.Id {
-			r, err = conn.ReadMsg()
-		}
-		var ne net.Error
-		if err != nil && errors.As(err, &ne) && ne.Timeout() && until.Before(end) && ctx.Err() == nil {
-			continue
-		}
-		return r, err
-	}
 }
 
 func (u *upstream) exchangeDoT(ctx context.Context, q *dns.Msg, addr string) (*dns.Msg, error) {
