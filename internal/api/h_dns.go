@@ -463,12 +463,19 @@ func (s *Server) importZone(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	leave, err := importGate.enter(r.Context(), "")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer leave()
 	// A closed browser tab must not stop an import halfway.
 	res, err := s.dns.Store.Import(context.WithoutCancel(r.Context()), r.PathValue("id"), in.Content, in.Replace)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	leave()
 	s.reloadDNS(r)
 	s.record(r, "dns.zone.import", r.PathValue("id"), audit.Success, map[string]any{"imported": res.Imported, "skipped": res.Skipped, "replace": in.Replace})
 	writeJSON(w, http.StatusOK, res)
@@ -554,6 +561,13 @@ func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request) {
 
 // ---- forwarders ----
 
+// managesConfig reports whether the caller may change the configuration, and
+// so read what only serves to change it.
+func managesConfig(r *http.Request) bool {
+	p := current(r)
+	return p != nil && p.User != nil && auth.Allowed(p.User.Role, p.scope(), auth.PermConfigWrite, true)
+}
+
 type forwarderResp struct {
 	*dnsconf.Forwarder
 	Health dnssrv.Health `json:"health"`
@@ -575,6 +589,9 @@ func (s *Server) listForwarders(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]forwarderResp, 0, len(list))
 	for _, f := range list {
+		if !managesConfig(r) {
+			f = f.Public()
+		}
 		out = append(out, s.fwdResp(f))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
@@ -653,7 +670,7 @@ func (s *Server) testForwarder(w http.ResponseWriter, r *http.Request) {
 
 func fwdLabel(f *dnsconf.Forwarder) string {
 	if f.Protocol == dnsconf.ProtoDoH {
-		return f.DoHURL
+		return dnsconf.PublicDoHURL(f.DoHURL)
 	}
 	return f.Protocol + "://" + f.Address
 }

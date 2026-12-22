@@ -8,6 +8,7 @@ package querylog
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -134,15 +135,21 @@ const StatsRetention = 90 * 24 * time.Hour
 
 // Log is the log database with its background writer.
 type Log struct {
-	db   *sql.DB
+	db   *sql.DB // writes, on one connection
+	ro   *sql.DB // reads: however long, they do not keep the writer waiting
 	path string
 	log  *slog.Logger
-	Now  func() time.Time
+	// reads is held (shared) by each read, alone to empty the write-ahead
+	// log: reads that follow one another without a pause would let it grow.
+	reads    sync.RWMutex
+	emptying atomic.Bool
+	Now      func() time.Time
 
 	settings atomic.Pointer[Settings]
 	dnsCh    chan DNSEntry
 	dhcpCh   chan DHCPEntry
 	dropped  atomic.Uint64
+	cleaned  atomic.Int64 // size after the last cleanup
 	wg       sync.WaitGroup
 }
 
@@ -154,7 +161,7 @@ func Open(path string, log *slog.Logger) (*Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(2)
+	db.SetMaxOpenConns(1)
 	// A database created without incremental auto_vacuum (earlier versions)
 	// never shrinks: convert it once (VACUUM rewrites the file).
 	var av int
@@ -178,10 +185,35 @@ func Open(path string, log *slog.Logger) (*Log, error) {
 			return nil, fmt.Errorf("logs.db: %w", err)
 		}
 	}
-	l := &Log{db: db, path: path, log: log, Now: time.Now, dnsCh: make(chan DNSEntry, 20000), dhcpCh: make(chan DHCPEntry, 2000)}
+	ro, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("logs.db: %w", err)
+	}
+	ro.SetMaxOpenConns(maxReads)
+	l := &Log{db: db, ro: ro, path: path, log: log, Now: time.Now, dnsCh: make(chan DNSEntry, 20000), dhcpCh: make(chan DHCPEntry, 2000)}
 	st := DefaultSettings()
 	l.settings.Store(&st)
 	return l, nil
+}
+
+const (
+	// maxReads bounds the searches and other reads at the same time.
+	maxReads = 6
+	// readTimeout ends a search that goes on for too long: on top of its own
+	// cost, it keeps the write-ahead log from being emptied.
+	readTimeout = 30 * time.Second
+)
+
+// ErrSlowSearch is returned by a search that did not end in time.
+var ErrSlowSearch = errors.New("recherche trop longue : choisissez une période plus courte ou un filtre plus précis")
+
+// slow turns the end of readTimeout into ErrSlowSearch.
+func slow(ctx context.Context, err error) error {
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ErrSlowSearch
+	}
+	return err
 }
 
 // SetSettings applies new settings.
@@ -240,10 +272,15 @@ func (l *Log) Run(ctx context.Context) {
 		if len(dnsBuf)+len(dhcpBuf) == 0 {
 			return
 		}
+		// Not only at the regular cleanup: a flood would fill the disk before.
+		if l.outgrown() {
+			l.Cleanup(ctx)
+		}
 		if err := l.write(dnsBuf, dhcpBuf); err != nil {
 			l.log.Warn("log write failed", "err", err)
 			l.dropped.Add(uint64(len(dnsBuf) + len(dhcpBuf)))
 		}
+		l.emptyWAL(maxWAL)
 		dnsBuf, dhcpBuf = dnsBuf[:0], dhcpBuf[:0]
 	}
 	l.Cleanup(ctx)
@@ -259,6 +296,7 @@ func (l *Log) Run(ctx context.Context) {
 					dhcpBuf = append(dhcpBuf, e)
 				default:
 					write()
+					l.ro.Close()
 					l.db.Close()
 					return
 				}
@@ -270,6 +308,9 @@ func (l *Log) Run(ctx context.Context) {
 			}
 		case e := <-l.dhcpCh:
 			dhcpBuf = append(dhcpBuf, e)
+			if len(dhcpBuf) >= 2000 {
+				write()
+			}
 		case <-flush.C:
 			write()
 		case <-clean.C:
@@ -330,6 +371,25 @@ func (l *Log) write(dnsBuf []DNSEntry, dhcpBuf []DHCPEntry) error {
 	return tx.Commit()
 }
 
+// maxWAL is the size of the write-ahead log at which reads pause so that it
+// can be emptied (normally it stays at a few MB).
+const maxWAL = 64 << 20
+
+// emptyWAL empties the write-ahead log, in the background, when it is past
+// limit: the reads in progress end first (readTimeout at most).
+func (l *Log) emptyWAL(limit int64) {
+	fi, err := os.Stat(l.path + "-wal")
+	if err != nil || fi.Size() <= limit || !l.emptying.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer l.emptying.Store(false)
+		l.reads.Lock()
+		defer l.reads.Unlock()
+		_, _ = l.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	}()
+}
+
 func (l *Log) size() int64 {
 	var pages, size int64
 	_ = l.db.QueryRow(`PRAGMA page_count`).Scan(&pages)
@@ -361,7 +421,11 @@ func (l *Log) SaveStatsHours(ctx context.Context, rows map[int64][]byte) error {
 // StatsHours returns the saved hourly statistics of [from, to) (unix
 // seconds), oldest first.
 func (l *Log) StatsHours(ctx context.Context, from, to int64) ([][]byte, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT data FROM stats_hours WHERE hour >= ? AND hour < ? ORDER BY hour`, from, to)
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	l.reads.RLock()
+	defer l.reads.RUnlock()
+	rows, err := l.ro.QueryContext(ctx, `SELECT data FROM stats_hours WHERE hour >= ? AND hour < ? ORDER BY hour`, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -391,20 +455,80 @@ func (l *Log) Cleanup(ctx context.Context) {
 			return
 		}
 	}
-	max := int64(st.MaxSizeMB) << 20
-	for i := 0; i < 20 && l.size() > max; i++ {
-		// Remove the oldest 10 % of DNS queries (by far the largest table).
-		var n int64
-		_ = l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dns_queries`).Scan(&n)
-		if n < 10 {
-			break
-		}
-		if _, err := l.db.ExecContext(ctx, `DELETE FROM dns_queries WHERE id <= (SELECT id FROM dns_queries ORDER BY id LIMIT 1 OFFSET ?)`, n/10); err != nil {
-			break
+	if limit := int64(st.MaxSizeMB) << 20; l.size() > limit {
+		if err := l.trim(ctx, limit); err != nil {
+			l.log.Warn("log cleanup", "err", err)
 		}
 	}
 	_, _ = l.db.ExecContext(ctx, `PRAGMA incremental_vacuum`)
 	_, _ = l.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	l.cleaned.Store(l.size())
+}
+
+// outgrown reports whether the file is over its maximum size and has grown by
+// a tenth of it since the last cleanup.
+func (l *Log) outgrown() bool {
+	limit := int64(l.Settings().MaxSizeMB) << 20
+	n := l.size()
+	return n > limit && n > l.cleaned.Load()+limit/10
+}
+
+const (
+	// trimBatch is the number of rows removed at once: small enough to work
+	// with little free space left on the disk.
+	trimBatch = 20000
+	// dhcpShare: past this part of the maximum size, the DHCP events are
+	// trimmed first (1/dhcpShare), else the DNS queries. Neither log can push
+	// the other one out.
+	dhcpShare = 4
+)
+
+// logTable is a table to trim: its rows and about how many bytes they take.
+type logTable struct {
+	name       string
+	rows, size int64
+}
+
+// table measures a table. The size of a row is the one of a sample: reading
+// all of them would take long.
+func (l *Log) table(ctx context.Context, name, texts string) (*logTable, error) {
+	t := &logTable{name: name}
+	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+name).Scan(&t.rows); err != nil {
+		return nil, err
+	}
+	var avg sql.NullFloat64
+	err := l.db.QueryRowContext(ctx, `SELECT AVG(LENGTH(`+texts+`)) FROM (SELECT * FROM (SELECT * FROM `+name+` ORDER BY id LIMIT 1000)
+		UNION ALL SELECT * FROM (SELECT * FROM `+name+` ORDER BY id DESC LIMIT 1000))`).Scan(&avg)
+	t.size = t.rows * int64(avg.Float64+40) // and the numbers, the headers, the index
+	return t, err
+}
+
+// trim removes the oldest entries until the file is no larger than limit.
+func (l *Log) trim(ctx context.Context, limit int64) error {
+	dns, err := l.table(ctx, "dns_queries", "client || name || qtype || rcode || source || answer")
+	if err != nil {
+		return err
+	}
+	dhcp, err := l.table(ctx, "dhcp_events", "event || mac || ip || hostname || scope_id || scope_name || iface || relay || detail")
+	if err != nil {
+		return err
+	}
+	for l.size() > limit {
+		t := dns
+		if dhcp.size > limit/dhcpShare || dns.rows == 0 {
+			t = dhcp
+		}
+		n := min(t.rows, max(t.rows/10, 1), trimBatch)
+		if n == 0 {
+			return nil // what is left is not a log (statistics)
+		}
+		if _, err := l.db.ExecContext(ctx, `DELETE FROM `+t.name+` WHERE id IN (SELECT id FROM `+t.name+` ORDER BY id LIMIT ?)`, n); err != nil {
+			return err
+		}
+		t.size -= t.size / t.rows * n
+		t.rows -= n
+	}
+	return nil
 }
 
 // Purge empties both logs and the saved statistics (they hold domain and
@@ -435,15 +559,19 @@ func (l *Log) Dropped() uint64 { return l.dropped.Load() }
 
 // Status returns counts and size.
 func (l *Log) Status(ctx context.Context) (Status, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	l.reads.RLock()
+	defer l.reads.RUnlock()
 	var s Status
-	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dns_queries`).Scan(&s.DNSEntries); err != nil {
+	if err := l.ro.QueryRowContext(ctx, `SELECT COUNT(*) FROM dns_queries`).Scan(&s.DNSEntries); err != nil {
 		return s, err
 	}
-	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dhcp_events`).Scan(&s.DHCPEntries); err != nil {
+	if err := l.ro.QueryRowContext(ctx, `SELECT COUNT(*) FROM dhcp_events`).Scan(&s.DHCPEntries); err != nil {
 		return s, err
 	}
 	var o sql.NullInt64
-	_ = l.db.QueryRowContext(ctx, `SELECT MIN(ts) FROM (SELECT MIN(ts) AS ts FROM dns_queries UNION ALL SELECT MIN(ts) FROM dhcp_events)`).Scan(&o)
+	_ = l.ro.QueryRowContext(ctx, `SELECT MIN(ts) FROM (SELECT MIN(ts) AS ts FROM dns_queries UNION ALL SELECT MIN(ts) FROM dhcp_events)`).Scan(&o)
 	if o.Valid {
 		t := time.UnixMilli(o.Int64).UTC()
 		s.Oldest = &t
@@ -476,6 +604,15 @@ type DNSFilter struct {
 
 // DNS returns entries, newest first, and the cursor of the next page.
 func (l *Log) DNS(ctx context.Context, f DNSFilter) ([]DNSEntry, *int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	l.reads.RLock()
+	defer l.reads.RUnlock()
+	items, next, err := l.dns(ctx, f)
+	return items, next, slow(ctx, err)
+}
+
+func (l *Log) dns(ctx context.Context, f DNSFilter) ([]DNSEntry, *int64, error) {
 	var where []string
 	var args []any
 	if f.Q != "" {
@@ -514,7 +651,7 @@ func (l *Log) DNS(ctx context.Context, f DNSFilter) ([]DNSEntry, *int64, error) 
 	if f.Client.IsValid() && !f.Client.IsSingleIP() {
 		scanLimit = limit * 20 // prefix filter is approximate
 	}
-	rows, err := l.db.QueryContext(ctx, q, append(args, scanLimit)...)
+	rows, err := l.ro.QueryContext(ctx, q, append(args, scanLimit)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -564,6 +701,15 @@ type DHCPFilter struct {
 
 // DHCP returns entries, newest first.
 func (l *Log) DHCP(ctx context.Context, f DHCPFilter) ([]DHCPEntry, *int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	l.reads.RLock()
+	defer l.reads.RUnlock()
+	items, next, err := l.dhcp(ctx, f)
+	return items, next, slow(ctx, err)
+}
+
+func (l *Log) dhcp(ctx context.Context, f DHCPFilter) ([]DHCPEntry, *int64, error) {
 	var where []string
 	var args []any
 	if f.Q != "" {
@@ -585,7 +731,7 @@ func (l *Log) DHCP(ctx context.Context, f DHCPFilter) ([]DHCPEntry, *int64, erro
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
-	rows, err := l.db.QueryContext(ctx, q+" ORDER BY id DESC LIMIT ?", append(args, limit+1)...)
+	rows, err := l.ro.QueryContext(ctx, q+" ORDER BY id DESC LIMIT ?", append(args, limit+1)...)
 	if err != nil {
 		return nil, nil, err
 	}

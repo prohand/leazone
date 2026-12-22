@@ -7330,6 +7330,7 @@ export interface paths {
                     };
                 };
                 422: components["responses"]["Problem"];
+                429: components["responses"]["Problem"];
             };
         };
         put?: never;
@@ -7422,6 +7423,8 @@ export interface paths {
                         };
                     };
                 };
+                429: components["responses"]["Problem"];
+                503: components["responses"]["Problem"];
             };
         };
         put?: never;
@@ -7471,6 +7474,8 @@ export interface paths {
                         };
                     };
                 };
+                429: components["responses"]["Problem"];
+                503: components["responses"]["Problem"];
             };
         };
         put?: never;
@@ -9031,7 +9036,10 @@ export interface components {
             tlsServerName?: string;
             /** @default true */
             tlsVerify?: boolean;
-            /** @example https://dns.quad9.net/dns-query */
+            /**
+             * @description Without the config.write permission, a path or a query that may identify an account is replaced by "…"
+             * @example https://dns.quad9.net/dns-query
+             */
             dohUrl?: string;
             /** @default true */
             enabled?: boolean;

@@ -155,11 +155,11 @@ func SourcesOf(w Watched) Sources {
 }
 
 // forwarderLabel names a forwarder in a message ("udp 9.9.9.9:53", the DoH
-// address, with the domain of a conditional forwarder).
+// server, with the domain of a conditional forwarder).
 func forwarderLabel(f *dnsconf.Forwarder) string {
 	l := f.Protocol + " " + net.JoinHostPort(f.Address, strconv.Itoa(f.Port))
 	if f.Protocol == dnsconf.ProtoDoH && f.DoHURL != "" {
-		l = f.DoHURL
+		l = dnsconf.PublicDoHURL(f.DoHURL)
 	}
 	if d := strings.TrimSuffix(f.Domain, "."); d != "" {
 		l += " (pour " + d + ")"

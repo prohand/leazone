@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,7 +113,7 @@ func (u *link) close() {
 
 func (u *upstream) label() string {
 	if u.cfg.Protocol == dnsconf.ProtoDoH {
-		return u.cfg.DoHURL
+		return dnsconf.PublicDoHURL(u.cfg.DoHURL)
 	}
 	return strings.ToUpper(u.cfg.Protocol) + " " + net.JoinHostPort(u.cfg.Address, strconv.Itoa(u.cfg.Port))
 }
@@ -421,6 +422,10 @@ func humanError(err error) string {
 	var hne x509.HostnameError
 	var ne net.Error
 	msg := err.Error()
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		msg = ue.Err.Error() // without the DoH address, which may hold a secret
+	}
 	switch {
 	case errors.As(err, &hne):
 		return "certificat TLS invalide : il ne correspond pas au nom attendu (" + hne.Host + ")"

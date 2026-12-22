@@ -2755,6 +2755,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Stats" }
         "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
   /events:
     get:
       summary: Server-sent events (text/event-stream). Event "dashboard" every 2 s (Dashboard JSON), "leases" when DHCP leases change (no body), "ping" every 15 s.
@@ -2789,6 +2790,8 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/DnsLogEntry" } }
                   nextCursor: { type: [integer, "null"] }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /logs/dhcp:
     get:
       summary: DHCP event log of this node, newest first
@@ -2810,6 +2813,8 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/DhcpLogEntry" } }
                   nextCursor: { type: [integer, "null"] }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /logs/settings:
     get:
       summary: Log settings (replicated)
@@ -3919,7 +3924,10 @@ components:
         port: { type: integer, description: "Default 53 (udp/tcp), 853 (dot), 443 (doh)" }
         tlsServerName: { type: string, description: "Name checked in the certificate (dot), e.g. dns.quad9.net" }
         tlsVerify: { type: boolean, default: true }
-        dohUrl: { type: string, example: "https://dns.quad9.net/dns-query" }
+        dohUrl:
+          type: string
+          example: "https://dns.quad9.net/dns-query"
+          description: "Without the config.write permission, a path or a query that may identify an account is replaced by \"…\""
         enabled: { type: boolean, default: true }
         position: { type: integer, description: "Order inside its group (0 = first)" }
 
