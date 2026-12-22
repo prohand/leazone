@@ -405,7 +405,7 @@ func (s *Service) CreateSSOSession(ctx context.Context, userID string, level Lev
 // SessionByHash returns a live, complete session by the hash of its cookie
 // value (the provider's answer comes without the SameSite=Strict cookie).
 func (s *Service) SessionByHash(ctx context.Context, hash string) (*Session, error) {
-	se, err := scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id_hash = ? AND revoked_at IS NULL`, hash))
+	se, err := scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id_hash = ? AND `+liveSession, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoSession
 	}

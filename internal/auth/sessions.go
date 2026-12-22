@@ -53,6 +53,26 @@ func hashToken(t string) string {
 	return base64.RawURLEncoding.EncodeToString(h[:])
 }
 
+// liveSession is the condition of a session that is not over: not revoked, and
+// opened since the last reset of its account or spared by it (endSessions).
+// The second part ends those a reset could not see: opened on the other node
+// while the nodes were cut from each other.
+const liveSession = `revoked_at IS NULL AND EXISTS (SELECT 1 FROM users u WHERE u.id = sessions.user_id
+	AND (u.sessions_gen = sessions.user_gen OR (u.sessions_kept <> '' AND u.sessions_kept = sessions.public_id)))`
+
+// endSessions ends every session of an account except one public id ("" for
+// none), those of a node cut off included (see liveSession). It writes the
+// account: on the primary only.
+func (s *Service) endSessions(ctx context.Context, tx *sql.Tx, userID, exceptPublicID string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET sessions_gen = ?, sessions_kept = ? WHERE id = ?`,
+		ids.New(), exceptPublicID, userID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND public_id != ? AND revoked_at IS NULL`,
+		s.Now().UnixMilli(), userID, exceptPublicID)
+	return err
+}
+
 type boundSession struct{}
 
 // WithSession binds the credentials added with the returned context (API
@@ -73,7 +93,7 @@ func (s *Service) bindCredential(ctx context.Context, tx *sql.Tx, userID string)
 		return nil
 	}
 	var live bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id_hash = ? AND user_id = ? AND revoked_at IS NULL)`,
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id_hash = ? AND user_id = ? AND `+liveSession+`)`,
 		se.IDHash, userID).Scan(&live); err != nil {
 		return err
 	}
@@ -132,8 +152,9 @@ func (s *Service) createSession(ctx context.Context, userID string, level Level,
 			}
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO sessions(id_hash, public_id, user_id, auth_level, csrf_token, created_at,
-			last_seen_at, expires_at, ip, user_agent, login_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			sess.IDHash, sess.PublicID, userID, level, sess.CSRF, now.UnixMilli(), now.UnixMilli(), exp.UnixMilli(), ip, ua, via)
+			last_seen_at, expires_at, ip, user_agent, login_via, user_gen)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT sessions_gen FROM users WHERE id = ?), ''))`,
+			sess.IDHash, sess.PublicID, userID, level, sess.CSRF, now.UnixMilli(), now.UnixMilli(), exp.UnixMilli(), ip, ua, via, userID)
 		return err
 	})
 	if err != nil {
@@ -178,7 +199,7 @@ func (s *Service) lookupSession(ctx context.Context, token string, touch bool) (
 		return nil, ErrNoSession
 	}
 	se, err := scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions
-		WHERE id_hash = ? AND revoked_at IS NULL`, hashToken(token)))
+		WHERE id_hash = ? AND `+liveSession, hashToken(token)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoSession
 	}
@@ -257,7 +278,7 @@ func (s *Service) promoteSession(ctx context.Context, se *Session, ip, ua string
 		}
 		// Revoked rather than deleted: in a cluster, a late copy of the old
 		// row from the other node cannot bring it back (revoked_at is kept).
-		res, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE id_hash = ? AND revoked_at IS NULL`, now.UnixMilli(), se.IDHash)
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE id_hash = ? AND `+liveSession, now.UnixMilli(), se.IDHash)
 		if err != nil {
 			return err
 		}
@@ -265,7 +286,8 @@ func (s *Service) promoteSession(ctx context.Context, se *Session, ip, ua string
 			return ErrNoSession // already promoted or revoked
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO sessions(id_hash, public_id, user_id, auth_level, csrf_token, created_at,
-			last_seen_at, expires_at, elevated_until, ip, user_agent, login_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			last_seen_at, expires_at, elevated_until, ip, user_agent, login_via, user_gen)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT sessions_gen FROM users WHERE id = ?3), ''))`,
 			ns.IDHash, ns.PublicID, ns.UserID, ns.Level, ns.CSRF, now.UnixMilli(), now.UnixMilli(), ns.ExpiresAt.UnixMilli(),
 			elev.UnixMilli(), ip, ua, ns.Via)
 		return err
@@ -328,7 +350,7 @@ func (s *Service) ListSessions(ctx context.Context, userID string) ([]*Session, 
 	sec := s.Security()
 	idle := time.Duration(sec.SessionIdleMinutes) * time.Minute
 	maxAge := time.Duration(sec.SessionMaxHours) * time.Hour
-	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE user_id = ? AND revoked_at IS NULL
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE user_id = ? AND `+liveSession+`
 		AND expires_at > ? AND last_seen_at > ? AND created_at > ? ORDER BY last_seen_at DESC`,
 		userID, now.UnixMilli(), now.Add(-idle).UnixMilli(), now.Add(-maxAge).UnixMilli())
 	if err != nil {

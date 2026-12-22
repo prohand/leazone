@@ -377,6 +377,23 @@ func (n *Node) Conflicts(ctx context.Context) ([]repl.Conflict, error) {
 	return list, err
 }
 
+// reapplyAddr is the address of the primary for the lost changes of this node.
+// It is the primary that keeps the accounts and rights removed since (see
+// repl.applyLost): one of another version, which may not, is refused here,
+// whatever it would answer.
+func (n *Node) reapplyAddr() (string, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	p := n.livePrimary()
+	if p == nil {
+		return "", errors.New("aucun primaire joignable")
+	}
+	if !p.compat.config {
+		return "", errors.New("le primaire n'a pas la même version que ce nœud : mettez les deux nœuds à jour, puis réappliquez")
+	}
+	return p.addr, nil
+}
+
 // Reapply applies a conflict on the primary (forwarded when needed).
 func (n *Node) Reapply(ctx context.Context, id string) error {
 	list, err := n.d.Repl.Conflicts(ctx)
@@ -408,13 +425,11 @@ func (n *Node) Reapply(ctx context.Context, id string) error {
 		n.d.ConfigApplied(ctx) // reload DNS/DHCP with the re-applied change
 		return nil
 	}
-	n.mu.Lock()
-	primary := n.livePrimary()
-	n.mu.Unlock()
-	if primary == nil {
-		return errors.New("aucun primaire joignable")
+	primary, err := n.reapplyAddr()
+	if err != nil {
+		return err
 	}
-	if err := n.post(ctx, primary.addr+"/cluster/v1/reapply", c.Change(), nil); err != nil {
+	if err := n.post(ctx, primary+"/cluster/v1/reapply", c.Change(), nil); err != nil {
 		return err
 	}
 	return n.d.Repl.MarkReapplied(ctx, []string{id}) // done on the primary
@@ -444,11 +459,9 @@ func (n *Node) ReapplyAll(ctx context.Context) (int, error) {
 		n.d.ConfigApplied(ctx) // reload DNS/DHCP with the re-applied changes
 		return k, nil
 	}
-	n.mu.Lock()
-	primary := n.livePrimary()
-	n.mu.Unlock()
-	if primary == nil {
-		return 0, errors.New("aucun primaire joignable")
+	primary, err := n.reapplyAddr()
+	if err != nil {
+		return 0, err
 	}
 	changes := make([]proto.Change, 0, len(list))
 	ids := make([]string, 0, len(list))
@@ -458,7 +471,7 @@ func (n *Node) ReapplyAll(ctx context.Context) (int, error) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if _, err := n.doLong(cctx, http.MethodPost, primary.addr+"/cluster/v1/reapply-batch", changes, nil); err != nil {
+	if _, err := n.doLong(cctx, http.MethodPost, primary+"/cluster/v1/reapply-batch", changes, nil); err != nil {
 		return 0, err
 	}
 	if err := n.d.Repl.MarkReapplied(ctx, ids); err != nil {

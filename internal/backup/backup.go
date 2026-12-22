@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
 	"github.com/prohand/leazone/internal/version"
@@ -505,6 +506,10 @@ func localFactors(ctx context.Context, db *store.DB) (*factors, error) {
 func dropRevokedAccess(ctx context.Context, tx *sql.Tx, local *factors, now time.Time) error {
 	ms := now.UnixMilli()
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL`, ms); err != nil {
+		return err
+	}
+	// Those of a node cut off, unknown here, end when it is back.
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET sessions_gen = ?, sessions_kept = ''`, ids.New()); err != nil {
 		return err
 	}
 	tokens, err := tx.QueryContext(ctx, `SELECT id, user_id FROM api_tokens WHERE revoked_at IS NULL`)

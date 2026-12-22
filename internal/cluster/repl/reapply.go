@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/prohand/leazone/internal/cluster/proto"
+	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/store"
 )
 
@@ -42,7 +43,7 @@ func GivesAccess(c proto.Change) bool {
 // applyLost applies one lost change inside tx, on the primary:
 //   - an account keeps its current password when it is more recent, stays
 //     disabled when it is, and keeps the lower role; deleted since, it comes
-//     back disabled;
+//     back disabled. Its sessions end when it changes;
 //   - of an API token, only the revocation is applied;
 //   - a zone keeps its current transfer rule; deleted since, it has none.
 func (s *Store) applyLost(ctx context.Context, tx *sql.Tx, c proto.Change) error {
@@ -84,13 +85,13 @@ func (s *Store) applyLost(ctx context.Context, tx *sql.Tx, c proto.Change) error
 var roleRank = map[string]int{"readonly": 0, "operator": 1, "admin": 2}
 
 func keepAccount(ctx context.Context, tx *sql.Tx, row map[string]any) error {
-	var role, hash string
+	var role, hash, gen, kept string
 	var disabled bool
 	var changed, updated int64
-	err := tx.QueryRowContext(ctx, `SELECT role, password_hash, password_changed_at, disabled, updated_at FROM users WHERE id = ?`, row["id"]).
-		Scan(&role, &hash, &changed, &disabled, &updated)
+	err := tx.QueryRowContext(ctx, `SELECT role, password_hash, password_changed_at, disabled, updated_at, sessions_gen, sessions_kept FROM users WHERE id = ?`, row["id"]).
+		Scan(&role, &hash, &changed, &disabled, &updated, &gen, &kept)
 	if errors.Is(err, sql.ErrNoRows) {
-		row["disabled"] = 1
+		row["disabled"], row["sessions_gen"], row["sessions_kept"] = 1, ids.New(), ""
 		return nil
 	}
 	if err != nil {
@@ -108,6 +109,13 @@ func keepAccount(ctx context.Context, tx *sql.Tx, row map[string]any) error {
 	if at, _ := intOf(row["updated_at"]); updated > at {
 		row["updated_at"] = updated
 	}
+	// The sessions go on only when neither side reset the account and the
+	// change is not a reset itself: otherwise a new number ends them all.
+	lost, numbered := row["sessions_gen"]
+	if numbered && lost != gen || row["password_hash"] != hash || row["role"] != role || disabled != (fmt.Sprint(row["disabled"]) != "0") {
+		gen, kept = ids.New(), ""
+	}
+	row["sessions_gen"], row["sessions_kept"] = gen, kept
 	return nil
 }
 
