@@ -77,6 +77,14 @@ const (
 	keepRandom = 90 * 24 * time.Hour
 )
 
+// Limits: a client can make up MAC addresses. A pass adds maxFresh devices at
+// most (the others wait for the next one), and beyond maxKnown the oldest
+// ones without a label are dropped, random MAC addresses first.
+const (
+	maxKnown = 20000
+	maxFresh = 1000
+)
+
 func (s *Store) now() time.Time {
 	if s.Now != nil {
 		return s.Now()
@@ -132,7 +140,8 @@ func (s *Store) Learn(ctx context.Context, seen []Seen) ([]Device, error) {
 	now := s.now().UTC()
 	var fresh []Device
 	marks := map[string]mark{} // written by this pass
-	var gone []string
+	var gone, evicted []string
+	added := 0
 	purge := now.Sub(s.purged) >= time.Hour
 	err = s.DB.Tx(ctx, func(tx *sql.Tx) error {
 		// Forgotten here or on the other node (the label is replicated).
@@ -170,6 +179,10 @@ func (s *Store) Learn(ctx context.Context, seen []Seen) ([]Device, error) {
 				ok = false
 			}
 			if !ok {
+				if added >= maxFresh && !first {
+					continue
+				}
+				added++
 				if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO known_devices(mac, first_seen, ip, hostname, scope_id,
 					last_seen, last_ip, last_hostname, last_scope_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 					mac, now.UnixMilli(), d.IP, d.Hostname, d.ScopeID, m.at, d.IP, d.Hostname, d.ScopeID); err != nil {
@@ -191,7 +204,20 @@ func (s *Store) Learn(ctx context.Context, seen []Seen) ([]Device, error) {
 			}
 			marks[mac] = m
 		}
-		return nil
+		if added == 0 || len(s.known)+added <= maxKnown {
+			return nil
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM known_devices`).Scan(&n); err != nil || n <= maxKnown {
+			return err
+		}
+		present := map[string]bool{}
+		for _, d := range seen {
+			present[normMAC(d.MAC)] = true
+		}
+		var err error
+		evicted, err = s.evict(ctx, tx, n-maxKnown, present)
+		return err
 	})
 	if err != nil {
 		s.known = nil // reload: the transaction was rolled back
@@ -201,6 +227,9 @@ func (s *Store) Learn(ctx context.Context, seen []Seen) ([]Device, error) {
 		delete(s.known, mac)
 	}
 	maps.Copy(s.known, marks)
+	for _, mac := range evicted {
+		delete(s.known, mac)
+	}
 	if purge {
 		s.purged = now
 	}
@@ -232,6 +261,42 @@ func (s *Store) stale(ctx context.Context, tx *sql.Tx, now time.Time) ([]string,
 		}
 	}
 	return out, rows.Err()
+}
+
+// evict deletes n known devices without a label, except those present now.
+func (s *Store) evict(ctx context.Context, tx *sql.Tx, n int, present map[string]bool) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT mac FROM known_devices WHERE mac NOT IN (SELECT id FROM devices WHERE forgotten_at = 0)
+		ORDER BY MAX(first_seen, last_seen), mac`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var random, other []string
+	for rows.Next() {
+		var mac string
+		if err := rows.Scan(&mac); err != nil {
+			return nil, err
+		}
+		if present[mac] {
+			continue
+		}
+		if oui.Local(mac) {
+			random = append(random, mac)
+		} else {
+			other = append(other, mac)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := append(random, other...)
+	out = out[:min(n, len(out))]
+	for _, mac := range out {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM known_devices WHERE mac = ?`, mac); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // MaxList bounds List.

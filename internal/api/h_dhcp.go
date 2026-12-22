@@ -12,6 +12,7 @@ import (
 
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
+	"github.com/prohand/leazone/internal/ddns"
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/dnsconf"
@@ -381,6 +382,9 @@ func (s *Server) createReservation(w http.ResponseWriter, r *http.Request) {
 	if !s.reservationBootAllowed(w, r, in.Boot, nil) {
 		return
 	}
+	if !s.reservableIP(w, r, in.IP, "") {
+		return
+	}
 	res, err := s.dhcp.Conf.CreateReservation(r.Context(), in)
 	if err != nil {
 		s.fail(w, r, err)
@@ -405,6 +409,15 @@ func (s *Server) updateReservation(w http.ResponseWriter, r *http.Request) {
 	if !s.reservationBootAllowed(w, r, in.Boot, &old.Boot) {
 		return
 	}
+	// Given to another client, the boot settings decide what that one boots:
+	// same right as changing them.
+	if !sameClient(in, old) && !sameBoot(dhcpconf.Boot{}, &old.Boot) && !mayBoot(r) {
+		problem(w, http.StatusForbidden, TForbidden, "Cette réservation a des réglages de démarrage réseau ou des options : votre rôle ne permet pas de la donner à un autre appareil.")
+		return
+	}
+	if !s.reservableIP(w, r, in.IP, old.IP) {
+		return
+	}
 	res, err := s.dhcp.Conf.UpdateReservation(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		s.fail(w, r, err)
@@ -421,14 +434,33 @@ func (s *Server) updateReservation(w http.ResponseWriter, r *http.Request) {
 // leases.write. Keeping them as they are is allowed to everyone who may edit
 // the reservation.
 func (s *Server) reservationBootAllowed(w http.ResponseWriter, r *http.Request, in dhcpconf.Boot, old *dhcpconf.Boot) bool {
-	if sameBoot(in, old) {
-		return true
-	}
-	p := current(r)
-	if auth.Allowed(p.User.Role, p.scope(), auth.PermConfigWrite, true) {
+	if sameBoot(in, old) || mayBoot(r) {
 		return true
 	}
 	problem(w, http.StatusForbidden, TForbidden, "Votre rôle ne permet pas de changer le démarrage réseau ni les options d'une réservation.")
+	return false
+}
+
+func mayBoot(r *http.Request) bool {
+	p := current(r)
+	return auth.Allowed(p.User.Role, p.scope(), auth.PermConfigWrite, true)
+}
+
+// sameClient reports whether in keeps the scope and the client of old.
+func sameClient(in dhcpconf.ReservationInput, old *dhcpconf.Reservation) bool {
+	mac, err := dhcpconf.NormalizeMAC(in.MAC)
+	cid, _, err2 := dhcpconf.NormalizeHex(in.ClientID)
+	return err == nil && err2 == nil && in.ScopeID == old.ScopeID && mac == old.MAC && cid == old.ClientID
+}
+
+// reservableIP refuses to reserve an address of this host or of the cluster
+// (kept: the one the reservation has already).
+func (s *Server) reservableIP(w http.ResponseWriter, r *http.Request, ip, kept string) bool {
+	a, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil || a.String() == kept || !s.dhcp.Engine.HostAddress(a) {
+		return true
+	}
+	s.fail(w, r, dhcpconf.Validation{"ip": "c'est une adresse de Leazone (ce serveur, l'autre nœud ou l'IP virtuelle)"})
 	return false
 }
 
@@ -654,8 +686,12 @@ func (s *Server) reserveLease(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, store.ErrNotFound)
 		return
 	}
+	host := ""
+	if sc, err := s.dhcp.Conf.Scope(r.Context(), found.ScopeID); err == nil {
+		host = leaseHostname(found.Hostname, found.DNSName, sc.DDNSEnabled && sc.DDNSDomain != "")
+	}
 	res, err := s.dhcp.Conf.CreateReservation(r.Context(), dhcpconf.ReservationInput{ScopeID: found.ScopeID, MAC: found.MAC,
-		ClientID: found.ClientID, IP: ip, Hostname: found.Hostname, Description: "créée depuis un bail"})
+		ClientID: found.ClientID, IP: ip, Hostname: host, Description: "créée depuis un bail"})
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -663,6 +699,18 @@ func (s *Server) reserveLease(w http.ResponseWriter, r *http.Request) {
 	s.reloadDHCP(r)
 	s.record(r, "dhcp.reservation.create", res.IP, audit.Success, map[string]any{"scope": res.ScopeName, "mac": res.MAC, "fromLease": true})
 	writeJSON(w, http.StatusCreated, res)
+}
+
+// leaseHostname is the host name a reservation made from a lease gets. The
+// client chose it, and the name of a reservation goes before all others: one
+// the DNS registration refused to the client is left out (registers: the
+// scope registers the names).
+func leaseHostname(host, dnsName string, registers bool) string {
+	label, _, _ := strings.Cut(dnsName, ".")
+	if ddns.ForbiddenName(host) || registers && !strings.EqualFold(label, host) {
+		return ""
+	}
+	return host
 }
 
 func reverseNames(p netip.Prefix) []string {

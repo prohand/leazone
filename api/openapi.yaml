@@ -1792,6 +1792,7 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string } }
     put:
       summary: Replace a reservation (leases.write)
+      description: Changing the boot settings or options, or giving a reservation that has some to another client or scope, needs config.write.
       requestBody:
         required: true
         content:
@@ -1840,6 +1841,7 @@ paths:
       - { name: ip, in: path, required: true, schema: { type: string } }
     post:
       summary: Turn a lease into a reservation (leases.write)
+      description: The host name of the lease is kept only when it is registered in DNS for this client (or when the scope registers no names).
       responses:
         "201":
           description: Created
@@ -2016,6 +2018,7 @@ paths:
       - { name: ip, in: path, required: true, schema: { type: string } }
     post:
       summary: Turn a DHCPv6 lease into a reservation (leases.write)
+      description: The host name of the lease is kept only when it is registered in DNS for this client (or when the scope registers no names).
       responses:
         "201":
           description: Created
@@ -4122,10 +4125,10 @@ components:
       properties:
         scopeId: { type: string }
         mac: { type: string, description: "aa:bb:cc:dd:ee:ff (mac or clientId required)" }
-        clientId: { type: string, description: "Option 61 in hex, e.g. 01:aa:bb:cc:dd:ee:ff" }
-        ip: { type: string }
+        clientId: { type: string, description: "Option 61 in hex, e.g. 01:aa:bb:cc:dd:ee:ff (255 bytes at most)" }
+        ip: { type: string, description: "Not an address of Leazone itself (this server, the other node, the virtual IP)" }
         hostname: { type: string }
-        description: { type: string }
+        description: { type: string, maxLength: 500 }
         nextServer: { type: string, description: "Boot server for this client only (replaces the scope and class value)" }
         bootFile: { type: string, description: "Boot file for this client only" }
         options: { type: array, items: { $ref: "#/components/schemas/DhcpOption" }, description: "Options for this client only, replacing those of the same code" }

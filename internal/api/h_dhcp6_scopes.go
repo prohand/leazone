@@ -263,8 +263,12 @@ func (s *Server) reserveLease6(w http.ResponseWriter, r *http.Request) {
 		if l.ScopeID != r.PathValue("scope") || l.IP != ip || l.DUID == "" {
 			continue
 		}
+		host := ""
+		if sc := s.dhcp.Engine6.Scope(l.ScopeID); sc != nil {
+			host = leaseHostname(l.Hostname, l.DNSName, sc.DDNSEnabled && sc.DDNSDomain != "")
+		}
 		res, err := s.dhcp.Conf6.SaveReservation(r.Context(), "", dhcp6.ReservationInput{ScopeID: l.ScopeID, IP: ip.String(),
-			DUID: l.DUID, MAC: l.DeviceMAC(), Hostname: l.Hostname, Description: "créée depuis un bail"})
+			DUID: l.DUID, MAC: l.DeviceMAC(), Hostname: host, Description: "créée depuis un bail"})
 		if err != nil {
 			s.fail(w, r, err)
 			return

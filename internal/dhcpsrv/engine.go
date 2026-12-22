@@ -327,6 +327,13 @@ func (e *Engine) SetHostAddresses(list []netip.Addr) {
 	e.mu.Unlock()
 }
 
+// HostAddress reports whether ip is one of this host or of the cluster.
+func (e *Engine) HostAddress(ip netip.Addr) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.own[ip] || e.fixed[ip]
+}
+
 // SetInterfaces replaces the interface snapshot and the DHCP-enabled set.
 func (e *Engine) SetInterfaces(list []netif.Interface, enabled map[string]bool) {
 	m := map[int]netif.Interface{}

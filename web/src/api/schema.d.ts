@@ -4603,7 +4603,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Replace a reservation (leases.write) */
+        /**
+         * Replace a reservation (leases.write)
+         * @description Changing the boot settings or options, or giving a reservation that has some to another client or scope, needs config.write.
+         */
         put: {
             parameters: {
                 query?: never;
@@ -4756,7 +4759,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn a lease into a reservation (leases.write) */
+        /**
+         * Turn a lease into a reservation (leases.write)
+         * @description The host name of the lease is kept only when it is registered in DNS for this client (or when the scope registers no names).
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5235,7 +5241,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn a DHCPv6 lease into a reservation (leases.write) */
+        /**
+         * Turn a DHCPv6 lease into a reservation (leases.write)
+         * @description The host name of the lease is kept only when it is registered in DNS for this client (or when the scope registers no names).
+         */
         post: {
             parameters: {
                 query?: never;
@@ -9227,8 +9236,9 @@ export interface components {
             scopeId: string;
             /** @description aa:bb:cc:dd:ee:ff (mac or clientId required) */
             mac?: string;
-            /** @description Option 61 in hex, e.g. 01:aa:bb:cc:dd:ee:ff */
+            /** @description Option 61 in hex, e.g. 01:aa:bb:cc:dd:ee:ff (255 bytes at most) */
             clientId?: string;
+            /** @description Not an address of Leazone itself (this server, the other node, the virtual IP) */
             ip: string;
             hostname?: string;
             description?: string;

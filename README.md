@@ -497,7 +497,8 @@ seuil d'alerte de remplissage (80 % par défaut).
   (option 60, 77, 93 ou début d'adresse MAC) qui donnent d'autres réglages à certains clients (ex. `undionly.kpxe`
   pour le BIOS, `ipxe.efi` pour l'UEFI). Bouton **Préréglage PXE**. Ordre : étendue < classe < réservation.
 - **Clients connus seulement** : seuls les appareils qui ont une réservation reçoivent une adresse.
-- **Réservations en CSV** : export, et import avec aperçu ligne par ligne (tout ou rien, 5000 lignes au plus).
+- **Réservations en CSV** : export, et import avec aperçu ligne par ligne (tout ou rien, 5000 lignes au plus). 5000 réservations
+  au plus par étendue.
   Bouton **Prochaine IP libre** dans la fenêtre d'une réservation.
 
 ### DNS automatique
@@ -517,6 +518,7 @@ seulement par un `*` de la zone, ou qui n'existe que dans une vue. Donnez aux cl
 
 Les noms `wpad`, `isatap` et `localhost` ne sont jamais enregistrés pour un client qui les envoie lui-même (un
 poste pourrait se faire passer pour le proxy du réseau) ; une réservation créée par l'admin peut les utiliser.
+*Convertir en réservation* ne reprend le nom envoyé par le client que si le DNS l'a accepté pour lui.
 
 ### Appareils
 
@@ -530,7 +532,7 @@ appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais 
   comme nouveau s'il revient.
 - **MAC aléatoire** : adresse privée choisie par le téléphone ou l'ordinateur. Elle n'a pas de fabricant et peut
   changer : l'appareil apparaît alors une seconde fois. Oubli automatique après 90 jours (400 jours pour les autres),
-  sauf si vous lui avez donné un nom, une note ou une étiquette.
+  et des plus anciens au-delà de 20 000 appareils, sauf si vous lui avez donné un nom, une note ou une étiquette.
 - La dernière activité vient des baux et des questions DNS **posées à ce nœud** : elle peut différer d'un nœud à
   l'autre. Les questions DNS sont gardées en mémoire 24 h : un appareil à IP fixe sans nom donné disparaît ensuite.
 - **Fabricant** : listes publiques de l'IEEE (*Registration Authority*, MA-L, MA-M et MA-S), copiées dans le programme ;
