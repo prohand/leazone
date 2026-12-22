@@ -36,9 +36,13 @@ import (
 const (
 	// DefaultDays is how long entries are kept by default.
 	DefaultDays = 90
-	// MaxEntries and MaxBytes bound the whole history: the oldest go first.
-	MaxEntries = 5000
-	MaxBytes   = 32 << 20
+	// MaxEntries and MaxBytes bound the whole history: the oldest go first,
+	// but the last keptEntries (up to keptBytes) that are not only DNS records
+	// (see trim).
+	MaxEntries  = 5000
+	MaxBytes    = 32 << 20
+	keptEntries = 1000
+	keptBytes   = 8 << 20
 	// MaxRows and MaxEntryBytes bound one entry. A larger action (import of
 	// a big zone) is kept without its rows and cannot be undone.
 	MaxRows       = 5000
@@ -375,15 +379,110 @@ func (s *Store) Purge(ctx context.Context, days int) (int, error) {
 	return int(n) + k, err
 }
 
-// trim applies MaxEntries and MaxBytes.
-func (s *Store) trim(ctx context.Context) (int, error) {
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM history WHERE id IN (
-		SELECT id FROM (SELECT id, ROW_NUMBER() OVER w AS n, SUM(LENGTH(changes)) OVER w AS size FROM history
-			WINDOW w AS (ORDER BY epoch DESC, pos DESC, id DESC ROWS UNBOUNDED PRECEDING))
-		WHERE n > ? OR (size > ? AND n > 1))`, MaxEntries, MaxBytes)
+// recordsOnly is the column tables of a change of DNS records and nothing
+// else: all that an operator or a token limited to a zone can do here.
+const recordsOnly = ",records,"
+
+// trim applies MaxEntries and MaxBytes, so that DNS records, which more people
+// may change, do not push out the rest of the configuration:
+//   - over MaxBytes, the largest changes of records lose their detail first
+//     (they stay in the list, but cannot be undone);
+//   - the oldest entries go, except the last keptEntries (keptBytes at most)
+//     that touch something else than records.
+//
+// Where entries were removed after an older one that stays, the last of them
+// is kept without its detail: no return to a point goes past it.
+func (s *Store) trim(ctx context.Context) (n int, err error) {
+	err = s.DB.Tx(ctx, func(tx *sql.Tx) error {
+		if err := shrink(ctx, tx); err != nil {
+			return err
+		}
+		n, err = drop(ctx, tx)
+		return err
+	})
+	return n, err
+}
+
+// blank drops the detail of an entry.
+func blank(ctx context.Context, tx *sql.Tx, id string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE history SET changes = '[]', blocked = ? WHERE id = ? AND blocked = ''`, blockedSize, id)
+	return err
+}
+
+func shrink(ctx context.Context, tx *sql.Tx) error {
+	var total int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(LENGTH(changes)), 0) FROM history`).Scan(&total); err != nil || total <= MaxBytes {
+		return err
+	}
+	// The newest entry is left alone: its author may want to undo it.
+	rows, err := tx.QueryContext(ctx, `SELECT id, LENGTH(changes) AS size FROM history WHERE tables = ? AND blocked = ''
+		AND id <> (SELECT id FROM history ORDER BY epoch DESC, pos DESC, id DESC LIMIT 1) ORDER BY size DESC, epoch, pos, id`, recordsOnly)
+	if err != nil {
+		return err
+	}
+	var large []string
+	for rows.Next() && total > MaxBytes {
+		var id string
+		var size int64
+		if err := rows.Scan(&id, &size); err != nil {
+			rows.Close()
+			return err
+		}
+		large, total = append(large, id), total-size
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range large {
+		if err := blank(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func drop(ctx context.Context, tx *sql.Tx) (int, error) {
+	rows, err := tx.QueryContext(ctx, `
+		WITH h AS (SELECT id, epoch, pos, LENGTH(changes) AS len, tables <> ? AS conf FROM history),
+		r AS (SELECT *, conf AND ROW_NUMBER() OVER w <= ? AND SUM(len) OVER w <= ? AS kept FROM h
+			WINDOW w AS (PARTITION BY conf ORDER BY epoch DESC, pos DESC, id DESC ROWS UNBOUNDED PRECEDING)),
+		o AS (SELECT *, ROW_NUMBER() OVER w AS n, SUM(len) OVER w AS size FROM r
+			WINDOW w AS (ORDER BY kept DESC, epoch DESC, pos DESC, id DESC ROWS UNBOUNDED PRECEDING))
+		SELECT id, n > ? OR (size > ? AND n > 1) FROM o ORDER BY epoch DESC, pos DESC, id DESC`,
+		recordsOnly, keptEntries, keptBytes, MaxEntries, MaxBytes)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	defer rows.Close()
+	var gone []string
+	hole := false // an entry stays before one removed
+	for rows.Next() {
+		var id string
+		var over bool
+		if err := rows.Scan(&id, &over); err != nil {
+			return 0, err
+		}
+		if over {
+			gone = append(gone, id)
+		} else if len(gone) > 0 {
+			hole = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	rows.Close()
+	if hole {
+		if err := blank(ctx, tx, gone[0]); err != nil {
+			return 0, err
+		}
+		gone = gone[1:]
+	}
+	for _, id := range gone {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM history WHERE id = ?`, id); err != nil {
+			return 0, err
+		}
+	}
+	return len(gone), nil
 }

@@ -650,6 +650,63 @@ func TestHugeActionAndRetention(t *testing.T) {
 	}
 }
 
+// Changes of DNS records, that an operator or a token limited to a zone can
+// make, do not push the rest of the configuration out of the history.
+func TestRecordsDoNotEvictConfig(t *testing.T) {
+	e := newEnv(t, "n1")
+	ctx := context.Background()
+	z, conf := e.addZone("lan.test")
+	_, rec := e.addA(z, "www", "192.0.2.1")
+	var last int64
+	fill := func(n, size int) {
+		t.Helper()
+		if err := e.db.QueryRowContext(ctx, `SELECT MAX(pos) FROM history`).Scan(&last); err != nil {
+			t.Fatal(err)
+		}
+		for i := range n {
+			if _, err := e.db.ExecContext(ctx, `INSERT INTO history(id, epoch, pos, ts, node_id, actor, ip, action, target, tables, rows, changes)
+				VALUES (?, 0, ?, ?, 'n1', '', '', 'dns.zone.import', '', ',records,', 1, ?)`, fmt.Sprintf("%d-%d", last, i), last+1+int64(i), e.h.Now().UnixMilli(),
+				"["+strings.Repeat(" ", size)+"]"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Large imports lose their detail before anything else.
+	fill(20, 4<<20-2)
+	if n, err := e.h.Purge(ctx, 90); err != nil || n != 0 {
+		t.Fatalf("purged %d %v", n, err)
+	}
+	if n := e.count(`SELECT SUM(LENGTH(changes)) FROM history`); n > MaxBytes {
+		t.Fatalf("history of %d bytes", n)
+	}
+	for _, id := range []string{conf, rec} {
+		if en, ch, err := e.h.Get(ctx, id); err != nil || !en.Undoable || len(ch) == 0 {
+			t.Fatalf("%+v %v", en, err)
+		}
+	}
+	if en, _, _ := e.h.Get(ctx, fmt.Sprintf("%d-19", last)); !en.Undoable {
+		t.Fatal("last import without its detail")
+	}
+	// Many small changes: the oldest records go, the configuration stays.
+	fill(MaxEntries+10, 0)
+	for range 2 {
+		if _, err := e.h.Purge(ctx, 90); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := e.count(`SELECT COUNT(*) FROM history`); n > MaxEntries+1 {
+		t.Fatalf("%d entries", n)
+	}
+	if _, _, err := e.h.Get(ctx, rec); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("old change of records kept: %v", err)
+	}
+	if en, _, err := e.h.Get(ctx, conf); err != nil || !en.Undoable {
+		t.Fatalf("%+v %v", en, err)
+	}
+	// The changes removed since are not forgotten by a return to that point.
+	e.refused(Request{ID: conf, Revert: true}, "l'historique est plein")
+}
+
 func TestRestoreIsABarrier(t *testing.T) {
 	e := newEnv(t, "n1")
 	ctx := context.Background()

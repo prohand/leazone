@@ -866,7 +866,9 @@ Bon à savoir :
 - Une zone signée puis supprimée revient **sans signature** (ses clés ont été détruites) : retirez l'enregistrement DS du
   domaine parent ou réactivez DNSSEC. Les baux d'une étendue supprimée ne reviennent pas non plus.
 - L'historique est gardé 90 jours (*Paramètres > Sauvegarde*), 5 000 modifications au plus. Une action de plus de
-  5 000 lignes y figure sans son détail et ne s'annule pas.
+  5 000 lignes y figure sans son détail et ne s'annule pas. Quand il est plein (32 Mio), les plus gros changements
+  d'enregistrements DNS perdent leur détail en premier ; les 1 000 derniers changements du reste de la configuration
+  sont gardés, quel que soit le nombre de changements d'enregistrements.
 - En HA, il est copié sur les deux nœuds ; une annulation se fait sur le primaire. Il n'est pas dans les sauvegardes, et
   une restauration empêche d'annuler ce qui a été fait avant elle.
 
@@ -897,13 +899,16 @@ créée par Leazone et ne quitte jamais les nœuds en clair.
    Rien ne change encore.
 3. **Le témoin** (hôte 3), dans un clone du dépôt :
    ```bash
-   mkdir -p compose/secrets && echo 'lzw1-…' > compose/secrets/witness_key
+   (umask 077; mkdir -p compose/secrets; rm -f compose/secrets/witness_key; echo 'lzw1-…' > compose/secrets/witness_key)
+   chown 1000 compose/secrets/witness_key 2>/dev/null || sudo chown 1000 compose/secrets/witness_key
    ```
    ```bash
    docker compose -f compose/witness.yml up -d
    ```
-   (la ligne exacte, avec la clé, est dans la fenêtre de l'étape 2 ; bouton *Code d'adhésion et clé du témoin* pour
-   la revoir).
+   (les lignes exactes, avec la clé, sont dans la fenêtre de l'étape 2 ; bouton *Code d'adhésion et clé du témoin* pour
+   les revoir). Seul l'utilisateur du conteneur (1000, ou `LEAZONE_UID`) peut lire ce fichier : avec cette clé, un
+   compte de la machine pourrait bloquer le rôle de primaire. Un fichier créé par une version antérieure était lisible
+   par tous : refaites la commande.
 4. **Hôte 1, *Activer le cluster*** : Leazone redémarre en mode cluster et devient primaire dès que le témoin répond.
 5. **Hôte 2, page de premier démarrage > *Rejoindre un cluster*** : code d'installation (de `docker logs leazone`
    sur l'hôte 2) et code d'adhésion. L'hôte 2 redémarre, copie toute la configuration et les comptes du primaire,

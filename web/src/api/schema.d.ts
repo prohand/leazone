@@ -8610,7 +8610,7 @@ export interface components {
             /** @description Nothing rules the undo out beforehand; a later change of the same rows still can */
             undoable: boolean;
             /**
-             * @description Why it cannot be undone: already undone, a restore of a backup, made before one, too large to be kept, lost in a change of primary, nothing left to undo
+             * @description Why it cannot be undone: already undone, a restore of a backup, made before one, detail not kept (too large, or history full), lost in a change of primary, nothing left to undo
              * @enum {string}
              */
             reason?: "undone" | "restore" | "before-restore" | "size" | "lost" | "empty";

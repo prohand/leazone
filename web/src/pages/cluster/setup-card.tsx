@@ -388,8 +388,9 @@ function Secret({ label, value }: { label: string; value: string }) {
 
 /** Join code of the second node and witness key, with the next steps. */
 function CredentialsDialog({ cred, intro, onClose }: { cred: ClusterCredentials | null; intro: string; onClose: () => void }) {
+  // Readable by the user of the container only (uid 1000, see compose/witness.yml).
   const witnessCmd = cred
-    ? `mkdir -p compose/secrets && echo '${cred.witnessKey}' > compose/secrets/witness_key\ndocker compose -f compose/witness.yml up -d`
+    ? `(umask 077; mkdir -p compose/secrets; rm -f compose/secrets/witness_key; echo '${cred.witnessKey}' > compose/secrets/witness_key)\nchown 1000 compose/secrets/witness_key 2>/dev/null || sudo chown 1000 compose/secrets/witness_key\ndocker compose -f compose/witness.yml up -d`
     : ""
   return (
     <Dialog open={!!cred}>

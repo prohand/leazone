@@ -3560,8 +3560,8 @@ components:
           type: string
           enum: [undone, restore, before-restore, size, lost, empty]
           description: >-
-            Why it cannot be undone: already undone, a restore of a backup, made before one, too large to be kept, lost
-            in a change of primary, nothing left to undo
+            Why it cannot be undone: already undone, a restore of a backup, made before one, detail not kept (too large, or
+            history full), lost in a change of primary, nothing left to undo
         undoneBy:
           type: object
           required: [id, ts, actor]

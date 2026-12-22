@@ -37,7 +37,7 @@ export const reasonLabel: Record<NonNullable<HistoryEntry["reason"]>, string> = 
   undone: t("Annulée"),
   restore: t("Restauration"),
   "before-restore": t("Avant une restauration"),
-  size: t("Trop volumineuse"),
+  size: t("Détail non gardé"),
   lost: t("Perdue"),
   empty: t("Sans effet"),
 }
@@ -46,7 +46,7 @@ export const reasonHelp: Record<NonNullable<HistoryEntry["reason"]>, string> = {
   undone: t("Cette modification est déjà annulée."),
   restore: t("Une restauration remplace toute la configuration : elle ne s'annule pas ici. Restaurez une autre sauvegarde."),
   "before-restore": t("Une sauvegarde a été restaurée depuis : les modifications faites avant ne peuvent plus être annulées."),
-  size: t("Trop de lignes ont changé d'un coup : le détail n'a pas été gardé et l'annulation n'est pas possible."),
+  size: t("Le détail n'a pas été gardé (trop de lignes changées d'un coup, ou historique plein) : l'annulation n'est pas possible."),
   lost: t("Cette modification a été perdue lors d'un changement de nœud primaire : elle ne fait plus partie de la configuration."),
   empty: t("Cette action n'a rien changé au final."),
 }
