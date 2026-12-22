@@ -23,6 +23,21 @@ var seed = maphash.MakeSeed()
 
 func hashOf(s string) uint64 { return maphash.String(seed, s) }
 
+// hashedList is a parsed list reduced to the hashes of its domains: the
+// texts would take several times more memory.
+type hashedList struct{ deny, allow []uint64 }
+
+func (p Parsed) hashed() *hashedList {
+	h := &hashedList{deny: make([]uint64, len(p.Deny)), allow: make([]uint64, len(p.Allow))}
+	for i, d := range p.Deny {
+		h.deny[i] = hashOf(d)
+	}
+	for i, d := range p.Allow {
+		h.allow[i] = hashOf(d)
+	}
+	return h
+}
+
 type pair struct {
 	k uint64
 	v uint16
@@ -83,6 +98,7 @@ type rule struct {
 // snapshot is the immutable blocking configuration.
 type snapshot struct {
 	deny, allow hashSet
+	hashed      []*hashedList // lists deny and allow were built from
 	manualDeny  map[string]bool
 	manualAllow map[string]bool
 	listNames   []string
@@ -445,6 +461,7 @@ type Config struct {
 type NamedList struct {
 	Name string
 	Parsed
+	hashed *hashedList // set instead of Parsed by the manager
 }
 
 // Load replaces the configuration.
@@ -453,10 +470,14 @@ func (e *Engine) Load(c Config) {
 	s := &snapshot{settings: c.Settings, manualDeny: map[string]bool{}, manualAllow: map[string]bool{},
 		vlans: map[int]rule{}, ifaces: map[string]rule{}, rules: compileRules(c.Services)}
 	for _, r := range c.Rules {
+		d := r.Domain
+		if n, ok := NormalizeDomain(d); ok {
+			d = n // saved before accented domains were converted
+		}
 		if r.Kind == "allow" {
-			s.manualAllow[r.Domain] = true
+			s.manualAllow[d] = true
 		} else {
-			s.manualDeny[r.Domain] = true
+			s.manualDeny[d] = true
 		}
 	}
 	for _, p := range c.Policies {
@@ -475,20 +496,30 @@ func (e *Engine) Load(c Config) {
 	}
 	sort.SliceStable(s.nets, func(i, j int) bool { return s.nets[i].prefix.Bits() > s.nets[j].prefix.Bits() })
 	if c.Enabled {
-		var deny, allow []pair
 		for i, l := range c.Lists {
 			if i > 65535 {
 				break
 			}
+			if l.hashed == nil {
+				l.hashed = l.Parsed.hashed()
+			}
 			s.listNames = append(s.listNames, l.Name)
-			for _, d := range l.Deny {
-				deny = append(deny, pair{hashOf(d), uint16(i)})
-			}
-			for _, d := range l.Allow {
-				allow = append(allow, pair{hashOf(d), uint16(i)})
-			}
+			s.hashed = append(s.hashed, l.hashed)
 		}
-		s.deny, s.allow = buildSet(deny), buildSet(allow)
+		if old := e.snap.Load(); slices.Equal(old.hashed, s.hashed) {
+			s.deny, s.allow = old.deny, old.allow // same lists: a rule, the pause...
+		} else {
+			var deny, allow []pair
+			for i, l := range s.hashed {
+				for _, k := range l.deny {
+					deny = append(deny, pair{k, uint16(i)})
+				}
+				for _, k := range l.allow {
+					allow = append(allow, pair{k, uint16(i)})
+				}
+			}
+			s.deny, s.allow = buildSet(deny), buildSet(allow)
+		}
 		s.lists = len(c.Lists)
 		s.domains = len(s.deny.keys) + len(s.manualDeny)
 	}

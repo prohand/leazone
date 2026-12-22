@@ -150,7 +150,7 @@ const savedShape = (c: ChannelForm) => JSON.stringify({ ...c, key: "" })
 export function NotificationsTab() {
   const q = useQuery({ queryKey: qk.notifications, queryFn: () => api.get("/settings/notifications") })
   if (q.isPending) return <BlockSpinner />
-  if (q.isError) return <LoadError error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+  if (q.isLoadingError) return <LoadError error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
   return <NotificationsForm view={q.data} />
 }
 

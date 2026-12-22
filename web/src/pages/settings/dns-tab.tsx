@@ -93,7 +93,7 @@ function DnsStatusCard() {
       <CardContent className="space-y-6">
         {status.isPending ? (
           <BlockSpinner />
-        ) : status.isError ? (
+        ) : status.isLoadingError ? (
           <LoadError error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
         ) : (
           <>

@@ -21,6 +21,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CopyButton } from "@/components/copy-button"
 import { LeaseStateBadge } from "@/components/dhcp"
 import { EmptyState } from "@/components/empty-state"
+import { LoadError } from "@/components/form-field"
 import { PageHeader } from "@/components/page-header"
 import { BlockSpinner } from "@/components/spinner"
 import { Badge } from "@/components/ui/badge"
@@ -40,6 +41,7 @@ import { DeviceDialog, RandomMacBadge, TagList } from "@/pages/devices/device-di
 import { WakeButton } from "./wake-button"
 
 const DNS_SAMPLE = 200
+const POLL = 15_000
 
 export default function ClientPage() {
   const { id = "" } = useParams()
@@ -49,14 +51,21 @@ export default function ClientPage() {
   const perms = usePermissions()
   const modules = useModules()
 
-  const leases = useQuery({ ...leasesQuery({ all: true }), enabled: key.kind !== "invalid" })
+  // `q` keeps the answer small; it also finds parts of a name, so the exact match stays below.
+  const q = key.kind === "mac" ? key.mac : key.kind === "ip" ? key.ip : undefined
+  const leases = useQuery({ ...leasesQuery({ all: true, q }), enabled: key.kind !== "invalid", refetchInterval: POLL })
   const reservations = useQuery({ ...reservationsQuery(), enabled: key.kind !== "invalid" })
   const logSettings = useQuery(logSettingsQuery)
 
   const mine = React.useMemo(() => clientLeases(leases.data?.items ?? [], key), [leases.data, JSON.stringify(key)])
   const lease: Lease | undefined = mine[0]
-  // DHCPv6 leases: by MAC when it is known, else those of the device that has this address.
-  const leases6 = useQuery({ ...leases6Query({ all: true }), enabled: key.kind !== "invalid" })
+  // DHCPv6 leases: by MAC when it is known, else those of the device that has this
+  // address (all the leases are then needed to find its other ones).
+  const leases6 = useQuery({
+    ...leases6Query({ all: true, q: key.kind === "mac" ? key.mac : undefined }),
+    enabled: key.kind !== "invalid",
+    refetchInterval: POLL,
+  })
   const all6 = leases6.data?.items ?? []
   const byIp6 = key.kind === "ip" ? all6.find((l) => l.ip === key.ip) : undefined
   const mac = key.kind === "mac" ? key.mac : lease?.mac || byIp6?.mac || undefined
@@ -141,6 +150,16 @@ export default function ClientPage() {
     )
   }
   if (leases.isPending || leases6.isPending || reservations.isPending) return <BlockSpinner />
+  // Without these lists the page would say "no lease" or offer a reservation that exists.
+  const failed = [leases, leases6, reservations].find((x) => x.isLoadingError)
+  if (failed) {
+    return (
+      <>
+        <PageHeader title={name || mac || ip || "Client"} />
+        <LoadError error={failed.error} onRetry={() => void failed.refetch()} retrying={failed.isFetching} />
+      </>
+    )
+  }
 
   const live = lease && (lease.state === "bound" || lease.state === "offered")
   const dnsItems = dns.data?.items ?? []

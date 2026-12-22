@@ -139,6 +139,8 @@ export const clusterPages: Record<string, string> = {
   "autre nœud": "other node",
   " (ici)": " (here)",
   "jamais vu": "never seen",
+  "injoignable": "unreachable",
+  "État du {d}, peut-être dépassé : la dernière actualisation a échoué.": "State from {d}, possibly out of date: the last refresh failed.",
   " · tient l'IP virtuelle": " · holds the virtual IP",
   "IP virtuelle {ip}": "Virtual IP {ip}",
   "Schéma du cluster": "Cluster diagram",

@@ -81,6 +81,8 @@ export type LeaseFilters = {
   vlan?: number
   state?: "offered" | "bound" | "released" | "expired" | "declined"
   all?: boolean
+  /** Part of an address, a name... (server side) */
+  q?: string
 }
 
 export const sessionQuery = queryOptions({
@@ -156,7 +158,7 @@ export const leases6Query = (f: Omit<LeaseFilters, "vlan">) =>
     queryKey: qk.leases6(f),
     queryFn: () =>
       api.get("/dhcp/v6/leases", {
-        query: { scope: f.scope, state: f.state === "offered" ? undefined : f.state, all: f.all ? true : undefined },
+        query: { scope: f.scope, state: f.state === "offered" ? undefined : f.state, all: f.all ? true : undefined, q: f.q },
       }),
     refetchInterval: 5000,
   })
@@ -280,7 +282,7 @@ export const leasesQuery = (f: LeaseFilters) =>
     queryKey: qk.leases(f),
     queryFn: () =>
       api.get("/dhcp/leases", {
-        query: { scope: f.scope, vlan: f.vlan, state: f.state, all: f.all ? true : undefined },
+        query: { scope: f.scope, vlan: f.vlan, state: f.state, all: f.all ? true : undefined, q: f.q },
       }),
     // "Real time" view: clients come and go.
     refetchInterval: 5_000,

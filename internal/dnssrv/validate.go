@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -59,12 +60,36 @@ type keyEntry struct {
 	st   vstatus
 	why  string
 	exp  time.Time
+	// failed: the keys could not be fetched, which proves nothing.
+	failed bool
+}
+
+// fetchFailTTL is how long a verdict due to records that could not be
+// fetched is kept: enough not to ask again for every query, and no more, as
+// the zone itself is fine.
+const fetchFailTTL = 2 * time.Second
+
+// fetchState notes what went wrong with the queries of one validation.
+type fetchState struct {
+	failed bool // the upstreams failed
+	local  bool // nothing was asked: too many queries running here
+}
+
+type fetchStateKey struct{}
+
+func fetchStateOf(ctx context.Context) *fetchState {
+	if s, ok := ctx.Value(fetchStateKey{}).(*fetchState); ok {
+		return s
+	}
+	return &fetchState{}
 }
 
 type validator struct {
 	anchors []*dns.DS // all for the same owner (the root, or a test zone)
 	query   func(ctx context.Context, name string, qtype uint16) (*dns.Msg, error)
 	now     func() time.Time
+	// distrust is told of a question whose answer is bogus (nil: nobody).
+	distrust func(q dns.Question)
 
 	mu   sync.Mutex
 	keys map[string]keyEntry
@@ -79,6 +104,33 @@ type memoEntry struct {
 
 func newValidator(anchors []*dns.DS, query func(context.Context, string, uint16) (*dns.Msg, error)) *validator {
 	return &validator{anchors: anchors, query: query, now: time.Now, keys: map[string]keyEntry{}, memo: map[string]memoEntry{}}
+}
+
+// fetch asks for the DS or DNSKEY set of a zone. A failure of the upstreams
+// (SERVFAIL...) is an error, noted in the state of ctx: it does not make the
+// zone bogus.
+func (v *validator) fetch(ctx context.Context, name string, qtype uint16) (*dns.Msg, error) {
+	r, err := v.query(ctx, name, qtype)
+	if err == nil && r.Rcode != dns.RcodeSuccess && r.Rcode != dns.RcodeNameError {
+		err = fmt.Errorf("réponse %s", dns.RcodeToString[r.Rcode])
+	}
+	if err != nil {
+		s := fetchStateOf(ctx)
+		if errors.Is(err, errBusy) || errors.Is(err, errLimited) {
+			s.local = true
+		} else {
+			s.failed = true
+		}
+		return nil, err
+	}
+	return r, nil
+}
+
+// refused tells that the answer to name/qtype is bogus.
+func (v *validator) refused(name string, qtype, qclass uint16) {
+	if v.distrust != nil {
+		v.distrust(dns.Question{Name: dns.Fqdn(name), Qtype: qtype, Qclass: qclass})
+	}
 }
 
 // ParseAnchors parses DS records in presentation format.
@@ -213,23 +265,31 @@ func (v *validator) signerOK(signer, name string, strict bool) bool {
 // trustedKeys returns the validated DNSKEY set of a zone.
 func (v *validator) trustedKeys(ctx context.Context, zone string) ([]*dns.DNSKEY, vstatus, string) {
 	zone = strings.ToLower(dns.Fqdn(zone))
+	state := fetchStateOf(ctx)
 	v.mu.Lock()
 	if e, ok := v.keys[zone]; ok && v.now().Before(e.exp) {
 		v.mu.Unlock()
+		state.failed = state.failed || e.failed
 		return e.keys, e.st, e.why
 	}
 	v.mu.Unlock()
 	keys, st, why := v.fetchKeys(ctx, zone)
 	ttl := 10 * time.Minute
+	failed := st == vBogus && state.failed
 	if st == vBogus {
-		ttl = time.Minute
+		if ttl = time.Minute; failed {
+			ttl = fetchFailTTL
+		} else if !state.local {
+			v.refused(zone, dns.TypeDS, dns.ClassINET)
+			v.refused(zone, dns.TypeDNSKEY, dns.ClassINET)
+		}
 	}
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && !(st == vBogus && state.local) {
 		v.mu.Lock()
 		if len(v.keys) > 10000 {
 			v.keys = map[string]keyEntry{}
 		}
-		v.keys[zone] = keyEntry{keys, st, why, v.now().Add(ttl)}
+		v.keys[zone] = keyEntry{keys, st, why, v.now().Add(ttl), failed}
 		v.mu.Unlock()
 	}
 	return keys, st, why
@@ -243,7 +303,7 @@ func (v *validator) fetchKeys(ctx context.Context, zone string) ([]*dns.DNSKEY, 
 	case !dns.IsSubDomain(v.anchorZone(), zone):
 		return nil, vInsecure, "hors de l'ancre de confiance"
 	default:
-		r, err := v.query(ctx, zone, dns.TypeDS)
+		r, err := v.fetch(ctx, zone, dns.TypeDS)
 		if err != nil {
 			return nil, vBogus, "DS de " + zone + " : " + err.Error()
 		}
@@ -294,7 +354,7 @@ func (v *validator) fetchKeys(ctx context.Context, zone string) ([]*dns.DNSKEY, 
 	if !usable {
 		return nil, vInsecure, "algorithme non pris en charge pour " + zone
 	}
-	r, err := v.query(ctx, zone, dns.TypeDNSKEY)
+	r, err := v.fetch(ctx, zone, dns.TypeDNSKEY)
 	if err != nil {
 		return nil, vBogus, "DNSKEY de " + zone + " : " + err.Error()
 	}
@@ -343,7 +403,7 @@ func (v *validator) zoneStatus(ctx context.Context, name string) (vstatus, strin
 	skip := dns.CountLabel(anchor)
 	for i := len(labels) - skip - 1; i >= 0; i-- {
 		a := dns.Fqdn(strings.Join(labels[i:], "."))
-		r, err := v.query(ctx, a, dns.TypeDS)
+		r, err := v.fetch(ctx, a, dns.TypeDS)
 		if err != nil {
 			return vBogus, "DS de " + a + " : " + err.Error()
 		}
@@ -361,6 +421,9 @@ func (v *validator) zoneStatus(ctx context.Context, name string) (vstatus, strin
 		}
 		neg := v.negative(ctx, a, dns.TypeDS, r)
 		if neg.st != vSecure {
+			if s := fetchStateOf(ctx); neg.st == vBogus && !s.failed && !s.local {
+				v.refused(a, dns.TypeDS, dns.ClassINET)
+			}
 			return neg.st, neg.why
 		}
 		if neg.cut || neg.optOut {
@@ -849,13 +912,23 @@ func (v *validator) checkCached(ctx context.Context, q dns.Question, m *dns.Msg)
 	if ok && now.Before(e.exp) {
 		return e.st, e.why
 	}
+	state := &fetchState{}
+	ctx = context.WithValue(ctx, fetchStateKey{}, state)
 	st, why := v.check(ctx, q.Name, q.Qtype, m)
+	if st == vBogus && state.local {
+		return st, why // too many queries here: nothing to remember
+	}
 	ttl := uint32(300)
 	for _, rr := range append(append([]dns.RR{}, m.Answer...), m.Ns...) {
 		ttl = min(ttl, rr.Header().Ttl)
 	}
 	if st == vBogus {
-		ttl = min(ttl, 30)
+		if state.failed {
+			ttl = min(ttl, uint32(fetchFailTTL/time.Second))
+		} else {
+			ttl = min(ttl, uint32(bogusTTL/time.Second))
+			v.refused(q.Name, q.Qtype, q.Qclass)
+		}
 	}
 	if ctx.Err() == nil && ttl > 0 {
 		v.mu.Lock()

@@ -257,10 +257,9 @@ func (s *Server) serve(pc *ipv6.PacketConn) {
 }
 
 // info returns what to give to a client that asked on the interface ifIndex.
-func (s *Server) info(ifIndex int) (Info, dhcpv6.DUID, bool) {
+func (s *Server) info(ifIndex int) (Info, dhcpv6.DUID) {
 	s.mu.Lock()
 	cfg, duid := s.cfg, s.duid
-	served := s.present[ifIndex]
 	s.mu.Unlock()
 	inf := Info{Domains: cfg.Domains, Refresh: time.Duration(cfg.RefreshHours) * time.Hour}
 	for _, d := range cfg.DNSServers {
@@ -269,7 +268,14 @@ func (s *Server) info(ifIndex int) (Info, dhcpv6.DUID, bool) {
 	if len(inf.DNS) == 0 {
 		inf.DNS = ownAddresses(ifIndex)
 	}
-	return inf, duid, served
+	return inf, duid
+}
+
+// serves reports whether the clients of an interface are answered.
+func (s *Server) serves(ifIndex int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.present[ifIndex]
 }
 
 // ownAddresses: global or ULA IPv6 addresses of this node on an interface.
@@ -301,19 +307,21 @@ func (s *Server) handle(pc *ipv6.PacketConn, data []byte, cm *ipv6.ControlMessag
 	// A client's packet must arrive on a served interface; a relay may
 	// reach this node on any of them.
 	relayed := len(data) > 0 && dhcpv6.MessageType(data[0]) == dhcpv6.MessageTypeRelayForward
-	limit := s.limit
+	limit, from := s.limit, ua.IP.String()
 	if relayed {
 		limit = s.relayLimit
-	}
-	if !limit.Allow(ua.IP.String()) {
+		if s.Engine != nil && !s.Engine.relayAllowed(addrOf(ua)) {
+			from = "" // one share for all: forged ones do not take the place of our relays
+		}
+	} else if !s.serves(cm.IfIndex) {
 		s.ignored.Add(1)
 		return
 	}
-	inf, duid, served := s.info(cm.IfIndex)
-	if !served && !relayed {
+	if !limit.Allow(from) {
 		s.ignored.Add(1)
 		return
 	}
+	inf, duid := s.info(cm.IfIndex)
 	s.last.Store(time.Now().UnixMilli())
 	pkt, err := dhcpv6.FromBytes(data)
 	if err != nil {

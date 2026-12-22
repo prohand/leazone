@@ -59,6 +59,12 @@ export function isCidr(v: string): boolean {
 /** A single address or a network, as the server's ParsePrefixOrAddr accepts. */
 export const isIPOrCidr = (v: string) => isIP(v) || isCidr(v)
 
+/** A domain name the server accepts (dnsconf.checkHostname), with or without the final dot. */
+export function isDomainName(v: string): boolean {
+  const name = v.replace(/\.$/, "")
+  return name.length <= 253 && name.split(".").every((l) => l.length <= 63 && /^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?$/i.test(l))
+}
+
 /** Port typed in a form: 0 when empty (default port), null when it is not a port. */
 export function parsePort(v: string): number | null {
   const s = v.trim()

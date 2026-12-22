@@ -36,7 +36,7 @@ function toForm(s: GeneralSettings): Form {
 export function GeneralTab() {
   const settings = useQuery(generalSettingsQuery)
   if (settings.isPending) return <BlockSpinner />
-  if (settings.isError) return <LoadError error={settings.error} onRetry={() => void settings.refetch()} retrying={settings.isFetching} />
+  if (settings.isLoadingError) return <LoadError error={settings.error} onRetry={() => void settings.refetch()} retrying={settings.isFetching} />
   return (
     <div className="space-y-6">
       <SharedCard settings={settings.data} />

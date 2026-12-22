@@ -16,7 +16,7 @@ export const keyStateLabel: Record<DnssecKeyState, string> = {
   published: t("publiée"),
   active: t("active"),
   retired: t("retirée"),
-  "ds-pending": "DS en attente",
+  "ds-pending": t("DS en attente"),
 }
 
 export const keyStateClass: Record<DnssecKeyState, string> = {

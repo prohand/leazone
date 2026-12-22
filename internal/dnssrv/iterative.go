@@ -7,8 +7,10 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/miekg/dns"
@@ -35,6 +37,7 @@ const (
 	maxReferrals    = 24
 	maxCNAMEHops    = 10
 	maxNSDepth      = 4 // name server address lookups inside a lookup
+	maxNSRetries    = 2 // name servers given up for others of the same zone
 	maxIterQueries  = 80
 	maxCuts         = 20000
 	minCutTTL       = 60 * time.Second
@@ -101,9 +104,38 @@ func (it *iterator) flush() {
 	it.mu.Unlock()
 }
 
-// run is the budget of one resolution.
+// forget drops the zone cuts at, above and below a name.
+func (it *iterator) forget(name string) {
+	name = strings.ToLower(dns.Fqdn(name))
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	for z := range it.cuts {
+		if dns.IsSubDomain(z, name) || dns.IsSubDomain(name, z) {
+			delete(it.cuts, z)
+		}
+	}
+}
+
+// run is the budget of one resolution, and the servers that failed in it.
 type run struct {
 	queries int
+	dead    map[zoneServer]bool
+}
+
+type zoneServer struct {
+	zone string
+	addr netip.Addr
+}
+
+// alive leaves out the servers that already failed for zone.
+func (b *run) alive(zone string, addrs []netip.Addr) []netip.Addr {
+	var out []netip.Addr
+	for _, a := range addrs {
+		if !b.dead[zoneServer{zone, a}] {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // resolve answers q (one question) like a forwarder would: answer, or
@@ -115,7 +147,7 @@ func (it *iterator) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 	if o := q.IsEdns0(); o != nil {
 		do = o.Do()
 	}
-	r, err := it.lookup(ctx, &run{queries: maxIterQueries}, q.Question[0], do, 0)
+	r, err := it.lookup(ctx, &run{queries: maxIterQueries, dead: map[zoneServer]bool{}}, q.Question[0], do, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -190,14 +222,26 @@ func chainEnd(answer []dns.RR, name string, qtype uint16) string {
 }
 
 // query resolves one name (no CNAME chasing) by following the referrals
-// from the closest known zone cut.
+// from the closest known zone cut. When the servers of a zone all fail, its
+// parent is asked again: the zone may have moved, or have other servers than
+// those kept.
 func (it *iterator) query(ctx context.Context, b *run, q dns.Question, do bool, depth int) (*dns.Msg, error) {
 	q.Name = dns.Fqdn(strings.ToLower(q.Name))
 	zone, servers := it.closest(q.Name, q.Qtype == dns.TypeDS)
+	var failed error // the first servers given up
+	retries := 0
 	for step := 0; step < maxReferrals; step++ {
 		r, err := it.ask(ctx, b, zone, servers, q, do)
 		if err != nil {
-			return nil, err
+			if failed == nil {
+				failed = err
+			}
+			if zone == "." || retries >= maxNSRetries || ctx.Err() != nil {
+				return nil, failed
+			}
+			retries++
+			zone, servers = it.closest(parent(zone), false)
+			continue
 		}
 		extra := r.Extra
 		r.Answer = inZone(r.Answer, zone)
@@ -211,8 +255,17 @@ func (it *iterator) query(ctx context.Context, b *run, q dns.Question, do bool, 
 			return r, nil // NODATA
 		}
 		addrs := glue(extra, zone, nsNames)
-		if len(addrs) == 0 {
-			if addrs, err = it.nsAddresses(ctx, b, nsNames, do, depth); err != nil {
+		if alive := b.alive(child, addrs); len(alive) > 0 {
+			addrs = alive
+		} else {
+			if len(addrs) > 0 {
+				// Those with glue all failed: only the others may help.
+				nsNames = slices.DeleteFunc(nsNames, func(n string) bool { return dns.IsSubDomain(zone, n) })
+			}
+			if addrs, err = it.nsAddresses(ctx, b, child, nsNames, do, depth); err != nil {
+				if failed != nil {
+					err = failed
+				}
 				return nil, err
 			}
 		}
@@ -273,8 +326,9 @@ func glue(extra []dns.RR, zone string, names []string) []netip.Addr {
 }
 
 // nsAddresses resolves the addresses of the name servers of a delegation
-// that came without usable glue, stopping at the first one that has some.
-func (it *iterator) nsAddresses(ctx context.Context, b *run, names []string, do bool, depth int) ([]netip.Addr, error) {
+// of child that came without usable glue, stopping at the first one that has
+// some not known to fail.
+func (it *iterator) nsAddresses(ctx context.Context, b *run, child string, names []string, do bool, depth int) ([]netip.Addr, error) {
 	if depth >= maxNSDepth {
 		return nil, errors.New("trop de serveurs de noms imbriqués")
 	}
@@ -292,7 +346,7 @@ func (it *iterator) nsAddresses(ctx context.Context, b *run, names []string, do 
 			}
 			out = append(out, addresses(r.Answer, "")...)
 		}
-		if len(out) > 0 {
+		if out = b.alive(child, out); len(out) > 0 {
 			return out, nil
 		}
 	}
@@ -383,7 +437,7 @@ func shuffled[T any](list []T) []T {
 // gives a usable answer.
 func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []netip.Addr, q dns.Question, do bool) (*dns.Msg, error) {
 	var v4, v6 []netip.Addr
-	for _, a := range servers {
+	for _, a := range b.alive(zone, servers) {
 		if a.Is4() {
 			v4 = append(v4, a)
 		} else {
@@ -392,8 +446,9 @@ func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []neti
 	}
 	order := append(shuffled(v4), shuffled(v6)...)
 	var lastErr error
-	for i, a := range order {
-		if i >= iterServerTries {
+	tries := 0
+	for _, a := range order {
+		if tries >= iterServerTries {
 			break
 		}
 		if ctx.Err() != nil {
@@ -403,6 +458,8 @@ func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []neti
 			return nil, errors.New("trop de requêtes pour un seul nom")
 		}
 		b.queries--
+		tries++
+		b.dead[zoneServer{zone, a}] = true // until it gives a usable answer
 		m := new(dns.Msg)
 		m.SetQuestion(q.Name, q.Qtype)
 		m.Question[0].Qclass = q.Qclass
@@ -413,6 +470,12 @@ func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []neti
 		cancel()
 		if err != nil {
 			lastErr = fmt.Errorf("%s : %s", a, humanError(err))
+			if errors.Is(err, syscall.ENETUNREACH) {
+				// Nothing was sent (host without IPv4): not a try, or the
+				// IPv6 servers would never have theirs.
+				b.queries++
+				tries--
+			}
 			continue
 		}
 		if r.Id != m.Id || len(r.Question) != 1 || !strings.EqualFold(r.Question[0].Name, q.Name) || r.Question[0].Qtype != q.Qtype {
@@ -427,6 +490,7 @@ func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []neti
 			lastErr = fmt.Errorf("%s : ce serveur ne sert pas la zone", a)
 			continue
 		}
+		delete(b.dead, zoneServer{zone, a})
 		return r, nil
 	}
 	if lastErr == nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -155,5 +156,49 @@ func TestZoneAdminEmail(t *testing.T) {
 	z := &Zone{Name: "ex.lan", SOA: SOA{AdminEmail: "john.doe@Example.com"}}
 	if got := SOARecord(z).Mbox; got != `john\.doe.example.com.` {
 		t.Errorf("mbox %s", got)
+	}
+}
+
+// AllRecords gives the engine the records of each zone, as Records does but
+// for the two fields made for the screens.
+func TestAllRecordsByZone(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	ttl := uint32(60)
+	var zones []*Zone
+	for _, n := range []string{"a.lan", "b.lan", "empty.lan"} {
+		z, err := s.CreateZone(ctx, ZoneInput{Name: n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		zones = append(zones, z)
+	}
+	for i := range 6 {
+		in := RecordInput{Name: fmt.Sprintf("h%d", i), Type: "A", TTL: &ttl, Data: RecordData{IP: fmt.Sprintf("192.0.2.%d", i)}}
+		if _, err := s.CreateRecord(ctx, zones[i%2].ID, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := s.AllRecords(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, z := range zones {
+		want, err := s.Records(ctx, z.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := all[z.ID]
+		slices.SortFunc(got, func(a, b *Record) int { return strings.Compare(a.Name, b.Name) })
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d records, want %d", z.Name, len(got), len(want))
+		}
+		for i, r := range got {
+			w := *want[i]
+			w.FQDN, w.Value = "", ""
+			if !reflect.DeepEqual(*r, w) {
+				t.Errorf("%s: %+v, want %+v", z.Name, *r, w)
+			}
+		}
 	}
 }

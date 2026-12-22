@@ -102,19 +102,27 @@ func (t *table) historySQL(old, new bool) string {
 		nowMs, t.name, p, t.pk, before, after, cond)
 }
 
-// acceptHistory tells whether a history entry sent by the peer is kept. The
+// acceptHistory returns the test of the history entries sent by the peer. The
 // primary refuses the entries that are not part of its own history: changes
 // lost by a former primary, or made on a node before it joined.
-func (s *Store) acceptHistory(ctx context.Context, tx *sql.Tx, row map[string]any) (bool, error) {
+func (s *Store) acceptHistory(ctx context.Context, tx *sql.Tx) (func(row map[string]any) bool, error) {
 	var primary bool
-	if err := tx.QueryRowContext(ctx, `SELECT record = 1 FROM repl_state WHERE id = 1`).Scan(&primary); err != nil || !primary {
-		return err == nil, err
+	if err := tx.QueryRowContext(ctx, `SELECT record = 1 FROM repl_state WHERE id = 1`).Scan(&primary); err != nil {
+		return nil, err
 	}
-	epoch, _ := intOf(row["epoch"])
-	pos, _ := intOf(row["pos"])
-	node, _ := row["node_id"].(string)
+	if !primary {
+		return func(map[string]any) bool { return true }, nil
+	}
 	l, err := s.Lineage(ctx, tx)
-	return err == nil && l.Has(uint64(epoch), uint64(pos), node), err
+	if err != nil {
+		return nil, err
+	}
+	return func(row map[string]any) bool {
+		epoch, _ := intOf(row["epoch"])
+		pos, _ := intOf(row["pos"])
+		node, _ := row["node_id"].(string)
+		return l.Has(uint64(epoch), uint64(pos), node)
+	}, nil
 }
 
 // Lineage tells which changes belong to the history of the configuration.

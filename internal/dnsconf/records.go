@@ -282,6 +282,15 @@ func (s *Store) Records(ctx context.Context, zoneID string) ([]*Record, error) {
 }
 
 func (s *Store) queryRecords(ctx context.Context, z *Zone, where string, args ...any) ([]*Record, error) {
+	out, err := s.scanRecords(ctx, where, args...)
+	for _, r := range out {
+		s.fill(r, z.Name, z.TTL)
+	}
+	return out, err
+}
+
+// scanRecords reads records without FQDN and Value (see fill).
+func (s *Store) scanRecords(ctx context.Context, where string, args ...any) ([]*Record, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, zone_id, name, type, ttl, data, source, view_id, created_at, updated_at FROM records `+where, args...)
 	if err != nil {
 		return nil, err
@@ -304,7 +313,6 @@ func (s *Store) queryRecords(ctx context.Context, z *Zone, where string, args ..
 			return nil, err
 		}
 		r.CreatedAt, r.UpdatedAt = time.UnixMilli(c), time.UnixMilli(u)
-		s.fill(&r, z.Name, z.TTL)
 		out = append(out, &r)
 	}
 	return out, rows.Err()
@@ -884,19 +892,16 @@ func SOARecord(z *Zone) *dns.SOA {
 	}
 }
 
-// AllRecords returns every record grouped by zone id (used by the DNS engine).
+// AllRecords returns every record grouped by zone id, without FQDN and Value:
+// it is for the DNS engine, which reads them all at each reload.
 func (s *Store) AllRecords(ctx context.Context) (map[string][]*Record, error) {
-	zones, err := s.Zones(ctx)
+	recs, err := s.scanRecords(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	out := map[string][]*Record{}
-	for _, z := range zones {
-		recs, err := s.queryRecords(ctx, z, `WHERE zone_id = ?`, z.ID)
-		if err != nil {
-			return nil, err
-		}
-		out[z.ID] = recs
+	for _, r := range recs {
+		out[r.ZoneID] = append(out[r.ZoneID], r)
 	}
 	return out, nil
 }

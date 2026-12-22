@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -197,6 +198,33 @@ func (e *Engine) acquireRecursion(client netip.Addr) (release func(), ok bool) {
 	}, true
 }
 
+// recursionSlot is the slot of one client query. It is only taken when an
+// upstream is needed: the answers of the cache are given even to a client that
+// has too many queries waiting.
+type recursionSlot struct {
+	client  netip.Addr
+	release func() // nil = not taken
+}
+
+type recursionSlotKey struct{}
+
+// takeSlot takes the slot of the query of ctx, once for all its lookups.
+func (e *Engine) takeSlot(ctx context.Context) bool {
+	s, _ := ctx.Value(recursionSlotKey{}).(*recursionSlot)
+	if s == nil || s.release != nil {
+		return true
+	}
+	release, ok := e.acquireRecursion(s.client)
+	s.release = release
+	return ok
+}
+
+func (s *recursionSlot) giveBack() {
+	if s.release != nil {
+		s.release()
+	}
+}
+
 // New creates an engine listening on the given port (53 in production).
 func New(log *slog.Logger, port int) *Engine {
 	e := &Engine{log: log, port: port, cache: newCache(), iter: newIterator(), listeners: map[string]*listener{}, sigs: newSigCache(),
@@ -274,20 +302,23 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 		e.iter.flush()
 	}
 	// Answers of the previous upstreams do not outlive a change.
-	if old.recursive != st.Recursive {
-		e.cache.flush("")
-	} else {
-		for _, d := range changedDomains(old.fwd, e.st.Load().fwd) {
-			e.cache.flush(d)
-		}
+	changed := []string{""}
+	if old.recursive == st.Recursive {
+		changed = changedDomains(old.fwd, e.st.Load().fwd)
 	}
-	if c != nil && c.Validate {
-		e.validator.Store(newValidator(e.anchors, func(ctx context.Context, name string, qtype uint16) (*dns.Msg, error) {
-			m, _, err := e.forward(ctx, e.st.Load(), dns.Question{Name: name, Qtype: qtype, Qclass: dns.ClassINET}, true, true)
-			return m, err
-		}))
-	} else {
+	for _, d := range changed {
+		e.cache.flush(d)
+	}
+	if c == nil || !c.Validate {
 		e.validator.Store(nil)
+	} else if v := e.validator.Load(); v == nil || len(changed) > 0 || !slices.Equal(v.anchors, e.anchors) {
+		// Otherwise the keys and verdicts already checked are kept.
+		v := newValidator(e.anchors, func(ctx context.Context, name string, qtype uint16) (*dns.Msg, error) {
+			m, _, err := e.forward(ctx, dns.Question{Name: name, Qtype: qtype, Qclass: dns.ClassINET}, true, true)
+			return m, err
+		})
+		v.distrust = func(q dns.Question) { e.cache.distrust(q, true, true) }
+		e.validator.Store(v)
 	}
 }
 
@@ -418,6 +449,9 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	}
 	st := e.st.Load()
 	ctx = withStaleTimer(ctx)
+	slot := &recursionSlot{client: client}
+	ctx = context.WithValue(ctx, recursionSlotKey{}, slot)
+	defer slot.giveBack()
 	zones := st.zonesFor(client)
 
 	// 1. Local zones answer everyone. A delegation inside a local zone is
@@ -444,16 +478,12 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		// A local CNAME points outside: resolve the target like a recursive
 		// query (ad blocking, DNSSEC validation).
 		target := dns.Question{Name: res.cnameOut, Qtype: q.Qtype, Qclass: q.Qclass}
-		release, ok := e.acquireRecursion(client)
-		if !ok {
-			e.limited.Add(1)
-			m.Authoritative = false
-			return finish(SourceLocal) // the local part of the chain only
-		}
-		defer release()
 		up, _, src, x, err := e.recurse(ctx, st, m, q, target, r.CheckingDisabled, do, client, local, false)
 		ede = x
 		m.Authoritative = false
+		if errors.Is(err, errLimited) {
+			return finish(SourceLocal) // the local part of the chain only
+		}
 		if err != nil {
 			// The target could not be resolved: the chain is incomplete.
 			e.failed.Add(1)
@@ -478,17 +508,12 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	}
 
 	// 3. Ad blocking, cache or forwarders, DNSSEC validation.
-	release, ok := e.acquireRecursion(client)
-	if !ok {
-		e.limited.Add(1)
-		m.Rcode = dns.RcodeServerFailure
-		return finish(SourceError)
-	}
-	defer release()
 	up, secure, src, x, err := e.recurse(ctx, st, m, q, q, r.CheckingDisabled, do, client, local, true)
 	ede = x
 	if err != nil {
-		e.failed.Add(1)
+		if !errors.Is(err, errLimited) { // counted apart
+			e.failed.Add(1)
+		}
 		m.Rcode = dns.RcodeServerFailure
 		return finish(SourceError)
 	}
@@ -543,7 +568,7 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 	if v != nil {
 		cd = true // get the signed data even if the forwarder finds it bogus
 	}
-	up, src, err = e.forward(ctx, st, q, do || v != nil, cd)
+	up, src, err = e.forward(ctx, q, do || v != nil, cd)
 	if err != nil {
 		return nil, false, SourceError, nil, err
 	}
@@ -638,6 +663,10 @@ func staleTimer(ctx context.Context) time.Duration {
 // errBusy is returned when too many resolutions are running.
 var errBusy = errors.New("trop de résolutions en cours")
 
+// errLimited is returned when the client, or all of them, have too many
+// recursive queries waiting.
+var errLimited = errors.New("trop de requêtes récursives en attente")
+
 // unusable reports an upstream answer that an expired one may replace: a
 // SERVFAIL, except when the upstream says that DNSSEC validation failed
 // (extended errors 5 to 12, RFC 8914): that name must fail.
@@ -659,8 +688,12 @@ func unusable(r *dns.Msg) bool {
 // forward answers from the cache or the upstreams, merging identical
 // concurrent queries. When the upstreams fail or are slow, an expired cache
 // entry is the answer (SourceStale).
-func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd bool) (*dns.Msg, string, error) {
+func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns.Msg, string, error) {
 	q.Name = dns.Fqdn(q.Name)
+	// In this order: Load changes the upstreams, then flushes the cache. An
+	// answer of the previous ones is never kept.
+	gen := e.cache.generation()
+	st := e.st.Load()
 	if m := e.cache.get(q, do, cd); m != nil {
 		return m, SourceCache, nil
 	}
@@ -668,7 +701,14 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 	if stale != nil && wait {
 		return stale, SourceStale, nil
 	}
-	key := cacheKey(q, do, cd)
+	if !e.takeSlot(ctx) {
+		if stale != nil {
+			return stale, SourceStale, nil
+		}
+		e.limited.Add(1)
+		return nil, "", errLimited
+	}
+	key := cacheKey(q, do, cd) + "|" + strconv.FormatUint(gen, 10)
 	// The shared call serves every merged caller: it must not stop when
 	// the first one goes away (an API request cancelled), so it runs on a
 	// context detached from the caller's cancellation (resolve bounds it
@@ -704,7 +744,7 @@ func (e *Engine) forward(ctx context.Context, st *state, q dns.Question, do, cd 
 		if unusable(r) {
 			e.cache.refreshFailed(q, do, cd)
 		}
-		e.cache.set(q, do, cd, r)
+		e.cache.setIf(gen, q, do, cd, r)
 		return r, nil
 	})
 	var timeout <-chan time.Time // never without an expired answer
@@ -810,6 +850,8 @@ func (e *Engine) FlushCache(name string) int {
 	}
 	if name == "" {
 		e.iter.flush()
+	} else {
+		e.iter.forget(name)
 	}
 	return e.cache.flush(name)
 }

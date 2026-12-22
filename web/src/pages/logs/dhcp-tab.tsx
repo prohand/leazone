@@ -128,7 +128,7 @@ export function DhcpTab() {
         </Table>
       </div>
 
-      <LoadMore hasMore={!!logs.hasNextPage} loading={logs.isFetchingNextPage} onLoad={loadMore} auto count={rows.length} />
+      <LoadMore hasMore={!!logs.hasNextPage} loading={logs.isFetchingNextPage} onLoad={loadMore} auto count={rows.length} error={logs.isFetchNextPageError && logs.error} />
     </div>
   )
 }

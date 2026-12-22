@@ -55,8 +55,8 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
   switch (k) {
     case "ip":
       return type === "A"
-        ? { label: "Adresse IPv4", placeholder: "192.168.1.10" }
-        : { label: "Adresse IPv6", placeholder: "fd00::10" }
+        ? { label: t("Adresse IPv4"), placeholder: "192.168.1.10" }
+        : { label: t("Adresse IPv6"), placeholder: "fd00::10" }
     case "target":
       if (type === "HTTPS" || type === "SVCB")
         return {

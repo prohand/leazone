@@ -1027,6 +1027,13 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 		if err != nil {
 			return err
 		}
+		// Most often nothing is old enough (or a copy sent back, see below):
+		// do not read the whole chain for that.
+		var old bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log WHERE node_id = ? AND (ts < ? OR ts <= ?))`,
+			node, cutoff, a.MaxTS).Scan(&old); err != nil || !old {
+			return err
+		}
 		rs, err := tx.QueryContext(ctx, `SELECT seq, id, ts, prev_hash, hash FROM audit_log WHERE node_id = ? ORDER BY seq`, node)
 		if err != nil {
 			return err

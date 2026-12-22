@@ -128,7 +128,7 @@ export default function ZonesPage() {
     () => all.filter((z) => kind === "all" || (kind === "secondary" ? !!z.copy : (z.kind ?? "primary") === kind)),
     [all, kind],
   )
-  const empty = !list.isPending && !list.isError && !copies.isPending && all.length === 0
+  const empty = !list.isPending && !list.isError && !copies.isPending && !copies.isError && all.length === 0
 
   return (
     <>
@@ -172,9 +172,12 @@ export default function ZonesPage() {
           columns={columns}
           data={data}
           loading={list.isPending}
-          error={list.error}
-          onRetry={() => void list.refetch()}
-          retrying={list.isFetching}
+          error={list.error ?? copies.error}
+          onRetry={() => {
+            void list.refetch()
+            void copies.refetch()
+          }}
+          retrying={list.isFetching || copies.isFetching}
           getRowId={(z) => z.id ?? z.name ?? ""}
           searchPlaceholder={t("Rechercher une zone…")}
           initialSorting={[{ id: "name", desc: false }]}

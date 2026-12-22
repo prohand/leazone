@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isCidr, isIP, isIPOrCidr, isIPv4, isIPv6, parsePort, reverseName, urlHost } from "./net"
+import { isCidr, isDomainName, isIP, isIPOrCidr, isIPv4, isIPv6, parsePort, reverseName, urlHost } from "./net"
 
 describe("adresses", () => {
   it("IPv4", () => {
@@ -40,5 +40,15 @@ describe("port", () => {
     expect(parsePort("587")).toBe(587)
     expect(parsePort("65535")).toBe(65535)
     for (const v of ["5870x", "0", "65536", "1.5", "-1", "1e3"]) expect(parsePort(v), v).toBeNull()
+  })
+})
+
+describe("noms de domaine", () => {
+  it("mêmes règles que dnsconf.checkHostname", () => {
+    for (const ok of ["maison.lan", "Maison.LAN.", "my_lab.lan", "_tcp.a", "a-b.c", "a".repeat(63) + ".lan", "lan"]) expect(isDomainName(ok), ok).toBe(true)
+    for (const ko of ["", ".", "a..b", "a.lan..", "-a.lan", "a-.lan", "é.lan", "a b.lan", "*.lan", "a".repeat(64) + ".lan"]) expect(isDomainName(ko), ko).toBe(false)
+    const long = Array(4).fill("a".repeat(62)).join(".") // 251 characters
+    expect(isDomainName(long + ".b")).toBe(true)
+    expect(isDomainName(long + ".bc")).toBe(false)
   })
 })

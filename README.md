@@ -916,6 +916,9 @@ d'adhésion la contient : ne le partagez pas.
   identifiant client (RFC 3074), environ 50/50. Chaque nœud ne donne de **nouvelles** adresses que dans sa moitié de la plage,
   et chaque bail est envoyé à l'autre nœud **avant** l'accusé de réception au client. Un même bail ne peut donc jamais
   être donné à deux clients, même si les nœuds sont coupés l'un de l'autre.
+- Quand l'autre nœud ne confirme pas, un bail sur une adresse de **sa** moitié n'est pas prolongé : le client garde sa fin
+  actuelle, puis reçoit une autre adresse. Sans témoin en conteneur, un nœud resté seul longtemps ne dispose donc que de
+  sa moitié de la plage : prévoyez-la assez grande.
 - Quand le témoin confirme que l'autre nœud est en panne, le survivant sert tous les clients et toute la plage.
 - Un client qui attend depuis 5 s ou plus (l'autre nœud redémarre, par exemple) est servi par n'importe quel nœud,
   toujours dans la moitié de plage de ce nœud.

@@ -574,7 +574,8 @@ func (s *Server) putSSO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	before, after, err := s.auth.SetSSO(r.Context(), in, s.cfg.Public(), current(r).Session.PublicID)
-	if err != nil {
+	saved := errors.As(err, new(auth.SavedError))
+	if err != nil && !saved {
 		s.fail(w, r, err)
 		return
 	}
@@ -584,6 +585,12 @@ func (s *Server) putSSO(w http.ResponseWriter, r *http.Request) {
 	for k, st := range map[string]auth.SSOSettings{"before": before, "after": after} {
 		st.Secret, st.CAPEM = "", ""
 		details[k] = st
+	}
+	if saved {
+		details["error"] = err.Error()
+		s.record(r, "settings.update", "sso", audit.Failure, details)
+		s.fail(w, r, err)
+		return
 	}
 	s.record(r, "settings.update", "sso", audit.Success, details)
 	v, err := s.ssoView(r)

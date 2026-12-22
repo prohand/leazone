@@ -247,7 +247,7 @@ export function ReservationDialog({
           <Field label={t("Étendue")} htmlFor="rs-scope" error={err("scopeId")}>
             <Select value={form.scopeId} onValueChange={(v) => set({ scopeId: v })}>
               <SelectTrigger id="rs-scope" className="w-full">
-                <SelectValue placeholder={scopes.isPending ? "Chargement…" : t("Choisir une étendue")} />
+                <SelectValue placeholder={scopes.isPending ? t("Chargement…") : t("Choisir une étendue")} />
               </SelectTrigger>
               <SelectContent>
                 {items.map((s) => (

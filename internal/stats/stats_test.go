@@ -2,6 +2,8 @@ package stats
 
 import (
 	"fmt"
+	"math/rand/v2"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -128,5 +130,66 @@ func TestForwarders24hLive(t *testing.T) {
 	// Not stored.
 	if fw := r.Forwarders24h(); len(fw) != 1 || *fw[0].UpPct != 100 {
 		t.Fatalf("stored %+v", fw)
+	}
+}
+
+// The hours already summed for the dashboard give the same summary as a
+// fresh sum, whatever happens to them meanwhile.
+func TestSummaryKeepsPastHours(t *testing.T) {
+	now := time.Date(2026, 5, 4, 12, 30, 0, 0, time.UTC)
+	r := New()
+	r.Now = func() time.Time { return now }
+	rnd := rand.New(rand.NewPCG(1, 2))
+	add := func(at time.Time, k int) {
+		for range k {
+			r.Record(Query{Time: at, Client: fmt.Sprintf("10.0.0.%d", rnd.IntN(40)), Name: fmt.Sprintf("h%d.lan", rnd.IntN(300)),
+				Source: []string{"cache", "blocked", "local"}[rnd.IntN(3)], Failed: rnd.IntN(9) == 0, Type: "A",
+				Rcode: []string{"NOERROR", "NXDOMAIN"}[rnd.IntN(2)], Latency: time.Duration(rnd.IntN(5000)) * time.Microsecond})
+		}
+	}
+	check := func(what string) Summary {
+		t.Helper()
+		got := r.Summary(10)
+		r.past = nil
+		if want := r.Summary(10); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s:\n got %+v\nwant %+v", what, got, want)
+		}
+		return got
+	}
+	for h := range 24 {
+		add(now.Add(-time.Duration(h)*time.Hour), 500)
+	}
+	if s := check("24 hours"); s.Queries24h != 12000 || len(s.TopDomains) != 10 {
+		t.Fatalf("summary: %+v", s)
+	}
+	kept := r.past
+	add(now, 700)
+	if s := check("current hour"); s.Queries24h != 12700 {
+		t.Fatalf("queries: %d", s.Queries24h)
+	}
+	r.past = kept
+	add(now, 1)
+	if r.Summary(10); r.past != kept {
+		t.Fatal("past hours summed again without a change")
+	}
+	add(now.Add(-time.Hour), 50) // late answers
+	check("late queries")
+	now = now.Add(time.Hour)
+	if s := check("next hour"); s.Queries24h != 12251 {
+		t.Fatalf("queries: %d", s.Queries24h)
+	}
+	add(now, 300)
+	check("new hour")
+	r.ForgetNames()
+	if s := check("names forgotten"); len(s.TopDomains) != 0 || s.Queries24h != 12551 {
+		t.Fatalf("after ForgetNames: %+v", s)
+	}
+	h := newHour(now.Add(-23*time.Hour).Unix() / 3600 * 3600)
+	r.hours[(h.Start/3600)%hours] = nil
+	h.Queries, h.Domains["back.lan"] = 5, 5
+	r.Summary(10)
+	r.Restore([]Hour{*h})
+	if s := check("restored hour"); len(s.TopDomains) != 1 {
+		t.Fatalf("restored: %+v", s)
 	}
 }

@@ -56,7 +56,7 @@ export function HistoryCard() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {settings.isError ? (
+          {settings.isLoadingError ? (
             <LoadError error={settings.error} onRetry={() => void settings.refetch()} retrying={settings.isFetching} />
           ) : !form ? (
             <Skeleton className="h-16 w-full" />

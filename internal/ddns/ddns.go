@@ -64,24 +64,38 @@ func (l named) typ() string {
 	return "AAAA"
 }
 
-// Holders returns the Active and Shares functions of a node.
+// EngineHolders returns the Active and Shares functions of a node.
+func EngineHolders(v4 *dhcpsrv.Engine, v6 *dhcp6.Engine) (active func(string) bool, shares func(string, string) bool) {
+	return holders(func(owner string) *dhcpsrv.Lease {
+		scope, key, _ := strings.Cut(owner, "|")
+		return v4.Holder(scope, key)
+	}, func(owner string) *dhcp6.Lease {
+		scope, key, _ := strings.Cut(strings.TrimPrefix(owner, v6Prefix), "|")
+		return v6.Holder(scope, key)
+	})
+}
+
+// Holders is EngineHolders for two lists of leases.
 func Holders(v4 func() []dhcpsrv.Lease, v6 func() []dhcp6.Lease) (active func(string) bool, shares func(string, string) bool) {
-	find4 := func(owner string) *dhcpsrv.Lease {
+	return holders(func(owner string) *dhcpsrv.Lease {
 		for _, l := range v4() {
 			if l.State == dhcpsrv.StateBound && l.Active(time.Now()) && Owner(l.ScopeID, l) == owner {
 				return &l
 			}
 		}
 		return nil
-	}
-	find6 := func(owner string) *dhcp6.Lease {
+	}, func(owner string) *dhcp6.Lease {
 		for _, l := range v6() {
 			if l.State == dhcp6.StateBound && l.Active(time.Now()) && Owner6(l) == owner {
 				return &l
 			}
 		}
 		return nil
-	}
+	})
+}
+
+// holders: find4 and find6 return the bound lease of an owner, nil if none.
+func holders(find4 func(string) *dhcpsrv.Lease, find6 func(string) *dhcp6.Lease) (active func(string) bool, shares func(string, string) bool) {
 	active = func(owner string) bool {
 		if isV6(owner) {
 			return find6(owner) != nil
@@ -131,12 +145,8 @@ func (u *Updater) Bound(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease
 	if sc.DDNSEnabled {
 		x.domain = sc.DDNSDomain
 	}
-	if res, err := u.DHCP.Reservations(ctx, sc.ID); err == nil {
-		for _, r := range res {
-			if r.IP == l.IP.String() {
-				x.reserved = r.Hostname
-			}
-		}
+	if x.domain != "" {
+		x.reserved, _ = u.DHCP.ReservedHostname(ctx, sc.ID, l.IP.String())
 	}
 	return u.bound(ctx, x)
 }
@@ -147,12 +157,8 @@ func (u V6) Bound(ctx context.Context, sc *dhcp6.Scope, l dhcp6.Lease) string {
 	if sc.DDNSEnabled {
 		x.domain = sc.DDNSDomain
 	}
-	if res, err := u.DHCP6.Reservations(ctx, sc.ID); err == nil {
-		for _, r := range res {
-			if r.IP == l.IP.String() {
-				x.reserved = r.Hostname
-			}
-		}
+	if x.domain != "" {
+		x.reserved, _ = u.DHCP6.ReservedHostname(ctx, sc.ID, l.IP.String())
 	}
 	return u.bound(ctx, x)
 }
@@ -289,38 +295,17 @@ type namedRes struct {
 // reservationsNamed lists the reservations with this host name in the
 // scopes, IPv4 and IPv6, that register names in domain.
 func (u *Updater) reservationsNamed(ctx context.Context, domain, host string) []namedRes {
-	same := func(d string) bool {
-		return strings.EqualFold(strings.TrimSuffix(d, "."), strings.TrimSuffix(domain, "."))
-	}
 	var out []namedRes
-	if scopes, err := u.DHCP.Scopes(ctx); err == nil {
-		for _, sc := range scopes {
-			if !same(sc.DDNSDomain) {
-				continue
-			}
-			res, _ := u.DHCP.Reservations(ctx, sc.ID)
-			for _, r := range res {
-				if strings.EqualFold(r.Hostname, host) {
-					out = append(out, namedRes{ip: r.IP, mac: r.MAC})
-				}
-			}
-		}
+	res, _ := u.DHCP.ReservationsNamed(ctx, domain, host)
+	for _, r := range res {
+		out = append(out, namedRes{ip: r.IP, mac: r.MAC})
 	}
 	if u.DHCP6 == nil {
 		return out
 	}
-	if scopes, err := u.DHCP6.Scopes(ctx); err == nil {
-		for _, sc := range scopes {
-			if !same(sc.DDNSDomain) {
-				continue
-			}
-			res, _ := u.DHCP6.Reservations(ctx, sc.ID)
-			for _, r := range res {
-				if strings.EqualFold(r.Hostname, host) {
-					out = append(out, namedRes{v6: true, ip: r.IP, mac: r.MAC})
-				}
-			}
-		}
+	res6, _ := u.DHCP6.ReservationsNamed(ctx, domain, host)
+	for _, r := range res6 {
+		out = append(out, namedRes{v6: true, ip: r.IP, mac: r.MAC})
 	}
 	return out
 }

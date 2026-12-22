@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
 import { usePermissions } from "@/hooks/use-cluster"
+import { followHost } from "@/lib/backup-destination"
 import { fieldError, formError, toastError } from "@/lib/errors"
 import { formatDate, formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
@@ -92,7 +93,7 @@ export function BackupDestinationsCard() {
       <CardContent className="space-y-4">
         {list.isPending ? (
           <Skeleton className="h-16 w-full" />
-        ) : list.isError ? (
+        ) : list.isLoadingError ? (
           <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : (
           <>
@@ -296,7 +297,8 @@ function samePlace(a: Form, b: Form): boolean {
 
 function DestinationDialog({ item, onClose }: { item: BackupDestination | null; onClose: () => void }) {
   const qc = useQueryClient()
-  const [form, setForm] = React.useState<Form>(() => toForm(item))
+  const saved = toForm(item)
+  const [form, setForm] = React.useState<Form>(saved)
 
   const test = useMutation({
     mutationFn: (f: Form) => api.post("/backup/destinations/test", { body: { ...toInput(f), ...(item ? { id: item.id } : {}) } }),
@@ -313,13 +315,13 @@ function DestinationDialog({ item, onClose }: { item: BackupDestination | null; 
     },
   })
   const set = (patch: Partial<Form>) => {
-    setForm((f) => ({ ...f, ...patch }))
+    setForm((f) => followHost({ ...f, ...patch }, f, saved))
     test.reset()
     save.reset()
   }
   const failed = save.error ?? test.error
   const err = (k: string) => fieldError(failed, k)
-  const keep = !!item?.secretSet && samePlace(form, toForm(item))
+  const keep = !!item?.secretSet && samePlace(form, saved)
   const secretHelp = keep ? t("Laissez vide pour garder celui enregistré.") : item ? t("Le serveur ou le compte a changé : à saisir à nouveau.") : undefined
   const result = test.data
   const kind = kinds.find((k) => k.id === form.type)
@@ -591,13 +593,13 @@ function PickerDialog({
     staleTime: 0,
     gcTime: 0,
   })
+  // onPick is given to mutate(): not called when the dialog was closed meanwhile.
   const load = useMutation({
     mutationFn: async (name: string) => {
       const { blob } = await requestFile("get", "/backup/destinations/{id}/files/{name}", { params: { id, name } })
       return { name, size: blob.size, content: await blob.text() }
     },
     meta: { silent: true },
-    onSuccess: onPick,
     onError: (e) => toastError(e, t("Lecture impossible")),
   })
   return (
@@ -623,7 +625,7 @@ function PickerDialog({
         </Field>
         {files.isPending ? (
           <Skeleton className="h-24 w-full" />
-        ) : files.isError ? (
+        ) : files.isLoadingError ? (
           <LoadError error={files.error} onRetry={() => void files.refetch()} retrying={files.isFetching} />
         ) : files.data.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("Aucune sauvegarde de Leazone à cet endroit.")}</p>
@@ -643,7 +645,7 @@ function PickerDialog({
                     {f.name}
                   </p>
                 </div>
-                <Button type="button" size="sm" variant="outline" disabled={load.isPending} aria-label={t("Choisir {name}", { name: f.name })} onClick={() => load.mutate(f.name)}>
+                <Button type="button" size="sm" variant="outline" disabled={load.isPending} aria-label={t("Choisir {name}", { name: f.name })} onClick={() => load.mutate(f.name, { onSuccess: onPick })}>
                   {load.isPending && load.variables === f.name && <Loader2 className="animate-spin" />}
                   {t("Choisir")}
                 </Button>

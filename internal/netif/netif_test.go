@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -110,5 +111,36 @@ func TestClosedEventChannel(t *testing.T) {
 	case <-resub:
 	case <-time.After(5 * time.Second):
 		t.Fatal("link events not subscribed again after the channel was closed")
+	}
+}
+
+// Each interface has its own addresses, those the standard library sees.
+func TestListAddresses(t *testing.T) {
+	list, err := List()
+	if err != nil {
+		t.Skipf("netlink unavailable: %v", err)
+	}
+	for _, it := range list {
+		ifi, err := net.InterfaceByIndex(it.Index)
+		if err != nil {
+			continue // gone meanwhile
+		}
+		addrs, err := ifi.Addrs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{}
+		for _, a := range addrs {
+			want[a.String()] = true
+		}
+		for _, a := range it.Addresses {
+			if !want[a.Prefix.String()] {
+				t.Errorf("%s: address %v is not on this interface", it.Name, a.Prefix)
+			}
+			delete(want, a.Prefix.String())
+		}
+		if len(want) != 0 {
+			t.Errorf("%s: missing %v", it.Name, want)
+		}
 	}
 }

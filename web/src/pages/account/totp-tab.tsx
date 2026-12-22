@@ -65,7 +65,7 @@ export function TotpTab() {
       <CardContent>
         {status.isPending ? (
           <BlockSpinner />
-        ) : status.isError ? (
+        ) : status.isLoadingError ? (
           <LoadError error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
         ) : enabled ? (
           <Button variant="outline" onClick={() => setConfirmOff(true)}>

@@ -107,7 +107,7 @@ export function Dhcp6Scopes() {
         )}
       </CardHeader>
       <CardContent>
-        {list.isError ? (
+        {list.isError && !list.data ? (
           <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : items.length === 0 ? (
           <p className="text-sm text-muted-foreground">

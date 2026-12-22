@@ -43,7 +43,7 @@ export function HttpsTab() {
         <CardContent>
           {tls.isPending ? (
             <BlockSpinner />
-          ) : tls.isError ? (
+          ) : tls.isLoadingError ? (
             <LoadError error={tls.error} onRetry={() => void tls.refetch()} retrying={tls.isFetching} />
           ) : (
             <TlsDetails info={tls.data} />

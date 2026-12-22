@@ -214,7 +214,7 @@ export function DnsTab() {
         </Table>
       </div>
 
-      <LoadMore hasMore={clientOk && !!logs.hasNextPage} loading={logs.isFetchingNextPage} onLoad={loadMore} auto={!live} count={rows.length} />
+      <LoadMore hasMore={clientOk && !!logs.hasNextPage} loading={logs.isFetchingNextPage} onLoad={loadMore} auto={!live} count={rows.length} error={logs.isFetchNextPageError && logs.error} />
     </div>
   )
 }

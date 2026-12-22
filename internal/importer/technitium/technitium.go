@@ -251,8 +251,14 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 	}
 	rep.Source = "Technitium DNS Server " + settings.Version
 	if on(o.Zones) || on(o.Forwarders) {
+		// From here on, a failure is a line of the report, like the ones of a
+		// zone or a scope: the rest of the import may be written already.
 		if err := im.zones(ctx, c, rep, on(o.Zones), on(o.Forwarders)); err != nil {
-			return nil, err
+			kind := "zone"
+			if !on(o.Zones) {
+				kind = "forwarder"
+			}
+			rep.add(kind, "liste des zones", "error", err.Error())
 		}
 	}
 	if on(o.Forwarders) {
@@ -260,7 +266,7 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 	}
 	if on(o.DHCP) {
 		if err := im.dhcp(ctx, c, rep); err != nil {
-			return nil, err
+			rep.add("scope", "liste des étendues", "error", err.Error())
 		}
 	}
 	return rep, nil
@@ -488,8 +494,14 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		}
 	}
 	note := ""
+	if skipped > 0 { // lines the parser refused (perrs says which)
+		note = fmt.Sprintf(", %d non pris en charge", skipped)
+		if len(perrs) > 0 {
+			note += " (" + perrs[0] + ")"
+		}
+	}
 	if nOff > 0 {
-		note = fmt.Sprintf(", %d enregistrements désactivés dans Technitium non importés", nOff)
+		note += fmt.Sprintf(", %d enregistrements désactivés dans Technitium non importés", nOff)
 	}
 	if rep.DryRun {
 		rep.add("zone", z.Name, "create", fmt.Sprintf("%d enregistrements", n)+note)
@@ -512,7 +524,7 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		return
 	}
 	detail := fmt.Sprintf("%d enregistrements importés", res.Imported)
-	if res.Skipped+skipped > 1 { // the SOA is always skipped
+	if res.Skipped > 1 { // the SOA is always skipped
 		detail += fmt.Sprintf(", %d ignorés (SOA, types non gérés)", res.Skipped)
 	}
 	rep.add("zone", z.Name, "create", detail+note)

@@ -49,7 +49,13 @@ const maxSeenMACs = 10000
 type tsigState struct {
 	mu   sync.Mutex
 	keys map[string]TSIGKey
-	seen map[string]map[string]int64 // key name -> MAC -> unix time it can be forgotten
+	seen map[string]map[string]seenMAC // by key name and MAC
+}
+
+// seenMAC is a signature already used.
+type seenMAC struct {
+	until   int64 // unix time it can be forgotten
+	running bool  // of an update not answered yet
 }
 
 // SetTSIGKeys replaces the accepted keys. Load applies them to the transfers.
@@ -164,37 +170,48 @@ func (k TSIGKey) Verify(msg []byte, t *dns.TSIG) error {
 // tsigSize is about the size of a signature made with k.
 func tsigSize(k *TSIGKey) int { return len(k.Name) + len(k.Algorithm) + 64 + 32 }
 
-// replayed records a signature and reports whether it was already used.
-func (e *Engine) replayed(key, mac string, now int64) (seen, full bool) {
+// replayed records a signature and reports whether it was already used, and
+// by an update still running (see updateDone).
+func (e *Engine) replayed(key, mac string, now int64, update bool) (seen, running, full bool) {
 	e.tsig.mu.Lock()
 	defer e.tsig.mu.Unlock()
 	if e.tsig.seen == nil {
-		e.tsig.seen = map[string]map[string]int64{}
+		e.tsig.seen = map[string]map[string]seenMAC{}
 	}
 	if _, ok := e.tsig.keys[key]; !ok {
-		return false, true // not a key of ours (the signature check refuses it first)
+		return false, false, true // not a key of ours (the signature check refuses it first)
 	}
 	macs := e.tsig.seen[key]
 	if macs == nil {
-		macs = map[string]int64{}
+		macs = map[string]seenMAC{}
 		e.tsig.seen[key] = macs
 	}
-	if until, ok := macs[mac]; ok && until > now {
-		return true, false
+	if s, ok := macs[mac]; ok && s.until > now {
+		return true, s.running, false
 	}
 	if len(macs) >= maxSeenMACs {
-		for k, until := range macs {
-			if until <= now {
+		for k, s := range macs {
+			if s.until <= now {
 				delete(macs, k)
 			}
 		}
 		if len(macs) >= maxSeenMACs {
-			return false, true
+			return false, false, true
 		}
 	}
 	// Valid until TimeSigned + window, at most 2 windows from now.
-	macs[mac] = now + 2*tsigWindow + 1
-	return false, false
+	macs[mac] = seenMAC{until: now + 2*tsigWindow + 1, running: update}
+	return false, false, false
+}
+
+// updateDone notes that the update signed with mac was answered.
+func (e *Engine) updateDone(key, mac string) {
+	e.tsig.mu.Lock()
+	defer e.tsig.mu.Unlock()
+	if s, ok := e.tsig.seen[key][mac]; ok {
+		s.running = false
+		e.tsig.seen[key][mac] = s
+	}
 }
 
 // checkTSIG checks the signature of a message; the listener has already
@@ -265,7 +282,13 @@ func (e *Engine) checkTSIG(w dns.ResponseWriter, r, m *dns.Msg, client netip.Add
 		return nil, nil, false
 	}
 	if once {
-		if seen, full := e.replayed(name, t.MAC, now); seen || full {
+		seen, running, full := e.replayed(name, t.MAC, now, r.Opcode == dns.OpcodeUpdate)
+		if running {
+			// The client sent its update again, not answered yet (UDP): the
+			// answer of the first one is for this one too.
+			return nil, nil, false
+		}
+		if seen || full {
 			e.log.Warn("DNS message refused: signature already used", "opcode", what, "client", client, "key", name, "cache_full", full)
 			refuse(dns.RcodeRefused, 0)
 			return nil, nil, false
@@ -297,4 +320,7 @@ func (e *Engine) serveUpdate(w dns.ResponseWriter, r *dns.Msg, client netip.Addr
 	}
 	sign(m)
 	_ = w.WriteMsg(m)
+	if key != nil {
+		e.updateDone(key.Name, r.IsTsig().MAC)
+	}
 }

@@ -49,11 +49,11 @@ const soaToForm = (s?: Soa): SoaForm => {
 }
 
 const soaLabels: Record<keyof Soa, { label: string; help: string }> = {
-  primaryNs: { label: "Serveur principal", help: t("ex. : ns1.maison.lan.") },
+  primaryNs: { label: t("Serveur principal"), help: t("ex. : ns1.maison.lan.") },
   adminEmail: { label: t("E-mail de l'administrateur"), help: t("ex. : admin@maison.lan") },
   refresh: { label: t("Rafraîchissement (s)"), help: t("Délai avant qu'un serveur secondaire revérifie la zone.") },
-  retry: { label: "Nouvel essai (s)", help: t("Délai avant un nouvel essai si le rafraîchissement échoue.") },
-  expire: { label: "Expiration (s)", help: t("Un secondaire arrête de répondre après ce délai sans nouvelles.") },
+  retry: { label: t("Nouvel essai (s)"), help: t("Délai avant un nouvel essai si le rafraîchissement échoue.") },
+  expire: { label: t("Expiration (s)"), help: t("Un secondaire arrête de répondre après ce délai sans nouvelles.") },
   minimum: { label: t("TTL négatif (s)"), help: t("Durée en cache d'une réponse « nom inconnu ».") },
 }
 

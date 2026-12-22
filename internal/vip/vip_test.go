@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/vishvananda/netlink"
 )
@@ -138,4 +139,32 @@ func TestEnsure(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("after Down", false)
+}
+
+// The gratuitous ARP stop as soon as the VIP is released: the next ones
+// would send the clients back to a node that no longer holds it.
+func TestAnnounceStopsWhenReleased(t *testing.T) {
+	m, _ := New("10.77.2.10/24", "lznone", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sent := make(chan struct{}, 3)
+	send := func() error { sent <- struct{}{}; return nil }
+	m.up = true
+	if m.announce(send, 0); len(sent) != 3 {
+		t.Fatalf("%d announces while the VIP is held", len(sent))
+	}
+	for range 3 {
+		<-sent
+	}
+	done := make(chan struct{})
+	go func() {
+		m.announce(send, 100*time.Millisecond)
+		close(done)
+	}()
+	<-sent
+	if err := m.Down(); err != nil { // no such interface: only the state changes
+		t.Fatal(err)
+	}
+	<-done
+	if len(sent) != 0 {
+		t.Fatal("announced after Down")
+	}
 }

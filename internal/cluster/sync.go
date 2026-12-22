@@ -312,14 +312,9 @@ type pullTarget struct {
 func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
 	epoch, seq := n.position(ctx)
 	if force {
-		n.syncMu.Lock()
-		defer n.syncMu.Unlock()
-		if !n.stillFollowing(p.addr) {
-			return nil
-		}
 		// Maybe a former primary: its lost changes are kept as conflicts
 		// (none are found when the history is the primary's).
-		return n.snapshotLocked(ctx, p, true, "resynchronisation demandée")
+		return n.pullSnapshot(ctx, p, true, "resynchronisation demandée")
 	}
 	var resp proto.ChangesResponse
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -346,13 +341,6 @@ func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
 		}
 		return nil
 	}
-	// Apply only if still following (the role may have changed meanwhile:
-	// a node that became primary must never take changes from the peer).
-	n.syncMu.Lock()
-	defer n.syncMu.Unlock()
-	if !n.stillFollowing(p.addr) {
-		return nil
-	}
 	if !resp.Snapshot && resp.DEK != "" && resp.DEK != dekFingerprint(n.d.Box.Key()) {
 		// The primary's data key changed (backup restored): rows ahead are
 		// encrypted with a key we do not have yet. The snapshot carries it.
@@ -360,30 +348,47 @@ func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
 	}
 	if resp.Snapshot {
 		// One marker change: our history diverged from the primary's.
-		return n.snapshotLocked(ctx, p, len(resp.Changes) == 1, resp.Reason)
+		return n.pullSnapshot(ctx, p, len(resp.Changes) == 1, resp.Reason)
 	}
-	if len(resp.Changes) == 0 {
-		n.markApplied()
-		return nil
-	}
-	if err := n.d.Repl.Apply(ctx, resp.Changes); err != nil {
+	if err := n.applyChanges(ctx, p, resp.Changes); err != nil {
 		// Something does not fit (manual edit, bug): start over cleanly.
 		n.log().Error("applying changes failed, taking a snapshot", "err", err)
-		return n.snapshotLocked(ctx, p, false, "erreur d'application")
+		return n.pullSnapshot(ctx, p, false, "erreur d'application")
 	}
-	n.markApplied()
-	n.d.ConfigApplied(ctx)
 	return nil
 }
 
-func (n *Node) stillFollowing(addr string) bool {
+// applyChanges applies the changes received, only if still following (the
+// role may have changed meanwhile: a node that became primary must never
+// take changes from the peer).
+func (n *Node) applyChanges(ctx context.Context, p pullTarget, changes []proto.Change) error {
+	n.syncMu.Lock()
+	defer n.syncMu.Unlock()
+	if _, ok := n.following(p.addr); !ok {
+		return nil
+	}
+	if len(changes) > 0 {
+		if err := n.d.Repl.Apply(ctx, changes); err != nil {
+			return err
+		}
+	}
+	n.markApplied()
+	if len(changes) > 0 {
+		n.d.ConfigApplied(ctx)
+	}
+	return nil
+}
+
+// following tells whether this node still follows the primary at addr, and
+// in which epoch.
+func (n *Node) following(addr string) (epoch uint64, ok bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.role != proto.RoleSecondary {
-		return false
+		return 0, false
 	}
 	p := n.peers[addr]
-	return p != nil && p.status.NodeID == n.primaryID
+	return n.epoch, p != nil && p.status.NodeID == n.primaryID
 }
 
 func (n *Node) markApplied() {
@@ -396,15 +401,29 @@ func (n *Node) markApplied() {
 var errEmptyPrimary = errors.New("le primaire n'a aucune configuration (aucun compte) : synchronisation refusée " +
 	"pour ne pas effacer celle de ce nœud. Arrêtez le nœud vide, remettez-le à zéro puis faites-le rejoindre le cluster")
 
-// snapshotLocked replaces the config with the primary's (n.syncMu held).
-// When our history diverged, the local changes the primary does not have
-// are kept as conflicts first.
-func (n *Node) snapshotLocked(ctx context.Context, p pullTarget, diverged bool, reason string) error {
+// pullSnapshot replaces the config with the primary's. When our history
+// diverged, the local changes the primary does not have are kept as
+// conflicts first.
+//
+// The download may last until its timeout when the primary dies meanwhile:
+// it is done without n.syncMu, which becomePrimary needs. It is then dropped
+// unless this node still follows the same primary in the same epoch: it may
+// have been primary since, even if it no longer is.
+func (n *Node) pullSnapshot(ctx context.Context, p pullTarget, diverged bool, reason string) error {
+	epoch, ok := n.following(p.addr)
+	if !ok {
+		return nil
+	}
 	var snap proto.Snapshot
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	if err := n.doLong(cctx, http.MethodGet, p.addr+"/cluster/v1/snapshot", nil, &snap); err != nil {
 		return err
+	}
+	n.syncMu.Lock()
+	defer n.syncMu.Unlock()
+	if now, ok := n.following(p.addr); !ok || now != epoch {
+		return nil
 	}
 	// A primary without any account never received a configuration (a node
 	// that joined, then took the role while alone): never let it wipe ours.
@@ -520,7 +539,7 @@ func (n *Node) hLeases(r *http.Request) (any, int) {
 		}
 	}
 	list, unknown := n.knownScopes(list)
-	n.d.DHCP.ApplyRemote(r.Context(), list)
+	n.d.DHCP.MergeRemote(r.Context(), list) // the peer does not wait for our DNS
 	if len(unknown) > 0 {
 		// Our configuration is behind (scope not received or not loaded
 		// yet): the sender keeps the leases and sends them again.
@@ -580,31 +599,33 @@ func (n *Node) alivePeers() []*peer {
 
 // syncLeasesNow sends pending lease changes and waits for the peer (500 ms
 // max, including the wait for a shipment in progress: the lease then goes
-// with the next one). Called before each DHCPACK.
-func (n *Node) syncLeasesNow(ctx context.Context) {
+// with the next one). It reports whether the peer has them. Called before
+// each DHCPACK.
+func (n *Node) syncLeasesNow(ctx context.Context) bool {
 	cctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	n.shipLeases(cctx)
+	return n.shipLeases(cctx)
 }
 
-func (n *Node) shipLeases(ctx context.Context) {
+// shipLeases sends the pending changes; true when every peer has them.
+func (n *Node) shipLeases(ctx context.Context) bool {
 	select {
 	case n.shipSem <- struct{}{}:
 		defer func() { <-n.shipSem }()
 	case <-ctx.Done():
-		return
+		return false
 	}
 	peers := n.alivePeers()
 	if len(peers) == 0 {
 		// Peer down: keep the outbox (capped by the engine); the full
 		// exchange at its return also covers what was dropped.
-		return
+		return false
 	}
 	// Leases of a scope deleted here meanwhile are dropped: the peer would
 	// refuse them until it deletes the scope too.
 	list, _ := n.knownScopes(n.d.DHCP.TakeOutbox())
 	if len(list) == 0 {
-		return
+		return true // sent with a shipment already in progress
 	}
 	ups := make([]proto.LeaseUpdate, 0, len(list))
 	for _, l := range list {
@@ -613,9 +634,10 @@ func (n *Node) shipLeases(ctx context.Context) {
 	for _, p := range peers {
 		if err := n.post(ctx, p.addr+"/cluster/v1/leases", ups, nil); err != nil {
 			n.d.DHCP.Requeue(list)
-			return
+			return false
 		}
 	}
+	return true
 }
 
 func (n *Node) shipState(ctx context.Context) {
@@ -624,16 +646,27 @@ func (n *Node) shipState(ctx context.Context) {
 		return
 	}
 	idsOut, rows, err := n.d.Repl.Outbox(ctx, 2000)
-	if err != nil || len(rows) == 0 {
+	if err == nil && len(rows) == 0 {
 		return
 	}
 	for _, p := range peers {
-		if err := n.post(ctx, p.addr+"/cluster/v1/state", rows, nil); err != nil {
-			return
+		if err == nil {
+			err = n.post(ctx, p.addr+"/cluster/v1/state", rows, nil)
 		}
 	}
-	_ = n.d.Repl.AckOutbox(ctx, idsOut[len(idsOut)-1])
+	if err == nil {
+		err = n.d.Repl.AckOutbox(ctx, idsOut[len(idsOut)-1])
+	}
+	// Tried again at the next round: a failure that lasts (a row refused by
+	// the peer) holds back all that follows.
+	if err != nil && !errors.Is(ctx.Err(), context.Canceled) && time.Since(n.shipErrAt) >= shipErrEvery {
+		n.shipErrAt = time.Now()
+		n.log().Warn("sessions, audit and history not sent to the peer, will retry", "err", err)
+	}
 }
+
+// shipErrEvery bounds the pace of the shipState errors in the log.
+const shipErrEvery = time.Minute
 
 func (n *Node) shipLoop(ctx context.Context) {
 	t := time.NewTicker(100 * time.Millisecond)

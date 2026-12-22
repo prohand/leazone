@@ -80,7 +80,7 @@ function NodeBox({ n, cx, holdsVip }: { n?: ClusterNode; cx: number; holdsVip: b
         {n?.addr ? clip(n.addr, 25) : t("jamais vu")}
       </text>
       <text x={x + 18} y={y + 64} className={cn("text-[11px] font-medium", primary ? "fill-brand" : "fill-muted-foreground")}>
-        {n ? (online ? (roleLabel[n.role ?? ""] ?? n.role) : "injoignable") : ""}
+        {n ? (online ? (roleLabel[n.role ?? ""] ?? n.role) : t("injoignable")) : ""}
         {holdsVip ? t(" · tient l'IP virtuelle") : ""}
       </text>
     </g>

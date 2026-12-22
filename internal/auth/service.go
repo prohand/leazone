@@ -81,6 +81,15 @@ func (s *Service) Security() SecuritySettings {
 	return c
 }
 
+// SavedError is a failure after the new settings were saved: they apply, but
+// the sessions they no longer accept may still be open.
+type SavedError struct{ Err error }
+
+func (e SavedError) Error() string {
+	return "réglages enregistrés, mais les sessions ouvertes n'ont pas toutes été fermées : " + e.Err.Error()
+}
+func (e SavedError) Unwrap() error { return e.Err }
+
 // SetSecurity validates and stores new security settings.
 func (s *Service) SetSecurity(ctx context.Context, sec SecuritySettings) (SecuritySettings, error) {
 	if errs := sec.Validate(); len(errs) > 0 {
@@ -94,7 +103,10 @@ func (s *Service) SetSecurity(ctx context.Context, sec SecuritySettings) (Securi
 	s.mu.Unlock()
 	// The policy is saved: the sessions it no longer accepts must end even
 	// when the client of this request is gone.
-	return sec, s.revokeUnprotectedSessions(context.WithoutCancel(ctx), sec)
+	if err := s.revokeUnprotectedSessions(context.WithoutCancel(ctx), sec); err != nil {
+		return sec, SavedError{err}
+	}
+	return sec, nil
 }
 
 // revokeUnprotectedSessions ends the open sessions and revokes the API

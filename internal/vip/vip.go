@@ -148,16 +148,27 @@ func (m *Manager) add() error {
 	}
 	m.up, m.lastErr = true, ""
 	m.log.Info("virtual IP added", "vip", m.Prefix, "interface", m.Interface)
-	go func() {
-		for i := 0; i < 3; i++ {
-			if err := gratuitousARP(link, m.Prefix.Addr()); err != nil {
-				m.log.Warn("gratuitous ARP failed", "err", err)
-				return
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
-	}()
+	go m.announce(func() error { return gratuitousARP(link, m.Prefix.Addr()) }, 500*time.Millisecond)
 	return nil
+}
+
+// announce sends 3 gratuitous ARP, as long as this node holds the VIP: once
+// released, they would send the clients back here instead of the new holder.
+func (m *Manager) announce(send func() error, pause time.Duration) {
+	for range 3 {
+		m.mu.Lock()
+		if !m.up {
+			m.mu.Unlock()
+			return
+		}
+		err := send() // under the lock: Down waits for it
+		m.mu.Unlock()
+		if err != nil {
+			m.log.Warn("gratuitous ARP failed", "err", err)
+			return
+		}
+		time.Sleep(pause)
+	}
 }
 
 // Down removes the VIP. It always asks the kernel, even when this process

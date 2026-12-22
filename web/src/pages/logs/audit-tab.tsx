@@ -263,7 +263,7 @@ export function AuditTab() {
                   ))}
                 </TableRow>
               ))
-            ) : audit.isError ? (
+            ) : audit.isError && rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={7} className="p-0">
                   <TableError error={audit.error} onRetry={() => void audit.refetch()} retrying={audit.isFetching} />
@@ -277,6 +277,13 @@ export function AuditTab() {
               </TableRow>
             ) : (
               rows.map((e) => <AuditRow key={e.id} entry={e} />)
+            )}
+            {audit.isFetchNextPageError && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={7} className="p-0">
+                  <TableError error={audit.error} />
+                </TableCell>
+              </TableRow>
             )}
           </TableBody>
         </Table>

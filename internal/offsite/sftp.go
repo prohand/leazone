@@ -202,17 +202,41 @@ func (t *sftpTarget) put(ctx context.Context, name string, data []byte) error {
 		}
 	}
 	if err == nil {
-		if err = t.c.PosixRename(tmp, final); err != nil {
-			// Without this extension a rename does not replace a file.
-			_ = t.c.Remove(final)
-			err = t.c.Rename(tmp, final)
-		}
+		err = replace(t.c, tmp, final)
 	}
 	if err != nil {
 		_ = t.c.Remove(tmp)
 		return t.err(err, "")
 	}
 	return nil
+}
+
+// replace renames tmp to final, which may exist. Without the POSIX extension
+// a rename does not replace a file: the old one is set aside, and put back
+// when the new one cannot take its place.
+func replace(c interface {
+	PosixRename(from, to string) error
+	Rename(from, to string) error
+	Remove(name string) error
+}, tmp, final string) error {
+	if c.PosixRename(tmp, final) == nil {
+		return nil
+	}
+	if c.Rename(tmp, final) == nil {
+		return nil
+	}
+	old := final + oldSuffix
+	_ = c.Remove(old)
+	aside := c.Rename(final, old) == nil
+	err := c.Rename(tmp, final)
+	if aside {
+		if err == nil {
+			_ = c.Remove(old)
+		} else {
+			_ = c.Rename(old, final)
+		}
+	}
+	return err
 }
 
 func (t *sftpTarget) list(ctx context.Context) ([]entry, error) {

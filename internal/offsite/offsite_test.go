@@ -409,3 +409,33 @@ func TestCopyName(t *testing.T) {
 		t.Error("name without tag")
 	}
 }
+
+// A backup too large to be read back for a restore is not sent: the failure
+// is reported instead of a copy of no use.
+func TestTooLargeNotSent(t *testing.T) {
+	s, a := newTest(t)
+	srv := newFakeS3(t)
+	v, err := s.Save(t.Context(), "", Input{Fields: srv.fields(), Secret: testSecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.find(t.Context(), v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(size int) error {
+		if !s.lock(d.ID) {
+			t.Fatal("destination still busy")
+		}
+		return s.send(t.Context(), d, s.copyName("20260101"), make([]byte, size))
+	}
+	if err := send(MaxFile + 1); err == nil || len(srv.names()) != 0 {
+		t.Fatalf("sent: %v %v", err, srv.names())
+	}
+	if err, _ := a.get(v.ID); err == nil {
+		t.Fatal("no alert")
+	}
+	if err := send(MaxFile); err != nil || len(srv.names()) != 1 {
+		t.Fatalf("largest allowed: %v %v", err, srv.names())
+	}
+}

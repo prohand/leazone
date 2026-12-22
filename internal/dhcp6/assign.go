@@ -303,6 +303,7 @@ func (e *Engine) assign(s *scopeRT, who Lease, ias []*dhcpv6.OptIANA, commit boo
 		a := ia{id: x.IaId}
 		c := who
 		c.IAID = hexColons(x.IaId[:])
+		e.knowMAC(s, &c)
 		hint := hintOf(x)
 		if commit && hint.IsValid() && !hint.IsUnspecified() && !s.prefix.Contains(hint) {
 			a.status, a.why = iana.StatusNotOnLink, "address of another network"
@@ -377,6 +378,7 @@ func (e *Engine) extend(s *scopeRT, who Lease, ias []*dhcpv6.OptIANA, rebind boo
 		a := ia{id: x.IaId}
 		c := who
 		c.IAID = hexColons(x.IaId[:])
+		e.knowMAC(s, &c)
 		have := map[netip.Addr]bool{}
 		for i, o := range x.Options.Addresses() {
 			if i == maxIA {

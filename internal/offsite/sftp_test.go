@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -214,5 +215,57 @@ func TestSFTPFiles(t *testing.T) {
 	}
 	if _, err := parseKey(string(pem.EncodeToMemory(b))); err == nil || !strings.Contains(err.Error(), "phrase secrète") {
 		t.Errorf("passphrase: %v", err)
+	}
+}
+
+// plainServer is a server without the POSIX rename: a rename does not
+// replace a file.
+type plainServer struct {
+	files map[string]string
+	fail  string // source of the renames to refuse
+}
+
+func (p *plainServer) PosixRename(string, string) error { return errors.New("unsupported") }
+
+func (p *plainServer) Rename(from, to string) error {
+	_, taken := p.files[to]
+	v, ok := p.files[from]
+	if taken || !ok || from == p.fail {
+		return errors.New("failure")
+	}
+	delete(p.files, from)
+	p.files[to] = v
+	return nil
+}
+
+func (p *plainServer) Remove(name string) error {
+	if _, ok := p.files[name]; !ok {
+		return os.ErrNotExist
+	}
+	delete(p.files, name)
+	return nil
+}
+
+// Replacing a file on such a server never loses the old one before the new
+// one is in place.
+func TestReplaceWithoutPosixRename(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		fail  string
+		want  map[string]string
+	}{
+		{"new", map[string]string{"a.part": "2"}, "", map[string]string{"a": "2"}},
+		{"replaced", map[string]string{"a": "1", "a.part": "2"}, "", map[string]string{"a": "2"}},
+		{"left by a cut", map[string]string{"a": "1", "a.old": "0", "a.part": "2"}, "", map[string]string{"a": "2"}},
+		{"refused", map[string]string{"a": "1", "a.part": "2"}, "a.part", map[string]string{"a": "1", "a.part": "2"}},
+	} {
+		p := &plainServer{files: c.files, fail: c.fail}
+		if err := replace(p, "a.part", "a"); (err != nil) != (c.fail != "") {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if !maps.Equal(p.files, c.want) {
+			t.Errorf("%s: %v", c.name, p.files)
+		}
 	}
 }

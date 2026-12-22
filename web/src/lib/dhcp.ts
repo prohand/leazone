@@ -41,7 +41,7 @@ export const optionTypes: { value: DhcpOptionType; label: string; placeholder: s
   { value: "hex", label: t("Hexadécimal"), placeholder: "01:02:0a" },
 ]
 
-/** Value check of a custom option, by type. Returns an error message or undefined. */
+/** Value check of a custom option, by type (as dhcpconf.Option.Encode). Returns an error message or undefined. */
 export function checkOptionValue(type: DhcpOptionType, value: string): string | undefined {
   const v = value.trim()
   if (!v) return t("Obligatoire.")
@@ -58,9 +58,10 @@ export function checkOptionValue(type: DhcpOptionType, value: string): string | 
     case "u32":
       return int(4294967295)
     case "bool":
-      return v === "true" || v === "false" ? undefined : t("true ou false.")
+      return /^(true|1|oui|false|0|non)$/i.test(v) ? undefined : t("true ou false.")
     case "hex":
-      return /^[0-9a-fA-F]{2}([:]?[0-9a-fA-F]{2})*$/.test(v) ? undefined : t("Octets en hexadécimal, ex. : 01:02:0a.")
+      // 255 bytes at most, with or without separators.
+      return /^([0-9a-fA-F]{2}){1,255}$/.test(v.replace(/[: -]/g, "")) ? undefined : t("Octets en hexadécimal, ex. : 01:02:0a.")
   }
   return undefined
 }

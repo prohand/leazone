@@ -3,20 +3,23 @@ import { Search } from "lucide-react"
 import { useSearchParams } from "react-router"
 import { PageHeader } from "@/components/page-header"
 import { WriteGuard } from "@/components/read-only"
+import { BlockSpinner } from "@/components/spinner"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
-import { BackupTab } from "./backup-tab"
-import { DnsTab } from "./dns-tab"
 import { GeneralTab } from "./general-tab"
-import { HttpsTab } from "./https-tab"
-import { ImportTab } from "./import-tab"
-import { ModulesTab } from "./modules-tab"
-import { NotificationsTab } from "./notifications-tab"
-import { SecurityTab } from "./security-tab"
-import { SsoCard } from "./sso-card"
 import { type SettingHit, searchSettings, settingSections } from "./sections"
+
+// Loaded when opened; the first section comes with the page.
+const BackupTab = React.lazy(() => import("./backup-tab").then((m) => ({ default: m.BackupTab })))
+const DnsTab = React.lazy(() => import("./dns-tab").then((m) => ({ default: m.DnsTab })))
+const HttpsTab = React.lazy(() => import("./https-tab").then((m) => ({ default: m.HttpsTab })))
+const ImportTab = React.lazy(() => import("./import-tab").then((m) => ({ default: m.ImportTab })))
+const ModulesTab = React.lazy(() => import("./modules-tab").then((m) => ({ default: m.ModulesTab })))
+const NotificationsTab = React.lazy(() => import("./notifications-tab").then((m) => ({ default: m.NotificationsTab })))
+const SecurityTab = React.lazy(() => import("./security-tab").then((m) => ({ default: m.SecurityTab })))
+const SsoCard = React.lazy(() => import("./sso-card").then((m) => ({ default: m.SsoCard })))
 
 const content: Record<string, React.ReactNode> = {
   // Not guarded as a whole: the settings of this node work on every node.
@@ -163,7 +166,10 @@ export default function SettingsPage() {
             </div>
           )}
           {/* The form behind the results stays mounted: what was typed is kept. */}
-          <div className={cn(q.trim() && "hidden")}>{content[tab]}</div>
+          <div className={cn(q.trim() && "hidden")}>
+            {/* Same spinner as a section that loads its values. */}
+            <React.Suspense fallback={<BlockSpinner />}>{content[tab]}</React.Suspense>
+          </div>
         </div>
       </div>
     </>

@@ -180,9 +180,11 @@ export default function ForwardersPage() {
     }
   }, [params, setParams, canEdit])
 
+  // Resolves once the new list is there: a change sends the whole forwarder,
+  // so the controls stay disabled (update.isPending) until then.
   const refresh = () => {
-    void qc.invalidateQueries({ queryKey: qk.forwarders })
     void qc.invalidateQueries({ queryKey: qk.dnsStatus })
+    return qc.invalidateQueries({ queryKey: qk.forwarders })
   }
 
   const update = useMutation({
@@ -195,7 +197,7 @@ export default function ForwardersPage() {
     mutationFn: (id: string) => api.deleteTracked("/dns/forwarders/{id}", { params: { id } }),
     onSuccess: (entry) => {
       undoToast(t("Redirecteur supprimé."), entry)
-      refresh()
+      void refresh()
     },
   })
   const test = useMutation({
@@ -270,7 +272,7 @@ export default function ForwardersPage() {
       />
       {list.isPending ? (
         <BlockSpinner />
-      ) : list.isError ? (
+      ) : list.isError && !list.data ? (
         <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
       ) : (
         <div className="space-y-8">

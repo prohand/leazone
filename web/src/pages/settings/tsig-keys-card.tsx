@@ -75,7 +75,7 @@ export function TsigKeysCard() {
       <CardContent>
         {list.isPending ? (
           <BlockSpinner />
-        ) : list.isError ? (
+        ) : list.isLoadingError ? (
           <LoadError error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         ) : items.length === 0 ? (
           <EmptyState icon={KeyRound} title={t("Aucune clé")} description={t("Créez une clé pour autoriser les mises à jour dynamiques ou les transferts de zone.")} />

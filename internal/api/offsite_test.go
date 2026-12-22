@@ -2,6 +2,7 @@ package api
 
 import (
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,8 +58,11 @@ func TestBackupDestinations(t *testing.T) {
 	if s := c.do("POST", base+"/test", in, &res); s != 200 {
 		t.Fatalf("test: %d", s)
 	}
+	if !res.OK && strings.Contains(res.Error, "en mémoire") {
+		t.Skip("the temporary folder of this machine is in memory")
+	}
 	if !res.OK {
-		t.Skip("temporary folder refused: " + res.Error) // tmpfs on this machine
+		t.Fatalf("folder refused: %s", res.Error)
 	}
 	c.expect("POST", base, map[string]any{"type": "folder", "name": "x", "enabled": true, "keep": 7, "path": h.srv.cfg.DataDir + "/x"}, 422, TValidation)
 	if s := c.do("POST", base, in, &d); s != 201 {
@@ -112,7 +116,7 @@ func TestBackupDestinations(t *testing.T) {
 	}
 
 	// Sending backups elsewhere needs a recent proof of identity.
-	h.clock = time.Hour
+	h.clock = 6 * time.Minute
 	c.expect("POST", base, in, 403, TStepUp)
 	c.expect("POST", base+"/test", in, 403, TStepUp)
 }

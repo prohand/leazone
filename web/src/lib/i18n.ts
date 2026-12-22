@@ -1,9 +1,7 @@
-import { en } from "@/locales/en"
-
 /*
  * Language of the interface. The source texts are written in French: t()
  * returns the English text when the interface is in English and the text
- * is translated (locales/en.ts), else the French one. The choice is kept in
+ * is translated (locales/en), else the French one. The choice is kept in
  * this browser; changing it reloads the page (every formatter and module
  * level label is built once, at load).
  */
@@ -27,8 +25,21 @@ function detect(): Lang {
   return "fr"
 }
 
+/*
+ * The English texts are only downloaded in English. t() is called while the
+ * modules load: they must be there before (top-level await). Without them
+ * (download failed), the interface starts in French.
+ */
+const en: Record<string, string> | undefined =
+  detect() === "en"
+    ? await import("@/locales/en").then(
+        (m) => m.en,
+        () => undefined,
+      )
+    : undefined
+
 /** Language of this page load. */
-export const lang: Lang = detect()
+export const lang: Lang = en ? "en" : "fr"
 
 /** Saves the choice and reloads the page in that language. */
 export function setLang(l: Lang) {
@@ -51,7 +62,7 @@ export function fill(text: string, vars?: Vars): string {
 
 /** Text in the language of the interface (French source text as key). */
 export function t(fr: string, vars?: Vars): string {
-  return fill(lang === "en" ? (en[fr] ?? fr) : fr, vars)
+  return fill(en?.[fr] ?? fr, vars)
 }
 
 /** Picks between the two languages for texts that are not a simple string (plurals...). */
