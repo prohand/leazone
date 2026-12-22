@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
@@ -216,7 +217,14 @@ func (s *Server) sharedDashboard(r *http.Request, maxAge time.Duration) (*dashbo
 		}
 		s.dash.from, s.dash.d = from, d
 	}
-	d := *s.dash.d
+	d := *s.dash.d // built for all: what depends on the caller is set here
+	if !managesConfig(r) {
+		list := slices.Clone(d.Forwarders)
+		for i := range list {
+			list[i].Config = list[i].Config.Public()
+		}
+		d.Forwarders = list
+	}
 	d.Setup.SelfSignedCertificate = s.tls != nil && s.tls.SelfSigned() && !client(r).ViaProxy
 	return &d, nil
 }

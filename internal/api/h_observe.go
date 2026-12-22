@@ -223,9 +223,6 @@ func (s *Server) buildDashboard(r *http.Request) (*dashboard, error) {
 			if cfg == nil {
 				continue // deleted since the engine loaded it
 			}
-			if !managesConfig(r) {
-				cfg = cfg.Public()
-			}
 			f := dashForwarder{ID: h.ID, Config: cfg, Healthy: h.Healthy, LatencyMs: h.LastLatencyMs, Error: h.LastError, LastCheckAt: h.LastCheckAt,
 				Series: []stats.FwdPoint{}}
 			if rep, ok := hist[h.ID]; ok {

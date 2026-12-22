@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/devices"
@@ -38,6 +40,25 @@ func TestDoHURLNotDisclosed(t *testing.T) {
 		}
 		if got := read(c, "GET", p, nil); !strings.Contains(got, secret) {
 			t.Errorf("%s: an administrator reads the whole address: %s", p, got)
+		}
+	}
+	// The event streams share one dashboard between the users.
+	for _, tc := range []struct {
+		name  string
+		whole bool
+	}{{"admin", true}, {"ro", false}, {"admin", true}} {
+		u, err := h.auth.GetUserByName(context.Background(), tc.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("GET", "/api/v1/events", nil)
+		r = r.WithContext(context.WithValue(r.Context(), keyPrincipal, &principal{User: u}))
+		d, err := h.srv.sharedDashboard(r, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := json.Marshal(d); strings.Contains(string(b), secret) != tc.whole {
+			t.Errorf("shared dashboard for %s: %s", tc.name, b)
 		}
 	}
 	if got := read(ro, "POST", "/api/v1/dns/lookup", map[string]any{"name": "www.example.org", "type": "A"}); strings.Contains(got, secret) {

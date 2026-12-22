@@ -360,7 +360,7 @@ function KeyDialog({
                     </div>
                   ))}
                 </div>
-                <p className="text-xs text-muted-foreground">{t("Aucun coché = tous les types. Pour les certificats : TXT.")}</p>
+                <p className="text-xs text-muted-foreground">{t("Aucun coché = tous les types, sauf NS si la clé est limitée à des noms. Pour les certificats : TXT.")}</p>
                 {fieldError(save.error, "types") && <p className="text-sm text-destructive">{fieldError(save.error, "types")}</p>}
               </div>
             </>
