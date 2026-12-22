@@ -28,6 +28,16 @@ function noRuntimeStyleTags(): Plugin {
   }
 }
 
+type GetModuleInfo = (id: string) => { importers: string[] } | null
+
+/** True for a module loaded at startup: src/main.tsx and what it imports, directly or not (lazy pages excluded). */
+function inStartup(id: string, getModuleInfo: GetModuleInfo, seen = new Set<string>()): boolean {
+  if (/[\\/]src[\\/]main\.tsx$/.test(id)) return true
+  if (seen.has(id)) return false
+  seen.add(id)
+  return !!getModuleInfo(id)?.importers.some((i) => inStartup(i, getModuleInfo, seen))
+}
+
 export default defineConfig({
   base: "/",
   plugins: [react(), tailwindcss(), noRuntimeStyleTags()],
@@ -48,13 +58,23 @@ export default defineConfig({
     chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
-        // Long-lived vendor chunks; table code stays with the pages that use it.
-        manualChunks(id) {
-          if (!id.includes("node_modules")) return undefined
-          if (/node_modules[\\/](react|react-dom|scheduler|react-router|cookie|set-cookie-parser)[\\/]/.test(id)) return "react"
-          if (/node_modules[\\/]@tanstack[\\/](react-query|query-core)[\\/]/.test(id)) return "query"
-          if (/node_modules[\\/]@tanstack[\\/](react-table|table-core)[\\/]/.test(id)) return undefined
-          return "ui"
+        codeSplitting: {
+          groups: [
+            {
+              // Long-lived vendor chunks; table code stays with the pages that use it.
+              name(id) {
+                if (!id.includes("node_modules")) return null
+                if (/node_modules[\\/](react|react-dom|scheduler|react-router|cookie|set-cookie-parser)[\\/]/.test(id)) return "react"
+                if (/node_modules[\\/]@tanstack[\\/](react-query|query-core)[\\/]/.test(id)) return "query"
+                if (/node_modules[\\/]@tanstack[\\/](react-table|table-core)[\\/]/.test(id)) return null
+                return "ui"
+              },
+            },
+            // What every page needs, in one file: with the top-level await of
+            // lib/i18n, Rolldown no longer merges these modules by itself
+            // (30 small files at startup).
+            { name: (id, ctx) => (inStartup(id, (i) => ctx.getModuleInfo(i)) ? "app" : null) },
+          ],
         },
       },
     },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Lease } from "@/api/types"
-import { countLabel, formatPercent, intToIp, ipToInt, leaseMatches, normalizeMac, parseNet4, suggestRange } from "./dhcp"
+import { checkOptionValue, countLabel, formatPercent, intToIp, ipToInt, leaseMatches, normalizeMac, parseNet4, suggestRange } from "./dhcp"
 import { formatLatency } from "./dns"
 
 describe("DHCP", () => {
@@ -46,5 +46,16 @@ describe("textes et recherche DHCP", () => {
     // The node column only exists in a cluster.
     expect(leaseMatches(l, "n2", false)).toBe(false)
     expect(leaseMatches(l, "n2", true)).toBe(true)
+  })
+})
+
+describe("valeur d'une option", () => {
+  it("mêmes règles que dhcpconf.Option.Encode", () => {
+    for (const v of ["true", "TRUE", "1", "oui", "false", "0", "Non", " true "]) expect(checkOptionValue("bool", v), v).toBeUndefined()
+    for (const v of ["yes", "2", "vrai"]) expect(checkOptionValue("bool", v), v).toBeDefined()
+    for (const v of ["01:02:0a", "01-02-0A", "01 02 0a", "01020a", "0a"]) expect(checkOptionValue("hex", v), v).toBeUndefined()
+    for (const v of ["1", "01:0", "1g", ":", "0x01", "01,02"]) expect(checkOptionValue("hex", v), v).toBeDefined()
+    expect(checkOptionValue("hex", "ab".repeat(255))).toBeUndefined()
+    expect(checkOptionValue("hex", "ab".repeat(256))).toBeDefined()
   })
 })

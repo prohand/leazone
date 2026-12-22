@@ -219,8 +219,9 @@ export default function ZoneDetailPage() {
   }, [all, presentTypes, typeFilter])
 
   if (zone.isPending) return <BlockSpinner />
-  if (zone.isError) {
-    const notFound = isApiError(zone.error, ProblemType.notFound)
+  // A failed refresh keeps the page (and an open form) as long as the zone is known.
+  const notFound = isApiError(zone.error, ProblemType.notFound)
+  if (!zone.data || notFound) {
     return (
       <EmptyState
         icon={Globe}
@@ -333,7 +334,7 @@ export default function ZoneDetailPage() {
                 ? t("Aucun enregistrement. Ajoutez-en un ou importez un fichier de zone.")
                 : t("Aucun enregistrement.")
           }
-          emptyFiltered="Aucun enregistrement ne correspond aux filtres."
+          emptyFiltered={t("Aucun enregistrement ne correspond aux filtres.")}
           toolbar={
             <>
               <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as "all" | RecordType)}>

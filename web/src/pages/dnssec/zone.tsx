@@ -97,8 +97,9 @@ export default function DnssecZonePage() {
   }
 
   if (zone.isPending) return <BlockSpinner />
-  if (zone.isError) {
-    const notFound = isApiError(zone.error, ProblemType.notFound)
+  // A failed refresh keeps the page (and an open form) as long as the zone is known.
+  const notFound = isApiError(zone.error, ProblemType.notFound)
+  if (!zone.data || notFound) {
     return (
       <EmptyState
         icon={ShieldCheck}

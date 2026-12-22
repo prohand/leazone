@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api, isApiError } from "@/api/client"
 import { usePermissions } from "@/hooks/use-cluster"
-import { undoErrorMessage } from "@/lib/history"
+import { errorMessage } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
 
 /** Undoes one entry of the configuration history, then refreshes the pages. */
@@ -15,9 +15,12 @@ export function useUndoEntry() {
       void qc.invalidateQueries()
       toast.success(t("Modification annulée."), { description: r.warnings.join(" ") || undefined })
     },
-    onError: (e) => {
+    onError: async (e) => {
       // Already told by a global handler (read-only cluster node).
-      if (!(isApiError(e) && e.notified)) toast.error(t("Annulation impossible"), { description: undoErrorMessage(e) })
+      if (isApiError(e) && e.notified) return
+      // The labels of the history are only needed here: not loaded with every page that deletes something.
+      const description = await import("@/lib/history").then((m) => m.undoErrorMessage(e), () => errorMessage(e))
+      toast.error(t("Annulation impossible"), { description })
     },
   })
 }

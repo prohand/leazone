@@ -44,8 +44,9 @@ export default function ScopeMapPage() {
   const reservations = useQuery(reservationsQuery(id))
   const [q, setQ] = React.useState("")
   const [only, setOnly] = React.useState<CellKind | null>(null)
-  const [picked, setPicked] = React.useState<Cell | null>(null)
-  const [hover, setHover] = React.useState<Cell | null>(null)
+  // Addresses (Cell.n), not cells: the detail follows the refreshes (a lease can change).
+  const [picked, setPicked] = React.useState<number | null>(null)
+  const [hover, setHover] = React.useState<number | null>(null)
 
   const map = React.useMemo(
     () => (scope.data ? buildScopeMap(scope.data, leases.data?.items ?? [], reservations.data?.items ?? []) : null),
@@ -66,17 +67,9 @@ export default function ScopeMapPage() {
     )
   }
   const s = scope.data
-  const cols = map.cells.length <= 256 ? 16 : map.cells.length <= 1024 ? 32 : 64
-  const small = cols > 16
-  const needle = q.trim().toLowerCase()
-  const match = (c: Cell) => (!needle || cellText(c).includes(needle)) && (!only || c.kind === only)
-  const filtering = !!needle || !!only
-  // The picked cell follows the refreshes (its lease can change).
-  const current = picked ? (map.cells.find((c) => c.n === picked.n) ?? null) : null
-  const shown = hover ?? current
-
-  const rows: Cell[][] = []
-  for (let i = 0; i < map.cells.length; i += cols) rows.push(map.cells.slice(i, i + cols))
+  const cellAt = (n: number | null) => (n === null ? undefined : map.cells[n - map.first])
+  const current = cellAt(picked)
+  const shown = cellAt(hover) ?? current
 
   return (
     <>
@@ -154,42 +147,7 @@ export default function ScopeMapPage() {
       <div className="grid gap-4 xl:grid-cols-[1fr_20rem]">
         <Card className="min-w-0">
           <CardContent className="overflow-x-auto">
-            <div className="inline-block min-w-full" onMouseLeave={() => setHover(null)}>
-              {rows.map((row) => (
-                <div key={row[0].n} className="flex items-center gap-2">
-                  <span className={cn("shrink-0 text-right font-mono text-muted-foreground", small ? "w-24 text-[10px]" : "w-28 text-xs")}>{row[0].ip}</span>
-                  <div className="grid flex-1 gap-0.5 py-px" style={{ gridTemplateColumns: `repeat(${cols}, minmax(${small ? "0.75rem" : "1.75rem"}, 1fr))` }}>
-                    {row.map((c) => {
-                      const last = c.ip.slice(c.ip.lastIndexOf(".") + 1)
-                      const title = [c.ip, cellLabel[c.kind], c.lease?.hostname || c.reservation?.hostname, c.lease?.mac || c.reservation?.mac]
-                        .filter(Boolean)
-                        .join(" · ")
-                      return (
-                        <button
-                          key={c.n}
-                          type="button"
-                          title={title}
-                          aria-label={title}
-                          data-kind={c.kind}
-                          onMouseEnter={() => setHover(c)}
-                          onFocus={() => setHover(c)}
-                          onClick={() => setPicked(c)}
-                          className={cn(
-                            "flex aspect-square items-center justify-center rounded-[3px] border font-mono leading-none transition-[opacity,transform] hover:z-10 hover:scale-125 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                            small ? "text-[0px]" : "text-[10px]",
-                            cellClass[c.kind],
-                            filtering && !match(c) && "opacity-15",
-                            current?.n === c.n && "ring-2 ring-ring ring-offset-1 ring-offset-background",
-                          )}
-                        >
-                          {small ? "" : last}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <MapGrid cells={map.cells} needle={q.trim().toLowerCase()} only={only} picked={current?.n ?? null} onHover={setHover} onPick={setPicked} />
           </CardContent>
         </Card>
         <Card className="h-fit xl:sticky xl:top-20">
@@ -204,6 +162,70 @@ export default function ScopeMapPage() {
     </>
   )
 }
+
+/** The cells. Memoized: up to 4096 buttons, that moving the mouse over the map must not draw again. */
+const MapGrid = React.memo(function MapGrid({
+  cells,
+  needle,
+  only,
+  picked,
+  onHover,
+  onPick,
+}: {
+  cells: Cell[]
+  needle: string
+  only: CellKind | null
+  picked: number | null
+  onHover: (n: number | null) => void
+  onPick: (n: number) => void
+}) {
+  const cols = cells.length <= 256 ? 16 : cells.length <= 1024 ? 32 : 64
+  const small = cols > 16
+  const match = (c: Cell) => (!needle || cellText(c).includes(needle)) && (!only || c.kind === only)
+  const filtering = !!needle || !!only
+
+  const rows: Cell[][] = []
+  for (let i = 0; i < cells.length; i += cols) rows.push(cells.slice(i, i + cols))
+
+  return (
+    <div className="inline-block min-w-full" onMouseLeave={() => onHover(null)} onBlur={() => onHover(null)}>
+      {rows.map((row) => (
+        <div key={row[0].n} className="flex items-center gap-2">
+          <span className={cn("shrink-0 text-right font-mono text-muted-foreground", small ? "w-24 text-[10px]" : "w-28 text-xs")}>{row[0].ip}</span>
+          <div className="grid flex-1 gap-0.5 py-px" style={{ gridTemplateColumns: `repeat(${cols}, minmax(${small ? "0.75rem" : "1.75rem"}, 1fr))` }}>
+            {row.map((c) => {
+              const last = c.ip.slice(c.ip.lastIndexOf(".") + 1)
+              const title = [c.ip, cellLabel[c.kind], c.lease?.hostname || c.reservation?.hostname, c.lease?.mac || c.reservation?.mac]
+                .filter(Boolean)
+                .join(" · ")
+              return (
+                <button
+                  key={c.n}
+                  type="button"
+                  title={title}
+                  aria-label={title}
+                  data-kind={c.kind}
+                  onMouseEnter={() => onHover(c.n)}
+                  onFocus={() => onHover(c.n)}
+                  onClick={() => onPick(c.n)}
+                  className={cn(
+                    "flex aspect-square items-center justify-center rounded-[3px] border font-mono leading-none transition-[opacity,transform] hover:z-10 hover:scale-125 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    small ? "text-[0px]" : "text-[10px]",
+                    cellClass[c.kind],
+                    filtering && !match(c) && "opacity-15",
+                    picked === c.n && "ring-2 ring-ring ring-offset-1 ring-offset-background",
+                  )}
+                >
+                  {small ? "" : last}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+})
 
 function CellDetail({ c }: { c: Cell }) {
   const mac = c.lease?.mac || c.reservation?.mac

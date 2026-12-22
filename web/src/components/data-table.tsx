@@ -4,7 +4,6 @@ import {
   createFilteredRowModel,
   createPaginatedRowModel,
   createSortedRowModel,
-  flexRender,
   functionalUpdate,
   globalFilteringFeature,
   metaHelper,
@@ -88,6 +87,15 @@ export function SortHeader<T extends object>({ column, title }: { column: Column
 /** Header of an action column, read by screen readers only. */
 export function ActionsHeader() {
   return <span className="sr-only">{t("Actions")}</span>
+}
+
+/**
+ * Content of a `cell` or `header`. The function is called, not used as a
+ * component (flexRender does that): a new `columns` array would remount every
+ * cell, closing an open menu and losing the focus. So they cannot use hooks.
+ */
+function renderDef<C>(def: React.ReactNode | ((ctx: C) => React.ReactNode), ctx: C): React.ReactNode {
+  return typeof def === "function" ? def(ctx) : def
 }
 
 // Case and accent insensitive "contains".
@@ -363,7 +371,7 @@ export function DataTable<T extends object>({
                         h.column.getCanSort() ? (dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none") : undefined
                       }
                     >
-                      {h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext())}
+                      {h.isPlaceholder ? null : renderDef(h.column.columnDef.header, h.getContext())}
                     </TableHead>
                   )
                 })}
@@ -407,7 +415,7 @@ export function DataTable<T extends object>({
                 >
                   {row.getAllCells().map((cell) => (
                     <TableCell key={cell.id} label={cell.column.columnDef.meta?.label} className={cell.column.columnDef.meta?.className}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      {renderDef(cell.column.columnDef.cell, cell.getContext())}
                     </TableCell>
                   ))}
                 </TableRow>

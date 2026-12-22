@@ -42,7 +42,7 @@ import {
 } from "@/lib/dhcp"
 import { fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
-import { isIPv4 } from "@/lib/net"
+import { isDomainName, isIPv4 } from "@/lib/net"
 import {
   BootFields,
   checkBoot,
@@ -217,8 +217,6 @@ function toInput(f: Form, scope: Scope | null): ScopeInput {
   }
 }
 
-const domainRe = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.?$/
-
 /** Gateway inside the distributed range and not excluded (the server refuses it). */
 function gatewayInRange(f: Form): boolean {
   const g = ipToInt(f.gateway.trim())
@@ -268,7 +266,7 @@ function validate(f: Form): Record<string, string> {
   f.exclusions.forEach((r, i) => {
     const a = ipToInt(r.start)
     const b = ipToInt(r.end)
-    if (a === null || b === null) e[`exclusions[${i}]`] = "Adresses IPv4 attendues."
+    if (a === null || b === null) e[`exclusions[${i}]`] = t("Adresses IPv4 attendues.")
     else if (a > b) e[`exclusions[${i}]`] = t("La fin doit être après le début.")
     else if (rangeOk && (a < start || b > end)) e[`exclusions[${i}]`] = t("L'exclusion doit être dans la plage.")
   })
@@ -289,7 +287,7 @@ function validate(f: Form): Record<string, string> {
   f.dnsServers.forEach((v, i) => !isIPv4(v) && (e[`dnsServers[${i}]`] = t("Adresse IPv4 non valide.")))
   f.ntpServers.forEach((v, i) => !isIPv4(v) && (e[`ntpServers[${i}]`] = t("Adresse IPv4 non valide.")))
   f.relayAgents.forEach((v, i) => !isIPv4(v) && (e[`relayAgents[${i}]`] = t("Adresse IPv4 non valide.")))
-  if (f.domain.trim() && !domainRe.test(f.domain.trim())) e.domain = t("Nom de domaine non valide.")
+  if (f.domain.trim() && !isDomainName(f.domain.trim())) e.domain = t("Nom de domaine non valide.")
   checkOptionRows("options", f.options, e)
   checkBoot("", f.nextServer, f.bootFile, e)
   checkClasses(f.classes, e)
@@ -297,7 +295,7 @@ function validate(f: Form): Record<string, string> {
   // Server rule: the DDNS domain defaults to the scope domain; one of them is required when DDNS is on.
   if (f.ddnsEnabled) {
     const d = f.ddnsDomain.trim()
-    if (d && !domainRe.test(d)) e.ddnsDomain = t("Nom de domaine non valide (ex. : invites.lan).")
+    if (d && !isDomainName(d)) e.ddnsDomain = t("Nom de domaine non valide (ex. : invites.lan).")
     else if (!d && !f.domain.trim())
       e.ddnsDomain = t("Indiquez le domaine DNS (ou le domaine de l'étendue), ou désactivez l'enregistrement dans le DNS.")
   }
