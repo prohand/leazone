@@ -68,6 +68,9 @@ const (
 	SSONoAccess        = "no_access"        // no role for these groups
 	SSOUsernameTaken   = "username_taken"   // automatic creation: name already used
 	SSOBadUsername     = "bad_username"     // automatic creation: unusable name
+	SSOOtherName       = "other_name"       // automatic creation: another name was refused before
+	SSOUnlinked        = "unlinked"         // automatic creation: the identity had an account
+	SSOName            = "name"             // what the user is told for the three names above (see Public)
 	SSOWrongAccount    = "wrong_account"    // step-up with another identity
 	SSONotFresh        = "not_fresh"        // step-up without a proof of a new login
 	SSONoMFA           = "no_mfa"           // step-up without the second factor
@@ -87,6 +90,18 @@ type SSOError struct {
 }
 
 func (e *SSOError) Error() string { return "sso: " + e.Code + " (" + e.Detail + ")" }
+
+// Public is the code for the user. Why a user name is refused would tell which
+// accounts exist: only the audit log has it.
+func (e *SSOError) Public() string {
+	switch e.Code {
+	case SSOUsernameTaken, SSOBadUsername, SSOOtherName:
+		return SSOName
+	case SSOUnlinked:
+		return SSONotLinked
+	}
+	return e.Code
+}
 
 func ssoErr(code, format string, a ...any) *SSOError {
 	return &SSOError{Code: code, Detail: cleanText(fmt.Sprintf(format, a...), 300)}

@@ -19,7 +19,8 @@ import (
 //     since would have an old factor, or none;
 //   - the access settings (repl.AccessSettings), absent when they are here;
 //   - zones, names and types of the TSIG keys;
-//   - transfer rules of the zones, none for a zone deleted here since.
+//   - transfer rules of the zones, none for a zone deleted here since;
+//   - SSO identities that get no account by themselves.
 func (s *Service) keepLocal(ctx context.Context, tables map[string][]map[string]any, local *factors, dek []byte, res *Result) error {
 	cur, err := s.Repl.Export(ctx)
 	if err != nil {
@@ -35,6 +36,7 @@ func (s *Service) keepLocal(ctx context.Context, tables map[string][]map[string]
 		}
 	}
 	keepFactors(tables, cur, local, res)
+	tables["sso_refusals"] = cur["sso_refusals"]
 
 	access := func(r map[string]any) bool { return slices.Contains(repl.AccessSettings, fmt.Sprint(r["key"])) }
 	old, now := map[string]any{}, map[string]any{}

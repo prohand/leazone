@@ -299,12 +299,17 @@ func TestRestoreKeepsRemovedSSOLinksRemoved(t *testing.T) {
 	mustExec(`DELETE FROM sso_links WHERE user_id IN ('unlinked', 'relinked')`)
 	mustExec(`INSERT INTO sso_links(id, user_id, issuer, subject, created_at) VALUES ('l-new', 'relinked', 'https://idp', 'another', 2)`)
 	mustExec(`DELETE FROM users WHERE id = 'gone'`)
+	mustExec(`INSERT INTO sso_refusals(id, issuer, subject, username, reason, created_at) VALUES ('r', 'https://idp', 'unlinked', 'unlinked', 'unlinked', 2)`)
 	if _, err := s.Restore(ctx, file, testPassword, false); err != nil {
 		t.Fatal(err)
 	}
 	var links string
 	if err := s.DB.QueryRow(`SELECT COALESCE(group_concat(id), '') FROM sso_links`).Scan(&links); err != nil || links != "l-admin" {
 		t.Fatalf("links after the restore: %q %v", links, err)
+	}
+	var refused int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM sso_refusals`).Scan(&refused); err != nil || refused != 1 {
+		t.Fatalf("%d refused identities after the restore, %v", refused, err)
 	}
 
 	// On a new installation the links of the backup work.

@@ -39,7 +39,7 @@ var ConfigTables = []struct {
 	Name   string
 	Filter string // SQL on NEW/OLD, "" = all rows
 }{
-	{"settings", ""}, {"users", ""}, {"webauthn_credentials", ""}, {"totp", ""}, {"recovery_codes", ""}, {"sso_links", ""},
+	{"settings", ""}, {"users", ""}, {"webauthn_credentials", ""}, {"totp", ""}, {"recovery_codes", ""}, {"sso_links", ""}, {"sso_refusals", ""},
 	{"api_tokens", ""}, {"certificates", ""}, {"zones", ""}, {"dns_views", ""}, {"records", "source = 'manual'"}, {"secondary_zones", ""}, {"forwarders", ""},
 	{"interface_settings", ""}, {"vlans", ""}, {"dhcp_scopes", ""}, {"dhcp_reservations", ""},
 	{"dhcp6_scopes", ""}, {"dhcp6_reservations", ""}, {"devices", ""}, {"epochs", ""},

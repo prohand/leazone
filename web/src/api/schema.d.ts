@@ -753,7 +753,7 @@ export interface paths {
         };
         /**
          * Answer of the identity provider (opened by the browser, not by API clients)
-         * @description Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`, `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason of the refusal.
+         * @description Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`, `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason of the refusal (`name` when no account can be created: the audit log says why).
          */
         get: {
             parameters: {
@@ -2144,6 +2144,45 @@ export interface paths {
         };
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/sso/refused/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Let a refused identity ask for an account again (admin, step-up required) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Done */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -8393,6 +8432,17 @@ export interface components {
             /** @description To register at the provider; empty without a public https:// address */
             redirectUri: string;
             linkedUsers: number;
+            /** @description Identities that get no account by themselves (autoCreate): the first user name they asked for was taken, or they were unlinked from an account. Until they are allowed or linked. */
+            refused: {
+                id: string;
+                label: string;
+                /** @description Name asked for, or account it was linked to */
+                username: string;
+                /** @enum {string} */
+                reason: "name" | "unlinked";
+                /** Format: date-time */
+                createdAt: string;
+            }[];
         };
         SecuritySettings: {
             /** @enum {string} */

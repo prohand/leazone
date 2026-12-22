@@ -340,7 +340,7 @@ paths:
       description: >
         Always redirects to a page of the interface: the requested page (login), `/login?sso=<code>`,
         `/account?sso=<code>` (link) or `/sso-done?sso=<code>` (step-up). The code is `ok` or the reason
-        of the refusal.
+        of the refusal (`name` when no account can be created: the audit log says why).
       security: []
       parameters:
         - { name: state, in: query, schema: { type: string } }
@@ -848,6 +848,14 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SsoSettings" }
         "422": { $ref: "#/components/responses/Problem" }
+  /settings/sso/refused/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Let a refused identity ask for an account again (admin, step-up required)
+      responses:
+        "204": { description: Done }
+        "404": { $ref: "#/components/responses/Problem" }
   /settings/sso/test:
     post:
       summary: Check the discovery document and the signing keys of a provider (admin, step-up required)
@@ -3370,11 +3378,25 @@ components:
       allOf:
         - $ref: "#/components/schemas/SsoCommon"
         - type: object
-          required: [secretSaved, redirectUri, linkedUsers]
+          required: [secretSaved, redirectUri, linkedUsers, refused]
           properties:
             secretSaved: { type: boolean }
             redirectUri: { type: string, description: "To register at the provider; empty without a public https:// address" }
             linkedUsers: { type: integer }
+            refused:
+              type: array
+              description: >-
+                Identities that get no account by themselves (autoCreate): the first user name they asked for was
+                taken, or they were unlinked from an account. Until they are allowed or linked.
+              items:
+                type: object
+                required: [id, label, username, reason, createdAt]
+                properties:
+                  id: { type: string }
+                  label: { type: string }
+                  username: { type: string, description: "Name asked for, or account it was linked to" }
+                  reason: { type: string, enum: [name, unlinked] }
+                  createdAt: { type: string, format: date-time }
 
     SecuritySettings:
       type: object

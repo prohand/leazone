@@ -47,6 +47,7 @@ func (s *Server) registerSSORoutes() {
 	s.handle("DELETE /users/{id}/sso", needStepUp(adm), s.ssoUnlinkUser)
 	s.handle("GET /settings/sso", need(adm), s.getSSO)
 	s.handle("PUT /settings/sso", needStepUp(adm), s.putSSO)
+	s.handle("DELETE /settings/sso/refused/{id}", needStepUp(adm), s.deleteSSORefusal)
 	s.handle("POST /settings/sso/test", needStepUp(adm), s.testSSO)
 }
 
@@ -319,8 +320,6 @@ func (s *Server) ssoFailed(w http.ResponseWriter, r *http.Request, p *auth.SSOPe
 		serr = &auth.SSOError{Code: auth.SSORateLimited}
 	case errors.As(err, &np), errors.As(err, &frozen):
 		serr = &auth.SSOError{Code: auth.SSONotPrimary}
-	case errors.Is(err, auth.ErrUserExists):
-		serr = &auth.SSOError{Code: auth.SSOUsernameTaken}
 	case errors.Is(err, auth.ErrSSOLinkedElsewhere):
 		serr = &auth.SSOError{Code: auth.SSOLinkedElsewhere}
 	case errors.Is(err, auth.ErrSSOAlreadyLinked):
@@ -360,7 +359,7 @@ func (s *Server) ssoFailed(w http.ResponseWriter, r *http.Request, p *auth.SSOPe
 			_ = s.auth.GuardFail(r.Context(), auth.IPKey(e.IP))
 		}
 	}
-	http.Redirect(w, r, ssoTarget(p, serr.Code), http.StatusSeeOther)
+	http.Redirect(w, r, ssoTarget(p, serr.Public()), http.StatusSeeOther)
 }
 
 // configWrite runs a config change made while answering a GET (clusterWrite
@@ -401,9 +400,8 @@ func (s *Server) ssoLogin(w http.ResponseWriter, r *http.Request, p *auth.SSOPen
 		if role == "" {
 			return id.Label, &auth.SSOError{Code: auth.SSONoAccess}
 		}
-		// Each creation counts as a failure of the identity: a refused name
-		// tells that the account exists, and the provider may let its users
-		// change theirs to try others.
+		// Each creation counts as a failure of the identity. A refusal is
+		// saved too: a config change.
 		key := auth.SSOIdentityKey(id)
 		release, err := s.auth.GuardEnter(ctx, key)
 		if err != nil {
@@ -413,8 +411,17 @@ func (s *Server) ssoLogin(w http.ResponseWriter, r *http.Request, p *auth.SSOPen
 		if err := s.auth.GuardFail(ctx, key); err != nil {
 			return id.Label, err
 		}
-		if err := s.configWrite(ctx, func() (err error) { u, err = s.auth.CreateSSOUser(ctx, id, role); return err }); err != nil {
+		var refused *auth.SSOError
+		if err := s.configWrite(ctx, func() (err error) {
+			if u, err = s.auth.CreateSSOUser(ctx, id, role); errors.As(err, &refused) {
+				return nil
+			}
+			return err
+		}); err != nil {
 			return id.Label, err
+		}
+		if refused != nil {
+			return id.Label, refused
 		}
 		s.recordAs(r, u.Username, "user.create", u.Username, audit.Success, map[string]any{"role": u.Role, "method": "sso", "identity": id.Label})
 	case err != nil:
@@ -557,6 +564,8 @@ type ssoView struct {
 	RedirectURI  string    `json:"redirectUri"` // "" without a public address
 	LinkedUsers  int       `json:"linkedUsers"`
 	PublicClient bool      `json:"publicClient"`
+	// Refused: identities that get no account by themselves.
+	Refused []auth.SSORefusal `json:"refused"`
 }
 
 func (s *Server) ssoView(r *http.Request) (ssoView, error) {
@@ -568,7 +577,11 @@ func (s *Server) ssoView(r *http.Request) (ssoView, error) {
 	if err != nil {
 		return ssoView{}, err
 	}
-	return ssoView{SSOSettings: st, SecretSaved: st.Secret != "", RedirectURI: s.ssoRedirectURI(), LinkedUsers: len(links),
+	refused, err := s.auth.SSORefusals(r.Context())
+	if err != nil {
+		return ssoView{}, err
+	}
+	return ssoView{Refused: refused, SSOSettings: st, SecretSaved: st.Secret != "", RedirectURI: s.ssoRedirectURI(), LinkedUsers: len(links),
 		PublicClient: st.Issuer != "" && st.Secret == ""}, nil
 }
 
@@ -579,6 +592,17 @@ func (s *Server) getSSO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// deleteSSORefusal lets an identity ask for an account again.
+func (s *Server) deleteSSORefusal(w http.ResponseWriter, r *http.Request) {
+	ref, err := s.auth.DeleteSSORefusal(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.record(r, "sso.allow", ref.Label, audit.Success, map[string]any{"reason": ref.Reason, "username": ref.Username})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) putSSO(w http.ResponseWriter, r *http.Request) {

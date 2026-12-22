@@ -1099,7 +1099,9 @@ doit partir de cette adresse.
 
 - **Comptes** : un compte existant n'est jamais relié par son nom ou son e-mail. La création automatique est désactivée
   par défaut ; activée, le rôle vient des groupes, et un nom déjà pris est refusé. Un compte créé ainsi n'a pas de mot de
-  passe (« Réinitialiser le mot de passe » lui en donne un).
+  passe (« Réinitialiser le mot de passe » lui en donne un). La page ne dit pas pourquoi un nom est refusé (le journal
+  d'audit, si), et la même identité ne peut pas en essayer un autre. Une identité dissociée de son compte n'en reçoit pas
+  un second. Dans les deux cas, liez-la depuis *Mon compte*, ou cliquez sur **Autoriser** dans la page des réglages SSO.
 - **Retirer un accès** : désactivez le compte dans Leazone (ses sessions se ferment, ses jetons d'API ne marchent plus).
   Le retirer seulement chez le fournisseur bloque les prochaines connexions, pas les sessions ni les jetons existants. Avec
   la création automatique, un compte supprimé serait créé à nouveau à la connexion suivante.

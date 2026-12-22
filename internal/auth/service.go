@@ -449,7 +449,7 @@ func (s *Service) setPassword(ctx context.Context, userID, password, exceptSessi
 			return err
 		}
 		if unlink && u.HasPassword() {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM sso_links WHERE user_id = ?`, userID); err != nil {
+			if err := dropLink(ctx, tx, userID, s.Now()); err != nil {
 				return err
 			}
 		}
@@ -498,13 +498,16 @@ func (s *Service) ResetMFAExcept(ctx context.Context, userID, exceptPublicID str
 			`DELETE FROM totp_usage WHERE user_id = ?`,
 			`DELETE FROM recovery_usage WHERE code_id IN (SELECT id FROM recovery_codes WHERE user_id = ?)`,
 			`DELETE FROM recovery_codes WHERE user_id = ?`,
-			`DELETE FROM sso_links WHERE user_id = ? AND user_id IN (SELECT id FROM users WHERE password_hash != '')`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, userID); err != nil {
 				return err
 			}
 		}
-		return nil
+		var password bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash != '')`, userID).Scan(&password); err != nil || !password {
+			return err
+		}
+		return dropLink(ctx, tx, userID, s.Now())
 	})
 }
 

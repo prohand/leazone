@@ -27,10 +27,8 @@ export function ssoMessage(code: string): string {
       return t("Votre compte Leazone est désactivé.")
     case "no_access":
       return t("Vos groupes ne donnent pas accès à Leazone. Demandez l'accès à votre administrateur.")
-    case "username_taken":
-      return t("Un compte Leazone porte déjà ce nom. S'il est à vous, connectez-vous avec son mot de passe, puis liez-le dans « Mon compte ».")
-    case "bad_username":
-      return t("Votre nom d'utilisateur chez le fournisseur ne convient pas à Leazone. Demandez à votre administrateur de créer votre compte.")
+    case "name":
+      return t("Leazone n'a pas créé de compte pour vous. Si vous en avez déjà un, connectez-vous avec son mot de passe, puis liez-le dans « Mon compte ». Sinon, demandez à votre administrateur.")
     case "wrong_account":
       return t("Ce n'est pas l'identité liée à votre compte. Recommencez avec la bonne.")
     case "not_fresh":
