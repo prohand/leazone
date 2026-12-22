@@ -8506,11 +8506,11 @@ export interface components {
             type: "webhook" | "ntfy" | "email" | "syslog";
             name: string;
             enabled: boolean;
-            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. With an API token, the path and the query of a webhook address are replaced by "…"; sent back as such, the saved address is kept */
+            /** @description webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. The path and the query of a saved address are always returned as "…"; sent back as such, the saved address is kept */
             url?: string;
             /** @description webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret) */
             header?: string;
-            /** @description ntfy topic */
+            /** @description ntfy topic. A saved one is returned shortened ("ale…"); sent back as such for the same server, it is kept */
             topic?: string;
             /** @description email: SMTP server; syslog: server */
             host?: string;
@@ -8533,6 +8533,8 @@ export interface components {
             protocol?: "udp" | "tcp";
         };
         NotifyChannelView: components["schemas"]["NotifyChannel"] & {
+            /** @description The address or the topic is returned masked */
+            masked: boolean;
             /** @description A secret is saved (webhook header value, ntfy token, SMTP password); never returned */
             secretSet: boolean;
         };
@@ -8564,16 +8566,34 @@ export interface components {
         };
         NotifyEventType: {
             /** @enum {string} */
-            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.update" | "dhcp.device";
+            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.disk" | "system.update" | "dhcp.device";
             title: string;
             help: string;
             /** @description A second message tells when the problem is over */
             resolves: boolean;
         };
+        /** @description Deliveries of a channel since this node started. A message that failed is tried again after 1, 5, 15 and 30 minutes, then 1, 2 and 4 hours. */
+        NotifyChannelStatus: {
+            id: string;
+            /** @description Messages to send (again), 50 at most */
+            waiting: number;
+            /** Format: date-time */
+            nextTry: string | null;
+            /** @description Messages given up */
+            lost: number;
+            /** Format: date-time */
+            lastSuccess: string | null;
+            /** @description Why the last delivery failed (French), empty after a success */
+            lastError: string;
+            /** Format: date-time */
+            lastErrorAt: string | null;
+        };
         NotifyView: {
             settings: components["schemas"]["NotifySettings"];
             /** @description Events, display order */
             events: components["schemas"]["NotifyEventType"][];
+            /** @description Deliveries of each channel, on this node */
+            status: components["schemas"]["NotifyChannelStatus"][];
         };
         AuditEntry: {
             id?: string;

@@ -12,6 +12,7 @@ import (
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/notify"
 )
 
 // Problem types of the cluster.
@@ -182,6 +183,11 @@ func (s *Server) listConflicts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	for i, c := range list {
+		if c.Table == "settings" && c.PK == notify.SettingsKey {
+			list[i].Row = maskNotifyRow(c.Row)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": list})
 }

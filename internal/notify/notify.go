@@ -5,7 +5,9 @@
 // The settings live in the replicated settings table (key "notify"), so
 // they reach the other node and the backups without a table of their own.
 // Secrets (webhook header value, ntfy token, SMTP password) are sealed with
-// the data key, shared by the nodes, and never returned by the API.
+// the data key, shared by the nodes, and never returned by the API. The
+// address of a webhook and an ntfy topic, often all it takes to post, are only
+// returned masked.
 package notify
 
 import (
@@ -18,7 +20,6 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,7 @@ const (
 	EvBackup    = "backup.failed"
 	EvUpdate    = "system.update"
 	EvDevice    = "dhcp.device"
+	EvDisk      = "system.disk"
 )
 
 // EventType describes an event offered in the UI.
@@ -75,6 +77,7 @@ var EventTypes = []EventType{
 	{EvTLS, "Certificat HTTPS bientôt expiré", "Le certificat expire dans moins de 14 jours.", true},
 	{EvBlocklist, "Liste de blocage pas à jour", "Le téléchargement d'une liste de blocage a échoué.", true},
 	{EvBackup, "Sauvegarde automatique en échec", "La sauvegarde quotidienne n'a pas pu être écrite.", true},
+	{EvDisk, "Disque presque plein", "Il reste trop peu de place sur le disque des données : les journaux DNS et DHCP sont suspendus.", true},
 	{EvDevice, "Nouvel appareil sur le réseau", "Un appareil jamais vu prend une adresse DHCP (pas ceux qui ont une réservation). Désactivé au départ : bavard sur un réseau invités.", false},
 	{EvUpdate, "Nouvelle version disponible", "Une nouvelle version de Leazone est publiée (vérification quotidienne).", false},
 }
@@ -146,23 +149,77 @@ func maskURL(raw string) string {
 	return u.Scheme + "://" + u.Host + "/…"
 }
 
-// Masked returns the settings without the secret part of the webhook
-// addresses, for the audit log and those who cannot change them. Save takes
-// such an address as the one it hides.
-func (s Settings) Masked() Settings {
-	s.Channels = slices.Clone(s.Channels)
-	for i := range s.Channels {
-		if c := &s.Channels[i]; c.Type == TypeWebhook {
-			c.URL = maskURL(c.URL)
+// maskTopic hides most of an ntfy topic: it stands for a password on a public
+// server.
+func maskTopic(t string) string {
+	if len(t) > 6 {
+		return t[:3] + "…"
+	}
+	return "…"
+}
+
+// masked hides what may be a secret in the settings of a channel, and tells
+// whether something is hidden. Save takes such a value as the one it hides.
+func (f ChannelFields) masked() (ChannelFields, bool) {
+	raw := f
+	switch f.Type {
+	case TypeWebhook:
+		f.URL = maskURL(f.URL)
+	case TypeNtfy:
+		f.Topic = maskTopic(f.Topic)
+	}
+	return f, f.URL != raw.URL || f.Topic != raw.Topic
+}
+
+// unmask puts back the values of the saved channel o that in sends as they
+// were shown.
+func unmask(in ChannelFields, o ChannelFields) ChannelFields {
+	if in.Type != o.Type {
+		return in
+	}
+	m, _ := o.masked()
+	switch in.Type {
+	case TypeWebhook:
+		if strings.TrimSpace(in.URL) == m.URL {
+			in.URL = o.URL
+		}
+	case TypeNtfy:
+		// Not for another server: it would learn the topic.
+		if strings.TrimSpace(in.Topic) == m.Topic && strings.TrimSuffix(strings.TrimSpace(in.URL), "/") == o.URL {
+			in.Topic = o.Topic
 		}
 	}
-	return s
+	return in
+}
+
+// MaskJSON masks the channels found in decoded JSON (changes of the settings
+// kept elsewhere: audit log of the earlier versions, cluster conflicts).
+func MaskJSON(v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		typ, _ := x["type"].(string)
+		if u, ok := x["url"].(string); ok && typ == TypeWebhook {
+			x["url"] = maskURL(u)
+		}
+		if t, ok := x["topic"].(string); ok && typ == TypeNtfy && !strings.Contains(t, "…") {
+			x["topic"] = maskTopic(t)
+		}
+		for _, in := range x {
+			MaskJSON(in)
+		}
+	case []any:
+		for _, in := range x {
+			MaskJSON(in)
+		}
+	}
 }
 
 // ChannelView is a channel as returned by the API: never the secret.
 type ChannelView struct {
 	ChannelFields
 	SecretSet bool `json:"secretSet"`
+	// Masked: the address (webhook) or the topic (ntfy) is shown in part.
+	Masked bool `json:"masked"`
 }
 
 // ChannelInput is a channel sent by the UI. An empty secret keeps the
@@ -239,8 +296,11 @@ type Service struct {
 	httpOnce sync.Once
 	mu       sync.Mutex
 	states   map[string]*state
+	// Deliveries (queue.go).
+	queue    []*delivery               // oldest first
+	channels map[string]*ChannelStatus // by channel ID
+	timer    *time.Timer
 	wg       sync.WaitGroup
-	sem      chan struct{}
 }
 
 // New returns a service.
@@ -266,11 +326,11 @@ func aad(id string) string { return "notify:" + id }
 func view(c config) Settings {
 	out := Settings{Channels: []ChannelView{}, Events: map[string]bool{}, CooldownMinutes: int(c.cooldown() / time.Minute)}
 	for _, ch := range c.Channels {
-		f := ch.ChannelFields
+		f, masked := ch.ChannelFields.masked()
 		if f.To == nil && f.Type == TypeEmail {
 			f.To = []string{}
 		}
-		out.Channels = append(out.Channels, ChannelView{ChannelFields: f, SecretSet: ch.SecretEnc != ""})
+		out.Channels = append(out.Channels, ChannelView{ChannelFields: f, SecretSet: ch.SecretEnc != "", Masked: masked})
 	}
 	for _, e := range EventTypes {
 		out.Events[e.Type] = c.enabled(e.Type)
@@ -318,9 +378,8 @@ func (s *Service) Save(ctx context.Context, in Input) (Settings, error) {
 	seen := map[string]bool{}
 	for i, chIn := range in.Channels {
 		p := fmt.Sprintf("channels.%d.", i)
-		if o, ok := old[strings.TrimSpace(chIn.ID)]; ok && o.Type == TypeWebhook && chIn.Type == TypeWebhook && o.URL != "" &&
-			strings.TrimSpace(chIn.URL) == maskURL(o.URL) {
-			chIn.URL = o.URL
+		if o, ok := old[strings.TrimSpace(chIn.ID)]; ok {
+			chIn.ChannelFields = unmask(chIn.ChannelFields, o.ChannelFields)
 		}
 		f, ferrs := validateChannel(chIn.ChannelFields)
 		for k, v := range ferrs {
@@ -419,7 +478,9 @@ func validateChannel(in ChannelFields) (ChannelFields, map[string]string) {
 			errs["url"] = "adresse du serveur seule, sans chemin (ex. https://ntfy.sh)"
 		}
 		f.Topic = strings.TrimSpace(in.Topic)
-		if !topicRe.MatchString(f.Topic) {
+		if strings.Contains(f.Topic, "…") {
+			errs["topic"] = "sujet masqué : saisissez-le en entier"
+		} else if !topicRe.MatchString(f.Topic) {
 			errs["topic"] = "sujet invalide : lettres, chiffres, - et _ (64 au maximum)"
 		}
 	case TypeEmail:
@@ -507,6 +568,8 @@ func checkURL(raw string) string {
 	switch {
 	case err != nil || len(raw) > maxURL || strings.ContainsAny(raw, " \r\n"):
 		return "adresse invalide"
+	case strings.Contains(raw, "…"):
+		return "adresse masquée : saisissez-la en entier"
 	case u.Scheme != "http" && u.Scheme != "https":
 		return "adresse http:// ou https:// attendue"
 	case u.Host == "" || u.Hostname() == "":

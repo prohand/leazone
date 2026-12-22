@@ -743,11 +743,16 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 Canaux : **webhook** (JSON, compatible Slack/Mattermost/Discord), **ntfy**, **e-mail** (SMTP) et **syslog**
 (RFC 5424, UDP ou TCP), plusieurs à la fois, avec un bouton **Tester**. Événements : bascule HA, changement de rôle,
 autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat bientôt expiré, liste de
-blocage pas à jour, sauvegarde en échec, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
+blocage pas à jour, sauvegarde en échec, disque presque plein, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
 désactivé au départ). Un message « résolu » suit quand le problème disparaît ; la même alerte
 n'est pas renvoyée avant 30 min (réglable). Au plus 10 messages par heure pour les nouveaux appareils : les suivants
-sont regroupés. Les mots de passe et jetons des canaux sont chiffrés et jamais réaffichés ; un jeton d'API et le
-journal d'audit ne voient que le serveur d'une adresse de webhook.
+sont regroupés (un message toutes les 2 h au-delà de 30 dans la journée). Les mots de passe et jetons des canaux sont chiffrés et
+jamais réaffichés ; d'une adresse de webhook, seul le serveur est réaffiché, et d'un sujet ntfy, le début. Laissez-les tels
+quels pour les garder.
+
+Un envoi refusé ou sans réponse est refait après 1, 5, 15 et 30 min, puis 1, 2 et 4 h, seulement sur le canal en échec, les
+alertes critiques d'abord. L'état de chaque canal (dernier échec, messages en attente ou abandonnés) est affiché dans la
+page. Un redémarrage de Leazone oublie les messages en attente.
 
 ### Prometheus
 

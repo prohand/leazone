@@ -23,6 +23,8 @@ type Sources struct {
 	// NewDevices learns the devices with an active lease and returns those
 	// never seen before.
 	NewDevices func(ctx context.Context) ([]DeviceState, error)
+	// Disk tells whether the disk of the data is nearly full (see Watched).
+	Disk func() (low bool, free int64)
 }
 
 // DeviceState is a device seen for the first time.
@@ -162,6 +164,9 @@ func (m *Monitor) Check(ctx context.Context) {
 			m.checkLists(ctx, list)
 		}
 	}
+	if m.Src.Disk != nil {
+		m.checkDisk(ctx)
+	}
 	if m.Src.NewDevices != nil {
 		if list, err := m.Src.NewDevices(ctx); err == nil {
 			m.checkDevices(ctx, list)
@@ -169,6 +174,20 @@ func (m *Monitor) Check(ctx context.Context) {
 			m.S.Log.Warn("notifications: known devices", "err", err)
 		}
 	}
+}
+
+func (m *Monitor) checkDisk(ctx context.Context) {
+	low, free := m.Src.Disk()
+	ev := Event{Type: EvDisk, Key: "data", Scope: ScopeLocal, Severity: SevCritical, Title: "Disque presque plein sur " + m.S.Node,
+		Text: fmt.Sprintf("Il reste %d Mo sur le disque des données du nœud %s. Les journaux DNS et DHCP sont suspendus pour garder la place des "+
+			"baux et de la configuration : libérez de la place, ou réduisez la taille maximale des journaux.", free>>20, m.S.Node)}
+	if low {
+		m.S.Raise(ctx, ev)
+		return
+	}
+	ev.Title = "Place retrouvée sur le disque de " + m.S.Node
+	ev.Text = fmt.Sprintf("Il reste %d Mo sur le disque des données du nœud %s : les journaux DNS et DHCP reprennent.", free>>20, m.S.Node)
+	m.S.Resolve(ctx, ev)
 }
 
 // maxDeviceMessages: past this number of new devices in one check, a
@@ -179,18 +198,43 @@ const maxDeviceMessages = 5
 // its MAC address all the time makes as many devices as it wants, and must not
 // use up what the receiver accepts, or drown the other alerts. The devices
 // that come meanwhile are listed in the next message.
-const maxDevicePerHour = 10
+const (
+	maxDevicePerHour = 10
+	// Past maxDevicePerDay messages in 24 hours, one every deviceSlow: many
+	// receivers have a daily quota, the other alerts need it.
+	maxDevicePerDay = 30
+	deviceSlow      = 2 * time.Hour
+)
 
 // deviceQueue is what is known of the messages about new devices.
 type deviceQueue struct {
-	sent  []time.Time // the messages of the last hour
+	sent  []time.Time // the messages of the last 24 hours
 	lines []string    // devices to report, the first ones
 	count int
 }
 
+// room is the number of messages that may be sent now.
+func (q *deviceQueue) room(now time.Time) int {
+	n := len(q.sent)
+	hour := 0
+	for _, t := range q.sent {
+		if now.Sub(t) < time.Hour {
+			hour++
+		}
+	}
+	left := maxDevicePerHour - hour
+	if n+left > maxDevicePerDay {
+		left = maxDevicePerDay - n
+		if left <= 0 && now.Sub(q.sent[n-1]) >= deviceSlow {
+			left = 1
+		}
+	}
+	return max(left, 0)
+}
+
 func (m *Monitor) checkDevices(ctx context.Context, list []DeviceState) {
 	q, now := &m.devices, m.S.now()
-	for len(q.sent) > 0 && now.Sub(q.sent[0]) >= time.Hour {
+	for len(q.sent) > 0 && now.Sub(q.sent[0]) >= 24*time.Hour {
 		q.sent = q.sent[1:]
 	}
 	if len(list) == 0 && q.count == 0 {
@@ -199,7 +243,7 @@ func (m *Monitor) checkDevices(ctx context.Context, list []DeviceState) {
 	// Each device is reported once (it is known from now on): the cooldown
 	// must not swallow the next ones.
 	defer m.S.Forget(EvDevice, nil)
-	room := maxDevicePerHour - len(q.sent)
+	room := q.room(now)
 	if q.count > 0 || len(list) > min(maxDeviceMessages, room) {
 		for _, d := range list {
 			if q.count++; len(q.lines) < 20 {

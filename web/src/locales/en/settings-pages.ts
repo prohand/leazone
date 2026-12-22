@@ -403,4 +403,10 @@ export const settingsPages: Record<string, string> = {
   "Mot de passe (facultatif)": "Password (optional)",
   "Laissez vide pour générer un mot de passe temporaire.": "Leave empty to generate a temporary password.",
   "Créer": "Create",
+  "La fin est cachée : elle suffit souvent pour envoyer. Laissez tel quel pour la garder, ou saisissez une nouvelle valeur complète.": "The end is hidden: it is often enough to send. Leave as is to keep it, or type a complete new value.",
+  "Dernier échec le {date} : {error}": "Last failure on {date}: {error}",
+  "{n} message(s) en attente, prochain essai le {date}.": "{n} message(s) waiting, next try on {date}.",
+  "{n} message(s) en attente.": "{n} message(s) waiting.",
+  "{n} message(s) abandonné(s) depuis le démarrage.": "{n} message(s) given up since the start.",
+  "Dernier envoi réussi le {date}.": "Last successful delivery on {date}.",
 }

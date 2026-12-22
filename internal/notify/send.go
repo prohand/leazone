@@ -195,36 +195,6 @@ func (s *Service) message(ev Event, resolved bool) Message {
 	return m
 }
 
-// maxParallel bounds the deliveries in progress (slow servers).
-const maxParallel = 4
-
-// dispatch sends m to every enabled channel in the background (s.mu held).
-func (s *Service) dispatch(c config, m Message) {
-	if s.sem == nil {
-		s.sem = make(chan struct{}, maxParallel)
-	}
-	s.Log.Info("notification", "event", m.Event, "key", m.Key, "resolved", m.Resolved, "title", m.Title)
-	for _, ch := range c.Channels {
-		if !ch.Enabled {
-			continue
-		}
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			s.sem <- struct{}{}
-			defer func() { <-s.sem }()
-			ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
-			defer cancel()
-			if err := s.send(ctx, ch, m); err != nil {
-				s.Log.Warn("notification not sent", "channel", ch.Name, "type", ch.Type, "event", m.Event, "err", err)
-			}
-		}()
-	}
-}
-
-// Wait returns once the deliveries in progress are over.
-func (s *Service) Wait() { s.wg.Wait() }
-
 // ErrUnknownChannel is returned by Test for an id that is not saved.
 var ErrUnknownChannel = errors.New("canal inconnu : enregistrez-le d'abord")
 

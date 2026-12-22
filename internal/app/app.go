@@ -491,7 +491,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	go checker.Run(ctx)
 	go v6.Run(ctx, func(c context.Context) (dhcp6.Config, error) { return dhcp6.Load(c, n.db) })
 	go n.notify.Run(ctx, notify.SourcesOf(notify.Watched{DB: n.db, Cluster: node, DNS: dm, DHCP: dhcpEngine,
-		DHCPConf: dhcpConf, TLS: tm, Blocking: bm, Devices: known}))
+		DHCPConf: dhcpConf, TLS: tm, Blocking: bm, Devices: known, Disk: qlog.Paused}))
 	go n.housekeeping(ctx)
 	n.ready.Store(true)
 	log.Info("web interface ready", "listen", cfg.HTTPListen, "publicUrl", cfg.Public())

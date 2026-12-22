@@ -65,8 +65,10 @@ func TestMonitorForwardersAndScopes(t *testing.T) {
 	if got := events(h); !same(got, []string{"dhcp.scope:s1"}) {
 		t.Fatalf("first check: %v", got)
 	}
+	s.Wait()
 	*now = now.Add(time.Minute)
 	m.Check(ctx)
+	s.Wait()
 	*now = now.Add(61 * time.Second)
 	m.Check(ctx)
 	s.Wait()
@@ -77,6 +79,7 @@ func TestMonitorForwardersAndScopes(t *testing.T) {
 	fwd[0].Healthy, scopes[0].Used = true, 50
 	m.Check(ctx)
 	fwd[0].Healthy = false
+	s.Wait()
 	*now = now.Add(time.Minute)
 	m.Check(ctx)
 	s.Wait()
@@ -99,6 +102,7 @@ func TestMonitorClusterAndTLS(t *testing.T) {
 	cs.Peers[0].Online, cs.WitnessReachable = false, false
 	cert.NotAfter = now.Add(10 * 24 * time.Hour)
 	m.Check(ctx)
+	s.Wait()
 	*now = now.Add(time.Minute)
 	m.Check(ctx)
 	s.Wait()
@@ -203,6 +207,7 @@ func TestMonitorShortLivedCertificate(t *testing.T) {
 	if got := events(h); len(got) != 0 {
 		t.Fatalf("too early: %v", got)
 	}
+	s.Wait()
 	*now = now.Add(5*24*time.Hour + time.Hour)
 	m.Check(ctx)
 	s.Wait()

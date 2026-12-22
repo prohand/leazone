@@ -3475,9 +3475,9 @@ components:
         type: { type: string, enum: [webhook, ntfy, email, syslog] }
         name: { type: string, maxLength: 60 }
         enabled: { type: boolean }
-        url: { type: string, description: "webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. With an API token, the path and the query of a webhook address are replaced by \"…\"; sent back as such, the saved address is kept" }
+        url: { type: string, description: "webhook: http(s) address (JSON POST); ntfy: server, https://ntfy.sh by default. The path and the query of a saved address are always returned as \"…\"; sent back as such, the saved address is kept" }
         header: { type: string, description: "webhook: header carrying the secret (e.g. Authorization, X-Webhook-Secret)" }
-        topic: { type: string, description: "ntfy topic" }
+        topic: { type: string, description: "ntfy topic. A saved one is returned shortened (\"ale…\"); sent back as such for the same server, it is kept" }
         host: { type: string, description: "email: SMTP server; syslog: server" }
         port: { type: integer, description: "email: 587 (starttls), 465 (tls), 25 (none) by default; syslog: 514" }
         security: { type: string, enum: [starttls, tls, none], description: "email" }
@@ -3490,8 +3490,9 @@ components:
       allOf:
         - { $ref: "#/components/schemas/NotifyChannel" }
         - type: object
-          required: [secretSet]
+          required: [secretSet, masked]
           properties:
+            masked: { type: boolean, description: "The address or the topic is returned masked" }
             secretSet: { type: boolean, description: "A secret is saved (webhook header value, ntfy token, SMTP password); never returned" }
 
     NotifyChannelInput:
@@ -3523,17 +3524,33 @@ components:
       properties:
         type:
           type: string
-          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed, system.update, dhcp.device]
+          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed, system.disk, system.update, dhcp.device]
         title: { type: string }
         help: { type: string }
         resolves: { type: boolean, description: "A second message tells when the problem is over" }
 
+    NotifyChannelStatus:
+      type: object
+      description: >-
+        Deliveries of a channel since this node started. A message that failed is tried again after 1, 5, 15 and
+        30 minutes, then 1, 2 and 4 hours.
+      required: [id, waiting, nextTry, lost, lastSuccess, lastError, lastErrorAt]
+      properties:
+        id: { type: string }
+        waiting: { type: integer, description: "Messages to send (again), 50 at most" }
+        nextTry: { type: [string, "null"], format: date-time }
+        lost: { type: integer, description: "Messages given up" }
+        lastSuccess: { type: [string, "null"], format: date-time }
+        lastError: { type: string, description: "Why the last delivery failed (French), empty after a success" }
+        lastErrorAt: { type: [string, "null"], format: date-time }
+
     NotifyView:
       type: object
-      required: [settings, events]
+      required: [settings, events, status]
       properties:
         settings: { $ref: "#/components/schemas/NotifySettings" }
         events: { type: array, items: { $ref: "#/components/schemas/NotifyEventType" }, description: "Events, display order" }
+        status: { type: array, items: { $ref: "#/components/schemas/NotifyChannelStatus" }, description: "Deliveries of each channel, on this node" }
 
     AuditEntry:
       type: object

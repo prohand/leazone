@@ -17,6 +17,7 @@ import (
 	"net/mail"
 	"net/smtp"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -106,9 +107,33 @@ func (s *Service) post(ctx context.Context, addr string, body any, headers map[s
 	defer resp.Body.Close()
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if resp.StatusCode/100 != 2 {
+		if repeats(string(answer), req, body, basic) {
+			answer = nil
+		}
 		return fmt.Errorf("le serveur a répondu %s%s", resp.Status, excerpt(answer))
 	}
 	return nil
+}
+
+// repeats tells whether an answer holds a part of what is hidden in the
+// settings (address, topic, header): the error is shown and logged.
+func repeats(answer string, req *http.Request, body any, basic []string) bool {
+	hidden := strings.FieldsFunc(req.URL.EscapedPath()+"/"+req.URL.Path+"/"+req.URL.RawQuery, func(r rune) bool { return strings.ContainsRune("/?&=;", r) })
+	for _, vs := range req.URL.Query() {
+		hidden = append(hidden, vs...)
+	}
+	for _, vs := range req.Header {
+		for _, v := range vs {
+			hidden = append(hidden, strings.Fields(v)...)
+		}
+	}
+	if m, ok := body.(map[string]any); ok {
+		topic, _ := m["topic"].(string)
+		hidden = append(hidden, topic)
+	}
+	return slices.ContainsFunc(append(hidden, basic...), func(v string) bool {
+		return len(v) >= 6 && v != "Leazone" && v != "application/json" && strings.Contains(answer, v)
+	})
 }
 
 // excerpt returns the start of an error answer, on one line.
@@ -298,7 +323,8 @@ func (s *Service) sendEmail(ctx context.Context, f ChannelFields, password strin
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("SMTP message refusé : %w", err)
 	}
-	return c.Quit()
+	_ = c.Quit() // accepted already: not to send again
+	return nil
 }
 
 // heloName is the name given in EHLO: the node name when it is a valid
