@@ -3069,6 +3069,8 @@ components:
         detail: { type: string }
         retryAfter: { type: integer }
         errors: { type: object, additionalProperties: { type: string } }
+        primaryUrl: { type: string, description: "UI of the primary, may be empty (urn:leazone:not-primary only)" }
+        reason: { type: string, description: "\"origin\": change refused for its origin (urn:leazone:csrf), a new login does not help" }
 
     Role:
       type: string
@@ -3118,7 +3120,7 @@ components:
         latest: { type: string, description: "Latest published version (empty before the first check)" }
         url: { type: string, description: "Release notes (GitHub), may be empty" }
         available: { type: boolean, description: "latest is newer than current (never for a development build)" }
-        checkedAt: { type: string, format: date-time, nullable: true }
+        checkedAt: { type: [string, "null"], format: date-time }
         error: { type: string, description: "Why the last check failed" }
 
     ClusterSetupView:
@@ -3503,7 +3505,7 @@ components:
       properties:
         type:
           type: string
-          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed]
+          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed, system.update, dhcp.device]
         title: { type: string }
         help: { type: string }
         resolves: { type: boolean, description: "A second message tells when the problem is over" }
@@ -3671,6 +3673,7 @@ components:
               healthy: { type: boolean }
               lastError: { type: string }
               lastLatencyMs: { type: number }
+              lastCheckAt: { type: [string, "null"], format: date-time }
 
     LookupResult:
       type: object
@@ -3917,6 +3920,7 @@ components:
             health:
               type: object
               properties:
+                id: { type: string }
                 healthy: { type: boolean }
                 lastError: { type: string }
                 lastLatencyMs: { type: number }
@@ -4166,7 +4170,7 @@ components:
         stateful: { type: integer, description: "Address requests left unanswered (Solicit, Request...): no IPv6 scope for the network, or client of the other node" }
         assigned: { type: integer, description: "Answers to the clients asking for an address" }
         ignored: { type: integer }
-        lastRequest: { type: string, format: date-time, nullable: true }
+        lastRequest: { type: [string, "null"], format: date-time }
 
     DHCP6View:
       type: object

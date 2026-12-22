@@ -8101,6 +8101,10 @@ export interface components {
             errors?: {
                 [key: string]: string;
             };
+            /** @description UI of the primary, may be empty (urn:leazone:not-primary only) */
+            primaryUrl?: string;
+            /** @description "origin": change refused for its origin (urn:leazone:csrf), a new login does not help */
+            reason?: string;
         };
         /** @enum {string} */
         Role: "admin" | "operator" | "readonly";
@@ -8538,7 +8542,7 @@ export interface components {
         };
         NotifyEventType: {
             /** @enum {string} */
-            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed";
+            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.update" | "dhcp.device";
             title: string;
             help: string;
             /** @description A second message tells when the problem is over */
@@ -8722,6 +8726,8 @@ export interface components {
                 healthy?: boolean;
                 lastError?: string;
                 lastLatencyMs?: number;
+                /** Format: date-time */
+                lastCheckAt?: string | null;
             }[];
         };
         LookupResult: {
@@ -9018,6 +9024,7 @@ export interface components {
         Forwarder: components["schemas"]["ForwarderInput"] & {
             id?: string;
             health?: {
+                id?: string;
                 healthy?: boolean;
                 lastError?: string;
                 lastLatencyMs?: number;

@@ -33,11 +33,16 @@ type userResp struct {
 }
 
 func (s *Server) userResp(r *http.Request, u *auth.User) (userResp, error) {
-	m, err := s.auth.MFA(r.Context(), u.ID)
+	l, err := s.auth.SSOLink(r.Context(), u.ID)
 	if err != nil {
 		return userResp{}, err
 	}
-	l, err := s.auth.SSOLink(r.Context(), u.ID)
+	return s.linkedUserResp(r, u, l)
+}
+
+// linkedUserResp is userResp with the link to the SSO provider (nil: none).
+func (s *Server) linkedUserResp(r *http.Request, u *auth.User, l *auth.SSOLink) (userResp, error) {
+	m, err := s.auth.MFA(r.Context(), u.ID)
 	if err != nil {
 		return userResp{}, err
 	}
@@ -55,9 +60,14 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	links, err := s.auth.SSOLinks(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	out := make([]userResp, 0, len(users))
 	for _, u := range users {
-		ur, err := s.userResp(r, u)
+		ur, err := s.linkedUserResp(r, u, links[u.ID])
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -202,6 +212,9 @@ func (s *Server) putSecurity(w http.ResponseWriter, r *http.Request) {
 	before := s.auth.Security()
 	out, err := s.auth.SetSecurity(r.Context(), in)
 	if err != nil {
+		if errors.As(err, new(auth.SavedError)) {
+			s.record(r, "settings.update", "security", audit.Failure, map[string]any{"before": before, "after": out, "error": err.Error()})
+		}
 		s.fail(w, r, err)
 		return
 	}
@@ -344,11 +357,16 @@ func (s *Server) spa() http.Handler {
 			if st, err := fs.Stat(s.ui, p); err == nil && !st.IsDir() {
 				if strings.HasPrefix(p, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+					if s.serveGzip(w, r, p) {
+						return
+					}
 				}
 				files.ServeHTTP(w, r)
 				return
 			}
-			if path.Ext(p) != "" { // a missing file, not a client route
+			// A missing file, not a client route: the files are at the root and
+			// in assets/, deeper paths may hold a dot (/clients/10.0.0.5).
+			if strings.HasPrefix(p, "assets/") || !strings.Contains(p, "/") && path.Ext(p) != "" {
 				http.NotFound(w, r)
 				return
 			}

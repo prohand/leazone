@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -117,8 +116,8 @@ func localRoute(method, path string) bool {
 		return true
 	case strings.HasPrefix(path, "/cluster/") && path != "/cluster/settings":
 		return true
-	case strings.HasPrefix(path, "/setup/"), path == "/settings/node":
-		// First start (no account yet) and settings of this node only.
+	case strings.HasPrefix(path, "/setup/"), path == "/settings/node", path == "/system/restart":
+		// First start (no account yet), settings and restart of this node only.
 		return true
 	}
 	return false
@@ -322,10 +321,7 @@ func background(r *http.Request) bool {
 // member tells the UI that this is not a lost session (unlike a missing or
 // stale CSRF token): reloading or logging in again will not help.
 func originRefused(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusForbidden)
-	_ = json.NewEncoder(w).Encode(struct {
+	problemJSON(w, http.StatusForbidden, struct {
 		Problem
 		Reason string `json:"reason"`
 	}{Problem{Type: TCSRF, Title: titles[TCSRF], Status: http.StatusForbidden, Detail: "Origine de la requête refusée."}, "origin"})

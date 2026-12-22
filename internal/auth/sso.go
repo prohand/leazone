@@ -273,10 +273,13 @@ func (s *Service) SetSSO(ctx context.Context, in SSOInput, publicURL, exceptSess
 		// The provider is no longer trusted at all.
 		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = ? WHERE login_via != '' AND public_id != ? AND revoked_at IS NULL`,
 			s.Now().UnixMilli(), exceptSession); err != nil {
-			return before, st, err
+			return before, st, SavedError{err}
 		}
 	}
-	return before, st, s.revokeUnprotectedSessions(ctx, s.Security())
+	if err := s.revokeUnprotectedSessions(ctx, s.Security()); err != nil {
+		return before, st, SavedError{err}
+	}
+	return before, st, nil
 }
 
 func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
@@ -407,8 +410,22 @@ func (s *Service) SSOLinks(ctx context.Context) (map[string]*SSOLink, error) {
 
 // SSOLink returns the identity of a user at the current provider (nil: none).
 func (s *Service) SSOLink(ctx context.Context, userID string) (*SSOLink, error) {
-	l, err := s.SSOLinks(ctx)
-	return l[userID], err
+	st, err := s.SSO(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l := SSOLink{UserID: userID, Issuer: st.Issuer}
+	var at int64
+	err = s.db.QueryRowContext(ctx, `SELECT subject, label, created_at FROM sso_links WHERE user_id = ? AND issuer = ?`, userID, st.Issuer).
+		Scan(&l.Subject, &l.Label, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	l.CreatedAt = time.UnixMilli(at)
+	return &l, nil
 }
 
 // ssoTrusted tells whether the provider stands for the second factor of the

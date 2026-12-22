@@ -79,10 +79,15 @@ func writeProblem(w http.ResponseWriter, p Problem) {
 	if p.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(p.RetryAfter))
 	}
+	problemJSON(w, p.Status, p)
+}
+
+// problemJSON writes v, a Problem or one with more members (RFC 9457).
+func problemJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(p.Status)
-	_ = json.NewEncoder(w).Encode(p)
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 // fail maps a Go error to a problem response.

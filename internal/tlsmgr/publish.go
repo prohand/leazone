@@ -94,8 +94,12 @@ func shorten(s string, n int) string {
 	return s
 }
 
+// authPort is the port of the authoritative servers (changed by the tests).
+var authPort = "53"
+
 // realDNSCheck asks each authoritative server of the zone directly (no
-// cache in between).
+// cache in between). When none of them answers (outgoing DNS blocked), the
+// check is not possible: error.
 func realDNSCheck(ctx context.Context, zone, name, value string) (seen, total int, err error) {
 	ctxNS, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -109,29 +113,43 @@ func realDNSCheck(ctx context.Context, zone, name, value string) (seen, total in
 	if len(nss) > maxNameServers {
 		nss = nss[:maxNameServers]
 	}
+	answered := false
+	var last error
 	for _, ns := range nss {
 		total++
 		ips, err := net.DefaultResolver.LookupHost(ctxNS, strings.TrimSuffix(ns.Host, "."))
 		if err != nil || len(ips) == 0 {
+			last = err
 			continue
 		}
 		ip := ips[0]
 		r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			d := net.Dialer{Timeout: 3 * time.Second}
-			return d.DialContext(ctx, network, net.JoinHostPort(ip, "53"))
+			return d.DialContext(ctx, network, net.JoinHostPort(ip, authPort))
 		}}
 		ctxQ, cancelQ := context.WithTimeout(ctx, 5*time.Second)
-		txts, err := r.LookupTXT(ctxQ, "_acme-challenge."+name)
+		// Final dot: without it, a name not published yet is tried again with
+		// the search domains of the host, which the server refuses.
+		txts, err := r.LookupTXT(ctxQ, "_acme-challenge."+strings.TrimSuffix(name, ".")+".")
 		cancelQ()
-		if err != nil {
+		var de *net.DNSError
+		if err != nil && !(errors.As(err, &de) && de.IsNotFound) {
+			last = err
 			continue
 		}
+		answered = true // even "no such record"
 		for _, t := range txts {
 			if t == value {
 				seen++
 				break
 			}
 		}
+	}
+	if !answered {
+		if last == nil {
+			last = errors.New("serveurs DNS de la zone sans adresse")
+		}
+		return 0, total, last
 	}
 	return seen, total, nil
 }

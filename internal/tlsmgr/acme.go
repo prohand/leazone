@@ -411,8 +411,9 @@ func (m *Manager) runACME(ctx context.Context) {
 	var st ACMEStatus
 	_, _ = m.db.GetSetting(wctx, acmeStatusKey, &st)
 	st.LastAttempt, st.Step, st.StepInfo, st.StepUntil, st.LastError = &start, "", "", nil, ""
-	if err == nil && newAccount {
-		// Keep the account for the next renewals (same directory only).
+	if newAccount {
+		// Keep the account for the next tries and renewals, even when this one
+		// failed: Let's Encrypt limits the new accounts (same directory only).
 		if cur, lerr := m.loadACME(wctx); lerr == nil && cur.directory() == c.directory() {
 			der, _ := x509.MarshalECPrivateKey(account)
 			cur.AccountEnc = m.box.Seal(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), aadACMEAccount)
@@ -460,7 +461,8 @@ func (m *Manager) account(c acmeConfig) (key *ecdsa.PrivateKey, created bool, er
 }
 
 // obtain runs the ACME exchange: account, order, DNS-01 challenge for each
-// name, CSR, certificate chain (PEM).
+// name, CSR, certificate chain (PEM). The account is returned with an error
+// too once it is registered: the next try must use it again.
 func (m *Manager) obtain(ctx context.Context, c acmeConfig) (chain, keyPEM string, account *ecdsa.PrivateKey, created bool, err error) {
 	creds, err := m.acmeCreds(c)
 	if err != nil {
@@ -486,29 +488,29 @@ func (m *Manager) obtain(ctx context.Context, c acmeConfig) (chain, keyPEM strin
 	m.progress(StepOrder, "", time.Time{})
 	order, err := cl.AuthorizeOrder(ctx, acme.DomainIDs(c.Names...))
 	if err != nil {
-		return "", "", nil, false, fmt.Errorf("commande ACME : %w", err)
+		return "", "", account, created, fmt.Errorf("commande ACME : %w", err)
 	}
 	for _, u := range order.AuthzURLs {
 		if err := m.authorize(ctx, cl, dns, c, u); err != nil {
-			return "", "", nil, false, err
+			return "", "", account, created, err
 		}
 	}
 	if order, err = cl.WaitOrder(ctx, order.URI); err != nil {
-		return "", "", nil, false, fmt.Errorf("ACME : commande : %w", err)
+		return "", "", account, created, fmt.Errorf("ACME : commande : %w", err)
 	}
 	m.progress(StepIssue, "", time.Time{})
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return "", "", nil, false, err
+		return "", "", account, created, err
 	}
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
 		Subject: pkix.Name{CommonName: strings.TrimPrefix(c.Names[0], "*.")}, DNSNames: c.Names}, key)
 	if err != nil {
-		return "", "", nil, false, err
+		return "", "", account, created, err
 	}
 	ders, _, err := cl.CreateCertFromOrder(ctx, order, csr, true)
 	if err != nil {
-		return "", "", nil, false, fmt.Errorf("ACME : certificat : %w", err)
+		return "", "", account, created, fmt.Errorf("ACME : certificat : %w", err)
 	}
 	var out bytes.Buffer
 	for _, d := range ders {
@@ -516,7 +518,7 @@ func (m *Manager) obtain(ctx context.Context, c acmeConfig) (chain, keyPEM strin
 	}
 	kder, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return "", "", nil, false, err
+		return "", "", account, created, err
 	}
 	return out.String(), string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kder})), account, created, nil
 }

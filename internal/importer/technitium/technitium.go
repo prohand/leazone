@@ -251,8 +251,14 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 	}
 	rep.Source = "Technitium DNS Server " + settings.Version
 	if on(o.Zones) || on(o.Forwarders) {
+		// From here on, a failure is a line of the report, like the ones of a
+		// zone or a scope: the rest of the import may be written already.
 		if err := im.zones(ctx, c, rep, on(o.Zones), on(o.Forwarders)); err != nil {
-			return nil, err
+			kind := "zone"
+			if !on(o.Zones) {
+				kind = "forwarder"
+			}
+			rep.add(kind, "liste des zones", "error", err.Error())
 		}
 	}
 	if on(o.Forwarders) {
@@ -260,7 +266,7 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 	}
 	if on(o.DHCP) {
 		if err := im.dhcp(ctx, c, rep); err != nil {
-			return nil, err
+			rep.add("scope", "liste des étendues", "error", err.Error())
 		}
 	}
 	return rep, nil

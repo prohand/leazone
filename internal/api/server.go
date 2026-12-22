@@ -64,6 +64,14 @@ type Server struct {
 	mux    *http.ServeMux
 	routes []Route
 
+	// stopping is closed when the server stops: the event streams, which
+	// never end by themselves, end then.
+	stopping chan struct{}
+	stopOnce sync.Once
+
+	// gz keeps the compressed files of the interface (see gzipped).
+	gz sync.Map
+
 	// importClient overrides the HTTP client of imports (tests).
 	importClient *http.Client
 
@@ -136,6 +144,7 @@ func New(d Deps) *Server {
 	if s.sys == nil {
 		s.sys = &sysconf.Manager{DB: d.DB, Cfg: d.Config, Log: d.Log}
 	}
+	s.stopping = make(chan struct{})
 	s.history = d.History
 	s.devices = d.Devices
 	s.dhcp6 = d.DHCP6
@@ -177,6 +186,7 @@ func (s *Server) ListenAndServe(ctx context.Context, ln net.Listener) error {
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
 	}
+	srv.RegisterOnShutdown(func() { s.stopOnce.Do(func() { close(s.stopping) }) })
 	// ServeTLS returns as soon as Shutdown starts: wait for the end of the
 	// grace period (requests in progress) before returning.
 	stopped := make(chan struct{})

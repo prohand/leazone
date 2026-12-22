@@ -38,10 +38,18 @@ func (s *Service) BeginTOTP(ctx context.Context, u *User) (TOTPSetup, error) {
 		return TOTPSetup{}, err
 	}
 	enc := s.box.Seal([]byte(setup.Secret), totpAAD(u.ID))
-	_, err = s.db.ExecContext(ctx, `INSERT INTO totp(user_id, secret_enc, confirmed_at, created_at) VALUES (?, ?, NULL, ?)
-		ON CONFLICT(user_id) DO UPDATE SET secret_enc = excluded.secret_enc, created_at = excluded.created_at`,
+	// The condition again: another request may have confirmed its secret since.
+	res, err := s.db.ExecContext(ctx, `INSERT INTO totp(user_id, secret_enc, confirmed_at, created_at) VALUES (?, ?, NULL, ?)
+		ON CONFLICT(user_id) DO UPDATE SET secret_enc = excluded.secret_enc, created_at = excluded.created_at
+		WHERE totp.confirmed_at IS NULL`,
 		u.ID, enc, s.Now().UnixMilli())
-	return setup, err
+	if err != nil {
+		return TOTPSetup{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return TOTPSetup{}, ErrTOTPAlreadyOn
+	}
+	return setup, nil
 }
 
 // ConfirmTOTP activates the pending secret when code is right. The policy
@@ -51,7 +59,7 @@ func (s *Service) ConfirmTOTP(ctx context.Context, u *User, code string) error {
 	if !s.Security().TOTPAllowed() {
 		return ErrTOTPNotAllowed
 	}
-	secret, confirmed, err := s.totpSecret(ctx, u.ID)
+	secret, enc, confirmed, err := s.totpSecret(ctx, u.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrTOTPNoSetup
 	}
@@ -66,26 +74,31 @@ func (s *Service) ConfirmTOTP(ctx context.Context, u *User, code string) error {
 		return ErrBadCode
 	}
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE totp SET confirmed_at = ? WHERE user_id = ?`, s.Now().UnixMilli(), u.ID); err != nil {
+		// The secret of the code: another request may have replaced it since.
+		res, err := tx.ExecContext(ctx, `UPDATE totp SET confirmed_at = ? WHERE user_id = ? AND secret_enc = ?`, s.Now().UnixMilli(), u.ID, enc)
+		if err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO totp_usage(user_id, last_counter) VALUES (?, ?)
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrTOTPNoSetup
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO totp_usage(user_id, last_counter) VALUES (?, ?)
 			ON CONFLICT(user_id) DO UPDATE SET last_counter = max(last_counter, excluded.last_counter)`, u.ID, counter)
 		return err
 	})
 }
 
-func (s *Service) totpSecret(ctx context.Context, userID string) (string, bool, error) {
-	var enc string
-	var confirmed sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT secret_enc, confirmed_at FROM totp WHERE user_id = ?`, userID).Scan(&enc, &confirmed); err != nil {
-		return "", false, err
+// totpSecret returns the secret, in clear and as stored.
+func (s *Service) totpSecret(ctx context.Context, userID string) (secret, enc string, confirmed bool, err error) {
+	var at sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT secret_enc, confirmed_at FROM totp WHERE user_id = ?`, userID).Scan(&enc, &at); err != nil {
+		return "", "", false, err
 	}
 	pt, err := s.box.Open(enc, totpAAD(userID))
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
-	return string(pt), confirmed.Valid, nil
+	return string(pt), enc, at.Valid, nil
 }
 
 // VerifyTOTP checks a code for an enabled TOTP, with replay protection.
@@ -105,7 +118,7 @@ func (s *Service) VerifyTOTPProof(ctx context.Context, userID, code string) erro
 }
 
 func (s *Service) verifyTOTP(ctx context.Context, userID, code string) error {
-	secret, confirmed, err := s.totpSecret(ctx, userID)
+	secret, _, confirmed, err := s.totpSecret(ctx, userID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !confirmed) {
 		return ErrBadCode
 	}

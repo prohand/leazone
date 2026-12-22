@@ -202,15 +202,37 @@ func LoadOrCreateMasterKey(path string) ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// Complete and on the disk before it has its name: a full disk or a power
+	// cut must not leave a partial key, nor lose one already in use.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*") // 0600
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.Write(key); err != nil {
-		f.Close()
+	defer os.Remove(f.Name())
+	_, err = f.Write(key)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return nil, err
 	}
-	return key, f.Close()
+	// Link never replaces a key created meanwhile; rename where the file
+	// system has no hard links.
+	if err := os.Link(f.Name(), path); errors.Is(err, os.ErrExist) {
+		return nil, err
+	} else if err != nil {
+		if err := os.Rename(f.Name(), path); err != nil {
+			return nil, err
+		}
+	}
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = d.Sync() // not possible on every file system
+		d.Close()
+	}
+	return key, nil
 }
 
 // NewDEK returns a fresh random data key.

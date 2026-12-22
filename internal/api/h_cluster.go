@@ -42,8 +42,10 @@ func (s *Server) clusterWrite(w http.ResponseWriter, r *http.Request, h http.Han
 	if err != nil {
 		var np cluster.NotPrimaryError
 		if errors.As(err, &np) {
-			writeJSON(w, http.StatusConflict, map[string]any{"type": TNotPrimary, "title": titles[TNotPrimary],
-				"status": http.StatusConflict, "detail": err.Error(), "primaryUrl": np.PrimaryURL})
+			problemJSON(w, http.StatusConflict, struct {
+				Problem
+				PrimaryURL string `json:"primaryUrl"`
+			}{Problem{Type: TNotPrimary, Title: titles[TNotPrimary], Status: http.StatusConflict, Detail: err.Error()}, np.PrimaryURL})
 			return
 		}
 		problem(w, http.StatusConflict, TReadOnly, err.Error())
