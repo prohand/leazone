@@ -475,7 +475,7 @@ une adresse dans ce réseau, ou recevoir les demandes d'un relais.
 - Si votre fournisseur change votre préfixe, utilisez une adresse locale (ULA, `fd…`) pour l'étendue.
 - Chaque bail peut créer un **AAAA** et son **PTR** (`ip6.arpa`), comme en IPv4. Un appareil garde le même nom en IPv4
   et en IPv6 si Leazone le reconnaît à sa MAC. Sinon le nom reste au premier des deux baux qui l'a pris.
-- La MAC vient de la table des voisins de l'hôte, ou de l'option 79 du relais : un client écrit ce qu'il veut dans son
+- La MAC est celle de la trame reçue (nécessite `NET_RAW`, sinon elle reste inconnue), ou l'option 79 du relais : un client écrit ce qu'il veut dans son
   DUID. Celle du DUID ne sert qu'à l'affichage et à trouver l'adresse réservée ; elle ne donne pas le nom d'une
   réservation ni celui d'un autre appareil, sauf derrière un relais qui n'envoie pas l'option 79 (activez-la).
 - Un appareil dont le DUID contient la MAC d'une autre de ses cartes : réservez-le par son DUID pour garder le nom de la
@@ -518,9 +518,11 @@ un autre client actif n'est pas volé. Le nom d'une réservation passe avant cel
 reste à elle : un autre client ne peut pas le prendre, même quand l'appareil réservé est éteint. Un enregistrement manuel
 créé après coup passe devant celui du DHCP du même nom.
 
-**Noms à protéger.** Un appareil choisit son nom : il peut prendre tout nom libre du domaine, donc aussi un nom servi
-seulement par un `*` de la zone, ou qui n'existe que dans une vue. Donnez aux clients DHCP leur propre sous-domaine
-(ex : `invites.lan`), ou réservez ces noms (réservation ou enregistrement manuel).
+**Noms à protéger.** Un appareil choisit son nom et peut prendre tout nom libre du domaine. Il ne peut pas prendre, sans
+réservation, un nom qui existe seulement dans une vue. Si la zone a un `*` manuel (A, AAAA ou CNAME), **aucun appareil sans
+réservation n'y est enregistré** : il passerait devant le `*` et recevrait les clients d'un de vos services. Le refus est écrit
+dans le journal de Leazone. Pour garder les noms automatiques avec un `*`, donnez aux clients DHCP leur propre sous-domaine
+(ex : `invites.maison.lan`, une zone à part), ou réservez les appareils à nommer. Un nom déjà donné reste jusqu'à la fin du bail.
 
 Les noms `wpad`, `isatap` et `localhost` ne sont jamais enregistrés pour un client qui les envoie lui-même (un
 poste pourrait se faire passer pour le proxy du réseau) ; une réservation créée par l'admin peut les utiliser.

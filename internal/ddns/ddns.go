@@ -257,6 +257,19 @@ func (u *Updater) plan(ctx context.Context, l named) (string, []dnsconf.DHCPReco
 			return "", nil
 		}
 	}
+	// A name the administrator gives with the "*" of the zone, or in a view
+	// only, looks free: a client gets it with a reservation.
+	if !reserved && len(u.reservationsNamed(ctx, l.domain, host)) == 0 {
+		by, err := u.DNS.Shadows(ctx, zone.ID, host)
+		if err != nil {
+			return "", nil
+		}
+		if by != "" {
+			u.Log.Warn("DDNS: name already answered by a manual record (wildcard or view) refused for a client",
+				"name", host+"."+zone.Name, "record", by, "ip", l.ip, "mac", l.mac)
+			return "", nil
+		}
+	}
 	ttl := uint32(recordTTL)
 	if zone.TTL < ttl {
 		ttl = zone.TTL

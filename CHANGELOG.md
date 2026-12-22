@@ -43,6 +43,11 @@ cluster et du DHCPv6 ne s'applique pas.
     refusé apparaît dans *Journaux > DHCP*, avec l'adresse à ajouter.
   - DHCPv6 : le nom d'une réservation va seulement à l'appareil réservé. Si son DUID contient la MAC d'une autre de ses
     cartes, réservez-le par son DUID.
+  - **Zone avec un `*` manuel** : un appareil sans réservation n'y est plus enregistré, car son nom passerait devant le `*`.
+    Donnez aux clients DHCP leur propre sous-domaine, ou réservez les appareils à nommer. Un nom déjà donné reste jusqu'à la
+    fin du bail. Même refus pour un nom qui n'existe que dans une vue.
+  - DHCPv6 : l'adresse MAC d'un client est lue dans la trame reçue, ce qui demande `NET_RAW` (déjà dans les fichiers compose).
+    Sans ce droit, une réservation par MAC peut ne pas être reconnue.
   - Convertir un bail en réservation peut laisser le nom vide, si le DNS avait refusé ce nom au client.
   - 5000 réservations par étendue au plus.
 - **Cluster** : un changement perdu qui donne un accès (jeton, passkey, clé TSIG, réglage de sécurité…) n'est plus réappliqué.

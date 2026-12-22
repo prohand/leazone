@@ -162,6 +162,21 @@ func (s *Store) Owners(ctx context.Context, zoneID, name string) ([]RecordOwner,
 	return out, rows.Err()
 }
 
+// Shadows returns the manual record that already answers for name, although
+// no record of all the clients has it: one of a view, or the "*" of the zone
+// ("" if none). A DHCP record of that name would send elsewhere the clients
+// that look for the service of the administrator.
+func (s *Store) Shadows(ctx context.Context, zoneID, name string) (string, error) {
+	var found string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM records WHERE zone_id = ? AND source = 'manual'
+		AND type IN ('A', 'AAAA', 'CNAME') AND (name = '*' OR name = ? AND view_id != '') ORDER BY name = '*' LIMIT 1`,
+		zoneID, name).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return found, err
+}
+
 // hideDHCP leaves out the DHCP records of the names that have manual records:
 // a client may have registered the name first. A manual CNAME replaces them
 // all, a manual A the A and AAAA ones, another record those of its type. As
