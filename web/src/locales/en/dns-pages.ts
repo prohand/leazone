@@ -73,6 +73,7 @@ export const dnsPages: Record<string, string> = {
   "nas.maison.lan.": "nas.home.lan.",
   "Nom complet avec un point final.": "Full name with a final dot.",
   "Serveur cible": "Target server",
+  "« . » avec la priorité 0 : ce nom ne reçoit pas de courrier.": "\".\" with priority 0: this name receives no mail.",
   "sip.maison.lan.": "sip.home.lan.",
   "Machine qui offre le service.": "Machine that offers the service.",
   "Serveur DNS": "DNS server",
