@@ -40,6 +40,7 @@ type ClusterState struct {
 	// something on the primary (the only node that checks it).
 	WitnessMode      string
 	WitnessReachable bool
+	WitnessRefusal   string // see cluster.Health
 }
 
 // PeerState is another node.
@@ -325,10 +326,12 @@ func (m *Monitor) checkCluster(ctx context.Context, c ClusterState) {
 	}
 	down := m.held("witness", !c.WitnessReachable, witnessHold)
 	if down {
-		m.S.Raise(ctx, Event{Type: EvWitness, Key: "witness", Scope: ScopeCluster, Severity: SevCritical,
-			Title: "Témoin injoignable",
-			Text: fmt.Sprintf("Le primaire %s n'arrive plus à joindre le témoin. Si l'autre nœud tombe aussi, plus aucun nœud "+
-				"ne pourra devenir primaire.", node)})
+		title, what := "Témoin injoignable", fmt.Sprintf("Le primaire %s n'arrive plus à joindre le témoin.", node)
+		if c.WitnessRefusal != "" {
+			title, what = "Témoin en erreur", fmt.Sprintf("Le témoin ne confirme plus le rôle du primaire %s (%s).", node, c.WitnessRefusal)
+		}
+		m.S.Raise(ctx, Event{Type: EvWitness, Key: "witness", Scope: ScopeCluster, Severity: SevCritical, Title: title,
+			Text: what + " Si l'autre nœud tombe aussi, plus aucun nœud ne pourra devenir primaire."})
 	} else if c.WitnessReachable {
 		m.S.Resolve(ctx, Event{Type: EvWitness, Key: "witness", Scope: ScopeCluster, Title: "Témoin de nouveau joignable",
 			Text: fmt.Sprintf("Le primaire %s joint de nouveau le témoin.", node)})

@@ -265,3 +265,92 @@ func TestShipStateErrorLogged(t *testing.T) {
 		t.Fatal("row not kept for the next try")
 	}
 }
+
+// A configuration that changes often (dynamic DNS updates, serials of the
+// zones) leaves the last heartbeat of the original primary a little behind:
+// it still gets its role back. One that no longer follows does not.
+func TestFailbackWithFrequentChanges(t *testing.T) {
+	n := idleNode(t, nil)
+	ctx := context.Background()
+	n.d.Config.PreferredRole = "secondary"
+	st := DefaultSettings()
+	st.FailbackMode, st.FailbackDelaySec = "auto", 60
+	n.settings.Store(&st)
+	asked := 0
+	n.wclient.Transport = rtFunc(func(*http.Request) (*http.Response, error) {
+		asked++
+		return jsonResp(proto.LeaseResponse{Granted: true, Epoch: 2, PrimaryID: "id-a"}), nil
+	})
+	n.client.Transport = rtFunc(func(*http.Request) (*http.Response, error) { return jsonResp(map[string]bool{"ok": true}), nil })
+	if err := n.becomePrimary(ctx, 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	p := n.peers[testPeer]
+	// round adds a change, then checks with a peer that had seen seq-behind in
+	// its last heartbeat and confirmed seq-unacked since.
+	round := func(change bool, behind, unacked uint64) time.Time {
+		t.Helper()
+		if change {
+			if err := n.d.DB.PutSetting(ctx, "test", time.Now().UnixNano()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, seq := n.position(ctx)
+		_, hash, _ := n.d.Repl.Hashes(ctx)
+		if behind > 0 {
+			hash = "older"
+		}
+		n.mu.Lock()
+		p.nodeID, p.lastIn, p.compat = "id-a", time.Now(), compatibility{ok: true, config: true}
+		p.status = proto.NodeStatus{NodeID: "id-a", Name: "node1", Role: proto.RoleSecondary, Preferred: "primary", Seq: seq - behind, ConfigHash: hash}
+		p.acked = seq - unacked
+		n.mu.Unlock()
+		n.maybeFailback(ctx, seq)
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return n.inSyncSince
+	}
+	age := func(f *time.Time, d time.Duration) {
+		n.mu.Lock()
+		*f = time.Now().Add(-d)
+		n.mu.Unlock()
+	}
+	since := round(true, 0, 0)
+	if since.IsZero() {
+		t.Fatal("not seen in sync")
+	}
+	for range 5 { // a change at each round, however long it lasts
+		age(&n.lagSince, 5*time.Second)
+		if got := round(true, 1, 1); !got.Equal(since) {
+			t.Fatal("the delay starts again at each change")
+		}
+	}
+	// It no longer follows.
+	age(&n.lagSince, time.Minute)
+	if got := round(true, 3, 3); !got.IsZero() {
+		t.Fatal("a node that no longer follows still counts as in sync")
+	}
+	// Same position, another content: not in sync either.
+	since = round(false, 0, 0)
+	n.mu.Lock()
+	p.status.ConfigHash = "other"
+	n.mu.Unlock()
+	age(&n.lagSince, time.Minute)
+	_, seq := n.position(ctx)
+	n.maybeFailback(ctx, seq)
+	if n.mu.Lock(); since.IsZero() || !n.inSyncSince.IsZero() {
+		t.Fatal("another content counts as in sync")
+	}
+	n.mu.Unlock()
+	// The delay is over: the role goes back once the last change is there.
+	round(false, 0, 0)
+	age(&n.inSyncSince, 2*time.Minute)
+	round(true, 1, 1)
+	if asked != 0 || !n.IsPrimary() {
+		t.Fatal("handoff started to a node that lacks the last change")
+	}
+	round(true, 1, 0)
+	if asked != 1 || n.IsPrimary() {
+		t.Fatal("role not handed back")
+	}
+}

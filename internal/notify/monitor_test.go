@@ -215,3 +215,20 @@ func TestMonitorShortLivedCertificate(t *testing.T) {
 		t.Fatalf("not reported: %v", got)
 	}
 }
+
+// A witness that answers but no longer confirms the role: the alert says why.
+func TestMonitorWitnessRefusal(t *testing.T) {
+	s, h, now, m := monitored(t)
+	ctx := context.Background()
+	m.Src = Sources{Cluster: func() ClusterState {
+		return ClusterState{Primary: true, WitnessMode: "container", WitnessRefusal: "témoin : écriture impossible"}
+	}}
+	m.Check(ctx)
+	*now = now.Add(10 * time.Minute)
+	m.Check(ctx)
+	s.Wait()
+	got := h.got()
+	if len(got) != 1 || !strings.Contains(got[0].Text, "écriture impossible") || strings.Contains(got[0].Text, "joindre") {
+		t.Fatalf("alerts: %+v", got)
+	}
+}

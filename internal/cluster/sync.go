@@ -102,6 +102,12 @@ type statusError struct {
 
 func (e *statusError) Error() string { return e.msg }
 
+// leaseRefused is the answer of a witness that did not extend the lease of the
+// node it still knows as the primary (see witnessCall).
+type leaseRefused struct{ reason string }
+
+func (e *leaseRefused) Error() string { return e.reason }
+
 func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseRequest) (proto.LeaseResponse, error) {
 	var resp proto.LeaseResponse
 	cctx, cancel := context.WithTimeout(ctx, n.interval())
@@ -114,11 +120,28 @@ func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseReques
 		resp.Granted = false
 		err = fmt.Errorf("le témoin a donné un numéro de mandat anormal (%d) : arrêtez-le, supprimez son fichier witness.json, puis redémarrez-le", resp.Epoch)
 	}
+	if err == nil && op == "renew" && !resp.Granted && resp.PrimaryID == req.NodeID && resp.Epoch == req.Epoch {
+		// The role is still the one of this node: the witness only cannot
+		// extend its lease (disk full or read-only). That says no more about
+		// the other node than a witness that does not answer.
+		err = &leaseRefused{resp.Reason}
+	}
 	n.mu.Lock()
+	n.witness.refusal = ""
 	if err != nil {
+		var refused *leaseRefused
+		if errors.As(err, &refused) {
+			n.witness.refusal = refused.reason
+			if n.witness.lastErr != refused.reason {
+				n.log().Warn("the witness does not extend the lease of this primary: treated as unreachable", "reason", refused.reason)
+			}
+		}
 		n.witness.reachable, n.witness.lastErr = false, err.Error()
 	} else {
-		n.witness.reachable = true
+		n.witness.reachable, n.witness.lastErr = true, ""
+		if !resp.Granted {
+			n.witness.lastErr = resp.Reason
+		}
 		n.witness.state = proto.WitnessState{Epoch: resp.Epoch, PrimaryID: resp.PrimaryID, PrimaryName: resp.PrimaryName,
 			Committed: resp.Committed, LeaseActive: true, Version: clip(resp.Version), Time: time.Now()}
 		n.witness.protected = &resp.Protected
@@ -797,7 +820,7 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 		resp, err := n.witnessCall(r.Context(), "renew", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,
 			Epoch: h.Epoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
 		if err != nil {
-			return map[string]string{"error": "témoin injoignable : " + err.Error()}, http.StatusServiceUnavailable
+			return map[string]string{"error": "le témoin ne confirme pas le rôle : " + err.Error()}, http.StatusServiceUnavailable
 		}
 		if !resp.Granted || resp.Epoch != h.Epoch {
 			return map[string]string{"error": "le témoin n'a pas donné le rôle à ce nœud : " + resp.Reason}, http.StatusConflict

@@ -43,7 +43,8 @@ func SourcesOf(w Watched) Sources {
 	if w.Cluster != nil {
 		src.Cluster = func() ClusterState {
 			h := w.Cluster.Health()
-			c := ClusterState{Primary: h.Role == proto.RolePrimary, WitnessMode: h.WitnessMode, WitnessReachable: h.WitnessReachable}
+			c := ClusterState{Primary: h.Role == proto.RolePrimary, WitnessMode: h.WitnessMode, WitnessReachable: h.WitnessReachable,
+				WitnessRefusal: h.WitnessRefusal}
 			for _, p := range h.Peers {
 				c.Peers = append(c.Peers, PeerState{Key: p.Addr, Name: p.Name, Online: p.Online})
 			}
