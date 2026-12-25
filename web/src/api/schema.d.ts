@@ -9112,7 +9112,7 @@ export interface components {
             /** @description Empty = global forwarder; otherwise conditional for this domain and its sub-domains */
             domain?: string;
             protocol: components["schemas"]["ForwarderProtocol"];
-            /** @description IP address (required for udp/tcp/dot; for doh: bootstrap IP, optional if the URL host is an IP) */
+            /** @description IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address) */
             address?: string;
             /** @description Default 53 (udp/tcp), 853 (dot), 443 (doh) */
             port?: number;

@@ -3967,7 +3967,7 @@ components:
       properties:
         domain: { type: string, description: "Empty = global forwarder; otherwise conditional for this domain and its sub-domains" }
         protocol: { $ref: "#/components/schemas/ForwarderProtocol" }
-        address: { type: string, description: "IP address (required for udp/tcp/dot; for doh: bootstrap IP, optional if the URL host is an IP)" }
+        address: { type: string, description: "IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address)" }
         port: { type: integer, description: "Default 53 (udp/tcp), 853 (dot), 443 (doh)" }
         tlsServerName: { type: string, description: "Name checked in the certificate (dot), e.g. dns.quad9.net" }
         tlsVerify: { type: boolean, default: true }

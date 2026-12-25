@@ -156,6 +156,7 @@ export const dnsPages: Record<string, string> = {
     "Empty = global forwarder. E.g. corp.local to send this domain to another server.",
   "tous les noms": "all names",
   "IP de démarrage": "Bootstrap IP",
+  "C'est l'IP de l'URL.": "This is the IP of the URL.",
   "IP du serveur de l'URL. Facultatif si l'URL contient déjà une IP.": "IP of the server in the URL. Optional if the URL already contains an IP.",
   "Nom attendu dans le certificat, ex. : dns.quad9.net.": "Name expected in the certificate, e.g. dns.quad9.net.",
   "Protège contre un faux serveur. Laissez activé.": "Protects against a fake server. Leave it on.",

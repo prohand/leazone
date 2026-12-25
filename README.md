@@ -349,7 +349,8 @@ END
 - Ordre = priorité. Si un redirecteur ne répond pas, Leazone passe au suivant et le met de côté quelques secondes.
 - Bouton **Tester** : vraie requête, avec la latence ou l'erreur en clair (certificat invalide, délai dépassé…).
 - DoT/DoH : la vérification du certificat est active par défaut. Pour DoH, donnez l'**IP de démarrage**
-  (Leazone ne peut pas résoudre le nom du serveur DoH avant d'avoir un redirecteur).
+  (Leazone ne peut pas résoudre le nom du serveur DoH avant d'avoir un redirecteur). Si l'URL contient déjà une IP,
+  c'est elle qui est utilisée.
 - Si l'URL DoH contient un compte ou un identifiant, seuls les comptes qui gèrent la configuration la voient en entier ;
   les autres comptes, les alertes et les journaux n'en montrent que le serveur.
 

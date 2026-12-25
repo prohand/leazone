@@ -101,3 +101,12 @@ export function urlHost(url: string): string | null {
     return null
   }
 }
+
+/** IP of a DoH address whose host is an IP: it is then the address of the server. Null for a name. */
+export function dohIP(url: string): string | null {
+  const host = urlHost(url.trim())
+  return host && isIP(host) ? host : null
+}
+
+/** "192.168.1.4:7443", "[fd00::5]:7443" */
+export const hostPort = (host: string, port: number | string) => (host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`)
