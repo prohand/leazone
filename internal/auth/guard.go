@@ -16,6 +16,15 @@ import (
 // then the lock doubles at each new failure, up to 1 hour. Counters are
 // forgotten after 24 hours without failure.
 //
+// The counter of an address is not cleared by a success (one good account would
+// give endless guesses on the others), so it fades instead: its threshold is
+// given back over 24 hours, 1 failure every 72 minutes for an address. A few
+// typing mistakes a day behind a shared address never add up to a lock. Whole
+// steps only, and the time of the last failure starts again at each one: a
+// client that guesses once an hour, as fast as the longest lock allows, never
+// gets a step. The most one address can try stays 48 the first day, then about
+// 25 a day.
+//
 // A password is counted per account and client network (5 failures) and per
 // account from everywhere (25): a stranger who knows an account name can no
 // longer lock its owner out from a single address, while guessing from many
@@ -46,6 +55,18 @@ type RateLimitError struct{ RetryAfter time.Duration }
 
 func (e *RateLimitError) Error() string {
 	return fmt.Sprintf("trop de tentatives, réessayez dans %d s", int(e.RetryAfter.Seconds())+1)
+}
+
+// remaining is what is left now of a counter of failures last raised at updated.
+func remaining(key string, failures int, updated, now time.Time) int {
+	age := now.Sub(updated)
+	if age > guardMemory {
+		return 0
+	}
+	if strings.HasPrefix(key, "ip:") && age > 0 {
+		failures -= int(age * time.Duration(threshold(key)) / guardMemory)
+	}
+	return max(failures, 0)
 }
 
 func threshold(key string) int {
@@ -173,9 +194,7 @@ func (s *Service) GuardEnter(ctx context.Context, keys ...string) (release func(
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		if now.Sub(time.UnixMilli(updated)) > guardMemory {
-			failures = 0
-		}
+		failures = remaining(k, failures, time.UnixMilli(updated), now)
 		worst := &own
 		if sharedKey(k) {
 			worst = &shared
@@ -229,16 +248,20 @@ func (s *Service) GuardFail(ctx context.Context, keys ...string) error {
 	now := s.Now()
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, k := range keys {
-			var failures int
+			var before int
 			var updated int64
-			err := tx.QueryRowContext(ctx, `SELECT failures, updated_at FROM login_guard WHERE key = ?`, k).Scan(&failures, &updated)
+			err := tx.QueryRowContext(ctx, `SELECT failures, updated_at FROM login_guard WHERE key = ?`, k).Scan(&before, &updated)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if now.Sub(time.UnixMilli(updated)) > guardMemory {
-				failures = 0
+			failures := remaining(k, before, time.UnixMilli(updated), now) + 1
+			if failures < before {
+				// The other node keeps the larger counter of the two rows: it
+				// takes a lower one only after a deletion.
+				if _, err := tx.ExecContext(ctx, `DELETE FROM login_guard WHERE key = ?`, k); err != nil {
+					return err
+				}
 			}
-			failures++
 			var locked int64
 			if over := failures - threshold(k); over >= 0 {
 				d := min(baseLock<<min(over, 10), maxLock)

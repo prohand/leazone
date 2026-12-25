@@ -3,6 +3,8 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/prohand/leazone/internal/audit"
@@ -103,6 +105,12 @@ func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if _, fixed := s.cfg.Fixed[config.FixedTrustedProxies]; in.TrustedProxies != nil && !fixed {
+		if msg := s.proxiesLockOut(r, *in.TrustedProxies); msg != "" {
+			s.fail(w, r, auth.ErrValidation{"trustedProxies": msg})
+			return
+		}
+	}
 	if _, err := s.sys.SetGeneral(r.Context(), in); err != nil {
 		s.sysFail(w, r, err)
 		return
@@ -128,6 +136,33 @@ func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {
 	}
 	s.record(r, "settings.update", "general", audit.Success, details)
 	s.getGeneral(w, r)
+}
+
+// proxiesLockOut tells why these trusted proxies would close the interface to
+// the admin who sends them ("" when they do not): without its proxy, a client is
+// seen with the address of the proxy, which the allow-list may not have.
+func (s *Server) proxiesLockOut(r *http.Request, list []string) string {
+	nets := s.auth.Security().AllowedNetworks()
+	if len(nets) == 0 {
+		return ""
+	}
+	var proxies []netip.Prefix
+	for _, v := range list {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		p, err := config.ParsePrefixOrAddr(v)
+		if err != nil {
+			return "" // refused with its own message
+		}
+		proxies = append(proxies, p)
+	}
+	ip, _ := clientAddr(r, proxies)
+	if inPrefixes(ip, nets) {
+		return ""
+	}
+	return "avec cette liste, vous seriez vu avec l'adresse " + ip.String() +
+		", qui n'est pas dans les réseaux autorisés pour l'interface : ajoutez-la d'abord dans Paramètres > Sécurité"
 }
 
 func (s *Server) putNode(w http.ResponseWriter, r *http.Request) {

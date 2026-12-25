@@ -81,6 +81,13 @@ func (s *Service) ListPasskeys(ctx context.Context, userID string) ([]*Passkey, 
 	return s.queryPasskeys(ctx, `WHERE c.user_id = ? ORDER BY c.created_at`, userID)
 }
 
+// AdminHasPasskey tells whether an active administrator has a passkey.
+func (s *Service) AdminHasPasskey(ctx context.Context) (ok bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webauthn_credentials c JOIN users u ON u.id = c.user_id
+		WHERE u.role = ? AND u.disabled = 0)`, RoleAdmin).Scan(&ok)
+	return ok, err
+}
+
 func (s *Service) queryPasskeys(ctx context.Context, where string, args ...any) ([]*Passkey, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.user_id, c.name, c.credential_id, c.data, c.created_at,
 		u.sign_count, u.last_used_at FROM webauthn_credentials c

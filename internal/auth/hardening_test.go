@@ -269,3 +269,48 @@ func TestRecoveryCodeKeptWhenPromotionFails(t *testing.T) {
 		t.Fatalf("code not spent: %d left", m.RecoveryRemaining)
 	}
 }
+
+// One typing mistake a day behind a shared address, each followed by a good
+// login, never locks the address.
+func TestAddressCounterFades(t *testing.T) {
+	s, now := newTestService(t)
+	ctx := context.Background()
+	mustUser(t, s, "admin", RoleAdmin)
+	for day := 1; day <= 2*ipThreshold; day++ {
+		if _, err := s.Authenticate(ctx, "admin", "typo", "192.0.2.7"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("day %d, typo: %v", day, err)
+		}
+		if _, err := s.Authenticate(ctx, "admin", "a long enough one", "192.0.2.7"); err != nil {
+			t.Fatalf("day %d: %v", day, err)
+		}
+		*now = now.Add(23 * time.Hour)
+	}
+}
+
+// The fading gives no more guesses to a steady attacker: as many as with
+// counters kept 24 hours, whatever its pace.
+func TestAddressCounterStillStopsGuessing(t *testing.T) {
+	ctx := context.Background()
+	for _, pace := range []time.Duration{0, 72 * time.Minute, 3 * time.Hour} {
+		s, now := newTestService(t)
+		start, days, tries := *now, 10, 0
+		for now.Sub(start) < time.Duration(days)*24*time.Hour {
+			var rl *RateLimitError
+			if err := s.GuardCheck(ctx, ipKey("192.0.2.7")); errors.As(err, &rl) {
+				*now = now.Add(rl.RetryAfter)
+				continue
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.GuardFail(ctx, ipKey("192.0.2.7")); err != nil {
+				t.Fatal(err)
+			}
+			tries++
+			*now = now.Add(pace)
+		}
+		// 20 failures, 6 locks from 1 to 32 minutes, then one an hour.
+		if most := 25 + days*24; tries > most {
+			t.Errorf("pace %s: %d guesses in %d days, more than %d", pace, tries, days, most)
+		}
+	}
+}

@@ -2,6 +2,8 @@ package blocking
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -42,7 +44,7 @@ type Manager struct {
 	mu     sync.Mutex // serializes reloads
 	dlMu   sync.Mutex // serializes downloads
 	cache  map[string]cachedList
-	src    map[string]string // list id -> address and format at the last reload
+	src    map[string]string // list id -> source (see source) at the last reload or download
 	wakeup chan struct{}
 }
 
@@ -61,6 +63,27 @@ func NewManager(db *store.DB, engine *Engine, dataDir string, log *slog.Logger) 
 }
 
 func (m *Manager) file(id string) string { return filepath.Join(m.dir, id+".txt") }
+
+// source identifies what a list is downloaded from: its address and format.
+// Hashed: an address may hold a token.
+func source(l *List) string {
+	h := sha256.Sum256([]byte(l.Format + " " + l.URL))
+	return hex.EncodeToString(h[:])
+}
+
+// srcFile keeps the source of the downloaded file: the address may change on
+// the other node while this one is stopped.
+func (m *Manager) srcFile(id string) string { return filepath.Join(m.dir, id+".src") }
+
+// lastSource returns the source of the last download of a list, "" when it is
+// not known (never downloaded, or by an older version).
+func (m *Manager) lastSource(id string) string {
+	if s := m.src[id]; s != "" {
+		return s
+	}
+	b, _ := os.ReadFile(m.srcFile(id))
+	return string(b)
+}
 
 // Reload pushes the configuration to the engine. Lists never downloaded on
 // this node are fetched in the background.
@@ -94,8 +117,8 @@ func (m *Manager) Reload(ctx context.Context) error {
 	missing := false
 	src := map[string]string{}
 	for _, l := range lists {
-		src[l.ID] = l.Format + " " + l.URL
-		if old, ok := m.src[l.ID]; ok && old != src[l.ID] {
+		src[l.ID] = source(l)
+		if old := m.lastSource(l.ID); old != "" && old != src[l.ID] {
 			// Another address (changed here or on the other node, whose
 			// download state is its own): download it now.
 			failures.Delete(l.ID)
@@ -240,8 +263,16 @@ func (m *Manager) downloaded(ctx context.Context, l *List, tmp string, n int, er
 		m.Wake()
 		return false
 	}
+	// A list may be downloaded before any reload has seen it: without this, a
+	// correction of its address would look like no change.
+	m.src[l.ID] = source(l)
 	if err == nil {
-		err = os.Rename(tmp, m.file(l.ID))
+		_ = os.Remove(m.srcFile(l.ID)) // never the source of another content
+		if err = os.Rename(tmp, m.file(l.ID)); err == nil {
+			if werr := os.WriteFile(m.srcFile(l.ID), []byte(source(l)), 0o600); werr != nil {
+				m.log.Warn("block list source not saved", "list", l.Name, "err", werr)
+			}
+		}
 	}
 	if err != nil {
 		m.log.Warn("block list download failed", "list", l.Name, "url", l.URL, "err", err)
@@ -331,7 +362,10 @@ func (m *Manager) download(ctx context.Context, l *List) (file string, entries i
 }
 
 // Forget removes the downloaded file of a deleted list.
-func (m *Manager) Forget(id string) { _ = os.Remove(m.file(id)) }
+func (m *Manager) Forget(id string) {
+	_ = os.Remove(m.file(id))
+	_ = os.Remove(m.srcFile(id))
+}
 
 // Run refreshes lists when due and cleans files of deleted lists.
 func (m *Manager) Run(ctx context.Context) {
@@ -375,11 +409,11 @@ func (m *Manager) cleanFiles(ctx context.Context) {
 	}
 	known := map[string]bool{}
 	for _, l := range lists {
-		known[l.ID+".txt"] = true
+		known[l.ID+".txt"], known[l.ID+".src"] = true, true
 	}
 	entries, _ := os.ReadDir(m.dir)
 	for _, e := range entries {
-		if !known[e.Name()] && filepath.Ext(e.Name()) == ".txt" {
+		if ext := filepath.Ext(e.Name()); !known[e.Name()] && (ext == ".txt" || ext == ".src") {
 			_ = os.Remove(filepath.Join(m.dir, e.Name()))
 		}
 	}

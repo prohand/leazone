@@ -590,3 +590,42 @@ func TestKeyStore(t *testing.T) {
 		t.Fatal("not deleted")
 	}
 }
+
+// A key keeps the id of a zone deleted since (an undo brings the zone back):
+// its other settings can still be changed, without any new right.
+func TestKeyOfDeletedZoneCanChange(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	k, _, err := e.keys.Create(ctx, KeyInput{Name: "two", Zones: []string{e.zone.ID, e.other.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.keys.dns.DeleteZone(ctx, e.other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if k, err = e.keys.Update(ctx, k.ID, KeyInput{Zones: k.Zones, Types: []string{"TXT"}}); err != nil || len(k.Zones) != 2 || len(k.Types) != 1 {
+		t.Fatalf("change refused: %+v %v", k, err)
+	}
+	// Another unknown zone, or this one on another key, is still refused.
+	var v dnsconf.Validation
+	if _, err := e.keys.Update(ctx, k.ID, KeyInput{Zones: []string{e.zone.ID, "nope"}}); !errors.As(err, &v) || v["zones"] == "" {
+		t.Fatalf("unknown zone: %v", err)
+	}
+	if _, _, err := e.keys.Create(ctx, KeyInput{Name: "new", Zones: []string{e.other.ID}}); !errors.As(err, &v) {
+		t.Fatalf("deleted zone on a new key: %v", err)
+	}
+	// Left with the deleted zone only, it opens no other one; it is never
+	// left without a zone, and a zone removed does not come back.
+	if k, err = e.keys.Update(ctx, k.ID, KeyInput{Zones: []string{e.other.ID}}); err != nil || len(k.Zones) != 1 || k.Zones[0] != e.other.ID {
+		t.Fatalf("deleted zone only: %+v %v", k, err)
+	}
+	if _, err := e.keys.Update(ctx, k.ID, KeyInput{}); !errors.As(err, &v) {
+		t.Fatalf("no zone: %v", err)
+	}
+	if _, err = e.keys.Update(ctx, k.ID, KeyInput{Zones: []string{e.zone.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.keys.Update(ctx, k.ID, KeyInput{Zones: []string{e.zone.ID, e.other.ID}}); !errors.As(err, &v) {
+		t.Fatalf("removed zone taken back: %v", err)
+	}
+}

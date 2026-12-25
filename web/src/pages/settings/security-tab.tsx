@@ -75,6 +75,7 @@ export function SecurityTab() {
     },
     onError: (e) => {
       setErrors({
+        mfaMethods: fieldError(e, "mfaMethods") ?? "",
         sessionMaxHours: fieldError(e, "sessionMaxHours") ?? "",
         sessionIdleMinutes: fieldError(e, "sessionIdleMinutes") ?? "",
         networks: fieldError(e, "uiAllowedNetworks") ?? "",
@@ -145,7 +146,7 @@ export function SecurityTab() {
                 <Choice value="admins" id="mfa-admins" label={t("Administrateurs seulement")} />
               </RadioGroup>
             </Field>
-            <Field label={t("Méthodes autorisées")}>
+            <Field label={t("Méthodes autorisées")} error={errors.mfaMethods || undefined}>
               <RadioGroup value={form.mfaMethods} onValueChange={(v) => set("mfaMethods", v as Form["mfaMethods"])}>
                 <Choice value="passkey" id="m-passkey" label={t("Passkey seulement")} help={t("Le plus sûr : résiste au hameçonnage.")} />
                 <Choice value="passkey_or_totp" id="m-both" label={t("Passkey ou application TOTP")} />

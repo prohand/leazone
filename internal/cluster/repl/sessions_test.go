@@ -2,8 +2,13 @@ package repl
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"testing"
+	"time"
 
+	"github.com/prohand/leazone/internal/auth"
+	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
 )
 
@@ -127,5 +132,41 @@ func TestSpentCodesStaySpent(t *testing.T) {
 	ship(t, b, a)
 	if count(adb, `SELECT COUNT(*) FROM recovery_usage`) != 1 || count(adb, `SELECT COUNT(*) FROM totp_usage`) != 1 {
 		t.Fatal("spent code usable again")
+	}
+}
+
+// The failures of an address fade on both nodes: the other one, which keeps the
+// larger of two counters, does not bring the old value back.
+func TestFadedLoginCounterOnBothNodes(t *testing.T) {
+	ctx := context.Background()
+	adb, a := node(t)
+	bdb, b := node(t)
+	box, err := secrets.NewBox(secrets.NewDEK())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := auth.NewService(ctx, adb, box, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	svc.Now = func() time.Time { return now }
+	key := auth.IPKey("192.0.2.7")
+	for range 10 {
+		if err := svc.GuardFail(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ship(t, a, b)
+	now = now.Add(12 * time.Hour)
+	if err := svc.GuardFail(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	ship(t, a, b)
+	ship(t, b, a)
+	for name, db := range map[string]*store.DB{"a": adb, "b": bdb} {
+		if n := count(db, `SELECT failures FROM login_guard WHERE key = 'ip:192.0.2.7'`); n != 1 {
+			t.Errorf("node %s: %d failures, want 1", name, n)
+		}
 	}
 }
