@@ -203,25 +203,60 @@ func Merge(saved, mem []Hour) []Hour {
 	return out
 }
 
-// Aggregate builds the report of [from, to) with buckets of the given size
-// (a multiple of one hour, aligned on from), with n entries per top list.
+// Buckets cut a period: each one ends where the next one starts. Days do not
+// all last 24 hours, where the clock changes.
+type Buckets struct {
+	Starts []int64 // Unix seconds, oldest first
+	End    int64
+	Size   int64 // usual length, in seconds
+}
+
+// Uniform returns the buckets of [from, to), all of the given size (one hour
+// at least), aligned on from.
+func Uniform(from, to time.Time, bucket time.Duration) Buckets {
+	b := Buckets{End: to.Unix(), Size: max(int64(bucket/time.Second), 3600)}
+	for t := from.Unix(); t < b.End; t += b.Size {
+		b.Starts = append(b.Starts, t)
+	}
+	return b
+}
+
+// From and To are the limits of the period (To is not in it).
+func (b Buckets) From() time.Time {
+	if len(b.Starts) == 0 {
+		return b.To()
+	}
+	return time.Unix(b.Starts[0], 0).UTC()
+}
+
+func (b Buckets) To() time.Time { return time.Unix(b.End, 0).UTC() }
+
+// index returns the bucket of a time, false when it is out of the period.
+func (b Buckets) index(at int64) (int, bool) {
+	i, found := slices.BinarySearch(b.Starts, at)
+	if !found {
+		i--
+	}
+	return i, i >= 0 && at < b.End
+}
+
+// Aggregate is AggregateIn with buckets of one size.
 func Aggregate(list []Hour, from, to time.Time, bucket time.Duration, n int) Report {
-	bs := int64(bucket / time.Second)
-	if bs < 3600 {
-		bs = 3600
-	}
-	f, t := from.Unix(), to.Unix()
-	nb := int((t - f + bs - 1) / bs)
-	if nb < 0 {
-		nb = 0
-	}
-	rep := Report{From: from.UTC(), To: to.UTC(), BucketSeconds: int(bs)}
+	rep := AggregateIn(list, Uniform(from, to, bucket), n)
+	rep.From, rep.To = from.UTC(), to.UTC()
+	return rep
+}
+
+// AggregateIn builds the report of a period, with n entries per top list.
+func AggregateIn(list []Hour, b Buckets, n int) Report {
+	nb := len(b.Starts)
+	rep := Report{From: b.From(), To: b.To(), BucketSeconds: int(b.Size)}
 	d, dh := &rep.DNS, &rep.DHCP
 	d.Series = make([]DNSPoint, nb)
 	dh.Series = make([]DHCPPoint, nb)
 	lats := make([][]uint64, nb)
 	for i := range nb {
-		ts := time.Unix(f+int64(i)*bs, 0).UTC()
+		ts := time.Unix(b.Starts[i], 0).UTC()
 		d.Series[i].T, dh.Series[i].T = ts, ts
 		lats[i] = make([]uint64, len(LatencyBounds)+1)
 	}
@@ -232,14 +267,14 @@ func Aggregate(list []Hour, from, to time.Time, bucket time.Duration, n int) Rep
 	typesBy := make([]map[string]uint64, nb)
 	fwdBy := map[string][]FwdUse{}
 	for _, h := range list {
-		if h.Start < f || h.Start >= t {
+		i, ok := b.index(h.Start)
+		if !ok {
 			continue
 		}
 		if rep.Since == nil {
 			s := time.Unix(h.Start, 0).UTC()
 			rep.Since = &s
 		}
-		i := int((h.Start - f) / bs)
 		p := &d.Series[i]
 		p.Queries += h.Queries
 		p.Cached += h.Sources["cache"]
@@ -422,7 +457,7 @@ func (r *Recorder) Forwarders24h(live ...FwdSample) []FwdReport {
 // AggregateHA builds the cluster report of one node over [from, to) from
 // its own hours (same buckets as Aggregate). See AggregateHANodes.
 func AggregateHA(list []Hour, from, to time.Time, bucket time.Duration) HAReport {
-	return AggregateHANodes([][]Hour{list}, from, to, bucket)[0]
+	return AggregateHANodes([][]Hour{list}, Uniform(from, to, bucket))[0]
 }
 
 // AggregateHANodes builds the cluster report of each node (one list of
@@ -430,20 +465,18 @@ func AggregateHA(list []Hour, from, to time.Time, bucket time.Duration) HAReport
 // was observed (the most samples of any node in the bucket): a node that
 // was down took no sample, so its share drops instead of the others'
 // rising. Peer and witness shares are of the node's own samples.
-func AggregateHANodes(lists [][]Hour, from, to time.Time, bucket time.Duration) []HAReport {
-	bs := max(int64(bucket/time.Second), 3600)
-	f, t := from.Unix(), to.Unix()
-	nb := max(int((t-f+bs-1)/bs), 0)
+func AggregateHANodes(lists [][]Hour, b Buckets) []HAReport {
+	nb := len(b.Starts)
 	per := make([][]HAUse, len(lists))
 	ref := make([]int, nb)
 	for k, list := range lists {
 		per[k] = make([]HAUse, nb)
 		last := make([]int64, nb) // hour of the lease snapshot kept
 		for _, h := range list {
-			if h.HA == nil || h.Start < f || h.Start >= t {
+			i, ok := b.index(h.Start)
+			if h.HA == nil || !ok {
 				continue
 			}
-			i := int((h.Start - f) / bs)
 			u := &per[k][i]
 			u.N += h.HA.N
 			u.Primary += h.HA.Primary
@@ -468,7 +501,7 @@ func AggregateHANodes(lists [][]Hour, from, to time.Time, bucket time.Duration) 
 		var all HAUse
 		for i, u := range per[k] {
 			p := &rep.Series[i]
-			p.T = time.Unix(f+int64(i)*bs, 0).UTC()
+			p.T = time.Unix(b.Starts[i], 0).UTC()
 			all.N += u.N
 			all.Primary += u.Primary
 			all.PeerUp += u.PeerUp

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"sync"
@@ -101,21 +103,72 @@ type haNode struct {
 	stats.HAReport
 }
 
-// statsRange returns the period [from, to) and its bucket size. Daily
-// buckets start at midnight in the browser's time zone (utcOffset, minutes
-// east of UTC).
-func statsRange(now time.Time, period string, utcOffset int) (from, to time.Time, bucket time.Duration) {
+// statsBuckets returns the buckets of a period that ends now. Daily buckets
+// start at midnight in loc: one lasts 23 or 25 hours when the clock changes.
+func statsBuckets(now time.Time, period string, loc *time.Location) stats.Buckets {
 	p := statsPeriods[period]
-	sec := now.Unix()
 	if p.bucket == time.Hour {
-		end := sec - sec%3600 + 3600
-		return time.Unix(end-int64(p.n)*3600, 0).UTC(), time.Unix(end, 0).UTC(), p.bucket
+		end := now.Truncate(time.Hour).Add(time.Hour)
+		return stats.Uniform(end.Add(-time.Duration(p.n)*time.Hour), end, p.bucket)
 	}
-	off := int64(utcOffset) * 60
-	local := sec + off
-	end := local - ((local%86400)+86400)%86400 + 86400 - off
-	return time.Unix(end-int64(p.n)*86400, 0).UTC(), time.Unix(end, 0).UTC(), p.bucket
+	y, m, d := now.In(loc).Date()
+	b := stats.Buckets{End: dayStart(y, m, d+1, loc).Unix(), Size: int64(p.bucket / time.Second)}
+	for i := range p.n {
+		b.Starts = append(b.Starts, dayStart(y, m, d+1-p.n+i, loc).Unix())
+	}
+	return b
 }
+
+// dayStart returns the first instant of a day in loc. It is not always
+// midnight, which some time zones skip or have twice when the clock changes:
+// time.Date may then give an instant of the day before, or the second one.
+func dayStart(y int, m time.Month, d int, loc *time.Location) time.Time {
+	want := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	before := func(t time.Time) bool {
+		y, m, d := t.In(loc).Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Before(want)
+	}
+	const step = 15 * time.Minute // every offset in use is a multiple of it
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	for i := 0; i < 100 && before(t); i++ {
+		t = t.Add(step)
+	}
+	for i := 0; i < 100 && !before(t.Add(-step)); i++ {
+		t = t.Add(-step)
+	}
+	return t
+}
+
+// statsZone reads the time zone of the daily buckets: timeZone (its name, as
+// browsers give it), else utcOffset, minutes east of UTC now. The offset also
+// serves for a name unknown here: a browser may know newer ones.
+func statsZone(q url.Values, errs dnsconf.Validation) *time.Location {
+	loc := time.UTC
+	offset := q.Get("utcOffset")
+	if offset != "" {
+		off, err := strconv.Atoi(offset)
+		if err != nil || off < -14*60 || off > 14*60 {
+			errs["utcOffset"] = "minutes entre -840 et 840"
+			return loc
+		}
+		loc = time.FixedZone(fmt.Sprintf("UTC%+d", off), off*60)
+	}
+	name := q.Get("timeZone")
+	if name == "" {
+		return loc
+	}
+	if zoneName.MatchString(name) && name != "Local" { // "Local": the zone of the server
+		if l, err := time.LoadLocation(name); err == nil {
+			return l
+		}
+	}
+	if offset == "" || !zoneName.MatchString(name) {
+		errs["timeZone"] = "fuseau horaire inconnu (ex : Europe/Paris)"
+	}
+	return loc
+}
+
+var zoneName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]{0,31}(/[A-Za-z0-9_+-]{1,31}){0,2}$`)
 
 func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -127,13 +180,7 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	if _, ok := statsPeriods[period]; !ok {
 		errs["period"] = "24h, 7d, 30d ou 90d"
 	}
-	off := 0
-	if v := q.Get("utcOffset"); v != "" {
-		var err error
-		if off, err = strconv.Atoi(v); err != nil || off < -14*60 || off > 14*60 {
-			errs["utcOffset"] = "minutes entre -840 et 840"
-		}
-	}
+	loc := statsZone(q, errs)
 	if len(errs) > 0 {
 		s.fail(w, r, errs)
 		return
@@ -143,9 +190,9 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 		scope = "all"
 	}
 	if statsPeriods[period].bucket == time.Hour {
-		off = 0 // no effect on hourly buckets
+		loc = time.UTC // no effect on hourly buckets
 	}
-	out, err := s.sharedStats(r, period, off, scope)
+	out, err := s.sharedStats(r, period, loc, scope)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -214,13 +261,13 @@ func (c *sharedReports) forget() {
 
 // sharedStats returns the report asked, built once for all those who ask for
 // the same one at the same time or just after.
-func (s *Server) sharedStats(r *http.Request, period string, off int, scope string) (*statsResp, error) {
+func (s *Server) sharedStats(r *http.Request, period string, loc *time.Location, scope string) (*statsResp, error) {
 	c := &s.reports
 	c.mu.Lock()
 	gen := c.gen
 	c.mu.Unlock()
 	names := s.qlog == nil || s.qlog.Settings().DNSQueries
-	key := fmt.Sprintf("%d|%t|%s|%d|%s", gen, names, period, off, scope)
+	key := fmt.Sprintf("%d|%t|%s|%s|%s", gen, names, period, loc, scope)
 	if out := c.get(key); out != nil {
 		return out, nil
 	}
@@ -242,7 +289,7 @@ func (s *Server) sharedStats(r *http.Request, period string, off int, scope stri
 		}
 		defer leave()
 		at := time.Now()
-		out, err := s.buildStats(ctx, period, off, scope)
+		out, err := s.buildStats(ctx, period, loc, scope)
 		if err != nil {
 			return nil, err
 		}
@@ -260,8 +307,9 @@ func (s *Server) sharedStats(r *http.Request, period string, off int, scope stri
 	}
 }
 
-func (s *Server) buildStats(ctx context.Context, period string, off int, scope string) (*statsResp, error) {
-	from, to, bucket := statsRange(time.Now(), period, off)
+func (s *Server) buildStats(ctx context.Context, period string, loc *time.Location, scope string) (*statsResp, error) {
+	buckets := statsBuckets(time.Now(), period, loc)
+	from, to := buckets.From(), buckets.To()
 	// The hours of the previous period too (same length, just before): one
 	// read for both, split by Aggregate.
 	prevFrom := from.Add(-to.Sub(from))
@@ -335,14 +383,14 @@ func (s *Server) buildStats(ctx context.Context, period string, off int, scope s
 		}
 	}
 	if out.Cluster {
-		for i, rep := range stats.AggregateHANodes(lists, from, to, bucket) {
+		for i, rep := range stats.AggregateHANodes(lists, buckets) {
 			n := included[i]
 			out.HA = append(out.HA, haNode{ID: n.ID, Name: n.Name, Self: n.Self, HAReport: rep})
 		}
 	}
 	all := stats.Sum(lists...)
-	out.Report = stats.Aggregate(all, from, to, bucket, 20)
-	out.Previous = prevOf(stats.Aggregate(all, prevFrom, from, bucket, 1))
+	out.Report = stats.AggregateIn(all, buckets, 20)
+	out.Previous = prevOf(stats.Aggregate(all, prevFrom, from, time.Duration(buckets.Size)*time.Second, 1))
 	if s.dhcp != nil {
 		out.ClientNames = s.clientNames(ctx, out.DNS.TopClients)
 		scopes, err := s.dhcp.Conf.Scopes(ctx)

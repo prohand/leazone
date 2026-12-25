@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"testing"
 	"time"
 
 	"github.com/prohand/leazone/internal/auth"
+	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/stats"
 )
 
@@ -109,20 +111,94 @@ func TestStatsEndpoint(t *testing.T) {
 
 func TestStatsRange(t *testing.T) {
 	now := time.Date(2026, 11, 26, 23, 30, 0, 0, time.UTC)
-	from, to, b := statsRange(now, "24h", 0)
+	limits := func(period string, minutes int) (from, to time.Time, b time.Duration) {
+		x := statsBuckets(now, period, time.FixedZone("", minutes*60))
+		return x.From(), x.To(), time.Duration(x.Size) * time.Second
+	}
+	from, to, b := limits("24h", 0)
 	if b != time.Hour || !to.Equal(time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)) || to.Sub(from) != 24*time.Hour {
 		t.Fatalf("24h: %v %v", from, to)
 	}
 	// 23:30 UTC is 00:30 the next day at UTC+1: the last day bucket is the
 	// 27th, starting at 23:00 UTC.
-	from, to, b = statsRange(now, "30d", 60)
+	from, to, b = limits("30d", 60)
 	if b != 24*time.Hour || !to.Equal(time.Date(2026, 11, 27, 23, 0, 0, 0, time.UTC)) || to.Sub(from) != 30*24*time.Hour {
 		t.Fatalf("30d: %v %v", from, to)
 	}
 	// West of UTC.
-	_, to, _ = statsRange(now, "90d", -300)
+	_, to, _ = limits("90d", -300)
 	if !to.Equal(time.Date(2026, 11, 27, 5, 0, 0, 0, time.UTC)) {
 		t.Fatalf("90d west: %v", to)
+	}
+}
+
+// Each daily bucket starts with its day, also on the other side of a change of
+// the clock, and in the zones that change it at midnight.
+func TestStatsDaysAcrossClockChange(t *testing.T) {
+	for _, c := range []struct {
+		zone  string
+		now   time.Time
+		short string // day of another length
+		hours int
+	}{
+		{"Europe/Paris", time.Date(2026, 4, 5, 10, 0, 0, 0, time.UTC), "2026-03-29", 23},
+		{"Europe/Paris", time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC), "2026-10-25", 25},
+		{"America/Santiago", time.Date(2025, 9, 20, 10, 0, 0, 0, time.UTC), "2025-09-07", 23}, // no midnight that day
+		{"America/Santiago", time.Date(2025, 4, 20, 10, 0, 0, 0, time.UTC), "2025-04-05", 25},
+		{"America/Havana", time.Date(2025, 11, 20, 10, 0, 0, 0, time.UTC), "2025-11-02", 25}, // midnight twice
+		{"Asia/Kolkata", time.Date(2026, 4, 5, 20, 0, 0, 0, time.UTC), "", 0},
+	} {
+		loc, err := time.LoadLocation(c.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := statsBuckets(c.now, "30d", loc)
+		if len(b.Starts) != 30 || b.Size != 86400 || c.now.Unix() < b.Starts[29] || c.now.Unix() >= b.End {
+			t.Fatalf("%s: %+v", c.zone, b)
+		}
+		today := c.now.In(loc)
+		for i, s := range b.Starts {
+			start, end := time.Unix(s, 0).In(loc), b.End
+			if i < 29 {
+				end = b.Starts[i+1]
+			}
+			day := start.Format(time.DateOnly)
+			if want := today.AddDate(0, 0, i-29).Format(time.DateOnly); day != want {
+				t.Errorf("%s: bucket %d starts on %s, want %s", c.zone, i, start, want)
+			}
+			if prev := start.Add(-time.Second).Format(time.DateOnly); prev == day {
+				t.Errorf("%s: %s is not the start of the day", c.zone, start)
+			}
+			want := 24
+			if day == c.short {
+				want = c.hours
+			}
+			if got := int(end-s) / 3600; got != want {
+				t.Errorf("%s: %s lasts %d h, want %d", c.zone, day, got, want)
+			}
+		}
+	}
+}
+
+func TestStatsZone(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "UTC", "utcOffset=60": "UTC+60", "timeZone=Europe/Paris": "Europe/Paris", "timeZone=Europe/Paris&utcOffset=120": "Europe/Paris",
+		"timeZone=Mars/Base&utcOffset=60": "UTC+60", // a name newer than the ones known here
+		"timeZone=Mars/Base":              "!", "timeZone=Local": "!", "timeZone=../etc/passwd&utcOffset=60": "!",
+		"timeZone=/etc/localtime": "!", "timeZone=Europe/Paris&utcOffset=9999": "!", "utcOffset=abc": "!",
+	} {
+		q, err := url.ParseQuery(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		errs := dnsconf.Validation{}
+		got := statsZone(q, errs).String()
+		if len(errs) > 0 {
+			got = "!"
+		}
+		if got != want {
+			t.Errorf("%q: %s, want %s", in, got, want)
+		}
 	}
 }
 
