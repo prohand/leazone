@@ -162,6 +162,9 @@ type Importer struct {
 	DNS    *dnsconf.Store
 	DHCP   *dhcpconf.Store
 	Ifaces func() []netif.Interface
+	// HostAddress tells the addresses of this server and of the cluster,
+	// which are not reserved (nil: none).
+	HostAddress func(netip.Addr) bool
 	// Client is used for the API calls (tests); nil = built from Options.
 	Client *http.Client
 }
@@ -961,6 +964,10 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		rep.add("scope", t.Name, "create", detail)
 		seen := map[string]bool{}
 		for _, r := range t.ReservedLeases {
+			if im.ours(r.Address) {
+				rep.add("reservation", r.Address, "error", "ip : "+dhcpconf.HostAddressRefused)
+				continue
+			}
 			if why := previewReservation(prefix, t.RouterAddress, r.HardwareAddress, r.Address, seen); why != "" {
 				rep.add("reservation", r.Address, "error", why)
 				continue
@@ -976,6 +983,10 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 	}
 	rep.add("scope", t.Name, "create", detail)
 	for _, r := range t.ReservedLeases {
+		if im.ours(r.Address) {
+			rep.add("reservation", r.Address, "error", "ip : "+dhcpconf.HostAddressRefused)
+			continue
+		}
 		host := ""
 		if r.HostName != nil {
 			host = *r.HostName
@@ -988,6 +999,12 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		}
 		rep.add("reservation", r.Address, "create", "étendue "+t.Name+", MAC "+r.HardwareAddress)
 	}
+}
+
+// ours reports whether an address is one of this server or of the cluster.
+func (im *Importer) ours(ip string) bool {
+	a, err := netip.ParseAddr(strings.TrimSpace(ip))
+	return err == nil && im.HostAddress != nil && im.HostAddress(a)
 }
 
 // previewReservation checks a reservation of a scope not created yet (the

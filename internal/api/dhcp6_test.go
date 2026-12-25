@@ -97,6 +97,9 @@ func TestDHCP6ScopeLeaseAndDNS(t *testing.T) {
 		"hostname": "framboise"}, &res); s != 200 || res.IP != "fd00:20::50" {
 		t.Fatalf("reservation: %d %+v", s, res)
 	}
+	if s := op.do("PUT", "/api/v1/dhcp/v6/reservations/"+res.ID, map[string]any{"scopeId": sc.ID, "ip": "fd00:20::1", "duid": res.DUID}, nil); s != 422 {
+		t.Fatalf("reservation of an address of this server: %d", s)
+	}
 	if s := op.do("DELETE", path, nil, nil); s != 204 {
 		t.Fatalf("release: %d", s)
 	}

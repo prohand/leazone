@@ -3,6 +3,7 @@ package technitium
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -87,5 +88,33 @@ func TestScopeExtras(t *testing.T) {
 		if !strings.EqualFold(got[code], v) {
 			t.Errorf("option %d = %q, want %q", code, got[code], v)
 		}
+	}
+}
+
+// A reservation on an address of this server or of the cluster is refused, in
+// the preview too; the others are imported.
+func TestReservationOfHostAddress(t *testing.T) {
+	im, url := newImporter(t, scopeAPI(new(atomic.Int32)))
+	im.HostAddress = func(a netip.Addr) bool { return a.String() == "192.168.5.20" }
+	ctx := context.Background()
+	for _, dry := range []*bool{yes(), no()} {
+		rep, err := im.Run(ctx, Options{URL: url, Username: "admin", Password: "pw", DryRun: dry, Zones: no(), Forwarders: no()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, it := range rep.Items {
+			if it.Kind == "reservation" && it.Name == "192.168.5.20" {
+				if n++; it.Action != "error" || !strings.Contains(it.Detail, "adresse de Leazone") {
+					t.Errorf("dry run %v: %+v", *dry, it)
+				}
+			}
+		}
+		if n != 2 {
+			t.Errorf("dry run %v: %d lines", *dry, n)
+		}
+	}
+	if res, err := im.DHCP.Reservations(ctx, ""); err != nil || len(res) != 0 {
+		t.Fatalf("reservations %+v %v", res, err)
 	}
 }

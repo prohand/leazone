@@ -130,9 +130,18 @@ const offerHold = 60 * time.Second
 // declineHold keeps an address flagged as in use after a conflict.
 const declineHold = time.Hour
 
-// reservedHold is declineHold for an address declined by the client it is
-// reserved for: that client gets no other address meanwhile.
+// reservedHold is declineHold for an address in conflict when the client it is
+// reserved for asks for it: that client gets no other address meanwhile.
 const reservedHold = 5 * time.Minute
+
+// conflictHold is how long an address in conflict is kept aside, when the
+// conflict was found for this client.
+func (s *scopeRT) conflictHold(ip uint32, mac, cid string) time.Duration {
+	if r := s.reserved[ip]; r != nil && reservationMatches(r, mac, cid) {
+		return reservedHold
+	}
+	return declineHold
+}
 
 // declineWindow is how long after its lease began a client may decline its
 // address: it checks it before using it.
@@ -579,8 +588,8 @@ func (s *scopeRT) reservationFor(mac, cid string) *dhcpconf.Reservation {
 func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now time.Time, skip map[uint32]bool) (netip.Addr, bool) {
 	if r := s.reservationFor(mac, cid); r != nil {
 		a, _ := netip.ParseAddr(r.IP)
-		if e.own[a] {
-			e.log.Warn("DHCP: reserved address is one of this server, not offered", "ip", a, "reservedFor", mac, "scope", s.Name)
+		if e.own[a] || e.fixed[a] {
+			e.log.Warn("DHCP: reserved address is one of this server or of the cluster, not offered", "ip", a, "reservedFor", mac, "scope", s.Name)
 			return netip.Addr{}, false
 		}
 		if l := e.leaseAt(s.ID, dhcpconf.U32(a)); l != nil && l.Active(now) && !l.sameClient(mac, cid) &&

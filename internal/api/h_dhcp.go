@@ -457,10 +457,10 @@ func sameClient(in dhcpconf.ReservationInput, old *dhcpconf.Reservation) bool {
 // (kept: the one the reservation has already).
 func (s *Server) reservableIP(w http.ResponseWriter, r *http.Request, ip, kept string) bool {
 	a, err := netip.ParseAddr(strings.TrimSpace(ip))
-	if err != nil || a.String() == kept || !s.dhcp.Engine.HostAddress(a) {
+	if err != nil || a.String() == kept || !s.dhcp.Engine.HostAddress(a) && !s.dhcp.Engine6.HostAddress(a) {
 		return true
 	}
-	s.fail(w, r, dhcpconf.Validation{"ip": "c'est une adresse de Leazone (ce serveur, l'autre nœud ou l'IP virtuelle)"})
+	s.fail(w, r, dhcpconf.Validation{"ip": dhcpconf.HostAddressRefused})
 	return false
 }
 
@@ -545,7 +545,7 @@ func (s *Server) importReservations(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	res, err := s.dhcp.Conf.ImportReservations(r.Context(), in.CSV, in.ScopeID, in.DryRun)
+	res, err := s.dhcp.Conf.ImportReservations(r.Context(), in.CSV, in.ScopeID, in.DryRun, s.dhcp.Engine.HostAddress)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -684,6 +684,9 @@ func (s *Server) reserveLease(w http.ResponseWriter, r *http.Request) {
 	}
 	if found == nil {
 		s.fail(w, r, store.ErrNotFound)
+		return
+	}
+	if !s.reservableIP(w, r, ip, "") {
 		return
 	}
 	host := ""

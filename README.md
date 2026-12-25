@@ -518,7 +518,7 @@ seuil d'alerte de remplissage (80 % par défaut).
   pour le BIOS, `ipxe.efi` pour l'UEFI). Bouton **Préréglage PXE**. Ordre : étendue < classe < réservation.
 - **Clients connus seulement** : seuls les appareils qui ont une réservation reçoivent une adresse.
 - **Réservations en CSV** : export, et import avec aperçu ligne par ligne (tout ou rien, 5000 lignes au plus). 5000 réservations
-  au plus par étendue.
+  au plus par étendue. Les adresses de Leazone (ce serveur, l'autre nœud, l'IP virtuelle) sont refusées.
   Bouton **Prochaine IP libre** dans la fenêtre d'une réservation.
 
 ### DNS automatique

@@ -346,6 +346,13 @@ func (e *Engine) SetHostAddresses(list []netip.Addr) {
 	e.mu.Unlock()
 }
 
+// HostAddress reports whether ip is one of this host or of the cluster.
+func (e *Engine) HostAddress(ip netip.Addr) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.own[ip] || e.fixed[ip]
+}
+
 // SetPolicy sets the HA rules: owns, the free addresses this node may give
 // (by the last 32 bits of the address); serves, the clients it answers.
 func (e *Engine) SetPolicy(owns func(string, uint32) bool, serves func(byte) bool) {

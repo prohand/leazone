@@ -35,7 +35,8 @@ func (s *Server) importTechnitium(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	im := &technitium.Importer{DNS: s.dns.Store, DHCP: s.dhcp.Conf, Ifaces: s.dhcp.Ifaces.Interfaces, Client: s.importClient}
+	im := &technitium.Importer{DNS: s.dns.Store, DHCP: s.dhcp.Conf, Ifaces: s.dhcp.Ifaces.Interfaces,
+		HostAddress: s.dhcp.Engine.HostAddress, Client: s.importClient}
 	rep, err := im.Run(ctx, in)
 	if err != nil {
 		s.fail(w, r, err)
