@@ -257,7 +257,8 @@ Protections contre les abus (sans réglage) :
 ### 2. Zones
 
 - **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Le SOA est géré par la zone
-  (numéro de série mis à jour tout seul).
+  (numéro de série mis à jour tout seul). Sans enregistrement NS au nom de la zone (`@`), Leazone donne le *Serveur principal*
+  du SOA ; vos propres NS le remplacent. Un fichier exporté ne contient que vos enregistrements.
 - **Zone inverse** : tapez simplement le réseau, ex. `192.168.20.0/24` → `20.168.192.in-addr.arpa`.
 - Import / export au format BIND (fichier `.zone`), pratique pour migrer.
 - Les zones locales répondent à **tous** les clients ; la récursion (noms externes) est limitée aux

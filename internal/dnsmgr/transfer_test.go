@@ -444,3 +444,29 @@ func TestTransferRefusedByDefault(t *testing.T) {
 		t.Fatalf("NOTIFY from another address: %v", err)
 	}
 }
+
+// A zone created without a NS record is copied with one, or the other servers
+// refuse it. The first serial raised after the start makes them notice.
+func TestDefaultNSCopied(t *testing.T) {
+	ctx := context.Background()
+	a := newServer(t)
+	z, err := a.Store.CreateZone(ctx, dnsconf.ZoneInput{Name: "maison.lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if z, err = a.Store.SetZoneTransfer(ctx, z.ID, local); err != nil {
+		t.Fatal(err)
+	}
+	a.reload()
+	a.settled(z)
+	rrs, err := dnsxfr.Fetch(ctx, a.addr, "maison.lan.", nil, dnsxfr.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(rrs, func(rr dns.RR) bool {
+		ns, ok := rr.(*dns.NS)
+		return ok && ns.Hdr.Name == "maison.lan." && ns.Ns == z.SOA.PrimaryNS
+	}) {
+		t.Fatalf("zone copied without NS: %v", rrs)
+	}
+}
