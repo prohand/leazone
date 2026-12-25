@@ -137,6 +137,19 @@ func TestDNSSECProofs(t *testing.T) {
 			[]string{proofSOA, n3("login.maison.lan.", "", 0, "A RRSIG")}, vSecure},
 		{"nsec3 opt-out", "login.maison.lan.", dns.TypeA, nx, nil,
 			[]string{proofSOA, n3all("maison.lan.", 1, "SOA NS RRSIG")}, vInsecure},
+		{"nsec3 wildcard nodata", "login.maison.lan.", dns.TypeA, ok, nil,
+			[]string{proofSOA, n3all("maison.lan.", 0, "SOA NS RRSIG"), n3("*.maison.lan.", "", 0, "TXT RRSIG")}, vSecure},
+		{"nsec3 wildcard nodata, opt-out", "login.maison.lan.", dns.TypeA, ok, nil,
+			[]string{proofSOA, n3all("maison.lan.", 1, "SOA NS RRSIG"), n3("*.maison.lan.", "", 1, "TXT RRSIG")}, vInsecure},
+		{"nsec3 nodata of a wildcard with the type, opt-out", "login.maison.lan.", dns.TypeA, ok, nil,
+			[]string{proofSOA, n3all("maison.lan.", 1, "SOA NS RRSIG"), n3("*.maison.lan.", "", 1, "A RRSIG")}, vBogus},
+		{"nsec3 nodata of a wildcard alias, opt-out", "login.maison.lan.", dns.TypeA, ok, nil,
+			[]string{proofSOA, n3all("maison.lan.", 1, "SOA NS RRSIG"), n3("*.maison.lan.", "", 1, "CNAME RRSIG")}, vBogus},
+		// A name without records above an unsigned delegation has no NSEC3.
+		{"nsec3 empty non-terminal, opt-out", "ent.maison.lan.", dns.TypeA, ok, nil,
+			[]string{proofSOA, n3all("maison.lan.", 1, "SOA NS RRSIG")}, vInsecure},
+		{"nsec3 nodata without the name", "ent.maison.lan.", dns.TypeA, ok, nil,
+			[]string{proofSOA, n3all("maison.lan.", 0, "SOA NS RRSIG")}, vBogus},
 
 		{"nsec3 wildcard answer", "login.maison.lan.", dns.TypeA, ok,
 			[]string{"login.maison.lan.=*.maison.lan. 300 IN A 192.0.2.9"}, []string{n3all("maison.lan.", 0, "SOA NS RRSIG")}, vSecure},
@@ -146,6 +159,14 @@ func TestDNSSECProofs(t *testing.T) {
 			[]string{"login.maison.lan.=*.maison.lan. 300 IN A 192.0.2.9"}, []string{n3("login.maison.lan.", "", 0, "TXT RRSIG")}, vBogus},
 
 		{"signed answer", "www.maison.lan.", dns.TypeA, ok, []string{"www.maison.lan. 300 IN A 192.0.2.1"}, nil, vSecure},
+		{"wildcard asked for by its name", "*.maison.lan.", dns.TypeA, ok, []string{"*.maison.lan. 300 IN A 192.0.2.9"}, nil, vSecure},
+		{"wildcard below another one", "*.dev.maison.lan.", dns.TypeA, ok,
+			[]string{"*.dev.maison.lan.=*.maison.lan. 300 IN A 192.0.2.9"}, nil, vBogus},
+		// The order of the records of a chain means nothing.
+		{"alias after its target", "alias.maison.lan.", dns.TypeA, ok,
+			[]string{"www.maison.lan. 300 IN A 192.0.2.1", "web.maison.lan. 300 IN CNAME www.maison.lan.", "alias.maison.lan. 300 IN CNAME web.maison.lan."}, nil, vSecure},
+		{"alias loop", "a.maison.lan.", dns.TypeA, ok,
+			[]string{"b.maison.lan. 300 IN CNAME a.maison.lan.", "a.maison.lan. 300 IN CNAME b.maison.lan."}, nil, vBogus},
 		{"signed answer called nxdomain", "www.maison.lan.", dns.TypeA, nx, []string{"www.maison.lan. 300 IN A 192.0.2.1"}, nil, vBogus},
 	} {
 		t.Run(c.name, func(t *testing.T) {

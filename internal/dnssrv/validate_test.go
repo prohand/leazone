@@ -190,3 +190,19 @@ func TestVerifySetBudget(t *testing.T) {
 		t.Fatal("signature checks not bounded")
 	}
 }
+
+// Signatures asked for are not signed themselves: they are given, but not as
+// validated, and only when they are those of the name.
+func TestDNSSECSignaturesAskedFor(t *testing.T) {
+	_, val, _ := signedPair(t, dns.ED25519, "nsec")
+	m := askDO(val, "www.maison.lan", dns.TypeRRSIG)
+	if m.Rcode != dns.RcodeSuccess || !hasRR(m.Answer, dns.TypeRRSIG) || m.AuthenticatedData || val.Stats().Bogus != 0 {
+		t.Fatalf("signatures: %v", m)
+	}
+	z := newProofZone(t, dns.ED25519, nil)
+	other := new(dns.Msg)
+	other.Answer = z.signed("other.maison.lan. 300 IN A 192.0.2.1")[1:]
+	if st, _, _ := z.checkState("www.maison.lan.", other); st != vBogus {
+		t.Fatalf("signature of another name: %s", st)
+	}
+}

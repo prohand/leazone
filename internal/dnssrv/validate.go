@@ -796,13 +796,21 @@ func (v *validator) nsec3Proof(ctx context.Context, name, zone string, qtype uin
 	if c == nil {
 		return false
 	}
-	if c.Flags&1 == 1 { // opt-out: an unsigned delegation may be there
-		res.optOut = true
-		return qtype == dns.TypeDS || nx
-	}
 	wild := "*." + ce
 	if ce == "." {
 		wild = "*."
+	}
+	if c.Flags&1 == 1 {
+		// Opt-out: an unsigned delegation may be there, so the denial is
+		// never secure (RFC 5155 §9.2).
+		res.optOut = true
+		if qtype == dns.TypeDS || nx {
+			return true
+		}
+		// NODATA: of the wildcard, or of a name without records of its own
+		// above an unsigned delegation, which has no NSEC3 (RFC 5155 §7.1).
+		w := ns.match(wild)
+		return w == nil || !hasType(w.TypeBitMap, qtype) && !hasType(w.TypeBitMap, dns.TypeCNAME)
 	}
 	if nx {
 		return ns.cover(wild) != nil
@@ -817,12 +825,16 @@ func (v *validator) nsec3Proof(ctx context.Context, name, zone string, qtype uin
 
 // check validates a forwarded answer for qname/qtype.
 func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dns.Msg) (vstatus, string) {
+	return v.checkChain(ctx, qname, qtype, m, false)
+}
+
+// checkChain is check. With links, m only has the aliases of qname, which lead
+// to a name answered elsewhere: there is nothing more to prove.
+func (v *validator) checkChain(ctx context.Context, qname string, qtype uint16, m *dns.Msg, links bool) (vstatus, string) {
 	if m.Rcode != dns.RcodeSuccess && m.Rcode != dns.RcodeNameError {
 		return vInsecure, ""
 	}
 	result := vSecure
-	cur := strings.ToLower(dns.Fqdn(qname))
-	answered := false
 	sets, auth := group(m.Answer), group(m.Ns)
 	if len(sets) > maxAnswerSets {
 		return vBogus, "trop d'enregistrements différents dans la réponse"
@@ -842,14 +854,13 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 			}
 		}
 	}
+	cur, answered := lastName(strings.ToLower(dns.Fqdn(qname)), qtype, sets)
+	if !answered && qtype == dns.TypeRRSIG && m.Rcode == dns.RcodeSuccess && (hasSignatures(m.Answer, qname) || hasSignatures(m.Answer, cur)) {
+		// Signatures are not signed: they are given as they are, never as
+		// validated (RFC 4035 §2.2).
+		answered, result = true, vInsecure
+	}
 	for _, s := range sets {
-		// The asked type first: a CNAME asked for (or with ANY) is the
-		// answer, not a link to follow.
-		if s.owner == cur && (s.t == qtype || qtype == dns.TypeANY) {
-			answered = true
-		} else if s.t == dns.TypeCNAME && s.owner == cur && len(s.rrs) > 0 {
-			cur = strings.ToLower(s.rrs[0].(*dns.CNAME).Target)
-		}
 		if s.t == dns.TypeDNAME {
 			continue // checked above
 		}
@@ -865,6 +876,9 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 		case vInsecure:
 			result = vInsecure
 		}
+	}
+	if links {
+		return result, ""
 	}
 	if answered {
 		if result == vSecure && m.Rcode != dns.RcodeSuccess {
@@ -909,6 +923,39 @@ func (v *validator) check(ctx context.Context, qname string, qtype uint16, m *dn
 		return vInsecure, ""
 	}
 	return vSecure, ""
+}
+
+// lastName follows the aliases of an answer from name, whatever the order of the
+// records (RFC 1034 does not set one), and tells whether the name reached has
+// records of type qtype. The asked type first: a CNAME asked for (or with ANY)
+// is the answer, not a link to follow.
+func lastName(name string, qtype uint16, sets []*rrset) (cur string, answered bool) {
+	cur = name
+	for range len(sets) + 1 { // more is a loop
+		next := ""
+		for _, s := range sets {
+			switch {
+			case s.owner != cur || len(s.rrs) == 0:
+			case s.t == qtype || qtype == dns.TypeANY:
+				return cur, true
+			case s.t == dns.TypeCNAME:
+				next = strings.ToLower(s.rrs[0].(*dns.CNAME).Target)
+			}
+		}
+		if next == "" {
+			break
+		}
+		cur = next
+	}
+	return cur, false
+}
+
+// hasSignatures tells whether name has a RRSIG in the answer.
+func hasSignatures(answer []dns.RR, name string) bool {
+	return slices.ContainsFunc(answer, func(rr dns.RR) bool {
+		h := rr.Header()
+		return h.Rrtype == dns.TypeRRSIG && strings.EqualFold(h.Name, name)
+	})
 }
 
 // synthesized tells whether c is exactly the CNAME that one of the DNAMEs
@@ -956,7 +1003,7 @@ func (v *validator) checkSet(ctx context.Context, s *rrset, auth []*rrset) (vsta
 		}
 		// Wildcard expansion: the exact name must be proven absent. The
 		// label count is read from the signature that was verified.
-		if labels := int(sig.Labels); labels < dns.CountLabel(s.owner) {
+		if labels := int(sig.Labels); !exact(s, sig) {
 			ok, optOut := v.wildcardProof(ctx, s.owner, labels, signer, keys, auth)
 			if !ok {
 				return vBogus, "réponse par joker sans preuve : " + s.owner
