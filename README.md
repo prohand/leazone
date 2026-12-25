@@ -530,7 +530,8 @@ Quand un client obtient un bail avec un nom d'hôte, Leazone crée :
 Ils sont supprimés à la fin du bail. Un enregistrement **manuel** n'est jamais remplacé, et un nom déjà pris par
 un autre client actif n'est pas volé. Le nom d'une réservation passe avant celui envoyé par le client, et
 reste à elle : un autre client ne peut pas le prendre, même quand l'appareil réservé est éteint. Un enregistrement manuel
-créé après coup passe devant celui du DHCP du même nom.
+créé après coup passe devant celui du DHCP du même nom. Une zone supprimée puis recréée (ou rétablie par *Annuler* ou
+une restauration) retrouve les noms des baux en cours.
 
 **Noms à protéger.** Un appareil choisit son nom et peut prendre tout nom libre du domaine. Il ne peut pas prendre, sans
 réservation, un nom qui existe seulement dans une vue. Si la zone a un `*` manuel (A, AAAA ou CNAME), **aucun appareil sans

@@ -322,6 +322,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	names := &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, DHCP6: dhcpConf6, Reload: dm, Log: log}
 	names.Active, names.Shares = ddns.EngineHolders(dhcpEngine, dhcpEngine6)
 	dhcpEngine.Hooks, dhcpEngine6.Hooks = names, ddns.V6{Updater: names}
+	restorer := &ddns.Restorer{Updater: names, V4: dhcpEngine, V6: dhcpEngine6}
+	dm.OnReload(restorer.Check)
 	// On the way out, the DNS records of the last lease changes received from
 	// the other node are written before the database is closed.
 	defer func() {
@@ -388,6 +390,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		if err := hm.Reload(ctx); err != nil {
 			return fmt.Errorf("DHCP: %w", err)
 		}
+		restorer.Check() // the scopes are known now
 		go hm.Run(ctx)
 		return nil
 	}
