@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/miekg/dns"
 
+	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/dnsconf"
 )
 
@@ -333,4 +335,173 @@ func TestEngineRecursive(t *testing.T) {
 	if r := ask(t, e, "www.example.com", dns.TypeA, "192.168.1.10"); r.Rcode != dns.RcodeServerFailure {
 		t.Fatalf("forward mode without forwarder: %v", r)
 	}
+}
+
+// routedEngine is a recursive engine on testInternet, with aliases of
+// example.com, a local zone, and a conditional forwarder for corp.example.com.
+func routedEngine(t *testing.T, aliases ...string) (*Engine, *upstreamHandler, func() []string) {
+	t.Helper()
+	it, _, srv := testInternet(t)
+	for _, a := range aliases {
+		srv["example"].zones["example.com."] = append(srv["example"].zones["example.com."], mustRR(t, a))
+	}
+	// Its server gives the end of the chain it knows with the alias.
+	srv["example"].tamper = func(r *dns.Msg) {
+		if len(r.Answer) == 1 && r.Question[0].Qtype == dns.TypeA {
+			if c, ok := r.Answer[0].(*dns.CNAME); ok && dns.IsSubDomain("example.com.", c.Target) {
+				r.Answer = append(r.Answer, mustRR(t, c.Target+" 300 IN A 198.51.100.66"))
+			}
+		}
+	}
+	var mu sync.Mutex
+	var asked []string
+	exchange := it.exchange
+	it.exchange = func(ctx context.Context, m *dns.Msg, to netip.AddrPort) (*dns.Msg, error) {
+		mu.Lock()
+		asked = append(asked, strings.ToLower(m.Question[0].Name))
+		mu.Unlock()
+		return exchange(ctx, m, to)
+	}
+	e := New(quiet, 0)
+	e.iter = it
+	e.SetViews(testViews)
+	st := dnsconf.DefaultSettings()
+	st.Recursive = true
+	z, r := viewZones()
+	r["z1"] = append(r["z1"],
+		&dnsconf.Record{Name: "loop", Type: "CNAME", Data: dnsconf.RecordData{Target: "loop.example.com."}},
+		&dnsconf.Record{Name: "out", Type: "CNAME", Data: dnsconf.RecordData{Target: "www.other.com."}})
+	up := &upstreamHandler{ip: "10.9.9.9"}
+	e.Load(z, r, []*dnsconf.Forwarder{fwd("c", "corp.example.com", "udp", "127.0.0.1", startUDPTCP(t, up))}, st)
+	return e, up, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := asked
+		asked = nil
+		return out
+	}
+}
+
+// With recursive resolution, a public alias to a name of a local zone, of a
+// conditional forwarder or to a private one is followed there: the servers of
+// the Internet are not asked for it, and what each client gets is not shared.
+func TestRecursiveAliasRouted(t *testing.T) {
+	e, up, asked := routedEngine(t,
+		"tocorp.example.com. 300 IN CNAME srv.corp.example.com.",
+		"tolocal.example.com. 300 IN CNAME www.maison.lan.",
+		"tonone.example.com. 300 IN CNAME none.maison.lan.",
+		"toout.example.com. 300 IN CNAME out.maison.lan.",
+		"topriv.example.com. 300 IN CNAME nas.local.",
+		"tohost.example.com. 300 IN CNAME nas.",
+		"loop.example.com. 300 IN CNAME loop.maison.lan.")
+	const lan, vpn = "192.168.1.2", "10.8.0.77"
+	for range 2 { // from the servers, then from the cache
+		for _, c := range []struct {
+			from, name string
+			rcode      int
+			want       string
+		}{
+			{lan, "tocorp", dns.RcodeSuccess, "tocorp.example.com. CNAME srv.corp.example.com. | srv.corp.example.com. A 10.9.9.9"},
+			{lan, "tolocal", dns.RcodeSuccess, "tolocal.example.com. CNAME www.maison.lan. | www.maison.lan. A 192.168.1.10"},
+			{vpn, "tolocal", dns.RcodeSuccess, "tolocal.example.com. CNAME www.maison.lan. | www.maison.lan. A 10.8.0.10 | www.maison.lan. A 10.8.0.11"},
+			{lan, "tonone", dns.RcodeNameError, "tonone.example.com. CNAME none.maison.lan."},
+			{lan, "toout", dns.RcodeSuccess, "toout.example.com. CNAME out.maison.lan. | out.maison.lan. CNAME www.other.com. | www.other.com. A 198.51.100.7"},
+			{lan, "topriv", dns.RcodeNameError, "topriv.example.com. CNAME nas.local."},
+			{lan, "tohost", dns.RcodeNameError, "tohost.example.com. CNAME nas."},
+			{lan, "loop", dns.RcodeServerFailure, ""},
+		} {
+			if m := ask(t, e, c.name+".example.com", dns.TypeA, c.from); m.Rcode != c.rcode || answers(m) != c.want {
+				t.Errorf("%s from %s: %s %q, want %q", c.name, c.from, dns.RcodeToString[m.Rcode], answers(m), c.want)
+			}
+		}
+	}
+	for _, n := range asked() {
+		if n != "." && !strings.HasSuffix(n, "com.") && !strings.HasSuffix(n, "net.") || strings.HasSuffix(n, ".corp.example.com.") {
+			t.Errorf("asked outside: %s", n)
+		}
+	}
+	if up.count.Load() == 0 {
+		t.Error("conditional forwarder not asked")
+	}
+}
+
+// Such an alias goes through the blocking too, and an allowed name stays so.
+func TestRecursiveAliasRoutedBlocked(t *testing.T) {
+	e, _, _ := routedEngine(t, "tolocal.example.com. 300 IN CNAME out.maison.lan.", "good.example.com. 300 IN CNAME out.maison.lan.")
+	b := blocking.NewEngine()
+	b.Load(blocking.Config{Enabled: true, Settings: blocking.DefaultSettings(), Rules: []*blocking.Rule{
+		{Domain: "good.example.com", Kind: "allow"}, {Domain: "other.com", Kind: "deny"}}})
+	e.SetBlocker(b)
+	if m := ask(t, e, "tolocal.example.com", dns.TypeA, "192.168.1.2"); m.Rcode != dns.RcodeNameError || len(m.Answer) != 0 {
+		t.Fatalf("blocked end of the chain: %v", m)
+	}
+	if m := ask(t, e, "good.example.com", dns.TypeA, "192.168.1.2"); m.Rcode != dns.RcodeSuccess || len(m.Answer) != 3 {
+		t.Fatalf("allowed name: %v", m)
+	}
+}
+
+// With validation, the aliases are checked but the name they lead to has no
+// public chain of trust: it is answered, never as validated.
+func TestRecursiveAliasRoutedValidated(t *testing.T) {
+	auth, _, ksk := signedPair(t, dns.ED25519, "nsec3")
+	forged := false
+	val := New(quiet, 0)
+	val.iter.roots = []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+	val.iter.exchange = func(_ context.Context, m *dns.Msg, _ netip.AddrPort) (*dns.Msg, error) {
+		if !dns.IsSubDomain("maison.lan.", m.Question[0].Name) {
+			return cdnUpstream(t, m), nil
+		}
+		r, _ := auth.handle(context.Background(), m.Copy(), netip.MustParseAddr("8.8.8.8"))
+		if forged {
+			r.Answer = slices.DeleteFunc(r.Answer, func(rr dns.RR) bool { return rr.Header().Rrtype == dns.TypeRRSIG })
+		}
+		return r, nil
+	}
+	val.SetTrustAnchors([]*dns.DS{ksk.DNSKEY.ToDS(dns.SHA256)})
+	val.SetDNSSEC(DNSSECConfig{Validate: true})
+	st := dnsconf.DefaultSettings()
+	st.Recursive = true
+	// web.maison.lan CNAME www.maison.lan, which is internal here.
+	val.Load(nil, nil, []*dnsconf.Forwarder{fwd("c", "www.maison.lan", "udp", "127.0.0.1", startUDPTCP(t, &upstreamHandler{ip: "10.9.9.9"}))}, st)
+	if m := askDO(val, "maison.lan", dns.TypeMX); !m.AuthenticatedData {
+		t.Fatalf("signed name: %v", m)
+	}
+	for range 2 {
+		if m := askDO(val, "web.maison.lan", dns.TypeA); m.Rcode != dns.RcodeSuccess || !strings.Contains(answers(m), "A 10.9.9.9") || m.AuthenticatedData {
+			t.Fatalf("signed alias to an internal name: %v", m)
+		}
+	}
+	forged = true
+	val.FlushCache("web.maison.lan")
+	if m := askDO(val, "web.maison.lan", dns.TypeA); m.Rcode != dns.RcodeServerFailure {
+		t.Fatalf("alias without its signature: %v", m)
+	}
+}
+
+// A local zone or a conditional forwarder added later is used at once, also for
+// the aliases already in the cache.
+func TestRecursiveAliasNewZone(t *testing.T) {
+	it, _, _ := testInternet(t)
+	e := New(quiet, 0)
+	e.iter = it
+	st := dnsconf.DefaultSettings()
+	st.Recursive = true
+	check := func(want string) {
+		t.Helper()
+		if m := ask(t, e, "alias.example.com", dns.TypeA, "192.168.1.2"); !strings.HasSuffix(answers(m), " A "+want) {
+			t.Fatalf("%s, want %s", answers(m), want)
+		}
+	}
+	e.Load(nil, nil, nil, st)
+	check("198.51.100.7")
+	z, r := testZones()
+	z[0].Name = "other.com"
+	e.Load(z, r, nil, st)
+	check("192.168.1.10")
+	e.Load(nil, nil, nil, st)
+	check("198.51.100.7")
+	e.FlushCache("example.com")
+	check("198.51.100.7") // a whole chain again in the cache
+	e.Load(nil, nil, []*dnsconf.Forwarder{fwd("c", "other.com", "udp", "127.0.0.1", startUDPTCP(t, &upstreamHandler{ip: "10.9.9.9"}))}, st)
+	check("10.9.9.9")
 }

@@ -1040,7 +1040,11 @@ func (v *validator) unsignedStatus(ctx context.Context, name, msg string) (vstat
 // is bound to the content: another answer to the same question (the cache
 // entry expired or was evicted, a forged reply) is validated again.
 func memoKey(q dns.Question, h *heldMsg) string {
-	return strings.ToLower(q.Name) + "/" + strconv.Itoa(int(q.Qtype)) + "/" + h.digest()
+	key := strings.ToLower(q.Name) + "/" + strconv.Itoa(int(q.Qtype)) + "/" + h.digest()
+	if h.next != "" {
+		key += "/links" // see checkChain
+	}
+	return key
 }
 
 // wildcardProof tells whether the authority section proves that owner, an
@@ -1098,7 +1102,7 @@ func (v *validator) checkCached(ctx context.Context, q dns.Question, m *dns.Msg,
 	state := newFetchState()
 	ctx, cancel := context.WithTimeout(context.WithValue(ctx, fetchStateKey{}, state), validateTimeout)
 	defer cancel()
-	st, why := v.check(ctx, q.Name, q.Qtype, m)
+	st, why := v.checkChain(ctx, q.Name, q.Qtype, m, h.next != "")
 	if state.over {
 		return vBogus, errValidation.Error() // nothing to remember either
 	}

@@ -141,6 +141,9 @@ type run struct {
 	nsNames int           // name servers still to be looked up
 	dead    map[zoneServer]bool
 	private bool // a name server was left out for its private address
+	// elsewhere and next: see resolveUntil.
+	elsewhere func(name string) bool
+	next      string
 }
 
 // errQueryBudget is returned when a client query needs too many queries.
@@ -185,27 +188,35 @@ func (b *run) alive(zone string, addrs []netip.Addr) []netip.Addr {
 // resolve answers q (one question) like a forwarder would: answer, or
 // NXDOMAIN / NODATA with the zone's SOA (and proofs when DO is set).
 func (it *iterator) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
+	r, _, err := it.resolveUntil(ctx, q, nil)
+	return r, err
+}
+
+// resolveUntil is resolve, but stops at an alias to a name for which elsewhere
+// is true: these servers know nothing of it. The answer is then the aliases that
+// lead there, and next this name.
+func (it *iterator) resolveUntil(ctx context.Context, q *dns.Msg, elsewhere func(name string) bool) (r *dns.Msg, next string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, iterTimeout)
 	defer cancel()
 	do := false
 	if o := q.IsEdns0(); o != nil {
 		do = o.Do()
 	}
-	b := &run{queries: maxIterQueries, nsNames: maxNSNames, dead: map[zoneServer]bool{}}
+	b := &run{queries: maxIterQueries, nsNames: maxNSNames, dead: map[zoneServer]bool{}, elsewhere: elsewhere}
 	if s, ok := ctx.Value(recursionSlotKey{}).(*recursionSlot); ok {
 		b.shared = &s.queries
 	}
-	r, err := it.lookup(ctx, b, q.Question[0], do, 0)
+	r, err = it.lookup(ctx, b, q.Question[0], do, 0)
 	if err != nil {
 		if b.private {
 			err = fmt.Errorf("%w (serveur de noms à une adresse privée, non interrogé : ajoutez un redirecteur pour ce domaine)", err)
 		}
-		return nil, err
+		return nil, "", err
 	}
 	r.Id = q.Id
 	r.Question = q.Question
 	r.Response, r.RecursionAvailable, r.Authoritative = true, true, false
-	return r, nil
+	return r, b.next, nil
 }
 
 // lookup resolves a question and follows the CNAME chain.
@@ -217,6 +228,15 @@ func (it *iterator) lookup(ctx context.Context, b *run, q dns.Question, do bool,
 		if err != nil {
 			return nil, err
 		}
+		if depth == 0 && b.elsewhere != nil {
+			// Even when this server gives the end of the chain: a zone may be
+			// public with other addresses than ours.
+			var links []dns.RR
+			if links, b.next = chainUntil(r.Answer, name, q.Qtype, b.elsewhere); b.next != "" {
+				r.Answer, r.Ns, r.Rcode = append(answer, links...), dns.Dedup(append(denials(r.Ns), proofs...), nil), dns.RcodeSuccess
+				return r, nil
+			}
+		}
 		answer = append(answer, r.Answer...)
 		next := chainEnd(r.Answer, name, q.Qtype)
 		if next == "" || hop >= maxCNAMEHops || r.Rcode != dns.RcodeSuccess {
@@ -226,17 +246,65 @@ func (it *iterator) lookup(ctx context.Context, b *run, q dns.Question, do bool,
 			}
 			return r, nil
 		}
-		for _, rr := range r.Ns {
-			t := rr.Header().Rrtype
-			if s, ok := rr.(*dns.RRSIG); ok {
-				t = s.TypeCovered
-			}
-			if t == dns.TypeNSEC || t == dns.TypeNSEC3 {
-				proofs = append(proofs, rr)
-			}
-		}
+		proofs = append(proofs, denials(r.Ns)...)
 		name = next
 	}
+}
+
+// denials returns the NSEC and NSEC3 records of an authority section, with
+// their signatures.
+func denials(ns []dns.RR) []dns.RR {
+	var out []dns.RR
+	for _, rr := range ns {
+		if t := coveredType(rr); t == dns.TypeNSEC || t == dns.TypeNSEC3 {
+			out = append(out, rr)
+		}
+	}
+	return out
+}
+
+// coveredType is the type of a record, or the one a signature covers.
+func coveredType(rr dns.RR) uint16 {
+	if s, ok := rr.(*dns.RRSIG); ok {
+		return s.TypeCovered
+	}
+	return rr.Header().Rrtype
+}
+
+// chainUntil follows the aliases of answer from name to the first one that
+// leads to a name for which elsewhere is true: it returns this name and the
+// records that lead there, or "" when there is none before the end.
+func chainUntil(answer []dns.RR, name string, qtype uint16, elsewhere func(name string) bool) (links []dns.RR, next string) {
+	if qtype == dns.TypeCNAME || qtype == dns.TypeANY {
+		return nil, ""
+	}
+	cur := name
+	for i := 0; i <= maxCNAMEHops; i++ {
+		target := ""
+		for _, rr := range answer {
+			h := rr.Header()
+			t := coveredType(rr)
+			own := strings.EqualFold(h.Name, cur)
+			if own && h.Rrtype == qtype {
+				return nil, ""
+			}
+			if c, ok := rr.(*dns.CNAME); ok && own {
+				target = c.Target
+			}
+			// The DNAME that makes the alias comes with it.
+			if own && t == dns.TypeCNAME || !own && t == dns.TypeDNAME && dns.IsSubDomain(h.Name, cur) {
+				links = append(links, rr)
+			}
+		}
+		if target == "" {
+			return nil, ""
+		}
+		if elsewhere(target) {
+			return dns.Dedup(links, nil), strings.ToLower(target)
+		}
+		cur = target
+	}
+	return nil, ""
 }
 
 // chainEnd follows the CNAME records of answer from name: it returns the

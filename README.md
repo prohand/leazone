@@ -365,7 +365,8 @@ Exemples :
 **Sans redirecteur : résolution récursive** (*Paramètres > DNS*, désactivée par défaut). Leazone interroge lui-même
 les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur (Quad9, Cloudflare…).
 
-- Les redirecteurs **globaux** sont alors ignorés ; les **conditionnels** restent utilisés.
+- Les redirecteurs **globaux** sont alors ignorés ; les **conditionnels** restent utilisés, aussi quand un alias (CNAME)
+  public mène à leur domaine. De même, un alias vers une zone locale est suivi dans cette zone, selon la vue du client.
 - Le serveur doit pouvoir sortir en **UDP et TCP 53** vers Internet (pare-feu, box).
 - Requêtes en clair (pas de DoT/DoH vers les serveurs des domaines) : c'est le fonctionnement normal du DNS.
 - Protections : identifiant, port source et casse des lettres du nom au hasard, seules les données de la zone du serveur
