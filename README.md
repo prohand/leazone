@@ -878,6 +878,8 @@ Bon à savoir :
   codes de secours des comptes existants, réglages *Sécurité*, *SSO* et *Général* (dont le mot de passe des sauvegardes),
   destinations des sauvegardes, droits des clés TSIG et droits de copie des zones (aucun pour une zone supprimée depuis).
   La vérification et le résultat listent ce qui diffère de la sauvegarde.
+- Un compte créé après la sauvegarde disparaît, avec ses passkeys, son TOTP et ses codes de secours.
+- Le numéro de série des zones ne recule pas : les serveurs qui les copient reprennent le contenu restauré.
 - Sur une **installation neuve**, tout vient de la sauvegarde : reconnectez-vous avec son compte admin. Leazone ne peut
   pas savoir ce qui a été retiré depuis : les jetons d'API de la sauvegarde sont listés et **révoqués**, créez-en de
   nouveaux pour vos scripts. Pour les garder (y compris ceux révoqués entre-temps) : case à cocher après la vérification,

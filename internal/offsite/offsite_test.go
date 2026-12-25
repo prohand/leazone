@@ -343,6 +343,29 @@ func TestSendAndRetry(t *testing.T) {
 	}
 }
 
+// A backup made while the clock was years ahead does not stop the sends once
+// it is right again.
+func TestFutureBackupDoesNotStopSends(t *testing.T) {
+	s, _ := newTest(t)
+	srv := newFakeS3(t)
+	ctx := t.Context()
+	now := time.Date(2030, 1, 4, 8, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	if _, err := s.Save(ctx, "", Input{Fields: srv.fields(), Secret: testSecret}); err != nil {
+		t.Fatal(err)
+	}
+	daily(t, s, "20300104", "wrong clock")
+	s.Tick(ctx)
+	now = time.Date(2026, 1, 4, 8, 0, 0, 0, time.UTC)
+	daily(t, s, "20260104", "one")
+	s.Tick(ctx)
+	s.Tick(ctx)
+	want := []string{"maison/dns/" + s.copyName("20260104"), "maison/dns/" + s.copyName("20300104")}
+	if got := srv.names(); !slices.Equal(got, want) || srv.puts != 2 {
+		t.Fatalf("objects %v after %d sends, want %v", got, srv.puts, want)
+	}
+}
+
 func TestSendNow(t *testing.T) {
 	s, _ := newTest(t)
 	srv := newFakeS3(t)
