@@ -107,6 +107,7 @@ type harness struct {
 	t       *testing.T
 	nodes   map[string]*testNode
 	witness string
+	wdir    string // data directory of the witness
 	wsrv    *httptest.Server
 }
 
@@ -122,7 +123,8 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	cert, _ := ca.Issue(pki.WitnessName)
-	w, err := witness.New(t.TempDir(), quiet)
+	h.wdir = t.TempDir()
+	w, err := witness.New(h.wdir, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}

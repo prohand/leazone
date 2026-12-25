@@ -5,9 +5,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/cluster/proto"
 )
 
@@ -130,6 +132,79 @@ func TestSaveFailureKeepsState(t *testing.T) {
 	}
 	if st := w.State(); st.Epoch != 1 || st.PrimaryID != "a" {
 		t.Fatalf("state changed by a failed acquire: %+v", st)
+	}
+	// Writes work again: what the primary reported meanwhile (20) still
+	// counts, a node that lacks it is refused.
+	w.path = filepath.Join(dir, "witness.json")
+	b := proto.LeaseRequest{NodeID: "b", Name: "node2", LastEpoch: u64(1), Seq: 19, LeaseMs: 6000}
+	if r := w.Acquire(b); r.Granted {
+		t.Fatal("a node without the last changes reported by the primary was elected")
+	}
+	b.LastEpoch, b.Seq = u64(0), 20 // the changes of a, that it reported in epoch 0
+	if r := w.Acquire(b); !r.Granted || r.Epoch != 2 || r.Committed != 20 {
+		t.Fatalf("up-to-date node refused: %+v", r)
+	}
+}
+
+// The state belongs to the cluster of the key: another key starts afresh, any
+// form of the key of the same cluster keeps it.
+func TestStateOfTheClusterOfTheKey(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	keys := func(clusterKey string) (plain, install string) {
+		k, err := pki.DeriveKeys(clusterKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if install, err = k.WitnessInstallKey(); err != nil {
+			t.Fatal(err)
+		}
+		return k.WitnessKey(), install
+	}
+	plain, install := keys("first cluster key 0123456789")
+	_, other := keys("another cluster key 0123456789")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "witness.json")
+	// As 1.9.0 wrote it.
+	if err := os.WriteFile(path, []byte(`{"epoch":5,"primaryId":"a","primaryName":"node1","committed":500,"committedEpoch":5,"leaseMs":6000}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := func(key string) *Witness {
+		t.Helper()
+		w, err := New(dir, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Server(key); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	fresh := proto.LeaseRequest{NodeID: "new", Name: "new", LastEpoch: u64(1), Seq: 10, LeaseMs: 6000}
+	renew := proto.LeaseRequest{NodeID: "a", Name: "node1", Epoch: 5, LastEpoch: u64(5), Seq: 500, LeaseMs: 6000}
+
+	// The older file is adopted at the first renewal, whatever the key form.
+	if r := start(plain).Renew(renew); !r.Granted {
+		t.Fatalf("state of an older version lost: %+v", r)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), `"cluster":"`) || strings.Contains(string(b), plain[5:20]) {
+		t.Fatalf("state file: %s", b)
+	}
+	if st := start(install).State(); st.Epoch != 5 || st.Committed != 500 {
+		t.Fatalf("state lost with the new form of the key: %+v", st)
+	}
+	// A wrong key for a while changes nothing: no node reaches the witness.
+	if st := start(other).State(); st.Epoch != 0 {
+		t.Fatalf("state of another cluster used: %+v", st)
+	}
+	if st := start(install).State(); st.Epoch != 5 || st.PrimaryID != "a" {
+		t.Fatalf("state lost by a wrong key: %+v", st)
+	}
+	// The nodes of the new cluster are elected at once, and it stays so.
+	if r := start(other).Acquire(fresh); !r.Granted || r.Committed != 10 {
+		t.Fatalf("new cluster refused: %+v", r)
+	}
+	if st := start(other).State(); st.PrimaryID != "new" || st.Committed != 10 {
+		t.Fatalf("state of the new cluster: %+v", st)
 	}
 }
 

@@ -37,7 +37,8 @@ Commandes :
   witness                       Lance le témoin de cluster (3e hôte)
   cluster gen-key               Affiche une nouvelle clé de cluster aléatoire (32 octets)
   cluster witness-key           Affiche la clé du témoin, dérivée de la clé de cluster
-                                (LEAZONE_CLUSTER_KEY_FILE) : c'est le seul secret du témoin
+                                (celle du nœud lancé, ou LEAZONE_CLUSTER_KEY_FILE) : c'est
+                                le seul secret du témoin
   healthcheck                   Vérifie que le nœud répond (HEALTHCHECK Docker)
   admin reset-mfa <user>        Supprime le MFA d'un compte (secours)
   admin reset-password <user>   Donne un nouveau mot de passe à un compte (secours)
@@ -180,6 +181,8 @@ func runWitness() int {
 	return 0
 }
 
+const witnessKeyNote = "clé pour un témoin et des nœuds plus récents que la 1.8.0 : un témoin plus ancien la refuse, et un témoin qui l'a refuse un nœud plus ancien"
+
 // clusterCmd holds the cluster key helpers.
 func clusterCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
@@ -196,8 +199,21 @@ func clusterCmd(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		if cfg.ClusterKey == "" {
-			fmt.Fprintln(stderr, "LEAZONE_CLUSTER_KEY_FILE est requis (la clé de cluster des nœuds)")
-			return 1
+			// A cluster created in the interface: its key is in the database
+			// of the node, encrypted with the master key it holds.
+			resp, err := control.Call(cfg.ControlSocket, control.Request{Cmd: "witness-key"}, 30*time.Second)
+			if err != nil {
+				fmt.Fprintln(stderr, "la clé d'un cluster créé dans l'interface est donnée par le nœud, qui doit tourner "+
+					"(sinon, indiquez LEAZONE_CLUSTER_KEY_FILE) :", err)
+				return 1
+			}
+			if !resp.OK {
+				fmt.Fprintln(stderr, resp.Message)
+				return 1
+			}
+			fmt.Fprintln(stderr, witnessKeyNote)
+			fmt.Fprintln(stdout, resp.Message)
+			return 0
 		}
 		keys, err := pki.DeriveKeys(cfg.ClusterKey)
 		if err != nil {
@@ -212,7 +228,7 @@ func clusterCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		fmt.Fprintln(stderr, "clé pour un témoin et des nœuds plus récents que la 1.8.0 : un témoin plus ancien la refuse, et un témoin qui l'a refuse un nœud plus ancien")
+		fmt.Fprintln(stderr, witnessKeyNote)
 		fmt.Fprintln(stdout, wk)
 		return 0
 	}

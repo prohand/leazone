@@ -987,6 +987,7 @@ un seul nœud.
 | Le primaire ne répond plus (3 heartbeats manqués, 3 s par défaut) | Le secondaire demande le rôle au témoin ; le témoin l'accorde quand le bail du primaire a expiré (6 s) et si le secondaire a **toutes** les modifications validées. Il prend l'IP virtuelle (ARP gratuit) et sert tous les clients DHCP |
 | Le lien entre les deux nœuds est coupé, les deux voient le témoin | Le primaire garde son bail, le secondaire ne peut pas le prendre : **jamais deux primaires** |
 | Le primaire perd tout le réseau | Il redevient secondaire de lui-même (plus de quorum) avant que le témoin ne donne le rôle à l'autre |
+| Le témoin ne répond plus, ou ne peut plus écrire (disque plein ou en lecture seule) | Le primaire garde son rôle tant que l'autre nœud répond, avec une alerte et la raison sur la page Cluster. Réparez le témoin : d'ici là, si un nœud tombe, l'autre ne peut pas être primaire |
 | L'ancien primaire revient | Toujours **secondaire d'abord**, resynchronisation, puis retour à son rôle (auto après 5 min par défaut, ou bouton *Rebasculer*) |
 | Modification faite sur un primaire juste avant qu'il soit coupé, jamais transmise | Rien n'est perdu en silence : elle apparaît dans *Cluster > Conflits*, avec *Réappliquer* / *Ignorer* |
 
@@ -1001,10 +1002,19 @@ sur l'IP virtuelle 4,3 s après la panne.
 | Ping de 1 à 3 IP (`ping:<ip1>,<ip2>`, ex : la passerelle et un NAS) | **Partielle** : un nœud dont **aucune** IP ne répond se met de côté (une IP en panne ne bloque pas la bascule). Mais si seul le lien entre les deux nœuds coupe, les deux peuvent devenir primaires : pinguer plus d'adresses, ou l'autre nœud, n'y change rien (un ping ne choisit pas entre les deux). Le DHCP reste sûr (chaque nœud ne donne que ses propres adresses) ; les modifications faites des deux côtés finissent en conflits |
 | Aucun | Pas de bascule automatique : bouton *Promouvoir ce nœud* sur la page Cluster |
 
+Avec un ping, un primaire qui ne voit plus ni l'autre nœud ni aucune IP rend son rôle et l'IP virtuelle au bout de 5 heartbeats
+environ (5 s par défaut), et revient de lui-même avec le réseau. Donnez donc plusieurs IP qui répondent toujours : si l'autre
+nœud est arrêté et que la seule IP indiquée l'est aussi, la configuration est en lecture seule et l'IP virtuelle absente.
+Tant que les deux nœuds se voient, l'état des IP ne change rien. *Promouvoir ce nœud* reste possible.
+
+Sans témoin, après une promotion à la main suivie d'une coupure de courant sur les deux nœuds, aucun ne devient primaire
+seul : le nœud préféré attend, car l'autre a des modifications plus récentes. Utilisez *Promouvoir ce nœud* sur celui qui était
+primaire (la version de configuration la plus haute sur la page Cluster).
+
 ### Clé du témoin
 
 Le témoin ne reçoit **pas** la clé de cluster mais une clé dérivée à sens unique (`lzw1-…`, affichée par la page
-Cluster, ou `leazone cluster witness-key` ; fichier `compose/secrets/witness_key`). Avec elle, il peut accorder le rôle de primaire, mais ni se faire passer pour un nœud,
+Cluster, ou `docker exec leazone /leazone cluster witness-key` sur un nœud lancé ; fichier `compose/secrets/witness_key`). Avec elle, il peut accorder le rôle de primaire, mais ni se faire passer pour un nœud,
 ni lire la configuration ou les secrets répliqués. Chaque nœud ne parle qu'en son nom : son identité est celle de
 son certificat.
 
@@ -1017,6 +1027,17 @@ Cluster du primaire l'affiche « non protégé ». Mettez à jour les deux nœud
 (`docker compose -f compose/witness.yml pull`), et refaites sur sa machine les commandes de l'étape 3 avec la nouvelle clé.
 Pas avant : un témoin en 1.8.0 refuse la nouvelle clé, et un témoin qui l'a refuse un nœud en 1.8.0 (aussi en cas de
 retour à cette version : remettez alors l'ancienne clé, la partie avant le point).
+
+**Nouveau cluster, même témoin** : refaites l'étape 3 avec la nouvelle clé. Le témoin voit que la clé est celle d'un autre
+cluster et repart de zéro. Avec la **même** clé mais des nœuds réinstallés sur une base vide ou plus ancienne, il refuse le rôle
+(« ce nœud n'a pas toutes les modifications validées ») : effacez alors sa mémoire, puis relancez-le.
+
+```bash
+docker compose -f compose/witness.yml down -v
+```
+```bash
+docker compose -f compose/witness.yml up -d
+```
 
 La clé de cluster est étirée par Argon2id (64 Mio, une fois au démarrage). Créée par l'interface, elle fait 32 octets
 aléatoires ; elle est rangée dans la base de chaque nœud, chiffrée par sa clé maître (`/data/keys`). Le code
