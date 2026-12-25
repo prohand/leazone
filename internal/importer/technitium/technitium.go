@@ -588,27 +588,31 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 			}
 		}
 	}
-	var lines []string
+	var kept []dns.RR
 	var content []string // without the SOA, not imported, whose serial may change
-	n := 0
 	for _, rr := range rrs {
 		if k := rrKey(rr); k != "" && off[k] {
 			continue
 		}
-		lines = append(lines, rr.String())
+		kept = append(kept, rr)
 		if rr.Header().Rrtype != dns.TypeSOA {
 			content = append(content, rr.String())
 		}
-		switch rr.Header().Rrtype {
-		case 1, 28, 5, 15, 16, 33, 12, 2, 257, 64, 65: // A AAAA CNAME MX TXT SRV PTR NS CAA SVCB HTTPS
-			n++
-		}
 	}
+	taken, refused, unknown := dnsconf.CheckImport(kept, strings.ToLower(strings.TrimSuffix(z.Name, ".")))
 	note := ""
-	if skipped > 0 { // lines the parser refused (perrs says which)
-		note = fmt.Sprintf(", %d non pris en charge", skipped)
+	// Lines the parser refused (perrs says which), and types Leazone does not have.
+	if n := skipped + len(unknown); n > 0 {
+		note = fmt.Sprintf(", %d non pris en charge", n)
+		var which []string
+		if len(unknown) > 0 {
+			which = append(which, "types "+strings.Join(typesOf(unknown), ", "))
+		}
 		if len(perrs) > 0 {
-			note += " (" + perrs[0] + ")"
+			which = append(which, perrs[0])
+		}
+		if len(which) > 0 {
+			note += " (" + strings.Join(which, " ; ") + ")"
 		}
 	}
 	if nOff > 0 {
@@ -620,13 +624,18 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		return
 	}
 	if rep.DryRun {
-		rep.add("zone", z.Name, "create", fmt.Sprintf("%d enregistrements", n)+note)
+		rep.add("zone", z.Name, "create", fmt.Sprintf("%d enregistrements", len(taken))+note)
+		rep.refused(refused)
 		return
 	}
 	created, err := im.DNS.CreateZone(ctx, dnsconf.ZoneInput{Name: z.Name})
 	if err != nil {
 		rep.add("zone", z.Name, "error", err.Error())
 		return
+	}
+	lines := make([]string, len(taken))
+	for i, rr := range taken {
+		lines[i] = rr.String()
 	}
 	res, err := im.DNS.Import(ctx, created.ID, strings.Join(lines, "\n")+"\n", false)
 	if err != nil {
@@ -640,10 +649,42 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		return
 	}
 	detail := fmt.Sprintf("%d enregistrements importés", res.Imported)
-	if res.Skipped > 1 { // the SOA is always skipped
-		detail += fmt.Sprintf(", %d ignorés (SOA, types non gérés)", res.Skipped)
+	if res.Skipped > 0 { // not seen by CheckImport
+		detail += fmt.Sprintf(", %d refusés", res.Skipped)
+		if len(res.Errors) > 0 {
+			detail += " (" + res.Errors[0] + ")"
+		}
 	}
 	rep.add("zone", z.Name, "create", detail+note)
+	rep.refused(refused)
+}
+
+// maxRefused bounds the lines about the refused records of one zone.
+const maxRefused = 50
+
+// refused adds a line for each record left out of a zone: what is lost must
+// be known by name.
+func (r *Report) refused(list []dnsconf.Refused) {
+	for i, x := range list {
+		if i == maxRefused {
+			r.add("zone", "…", "error", fmt.Sprintf("et %d autres enregistrements refusés", len(list)-i))
+			return
+		}
+		r.add("zone", x.Name+" "+x.Type, "error", "enregistrement non importé : "+x.Reason)
+	}
+}
+
+// typesOf lists the types of records, each once.
+func typesOf(rrs []dns.RR) []string {
+	var out []string
+	for _, rr := range rrs {
+		t := dns.Type(rr.Header().Rrtype).String()
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // fwdTarget is a Technitium "name server address" converted to a forwarder.
@@ -665,7 +706,7 @@ func fwdTarget(protocol, addr string) (dnsconf.ForwarderInput, error) {
 	if addr == "this-server" {
 		return in, errors.New("« this-server » : rien à importer")
 	}
-	// Formats: "ip", "ip:port", "[ipv6]:port", "name (ip)", "name:port (ip:port)",
+	// Formats: "ip", "ip:port", "[ipv6]:port", "name (ip)", "name:port (ip:port)", "name:port (ip)",
 	// "https://name/path (ip)".
 	name, ipPart := addr, ""
 	if i := strings.Index(addr, " ("); i > 0 && strings.HasSuffix(addr, ")") {
@@ -679,14 +720,14 @@ func fwdTarget(protocol, addr string) (dnsconf.ForwarderInput, error) {
 		}
 		return in, nil
 	}
-	target := name
+	host, port := splitHostPort(name)
 	if ipPart != "" {
-		target = ipPart
-		if h, _ := splitHostPort(name); h != "" {
-			in.TLSServerName = h
+		in.TLSServerName = host
+		h, p := splitHostPort(ipPart)
+		if host = h; p != 0 { // else the port given with the name, if any
+			port = p
 		}
 	}
-	host, port := splitHostPort(target)
 	if _, err := netip.ParseAddr(host); err != nil {
 		return in, fmt.Errorf("adresse %q : Leazone a besoin de l'IP du serveur", addr)
 	}
@@ -711,32 +752,49 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 		return
 	}
 	existing, _ := im.DNS.Forwarders(ctx)
+	taken := map[string]bool{} // domains that had forwarders before
 	for _, f := range existing {
-		if f.Domain == strings.ToLower(strings.TrimSuffix(z.Name, ".")) {
-			rep.add("forwarder", z.Name, "skip", "des redirecteurs existent déjà pour ce domaine dans Leazone")
-			return
-		}
+		taken[f.Domain] = true
 	}
 	found := false
+	told := map[string]bool{}
+	var others []string // records served by the zone itself
 	for _, r := range recs.Records {
+		name := r.Name
+		if name == "" {
+			name = z.Name
+		}
 		if r.Type != "FWD" {
+			if r.Type != "SOA" && !r.Disabled {
+				others = append(others, name+" "+r.Type)
+			}
 			continue
 		}
 		if rep.full() {
 			return // told by zones
 		}
 		found = true
+		// The record may be on a name under the zone: its server only knows
+		// that part.
+		domain := strings.ToLower(strings.TrimSuffix(name, "."))
+		if taken[domain] {
+			if !told[domain] {
+				rep.add("forwarder", name, "skip", "des redirecteurs existent déjà pour ce domaine dans Leazone")
+			}
+			told[domain] = true
+			continue
+		}
 		var proto, addr string
 		data := r.data()
 		_ = json.Unmarshal(data["protocol"], &proto)
 		_ = json.Unmarshal(data["forwarder"], &addr)
 		in, err := fwdTarget(proto, addr)
-		label := z.Name + " → " + addr
+		label := name + " → " + addr
 		if err != nil {
 			rep.add("forwarder", label, "error", err.Error())
 			continue
 		}
-		in.Domain = z.Name
+		in.Domain = domain
 		// A disabled zone or FWD record is imported disabled.
 		if z.Disabled || r.Disabled {
 			enabled := false
@@ -747,6 +805,14 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 	}
 	if !found {
 		rep.add("forwarder", z.Name, "skip", "aucun enregistrement FWD dans cette zone")
+	}
+	if n := len(others); n > 0 {
+		more := ""
+		if n > 10 {
+			others, more = others[:10], ", …"
+		}
+		rep.add("forwarder", z.Name, "skip", fmt.Sprintf("autres enregistrements de cette zone non importés (%d), à recréer dans une zone DNS : ", n)+
+			strings.Join(others, ", ")+more)
 	}
 }
 
@@ -914,12 +980,14 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 	}
 	// Technitium serves a scope on the interface holding an address of the
 	// network, otherwise through relays: do the same.
+	var self netip.Addr // address of this host in the network
 	if im.Ifaces != nil {
 		for _, it := range im.Ifaces() {
 			for _, a := range it.IPv4() {
 				if prefix.Contains(a) {
 					name := it.Name
 					in.Interface = &name
+					self = a
 					if it.VLANID != 0 {
 						v := it.VLANID
 						in.VLANID = &v
@@ -934,8 +1002,16 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		in.Relay = true
 		notes = append(notes, "mode relais (aucune interface de l'hôte dans ce réseau)")
 	}
-	if t.UseThisDNSServer && len(t.DNSServers) == 0 {
-		notes = append(notes, "« utiliser ce serveur DNS » : indiquez l'IP DNS à donner aux clients")
+	if t.UseThisDNSServer {
+		// Technitium then lists its own address, which the clients would keep
+		// after it is stopped. Without any address, Leazone gives none.
+		if self.IsValid() {
+			in.DNSServers = []string{self.String()}
+			notes = append(notes, "DNS donné aux clients : "+self.String()+" (ce serveur, à la place de Technitium ; en cluster, mettez l'IP virtuelle)")
+		} else {
+			in.DNSServers = nil
+			notes = append(notes, "« utiliser ce serveur DNS » : aucun DNS n'est donné aux clients, indiquez l'IP de Leazone dans l'étendue")
+		}
 	}
 	existing, _ := im.DHCP.Scopes(ctx)
 	for _, e := range existing {
