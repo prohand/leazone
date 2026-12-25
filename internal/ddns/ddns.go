@@ -35,6 +35,10 @@ type Updater struct {
 	// Shares tells whether owner may take a name that other, a lease of the
 	// other address family, has: they are the same device (nil: never).
 	Shares func(other, owner string) bool
+	// Follow is called when owner is refused a name that other, another lease
+	// of the same address family, holds: they may be one device that changed
+	// network (nil: nothing is done). It must not block.
+	Follow func(other, owner string)
 }
 
 // V6 registers the DHCPv6 leases.
@@ -76,6 +80,18 @@ func EngineHolders(v4 *dhcpsrv.Engine, v6 *dhcp6.Engine) (active func(string) bo
 		scope, key, _ := strings.Cut(strings.TrimPrefix(owner, v6Prefix), "|")
 		return v6.Holder(scope, key)
 	})
+}
+
+// EngineFollow returns the Follow function of a node.
+func EngineFollow(v4 *dhcpsrv.Engine) func(other, owner string) {
+	return func(other, owner string) {
+		if isV6(other) || isV6(owner) {
+			return // no way to ask whether an IPv6 address is still used
+		}
+		fs, fk, _ := strings.Cut(other, "|")
+		ts, tk, _ := strings.Cut(owner, "|")
+		v4.NameFollows(fs, fk, ts, tk)
+	}
 }
 
 // Holders is EngineHolders for two lists of leases.
@@ -252,6 +268,9 @@ func (u *Updater) plan(ctx context.Context, l named) (string, []dnsconf.DHCPReco
 		}
 		if u.Active != nil && u.Active(o.Owner) {
 			u.Log.Info("DDNS: name already used by another client", "name", host+"."+zone.Name, "ip", l.ip)
+			if u.Follow != nil && isV6(o.Owner) == isV6(owner) {
+				u.Follow(o.Owner, owner)
+			}
 			return "", nil
 		}
 	}

@@ -76,6 +76,9 @@ type Engine struct {
 	Pinger Pinger
 	// Who asks a link which machines have an address (nil: not asked).
 	Who func(ctx context.Context, ifIndex int, ip netip.Addr) []string
+	// CanAsk reports whether Who can ask for this address: its silence means
+	// something only then (nil: never).
+	CanAsk func(ifIndex int, ip netip.Addr) bool
 	// Paths to the relayed networks (nil: unknown, only the relays whose
 	// address is in the configuration are accepted).
 	Paths  *Paths
@@ -101,6 +104,7 @@ type Engine struct {
 	outbox map[outKey]Lease // last change of each address
 	hooks  HookQueue        // DNS registrations nobody waits for
 	checks checks           // addresses said to be free, checked before they are
+	moves  checks           // addresses left by a device, checked before its name follows it
 
 	mu      sync.Mutex
 	hlc     int64 // highest lease clock seen (local or from the peer)

@@ -533,6 +533,12 @@ reste à elle : un autre client ne peut pas le prendre, même quand l'appareil r
 créé après coup passe devant celui du DHCP du même nom. Une zone supprimée puis recréée (ou rétablie par *Annuler* ou
 une restauration) retrouve les noms des baux en cours.
 
+**Appareil qui change de VLAN.** Son nom le suit sur sa nouvelle adresse (même MAC et même identifiant client), en
+quelques secondes, si l'ancienne ne répond plus (ARP avec `NET_RAW`, ou ping derrière un relais). Si elle répond, ou si Leazone ne peut
+pas vérifier (réseau ou passerelle injoignable, IPv6), le nom reste à l'ancien bail jusqu'à sa fin. Limite : un appareil
+éteint, ou qui ne répond pas au ping derrière un relais, passe pour parti, et la MAC se copie : donnez une
+**réservation** avec un nom aux appareils importants.
+
 **Noms à protéger.** Un appareil choisit son nom et peut prendre tout nom libre du domaine. Il ne peut pas prendre, sans
 réservation, un nom qui existe seulement dans une vue. Si la zone a un `*` manuel (A, AAAA ou CNAME), **aucun appareil sans
 réservation n'y est enregistré** : il passerait devant le `*` et recevrait les clients d'un de vos services. Le refus est écrit
