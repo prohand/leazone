@@ -155,6 +155,10 @@ type Log struct {
 	clients  *clientLimit
 	space    space
 	wg       sync.WaitGroup
+	// purges are done by Run, which holds the entries not written yet;
+	// running is closed at its end (nil: never started).
+	purges  chan func()
+	running atomic.Pointer[chan struct{}]
 }
 
 // Open opens (or creates) the log database.
@@ -195,7 +199,7 @@ func Open(path string, log *slog.Logger) (*Log, error) {
 		return nil, fmt.Errorf("logs.db: %w", err)
 	}
 	ro.SetMaxOpenConns(maxReads)
-	l := &Log{db: db, ro: ro, path: path, log: log, Now: time.Now, dnsCh: make(chan DNSEntry, 20000), dhcpCh: make(chan DHCPEntry, 2000),
+	l := &Log{db: db, ro: ro, path: path, log: log, Now: time.Now, dnsCh: make(chan DNSEntry, 20000), dhcpCh: make(chan DHCPEntry, 2000), purges: make(chan func()),
 		clients: newClientLimit()}
 	l.space.read = freeSpace
 	st := DefaultSettings()
@@ -284,6 +288,9 @@ func (l *Log) Run(ctx context.Context) {
 	defer flush.Stop()
 	clean := time.NewTicker(10 * time.Minute)
 	defer clean.Stop()
+	stopped := make(chan struct{})
+	defer close(stopped)
+	l.running.Store(&stopped)
 	var dnsBuf []DNSEntry
 	var dhcpBuf []DHCPEntry
 	write := func() {
@@ -335,6 +342,9 @@ func (l *Log) Run(ctx context.Context) {
 			if len(dhcpBuf) >= 2000 {
 				write()
 			}
+		case purge := <-l.purges:
+			dnsBuf, dhcpBuf = dnsBuf[:0], dhcpBuf[:0]
+			purge()
 		case <-flush.C:
 			l.checkSpace(false)
 			write()
@@ -345,7 +355,7 @@ func (l *Log) Run(ctx context.Context) {
 	}
 }
 
-// Flush writes what is queued now (tests, purge).
+// Flush writes what is queued now (tests).
 func (l *Log) Flush() {
 	var d []DNSEntry
 	var h []DHCPEntry
@@ -559,7 +569,27 @@ func (l *Log) trim(ctx context.Context, limit int64) error {
 // Purge empties both logs and the saved statistics (they hold domain and
 // client names too).
 func (l *Log) Purge(ctx context.Context) error {
-	l.Flush()
+	if stopped := l.running.Load(); stopped != nil {
+		done := make(chan error, 1)
+		select {
+		case l.purges <- func() { done <- l.purge(ctx) }:
+			return <-done
+		case <-*stopped:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return l.purge(ctx)
+}
+
+func (l *Log) purge(ctx context.Context) error {
+	for range len(l.dnsCh) + len(l.dhcpCh) { // what is queued now, new entries keep coming
+		select {
+		case <-l.dnsCh:
+		case <-l.dhcpCh:
+		default:
+		}
+	}
 	for _, t := range []string{"dns_queries", "dhcp_events", "stats_hours"} {
 		if _, err := l.db.ExecContext(ctx, `DELETE FROM `+t); err != nil {
 			return err

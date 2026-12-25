@@ -384,11 +384,14 @@ export const dashboardQuery = queryOptions({
   queryFn: () => api.get("/dashboard"),
 })
 
+/** Name of the browser's time zone. The server then knows its clock changes, unlike with the offset of today. */
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+
 /** Statistics of this node over a period; daily buckets start at local midnight. */
 export const statsQuery = (period: StatsPeriod, node = "all") =>
   queryOptions({
     queryKey: qk.stats(period, node),
-    queryFn: () => api.get("/stats", { query: { period, node, utcOffset: -new Date().getTimezoneOffset() } }),
+    queryFn: () => api.get("/stats", { query: { period, node, timeZone: timeZone(), utcOffset: -new Date().getTimezoneOffset() } }),
     refetchInterval: 60_000,
   })
 

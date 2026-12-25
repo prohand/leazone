@@ -296,6 +296,8 @@ type Service struct {
 	httpOnce sync.Once
 	mu       sync.Mutex
 	states   map[string]*state
+	heldRole *roleEvent // last change of role, not told yet (role)
+	toldRole *bool      // role given by the last message, nil = none
 	// Deliveries (queue.go).
 	queue    []*delivery               // oldest first
 	channels map[string]*ChannelStatus // by channel ID

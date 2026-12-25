@@ -14,6 +14,7 @@ import (
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/control"
 	"github.com/prohand/leazone/internal/dhcpsrv"
+	"github.com/prohand/leazone/internal/dnssrv"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
 )
@@ -187,5 +188,14 @@ func TestStandaloneOpensItsOwnEpoch(t *testing.T) {
 	}
 	if again, _, _ := b.Position(ctx); again != epoch {
 		t.Fatalf("new epoch at each start: %d", again)
+	}
+}
+
+// A question of a type without a name is logged with its number.
+func TestLogEntryType(t *testing.T) {
+	for typ, want := range map[uint16]string{1: "A", 65: "HTTPS", 65280: "TYPE65280"} {
+		if e := logEntry(&dnssrv.QueryInfo{Name: "Www.Example.", Type: typ}); e.Type != want || e.Name != "www.example" {
+			t.Errorf("type %d: %+v", typ, e)
+		}
 	}
 }

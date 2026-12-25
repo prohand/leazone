@@ -7345,13 +7345,15 @@ export interface paths {
         };
         /**
          * Statistics of this node over a period (any role)
-         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only). The same report is kept 5 seconds and shared by the callers; 429 while too many are built.
+         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by timeZone (23 or 25 hours long when the clock changes), else utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only). The same report is kept 5 seconds and shared by the callers; 429 while too many are built.
          */
         get: {
             parameters: {
                 query?: {
                     period?: "24h" | "7d" | "30d" | "90d";
-                    /** @description Minutes east of UTC (e.g. 60 for UTC+1), for daily buckets */
+                    /** @description IANA time zone (e.g. Europe/Paris), for daily buckets. A name unknown here is refused, unless utcOffset is given too. */
+                    timeZone?: string;
+                    /** @description Minutes east of UTC now (e.g. 60 for UTC+1), for daily buckets, without timeZone */
                     utcOffset?: number;
                     /** @description In a cluster: all (every node, added up), self, or a node id. A peer that cannot be read is listed in nodes with an error. */
                     node?: string;

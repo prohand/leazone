@@ -198,7 +198,9 @@ func (s *Service) due(ctx context.Context, d stored, name string) bool {
 	if st.Place != d.place() {
 		return true
 	}
-	if m := copyRe.FindStringSubmatch(st.Name); m != nil && m[3] >= name[len(name)-len("YYYYMMDD.yaml"):len(name)-len(".yaml")] {
+	// A copy sent while the clock was in the future does not stop the next ones.
+	if m := copyRe.FindStringSubmatch(st.Name); m != nil && m[3] >= name[len(name)-len("YYYYMMDD.yaml"):len(name)-len(".yaml")] &&
+		!backup.Future("leazone-"+m[3]+".yaml", s.now()) {
 		return false
 	}
 	if st.Fails == 0 {
@@ -212,13 +214,18 @@ func (s *Service) due(ctx context.Context, d stored, name string) bool {
 	return since >= wait || since < 0 // the clock went back
 }
 
-// newest returns the last daily backup of this node and its day.
+// newest returns the last daily backup of this node and its day. One of a
+// day to come (clock wrong at the time) would hide all the real ones until
+// then.
 func (s *Service) newest() (file, day string) {
 	files, err := backup.ListAuto(s.DataDir)
 	if err != nil {
 		return "", ""
 	}
 	for _, f := range files { // newest first
+		if backup.Future(f.Name, s.now()) {
+			continue
+		}
 		if m := localRe.FindStringSubmatch(f.Name); m != nil {
 			return filepath.Join(backup.AutoDir(s.DataDir), f.Name), m[1]
 		}

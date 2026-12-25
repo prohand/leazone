@@ -143,6 +143,7 @@ func (m *Monitor) held(key string, bad bool, d time.Duration) bool {
 
 // Check looks at every source once.
 func (m *Monitor) Check(ctx context.Context) {
+	m.S.tellRole(ctx)
 	if m.Src.Cluster != nil {
 		m.checkCluster(ctx, m.Src.Cluster())
 	}
@@ -260,9 +261,11 @@ func (m *Monitor) checkDevices(ctx context.Context, list []DeviceState) {
 		if q.count == 1 {
 			title = "Nouvel appareil sur le réseau"
 		}
-		m.S.Notify(ctx, Event{Type: EvDevice, Key: "many", Scope: ScopeCluster, Severity: SevInfo,
-			Title: title, Text: strings.Join(q.lines, "\n")})
-		q.sent, q.lines, q.count = append(q.sent, now), nil, 0
+		if m.S.Notify(ctx, Event{Type: EvDevice, Key: "many", Scope: ScopeCluster, Severity: SevInfo,
+			Title: title, Text: strings.Join(q.lines, "\n")}) {
+			q.sent = append(q.sent, now)
+		}
+		q.lines, q.count = nil, 0
 		return
 	}
 	for _, d := range list {
@@ -270,9 +273,12 @@ func (m *Monitor) checkDevices(ctx context.Context, list []DeviceState) {
 		if name == "" {
 			name = d.MAC
 		}
-		m.S.Notify(ctx, Event{Type: EvDevice, Key: d.MAC, Scope: ScopeCluster, Severity: SevInfo,
-			Title: "Nouvel appareil : " + name, Text: "Appareil jamais vu : " + deviceLabel(d) + "."})
-		q.sent = append(q.sent, now)
+		// Nothing is sent, nor counted, when the event is off or the other
+		// node sends it.
+		if m.S.Notify(ctx, Event{Type: EvDevice, Key: d.MAC, Scope: ScopeCluster, Severity: SevInfo,
+			Title: "Nouvel appareil : " + name, Text: "Appareil jamais vu : " + deviceLabel(d) + "."}) {
+			q.sent = append(q.sent, now)
+		}
 	}
 }
 
@@ -481,16 +487,16 @@ func (s *Service) ClusterEvent(ctx context.Context, action string, details map[s
 	switch action {
 	case "cluster.primary":
 		if reason == failoverReason {
-			s.Notify(ctx, Event{Type: EvFailover, Key: "failover", Scope: ScopeLocal, Severity: SevCritical,
+			s.role(ctx, roleEvent{true, Event{Type: EvFailover, Key: "failover", Scope: ScopeLocal, Severity: SevCritical,
 				Title: "Bascule : " + s.Node + " est maintenant primaire",
 				Text: fmt.Sprintf("Le primaire ne répond plus : le nœud %s a pris le relais (DNS, DHCP, IP virtuelle). "+
-					"Vérifiez l'autre nœud.", s.Node)})
+					"Vérifiez l'autre nœud.", s.Node)}})
 			return
 		}
-		s.Notify(ctx, Event{Type: EvRole, Key: "role", Scope: ScopeLocal, Title: s.Node + " est maintenant primaire",
-			Text: fmt.Sprintf("Le nœud %s est devenu primaire (%s).", s.Node, reason)})
+		s.role(ctx, roleEvent{true, Event{Type: EvRole, Key: "role", Scope: ScopeLocal, Title: s.Node + " est maintenant primaire",
+			Text: fmt.Sprintf("Le nœud %s est devenu primaire (%s).", s.Node, reason)}})
 	case "cluster.stepdown":
-		s.Notify(ctx, Event{Type: EvRole, Key: "role", Scope: ScopeLocal, Title: s.Node + " n'est plus primaire",
-			Text: fmt.Sprintf("Le nœud %s n'est plus primaire (%s).", s.Node, reason)})
+		s.role(ctx, roleEvent{false, Event{Type: EvRole, Key: "role", Scope: ScopeLocal, Title: s.Node + " n'est plus primaire",
+			Text: fmt.Sprintf("Le nœud %s n'est plus primaire (%s).", s.Node, reason)}})
 	}
 }

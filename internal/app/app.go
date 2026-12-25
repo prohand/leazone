@@ -281,16 +281,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 			activity.Touch(qi.Client, qi.Time)
 		}
 		failed := qi.Rcode == dns.RcodeServerFailure || qi.Source == dnssrv.SourceError
-		client := qi.Client.String()
-		qtype, rcode := dns.TypeToString[qi.Type], dns.RcodeToString[qi.Rcode]
-		if qtype == "" {
-			qtype = "TYPE" + strconv.Itoa(int(qi.Type))
-		}
-		rec.Record(stats.Query{Time: qi.Time, Client: client, Name: qi.Name, Source: qi.Source, Failed: failed,
-			Type: qtype, Rcode: rcode, Latency: qi.Latency})
-		qlog.AddDNS(querylog.DNSEntry{Time: qi.Time, Client: client, Name: strings.TrimSuffix(strings.ToLower(qi.Name), "."),
-			Type: dns.TypeToString[qi.Type], Rcode: rcode, Source: qi.Source,
-			LatencyMs: float64(qi.Latency.Microseconds()) / 1000, Answer: qi.Answer})
+		rec.Record(stats.Query{Time: qi.Time, Client: qi.Client.String(), Name: qi.Name, Source: qi.Source, Failed: failed,
+			Type: typeName(qi.Type), Rcode: dns.RcodeToString[qi.Rcode], Latency: qi.Latency})
+		qlog.AddDNS(logEntry(qi))
 	})
 
 	// DHCP: lease engine, socket, DNS registration of leases.
@@ -975,4 +968,20 @@ func checkWritable(dir string) error {
 	name := f.Name()
 	f.Close()
 	return os.Remove(name)
+}
+
+// logEntry is the line of the query log for a question.
+func logEntry(qi *dnssrv.QueryInfo) querylog.DNSEntry {
+	return querylog.DNSEntry{Time: qi.Time, Client: qi.Client.String(), Name: strings.TrimSuffix(strings.ToLower(qi.Name), "."),
+		Type: typeName(qi.Type), Rcode: dns.RcodeToString[qi.Rcode], Source: qi.Source,
+		LatencyMs: float64(qi.Latency.Microseconds()) / 1000, Answer: qi.Answer}
+}
+
+// typeName names a record type for the log and the statistics: TYPE12345 for
+// one without a name (RFC 3597), never an empty text.
+func typeName(t uint16) string {
+	if s := dns.TypeToString[t]; s != "" {
+		return s
+	}
+	return "TYPE" + strconv.Itoa(int(t))
 }

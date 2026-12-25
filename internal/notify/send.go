@@ -165,22 +165,67 @@ func (s *Service) Forget(typ string, keep map[string]bool) {
 	}
 }
 
-// Notify sends a one-off event (a role change), at most once per cooldown
-// for the same key.
-func (s *Service) Notify(ctx context.Context, ev Event) {
+// Notify sends a one-off event (a new device), at most once per cooldown
+// for the same key, and tells whether it was.
+func (s *Service) Notify(ctx context.Context, ev Event) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.allowed(ctx, ev)
-	if !ok {
-		return
-	}
-	st := s.st(stateKey(ev.Type, ev.Key))
+	return ok && s.once(c, ev, stateKey(ev.Type, ev.Key))
+}
+
+// once sends ev unless the cooldown of the state k has not passed (s.mu held).
+func (s *Service) once(c config, ev Event, k string) bool {
+	st := s.st(k)
 	now := s.now()
 	if !st.lastSent.IsZero() && now.Sub(st.lastSent) < c.cooldown() {
-		return
+		return false
 	}
 	st.lastSent = now
 	s.dispatch(c, s.message(ev, false))
+	return true
+}
+
+// roleEvent is a change of role of this node.
+type roleEvent struct {
+	primary bool
+	ev      Event
+}
+
+// role sends a change of role. Each direction has its own cooldown, so that a
+// switch and the way back are both told. Past that, the change is kept for
+// tellRole: a node that goes back and forth sends a few messages only, but the
+// last one always gives its real role.
+func (s *Service) role(ctx context.Context, e roleEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.heldRole = &e
+	s.sendRole(ctx)
+}
+
+// tellRole sends the change of role kept by the cooldown, once it has passed,
+// if the last message says something else.
+func (s *Service) tellRole(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.heldRole != nil && s.toldRole != nil && *s.toldRole == s.heldRole.primary {
+		s.heldRole = nil
+	}
+	if s.heldRole != nil {
+		s.sendRole(ctx)
+	}
+}
+
+func (s *Service) sendRole(ctx context.Context) {
+	e := *s.heldRole
+	c, ok := s.allowed(ctx, e.ev)
+	if !ok {
+		s.heldRole, s.toldRole = nil, nil
+		return
+	}
+	if s.once(c, e.ev, fmt.Sprintf("%s|%v", stateKey(e.ev.Type, e.ev.Key), e.primary)) {
+		s.heldRole, s.toldRole = nil, &e.primary
+	}
 }
 
 func (s *Service) message(ev Event, resolved bool) Message {

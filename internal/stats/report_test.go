@@ -260,11 +260,28 @@ func TestAggregateHANodesDownNode(t *testing.T) {
 		}
 		b = append(b, *hb)
 	}
-	r := AggregateHANodes([][]Hour{a, b}, time.Unix(0, 0), time.Unix(4*3600, 0), 4*time.Hour)
+	r := AggregateHANodes([][]Hour{a, b}, Uniform(time.Unix(0, 0), time.Unix(4*3600, 0), 4*time.Hour))
 	if *r[0].PrimaryPct != 75 || *r[1].PrimaryPct != 25 || *r[0].Series[0].PrimaryPct+*r[1].Series[0].PrimaryPct != 100 {
 		t.Fatalf("a %v b %v", *r[0].PrimaryPct, *r[1].PrimaryPct)
 	}
 	if *r[1].PeerUpPct != 75 || *r[1].WitnessPct != 0 || *r[0].WitnessPct != 100 {
 		t.Fatalf("peer/witness %+v %+v", r[0], r[1])
+	}
+}
+
+// Hours go to the bucket that holds them when a day lasts 23 hours.
+func TestAggregateUnevenBuckets(t *testing.T) {
+	const h = int64(3600)
+	b := Buckets{Starts: []int64{0, 24 * h, 47 * h}, End: 71 * h, Size: 86400}
+	var list []Hour
+	for i := int64(-1); i <= 71; i++ {
+		list = append(list, Hour{Start: i * h, Queries: 1, HA: &HAUse{N: 60, Primary: 60}})
+	}
+	r := AggregateIn(list, b, 5)
+	if s := r.DNS.Series; len(s) != 3 || s[0].Queries != 24 || s[1].Queries != 23 || s[2].Queries != 24 || r.DNS.Queries != 71 || s[2].T.Unix() != 47*h {
+		t.Fatalf("%+v", s)
+	}
+	if s := AggregateHANodes([][]Hour{list}, b)[0]; s.Samples != 71*60 || len(s.Series) != 3 || s.Series[2].T.Unix() != 47*h {
+		t.Fatalf("%+v", s)
 	}
 }
