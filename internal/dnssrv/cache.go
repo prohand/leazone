@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,6 +72,10 @@ const (
 type heldMsg struct {
 	m    *dns.Msg
 	size int // memory it takes, about
+	// next is the name the aliases of m lead to when it is not for the
+	// servers of the Internet (iterator.resolveUntil). What it answers is not
+	// here: it depends on the client.
+	next string
 	once sync.Once
 	sum  string
 }
@@ -222,6 +227,29 @@ func (c *cache) ttlOf(qtype uint16, m *dns.Msg) (uint32, bool) {
 	return neg, neg > 0
 }
 
+// lifeOf is ttlOf for a held answer: the aliases of one that goes on elsewhere
+// are a full answer, not a negative one.
+func (c *cache) lifeOf(qtype uint16, h *heldMsg) (uint32, bool) {
+	if h.next != "" {
+		qtype = dns.TypeCNAME
+	}
+	return c.ttlOf(qtype, h.m)
+}
+
+// first is the copy of h given to the queries that waited for it, with the
+// TTLs the next ones get from the cache.
+func (c *cache) first(qtype uint16, h *heldMsg) *dns.Msg {
+	m := h.m.Copy()
+	c.mu.Lock()
+	life, ok := c.lifeOf(qtype, h)
+	minTTL, maxTTL := c.minTTL, c.maxTTL
+	c.mu.Unlock()
+	if ok {
+		setTTLs(m, func(ttl uint32) uint32 { return min(max(ttl, minTTL), maxTTL, life) })
+	}
+	return m
+}
+
 // answered reports whether the answer section holds the type asked, not
 // only a CNAME chain that ends without it.
 func answered(qtype uint16, answer []dns.RR) bool {
@@ -250,7 +278,7 @@ func (c *cache) setIf(gen uint64, q dns.Question, do, cd bool, h *heldMsg) {
 		return
 	}
 	key := cacheKey(q, do, cd)
-	ttl, ok := c.ttlOf(q.Qtype, m)
+	ttl, ok := c.lifeOf(q.Qtype, h)
 	if !ok || ttl == 0 || !h.cacheable() {
 		// Not to be kept. A real answer still replaces the one held, which
 		// is out of date.
@@ -381,7 +409,8 @@ func (c *cache) remove(el *list.Element) {
 	delete(c.items, e.key)
 }
 
-// flush removes everything (name == "") or name and its sub-names.
+// flush removes everything (name == "") or name and its sub-names, with the
+// answers whose aliases lead there.
 func (c *cache) flush(name string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -396,8 +425,11 @@ func (c *cache) flush(name string) int {
 	name = strings.ToLower(dns.Fqdn(name))
 	n := 0
 	for _, el := range c.items {
-		q := el.Value.(*cacheEntry).qname
-		if q == name || strings.HasSuffix(q, "."+name) {
+		e := el.Value.(*cacheEntry)
+		if dns.IsSubDomain(name, e.qname) || slices.ContainsFunc(e.msg.m.Answer, func(rr dns.RR) bool {
+			c, ok := rr.(*dns.CNAME)
+			return ok && dns.IsSubDomain(name, c.Target)
+		}) {
 			c.remove(el)
 			n++
 		}

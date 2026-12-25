@@ -24,6 +24,7 @@ import { fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
 import { dohIP, isIP, urlHost } from "@/lib/net"
 import { cn } from "@/lib/utils"
+import { LocalZoneNotice } from "./local-zone-notice"
 
 type Form = {
   domain: string
@@ -268,6 +269,7 @@ export function ForwarderDialog({
               placeholder={t("tous les noms")}
             />
           </Field>
+          {form.domain.trim() && <LocalZoneNotice domain={form.domain} />}
 
           <Field label={t("Protocole")} htmlFor="fw-protocol" error={err("protocol")}>
             <Select value={p} onValueChange={(v) => setProtocol(v as ForwarderProtocol)}>

@@ -3,6 +3,7 @@ package dnssrv
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,6 +125,31 @@ func TestSerialNewer(t *testing.T) {
 	}{{2, 1, true}, {1, 2, false}, {1, 1, false}, {0, 0xffffffff, true}, {0xffffffff, 0, false}} {
 		if got := SerialNewer(c.a, c.b); got != c.want {
 			t.Errorf("%d > %d: %v", c.a, c.b, got)
+		}
+	}
+}
+
+// A dot inside a label (DNS-SD instance names) does not end it: no name exists
+// between its two parts, and a wildcard still applies there.
+func TestSecondaryEscapedDots(t *testing.T) {
+	e, _ := copyServer(t, wire(t, copySOA, "ex.lan. 300 IN NS ns.ex.lan.", `mon\.nas._http._tcp.ex.lan. 300 IN SRV 0 0 80 www.ex.lan.`,
+		`wa\.b.w.ex.lan. 300 IN A 192.0.2.5`, "*.w.ex.lan. 300 IN A 192.0.2.2"))
+	for _, q := range []struct {
+		name  string
+		qtype uint16
+		rcode int
+		want  string
+	}{
+		{`mon\.nas._http._tcp`, dns.TypeSRV, dns.RcodeSuccess, "0 0 80 www.ex.lan."},
+		{"nas._http._tcp", dns.TypeSRV, dns.RcodeNameError, ""},
+		{"_http._tcp", dns.TypeSRV, dns.RcodeSuccess, ""},
+		{`wa\.b.w`, dns.TypeA, dns.RcodeSuccess, "192.0.2.5"},
+		{"b.w", dns.TypeA, dns.RcodeSuccess, "192.0.2.2"},
+		{"wa.b.w", dns.TypeA, dns.RcodeSuccess, "192.0.2.2"},
+	} {
+		m := askLocal(e, q.name+".ex.lan.", q.qtype)
+		if got := strings.TrimSpace(values(m.Answer)); m.Rcode != q.rcode || got != q.want {
+			t.Errorf("%s: %s %q, want %q", q.name, dns.RcodeToString[m.Rcode], got, q.want)
 		}
 	}
 }

@@ -132,6 +132,14 @@ export const dnsPages: Record<string, string> = {
   "Envoient un domaine précis (et ses sous-domaines) à un autre serveur, par exemple le DNS de l'entreprise.":
     "Send a given domain (and its subdomains) to another server, for example the company DNS.",
   "Aucun redirecteur conditionnel.": "No conditional forwarder.",
+  "Redirecteur non utilisé : {zone} est aussi une zone locale, et c'est elle qui répond. Supprimez l'un des deux.":
+    "Forwarder not used: {zone} is also a local zone, and the zone answers. Delete one of them.",
+  "Redirecteur non utilisé : la zone locale {zone} répond pour ce domaine. Pour l'utiliser, ajoutez dans cette zone un enregistrement NS au nom « {name} », avec le nom de l'autre serveur DNS.":
+    "Forwarder not used: the local zone {zone} answers for this domain. To use it, add a NS record named “{name}” to this zone, with the name of the other DNS server.",
+  "Redirecteur non utilisé : la zone secondaire {zone} répond pour ce domaine. Pour l'utiliser, ajoutez un enregistrement NS au nom « {name} » sur le serveur primaire de cette zone.":
+    "Forwarder not used: the secondary zone {zone} answers for this domain. To use it, add a NS record named “{name}” on the primary server of this zone.",
+  "Un redirecteur conditionnel existe pour {domains} : il ne sera plus utilisé, cette zone répondra à sa place. Pour un sous-domaine, ajoutez ensuite dans la zone un enregistrement NS à son nom.":
+    "A conditional forwarder exists for {domains}: it will no longer be used, this zone will answer instead. For a subdomain, then add a NS record with its name to the zone.",
   "et ses sous-domaines": "and its subdomains",
   "Supprimer ce redirecteur ?": "Delete this forwarder?",
   " pour {d}": " for {d}",

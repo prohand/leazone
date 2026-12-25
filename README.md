@@ -259,7 +259,8 @@ Protections contre les abus (sans réglage) :
 ### 2. Zones
 
 - **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Le SOA est géré par la zone
-  (numéro de série mis à jour tout seul).
+  (numéro de série mis à jour tout seul). Sans enregistrement NS au nom de la zone (`@`), Leazone donne le *Serveur principal*
+  du SOA ; vos propres NS le remplacent. Un fichier exporté ne contient que vos enregistrements.
 - **Zone inverse** : tapez simplement le réseau, ex. `192.168.20.0/24` → `20.168.192.in-addr.arpa`.
 - Import / export au format BIND (fichier `.zone`), pratique pour migrer.
 - Les zones locales répondent à **tous** les clients ; la récursion (noms externes) est limitée aux
@@ -347,6 +348,9 @@ END
 - **Globaux** : utilisés pour tout nom qui n'est pas dans une zone locale.
 - **Conditionnels** : pour un domaine précis (ex : `corp.local` → le DNS de l'Active Directory). Leurs réponses ne
   sont pas validées par DNSSEC (un domaine interne n'a pas de chaîne de confiance publique).
+- Une **zone locale passe avant** un redirecteur conditionnel. Pour envoyer `ad.maison.lan` à un autre serveur alors que
+  `maison.lan` est une zone locale, ajoutez dans cette zone un enregistrement NS au nom `ad` (valeur : le nom de l'autre
+  serveur). L'interface avertit quand un redirecteur n'est pas utilisé.
 - Protocoles : UDP, TCP, **DoT** (DNS over TLS, port 853), **DoH** (DNS over HTTPS).
 - Ordre = priorité. Si un redirecteur ne répond pas, Leazone passe au suivant et le met de côté quelques secondes.
 - Bouton **Tester** : vraie requête, avec la latence ou l'erreur en clair (certificat invalide, délai dépassé…).
@@ -367,7 +371,8 @@ Exemples :
 **Sans redirecteur : résolution récursive** (*Paramètres > DNS*, désactivée par défaut). Leazone interroge lui-même
 les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur (Quad9, Cloudflare…).
 
-- Les redirecteurs **globaux** sont alors ignorés ; les **conditionnels** restent utilisés.
+- Les redirecteurs **globaux** sont alors ignorés ; les **conditionnels** restent utilisés, aussi quand un alias (CNAME)
+  public mène à leur domaine. De même, un alias vers une zone locale est suivi dans cette zone, selon la vue du client.
 - Le serveur doit pouvoir sortir en **UDP et TCP 53** vers Internet (pare-feu, box).
 - Requêtes en clair (pas de DoT/DoH vers les serveurs des domaines) : c'est le fonctionnement normal du DNS.
 - Protections : identifiant, port source et casse des lettres du nom au hasard, seules les données de la zone du serveur

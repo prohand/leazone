@@ -1107,6 +1107,13 @@ func SOARecord(z *Zone) *dns.SOA {
 	}
 }
 
+// DefaultNS is the NS record of a zone that has none at its name: the primary
+// server of its SOA. A zone must have one (RFC 1035 §5.2), or the servers that
+// copy it refuse it.
+func DefaultNS(z *Zone) *dns.NS {
+	return &dns.NS{Hdr: dns.RR_Header{Name: dns.Fqdn(z.Name), Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: z.TTL}, Ns: z.SOA.PrimaryNS}
+}
+
 // AllRecords returns every record grouped by zone id, without FQDN and Value:
 // it is for the DNS engine, which reads them all at each reload. The DHCP
 // records replaced by manual ones are left out.
