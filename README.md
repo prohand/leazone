@@ -989,7 +989,7 @@ sur l'IP virtuelle 4,3 s après la panne.
 
 | Témoin | Protection |
 |---|---|
-| Conteneur témoin (`https://<ip>:7443`) | **Complète** : jamais deux primaires, et un nœud en retard ne peut pas devenir primaire |
+| Conteneur témoin (`https://<ip>:7443`, ou `https://[<ipv6>]:7443`) | **Complète** : jamais deux primaires, et un nœud en retard ne peut pas devenir primaire |
 | Ping de 1 à 3 IP (`ping:<ip1>,<ip2>`, ex : la passerelle et un NAS) | **Partielle** : un nœud dont **aucune** IP ne répond se met de côté (une IP en panne ne bloque pas la bascule). Mais si seul le lien entre les deux nœuds coupe, les deux peuvent devenir primaires : pinguer plus d'adresses, ou l'autre nœud, n'y change rien (un ping ne choisit pas entre les deux). Le DHCP reste sûr (chaque nœud ne donne que ses propres adresses) ; les modifications faites des deux côtés finissent en conflits |
 | Aucun | Pas de bascule automatique : bouton *Promouvoir ce nœud* sur la page Cluster |
 
