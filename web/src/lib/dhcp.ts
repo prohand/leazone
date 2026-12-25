@@ -174,11 +174,14 @@ export function reservedOptionMessage(code: number): string | undefined {
   return why ? t("L'option {code} est gérée par Leazone : {why}.", { code, why }) : undefined
 }
 
-/** "aa-bb-cc-dd-ee-ff", "AABBCCDDEEFF"... -> "aa:bb:cc:dd:ee:ff"; null when not a MAC. */
+/**
+ * "aa-bb-cc-dd-ee-ff", "aabb.ccdd.eeff", "AABBCCDDEEFF"... -> "aa:bb:cc:dd:ee:ff"; null when not a MAC.
+ * The digits must go in pairs: 192.168.178.123 and fd00::1234:5678 also have 12 of them.
+ */
 export function normalizeMac(v: string): string | null {
-  const hex = v.trim().replace(/[:\-.\s]/g, "").toLowerCase()
-  if (!/^[0-9a-f]{12}$/.test(hex)) return null
-  return hex.match(/../g)!.join(":")
+  const s = v.trim().toLowerCase()
+  if (!/^[0-9a-f]{2}([:\-.\s]?[0-9a-f]{2}){5}$/.test(s)) return null
+  return s.replace(/[^0-9a-f]/g, "").match(/../g)!.join(":")
 }
 
 /** Scope -> body for PUT (drops read-only fields). */

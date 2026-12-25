@@ -23,7 +23,9 @@ describe("DHCP", () => {
   it("MAC", () => {
     expect(normalizeMac("AA-BB-CC-DD-EE-FF")).toBe("aa:bb:cc:dd:ee:ff")
     expect(normalizeMac("aabb.ccdd.eeff")).toBe("aa:bb:cc:dd:ee:ff")
+    expect(normalizeMac("AABBCCDDEEFF")).toBe("aa:bb:cc:dd:ee:ff")
     expect(normalizeMac("aa:bb:cc")).toBeNull()
+    for (const ip of ["192.168.178.123", "fe80::aabb:ccdd", "fd00::1234:5678"]) expect(normalizeMac(ip), ip).toBeNull()
   })
 })
 

@@ -17,9 +17,10 @@ export function clientPath(c: { mac?: string | null; ip?: string | null }): stri
 
 export function parseClientKey(id: string): ClientKey {
   const v = id.trim()
+  // Same order as the server (devices.ParseID).
+  if (isIP(v)) return { kind: "ip", ip: v }
   const mac = normalizeMac(v)
   if (mac) return { kind: "mac", mac }
-  if (isIP(v)) return { kind: "ip", ip: v }
   return { kind: "invalid" }
 }
 
