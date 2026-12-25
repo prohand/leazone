@@ -158,7 +158,7 @@ func (s *Server) applyUndone(r *http.Request, res *history.Result, before []*dhc
 	setting := func(key string) bool { _, ok := res.Tables["settings"][key]; return ok }
 	for _, sc := range before {
 		if exists, ok := res.Tables["dhcp_scopes"][sc.ID]; ok && !exists {
-			s.endLeases(ctx, sc)
+			s.endLeases(ctx, sc, s.boundLeases(sc.ID))
 		}
 	}
 	for id, exists := range res.Tables["block_lists"] {
@@ -192,11 +192,19 @@ func (s *Server) applyUndone(r *http.Request, res *history.Result, before []*dhc
 	}
 }
 
+// boundLeases returns the leases in use of a scope.
+func (s *Server) boundLeases(scope string) []dhcpsrv.Lease {
+	return slices.DeleteFunc(s.dhcp.Engine.Leases(), func(l dhcpsrv.Lease) bool {
+		return l.ScopeID != scope || l.State != dhcpsrv.StateBound
+	})
+}
+
 // endLeases removes the DNS records of the leases of a scope that goes away.
-func (s *Server) endLeases(ctx context.Context, sc *dhcpconf.Scope) {
-	for _, l := range s.dhcp.Engine.Leases() {
-		if l.ScopeID == sc.ID && l.State == dhcpsrv.StateBound && s.dhcp.Engine.Hooks != nil {
-			s.dhcp.Engine.Hooks.Ended(ctx, sc, l)
-		}
+func (s *Server) endLeases(ctx context.Context, sc *dhcpconf.Scope, leases []dhcpsrv.Lease) {
+	if s.dhcp.Engine.Hooks == nil {
+		return
+	}
+	for _, l := range leases {
+		s.dhcp.Engine.Hooks.Ended(ctx, sc, l)
 	}
 }
