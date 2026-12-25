@@ -184,6 +184,18 @@ export function normalizeMac(v: string): string | null {
   return s.replace(/[^0-9a-f]/g, "").match(/../g)!.join(":")
 }
 
+/** Client identifier (option 61), as dhcpconf.NormalizeHex: 1 to 255 bytes, separators ":", "-", space or none; null when not one. */
+export function normalizeClientId(v: string): string | null {
+  const hex = v.trim().replace(/[: -]/g, "").toLowerCase()
+  if (!/^([0-9a-f]{2}){1,255}$/.test(hex)) return null
+  return hex.match(/../g)!.join(":")
+}
+
+/** Answer of "next free IP" for the scope `asked`: ignored when the form is on another scope since. */
+export function withFreeIp<F extends { scopeId: string; ip: string }>(form: F, asked: string, ip: string | null | undefined): F {
+  return ip && form.scopeId === asked ? { ...form, ip } : form
+}
+
 /**
  * DNS registration domain shown in a scope form: empty when it is the scope's own domain. The server stores that domain
  * when the field is empty; shown as typed, it would stay behind when the scope domain changes.

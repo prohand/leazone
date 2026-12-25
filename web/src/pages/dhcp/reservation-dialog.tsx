@@ -23,7 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { useDiscardGuard } from "@/components/unsaved-changes"
 import { usePermissions } from "@/hooks/use-cluster"
-import { ipToInt, net4String, netHostContains, normalizeMac, parseNet4 } from "@/lib/dhcp"
+import { ipToInt, net4String, netHostContains, normalizeClientId, normalizeMac, parseNet4, withFreeIp } from "@/lib/dhcp"
 import { errorMessage, fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
 import { isIPv4 } from "@/lib/net"
@@ -91,11 +91,15 @@ export function ReservationDialog({
   // Leases and reservations of the scope: warn when the typed address is already used.
   const leases = useQuery({ ...leasesQuery({ scope: form.scopeId || undefined }), enabled: open && !!form.scopeId })
   const siblings = useQuery({ ...reservationsQuery(form.scopeId || undefined), enabled: open && !!form.scopeId })
+  // A late answer belongs to the scope and to the opening of the dialog it was asked for.
+  const opening = React.useRef(0)
   const nextFree = useMutation({
-    mutationFn: (scopeId: string) => api.get("/dhcp/scopes/{id}/next-free-ip", { params: { id: scopeId } }),
+    mutationFn: (v: { scopeId: string; opening: number }) => api.get("/dhcp/scopes/{id}/next-free-ip", { params: { id: v.scopeId } }),
     meta: { silent: true },
-    onSuccess: (r) => {
-      if (r.ip) set({ ip: r.ip })
+    onSuccess: (r, v) => {
+      if (v.opening !== opening.current) return
+      setForm((f) => withFreeIp(f, v.scopeId, r.ip))
+      clearLocal(["ip"])
     },
   })
   const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
@@ -115,6 +119,7 @@ export function ReservationDialog({
   })
 
   React.useEffect(() => {
+    opening.current++
     if (!open) return
     const r = reservation
     setForm({
@@ -142,14 +147,18 @@ export function ReservationDialog({
     if (open && !form.scopeId && items.length === 1) setForm((f) => ({ ...f, scopeId: items[0].id ?? "" }))
   }, [open, items.length])
 
-  const set = (patch: Partial<Form>) => {
-    setForm((f) => ({ ...f, ...patch }))
-    // Editing a field hides its client-side error (and those of its list items).
+  // Editing a field hides its client-side error (and those of its list items).
+  const clearLocal = (keys: string[]) =>
     setLocal((l) => {
-      const keys = Object.keys(patch).flatMap((k) => (k === "by" ? ["mac", "clientId"] : [k]))
       const hit = (k: string) => keys.some((p) => k === p || k.startsWith(`${p}[`))
       return Object.keys(l).some(hit) ? Object.fromEntries(Object.entries(l).filter(([k]) => !hit(k))) : l
     })
+  const set = (patch: Partial<Form>) => {
+    setForm((f) => ({ ...f, ...patch }))
+    clearLocal(Object.keys(patch).flatMap((k) => (k === "by" ? ["mac", "clientId"] : [k])))
+    // The server names the options by their place, which changes with the list.
+    if (patch.options && save.isError) save.reset()
+    if (patch.scopeId !== undefined) nextFree.reset()
   }
   const err = (k: string) => local[k] ?? fieldError(save.error, k)
   const scope = items.find((s) => s.id === form.scopeId)
@@ -171,12 +180,13 @@ export function ReservationDialog({
     const useMac = form.by !== "clientId"
     const useClientId = form.by !== "mac"
     let mac = ""
+    const clientId = useClientId ? normalizeClientId(form.clientId) : ""
     if (useMac) {
       const m = normalizeMac(form.mac)
       if (!m) errors.mac = t("Adresse MAC non valide (ex. : aa:bb:cc:dd:ee:ff).")
       else mac = m
     }
-    if (useClientId && !/^[0-9a-fA-F]{2}(:?[0-9a-fA-F]{2})+$/.test(form.clientId.trim())) {
+    if (clientId === null) {
       errors.clientId = t("Identifiant en hexadécimal (ex. : 01:aa:bb:cc:dd:ee:ff).")
     }
     const ip = form.ip.trim()
@@ -196,7 +206,7 @@ export function ReservationDialog({
     save.mutate({
       scopeId: form.scopeId,
       mac: useMac ? mac : "",
-      clientId: useClientId ? form.clientId.trim().toLowerCase() : "",
+      clientId: clientId ?? "",
       ip,
       hostname: form.hostname.trim(),
       description: form.description.trim(),
@@ -209,6 +219,7 @@ export function ReservationDialog({
   // The typed address is held by another device, or already reserved.
   const typedIp = form.ip.trim()
   const myMac = normalizeMac(form.mac) ?? ""
+  const myClientId = normalizeClientId(form.clientId) ?? ""
   const conflict = React.useMemo(() => {
     if (!isIPv4(typedIp)) return undefined
     const other = (siblings.data?.items ?? []).find((x) => x.ip === typedIp && x.id !== reservation?.id)
@@ -218,14 +229,14 @@ export function ReservationDialog({
         x.ip === typedIp &&
         (x.state === "bound" || x.state === "offered" || x.state === "declined") &&
         !(form.by !== "clientId" && myMac && x.mac === myMac) &&
-        !(form.by !== "mac" && form.clientId.trim() && x.clientId === form.clientId.trim().toLowerCase()),
+        !(form.by !== "mac" && myClientId && x.clientId === myClientId),
     )
     if (!l) return undefined
     if (l.state === "declined") return t("Cette adresse est en conflit sur le réseau (un appareil l'utilise sans bail).")
     return t("Utilisée en ce moment par {n}. Cet appareil la perdra à son prochain renouvellement.", {
       n: l.hostname ? `${l.hostname} (${l.mac})` : (l.mac ?? ""),
     })
-  }, [typedIp, siblings.data, leases.data, reservation?.id, myMac, form.by, form.clientId])
+  }, [typedIp, siblings.data, leases.data, reservation?.id, myMac, form.by, myClientId])
 
   const ipHint = scope
     ? t("Dans {net}. Plage dynamique : {a} – {b}. Une adresse hors de la plage évite toute confusion.", {
@@ -340,7 +351,7 @@ export function ReservationDialog({
                   size="sm"
                   className="h-auto px-0 text-xs"
                   disabled={nextFree.isPending}
-                  onClick={() => nextFree.mutate(form.scopeId)}
+                  onClick={() => nextFree.mutate({ scopeId: form.scopeId, opening: opening.current })}
                 >
                   {nextFree.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />} {t("Prochaine IP libre")}
                 </Button>
