@@ -28,6 +28,7 @@ import {
   MAX_SCOPE_SIZE,
   MIN_LEASE_SECONDS,
   modeHelp,
+  ownDdnsDomain,
   net4String,
   netContains,
   netHostContains,
@@ -165,7 +166,7 @@ function toForm(s: Scope): Form {
     relay: !!s.relay,
     relayAgents: s.relayAgents ?? [],
     ddnsEnabled: s.ddnsEnabled !== false,
-    ddnsDomain: s.ddnsDomain ?? "",
+    ddnsDomain: ownDdnsDomain(s),
     pingCheck: !!s.pingCheck,
     alertThreshold: String(s.alertThreshold ?? 80),
   }
@@ -429,6 +430,8 @@ export function ScopeDialog({
   const set = (patch: Partial<Form>) => {
     setForm((f) => ({ ...f, ...patch }))
     clearLocal(Object.keys(patch).map((k) => (k === "leaseValue" || k === "leaseUnit" ? "leaseTime" : k)))
+    // The server names the items of a list by their place, which changes with the list.
+    if (save.isError && Object.values(patch).some(Array.isArray)) save.reset()
   }
   const err = (k: string) => local[k] ?? fieldError(save.error, k)
   const errItem = (prefix: string, i: number) =>
@@ -970,7 +973,7 @@ export function ScopeDialog({
                   label={t("Domaine DNS")}
                   htmlFor="sc-ddns-domain"
                   error={err("ddnsDomain")}
-                  help={form.domain.trim() ? t("Vide : le domaine de l'étendue. La zone est créée si besoin.") : t("Obligatoire. La zone est créée si besoin.")}
+                  help={form.domain.trim() ? t("Vide : suit le domaine de l'étendue. La zone est créée si besoin.") : t("Obligatoire. La zone est créée si besoin.")}
                 >
                   <Input
                     id="sc-ddns-domain"

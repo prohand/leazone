@@ -101,7 +101,7 @@ export const dhcpDialogs: Record<string, string> = {
   "DNS automatique": "Automatic DNS",
   "Les clients reçoivent un nom dans le DNS, ex. : pc-marie.invites.lan.": "Clients get a name in the DNS, e.g. pc-mary.guests.lan.",
   "Enregistrer les clients dans le DNS": "Register clients in the DNS",
-  "Vide : le domaine de l'étendue. La zone est créée si besoin.": "Empty: the domain of the scope. The zone is created if needed.",
+  "Vide : suit le domaine de l'étendue. La zone est créée si besoin.": "Empty: follows the domain of the scope. The zone is created if needed.",
   "Obligatoire. La zone est créée si besoin.": "Required. The zone is created if needed.",
   "Les zones inverses": "The reverse zones",
   "La zone inverse": "The reverse zone",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Lease } from "@/api/types"
-import { checkOptionValue, countLabel, formatPercent, intToIp, ipToInt, leaseMatches, normalizeMac, parseNet4, suggestRange } from "./dhcp"
+import { checkOptionValue, countLabel, formatPercent, intToIp, ipToInt, leaseMatches, normalizeMac, ownDdnsDomain, parseNet4, suggestRange } from "./dhcp"
 import { formatLatency } from "./dns"
 
 describe("DHCP", () => {
@@ -26,6 +26,13 @@ describe("DHCP", () => {
     expect(normalizeMac("AABBCCDDEEFF")).toBe("aa:bb:cc:dd:ee:ff")
     expect(normalizeMac("aa:bb:cc")).toBeNull()
     for (const ip of ["192.168.178.123", "fe80::aabb:ccdd", "fd00::1234:5678"]) expect(normalizeMac(ip), ip).toBeNull()
+  })
+  it("domaine DNS d'une étendue : vide quand il suit celui de l'étendue", () => {
+    expect(ownDdnsDomain({ domain: "maison.lan", ddnsDomain: "maison.lan" })).toBe("")
+    expect(ownDdnsDomain({ domain: "Maison.lan", ddnsDomain: "maison.lan" })).toBe("")
+    expect(ownDdnsDomain({ domain: "maison.lan", ddnsDomain: "invites.lan" })).toBe("invites.lan")
+    expect(ownDdnsDomain({ domain: "", ddnsDomain: "invites.lan" })).toBe("invites.lan")
+    expect(ownDdnsDomain({})).toBe("")
   })
 })
 

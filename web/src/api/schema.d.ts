@@ -9313,7 +9313,7 @@ export interface components {
             relayAgents?: string[];
             /** @default true */
             ddnsEnabled?: boolean;
-            /** @description Zone for automatic A records, e.g. invites.lan (created if missing) */
+            /** @description Zone for automatic A records, e.g. invites.lan (created if missing). Empty: the domain, stored here at that time */
             ddnsDomain?: string;
             /** @default false */
             pingCheck?: boolean;

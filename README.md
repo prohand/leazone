@@ -525,6 +525,9 @@ seuil d'alerte de remplissage (80 % par défaut).
 
 ### DNS automatique
 
+Domaine des noms : champ **Domaine DNS** de l'étendue. Vide, il suit le domaine de l'étendue : si celui-ci change, les noms
+des baux passent dans le nouveau domaine.
+
 Quand un client obtient un bail avec un nom d'hôte, Leazone crée :
 - un **A** dans le domaine DNS de l'étendue (ex : `tablette.invites.lan`, zone créée si besoin) ;
 - un **PTR** dans la zone inverse du réseau (créée automatiquement avec l'étendue).

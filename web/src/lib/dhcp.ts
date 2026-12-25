@@ -184,6 +184,15 @@ export function normalizeMac(v: string): string | null {
   return s.replace(/[^0-9a-f]/g, "").match(/../g)!.join(":")
 }
 
+/**
+ * DNS registration domain shown in a scope form: empty when it is the scope's own domain. The server stores that domain
+ * when the field is empty; shown as typed, it would stay behind when the scope domain changes.
+ */
+export function ownDdnsDomain(s: { domain?: string; ddnsDomain?: string }): string {
+  const d = s.ddnsDomain ?? ""
+  return d.toLowerCase() === (s.domain ?? "").toLowerCase() ? "" : d
+}
+
 /** Scope -> body for PUT (drops read-only fields). */
 export function scopeInputOf(s: Scope, patch: Partial<ScopeInput> = {}): ScopeInput {
   const {
