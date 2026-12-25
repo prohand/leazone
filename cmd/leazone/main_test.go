@@ -2,14 +2,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"flag"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/prohand/leazone/internal/cluster/pki"
+	"github.com/prohand/leazone/internal/control"
 	"github.com/prohand/leazone/internal/witness"
 )
 
@@ -41,6 +45,39 @@ func TestClusterKeyCommands(t *testing.T) {
 	}
 	if strings.Contains(wk, key) {
 		t.Fatal("witness key shows the cluster key")
+	}
+}
+
+// The key of a cluster created in the interface is only known by the node:
+// it is asked for.
+func TestWitnessKeyFromTheNode(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "leazone.sock")
+	t.Setenv("LEAZONE_CONFIG_DIR", dir)
+	t.Setenv("LEAZONE_DATA_DIR", dir)
+	t.Setenv("LEAZONE_CONTROL_SOCKET", sock)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"cluster", "witness-key"}, &out, &errOut); code != 1 || out.Len() > 0 || !strings.Contains(errOut.String(), "doit tourner") {
+		t.Fatalf("without a node: %d %q %q", code, out.String(), errOut.String())
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	answer := control.Response{OK: true, Message: "lzw1-key"}
+	if err := control.Serve(ctx, sock, func(_ context.Context, r control.Request) control.Response {
+		if r.Cmd != "witness-key" {
+			return control.Response{Message: "unexpected " + r.Cmd}
+		}
+		return answer
+	}, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if code := run([]string{"cluster", "witness-key"}, &out, &errOut); code != 0 || out.String() != "lzw1-key\n" {
+		t.Fatalf("witness-key: %d %q %q", code, out.String(), errOut.String())
+	}
+	answer = control.Response{Message: "pas de cluster"}
+	errOut.Reset()
+	if code := run([]string{"cluster", "witness-key"}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "pas de cluster") {
+		t.Fatalf("no cluster: %d %q", code, errOut.String())
 	}
 }
 

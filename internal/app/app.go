@@ -910,6 +910,14 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 			msg += "\nÀ noter : " + sum + "."
 		}
 		return control.Response{OK: true, Message: msg}
+	case "witness-key":
+		c, err := n.sys.Credentials(ctx)
+		if err != nil {
+			return control.Response{Message: err.Error()}
+		}
+		// Recorded like the same reading in the interface.
+		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "cluster.credentials.show", Target: "cluster"})
+		return control.Response{OK: true, Message: c.WitnessKey}
 	case "setup-code":
 		if n.setupCode == "" {
 			return control.Response{Message: "pas de code : le compte administrateur existe déjà"}
