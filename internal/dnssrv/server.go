@@ -485,6 +485,23 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	if resp == nil {
 		return
 	}
+	if !udp {
+		size := dns.MaxMsgSize
+		if key != nil {
+			size -= tsigSize(key)
+		}
+		// Compressed if needed. TCP has nothing larger to offer: an answer
+		// still too long fails, or the client would wait for it in vain.
+		if resp.Truncate(size); resp.Truncated {
+			e.failed.Add(1)
+			ra := resp.RecursionAvailable
+			resp, src = new(dns.Msg).SetRcode(r, dns.RcodeServerFailure), SourceError
+			resp.RecursionAvailable = ra
+			if r.IsEdns0() != nil {
+				resp.SetEdns0(ednsSize, r.IsEdns0().Do())
+			}
+		}
+	}
 	if e.observer != nil && len(r.Question) == 1 {
 		qi := &QueryInfo{Time: start, Client: client, Name: r.Question[0].Name, Type: r.Question[0].Qtype,
 			Rcode: resp.Rcode, Source: src, Latency: time.Since(start)}
