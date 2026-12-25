@@ -208,10 +208,39 @@ func (u *upstream) health() Health {
 	return h
 }
 
-// exchange sends one query to this upstream.
+// exchange sends one query to this upstream. An old server refuses the queries
+// with EDNS, and its answer has none: it is asked again without (RFC 6891 §7).
 func (u *upstream) exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 	ctx, cancel := context.WithTimeout(ctx, tryTimeout)
 	defer cancel()
+	r, err := u.exchangeOnce(ctx, q)
+	if err != nil || !notUnderstood(r) || r.IsEdns0() != nil || q.IsEdns0() == nil {
+		return r, err
+	}
+	plain := withoutEDNS(q)
+	again, err := u.exchangeOnce(ctx, plain)
+	if err != nil {
+		return r, nil // it did answer: not a failure of this upstream
+	}
+	again.Id = q.Id
+	return again, nil
+}
+
+// notUnderstood reports an answer that says nothing of the name: the server
+// cannot read or handle the query.
+func notUnderstood(r *dns.Msg) bool {
+	return r.Rcode == dns.RcodeFormatError || r.Rcode == dns.RcodeNotImplemented
+}
+
+// withoutEDNS is the same query without its OPT record, under another id.
+func withoutEDNS(q *dns.Msg) *dns.Msg {
+	p := q.Copy()
+	p.Id = dns.Id()
+	p.Extra = slices.DeleteFunc(p.Extra, func(rr dns.RR) bool { return rr.Header().Rrtype == dns.TypeOPT })
+	return p
+}
+
+func (u *upstream) exchangeOnce(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 	addr := net.JoinHostPort(u.cfg.Address, strconv.Itoa(u.cfg.Port))
 	switch u.cfg.Protocol {
 	case dnsconf.ProtoUDP:
@@ -483,23 +512,20 @@ func (f *forwarders) pickConditional(qname string) []*upstream {
 	if f == nil {
 		return nil
 	}
-	for n := strings.ToLower(dns.Fqdn(qname)); ; {
+	for n := strings.ToLower(dns.Fqdn(qname)); n != "."; n = parentName(n) {
 		if g := f.conditional[n]; len(g) > 0 {
 			return g
 		}
-		i := strings.IndexByte(n, '.')
-		if i < 0 || i == len(n)-1 {
-			return nil
-		}
-		n = n[i+1:]
 	}
+	return nil
 }
 
 // errNoForwarder is returned when nothing is configured for a name.
 var errNoForwarder = errors.New("aucun redirecteur configuré")
 
 // resolve tries each upstream in order, skipping those in back-off unless
-// all of them are. Transport errors and REFUSED move to the next one.
+// all of them are. Transport errors, REFUSED and the answers that say nothing
+// of the name move to the next one.
 func (f *forwarders) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, *upstream, error) {
 	ups := f.pick(q.Question[0].Name)
 	if len(ups) == 0 {
@@ -541,7 +567,7 @@ func (f *forwarders) resolve(ctx context.Context, q *dns.Msg) (*dns.Msg, *upstre
 			errs = append(errs, u.label()+" : "+humanError(err))
 			continue
 		}
-		if r.Rcode == dns.RcodeServerFailure {
+		if r.Rcode == dns.RcodeServerFailure || notUnderstood(r) {
 			lastResp, lastUp = r, u // maybe a real upstream failure: try the next one
 			continue
 		}
