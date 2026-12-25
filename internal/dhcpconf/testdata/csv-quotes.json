@@ -1,0 +1,16 @@
+[
+  {"text": "nas-01", "cell": "nas-01"},
+  {"text": "Imprimante, -1 étage", "cell": "Imprimante,' -1 étage"},
+  {"text": "=1+1", "cell": "'=1+1"},
+  {"text": "'=1+1", "cell": "''=1+1"},
+  {"text": "''=1+1", "cell": "'''=1+1"},
+  {"text": "Salon ;'-1", "cell": "Salon ;''-1"},
+  {"text": "l'étage, n'importe", "cell": "l'étage, n'importe"},
+  {"text": "'cité'", "cell": "'cité'"},
+  {"text": "a, =b", "cell": "a,' =b"},
+  {"text": "a,\" =b", "cell": "a,'\" =b"},
+  {"text": "a, '=b", "cell": "a, '=b"},
+  {"text": "a\n\t=b", "cell": "a\n'\t'=b"},
+  {"text": ",,-", "cell": ",,'-"},
+  {"text": "rdc,;+33;@x", "cell": "rdc,;'+33;'@x"}
+]

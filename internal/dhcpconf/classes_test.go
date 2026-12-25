@@ -2,8 +2,10 @@ package dhcpconf
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -181,6 +183,62 @@ func TestImportReservationsCSV(t *testing.T) {
 		if _, err := s.ImportReservations(ctx, f, a.ID, true); !errors.As(err, &v) || v["csv"] == "" {
 			t.Errorf("%q: %v", f, err)
 		}
+	}
+}
+
+// The export (csvCell in web/src/lib/csv.ts) and the import share these cases.
+func TestUnquoteCSV(t *testing.T) {
+	b, err := os.ReadFile("testdata/csv-quotes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Text, Cell string }
+	if err := json.Unmarshal(b, &cases); err != nil || len(cases) == 0 {
+		t.Fatal(len(cases), err)
+	}
+	for _, c := range cases {
+		if got := unquoteCSV(c.Cell); got != c.Text {
+			t.Errorf("%q: got %q, want %q", c.Cell, got, c.Text)
+		}
+	}
+}
+
+// An export imported again changes nothing, and a file without a column
+// leaves what the reservation has there.
+func TestImportKeepsSavedFields(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	sc, err := s.CreateScope(ctx, ScopeInput{Name: "LAN", Network: "10.1.0.0/24", RangeStart: "10.1.0.100", RangeEnd: "10.1.0.199", DDNSDomain: "lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const desc = "Imprimante, -1 étage"
+	if _, err := s.CreateReservation(ctx, ReservationInput{ScopeID: sc.ID, MAC: "02:00:00:00:00:01", ClientID: "01:02", IP: "10.1.0.10",
+		Hostname: "nas", Description: desc}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		file, action, host, desc string
+	}{
+		{"ip;mac;hostname;description;clientId\n10.1.0.10;02:00:00:00:00:01;nas;\"Imprimante,' -1 étage\";01:02\n", "unchanged", "nas", desc},
+		{"ip;mac\n10.1.0.10;02:00:00:00:00:01\n", "unchanged", "nas", desc},
+		{"ip;clientId\n10.1.0.10;0102\n", "unchanged", "nas", desc},
+		{"ip;mac;hostname\n10.1.0.10;02:00:00:00:00:01;nas2\n", "update", "nas2", desc},
+		{"ip;mac;hostname;description\n10.1.0.10;02:00:00:00:00:01;nas3\n", "update", "nas3", desc}, // short line
+		{"ip;mac;description\n10.1.0.10;02:00:00:00:00:01;\n", "update", "nas3", ""},                // empty cell: erased
+	} {
+		res, err := s.ImportReservations(ctx, c.file, sc.ID, false)
+		if err != nil || res.Errors != 0 || res.Lines[0].Action != c.action {
+			t.Fatalf("%q: %+v %v", c.file, res, err)
+		}
+		l, _ := s.Reservations(ctx, "")
+		if len(l) != 1 || l[0].Hostname != c.host || l[0].Description != c.desc || l[0].MAC != "02:00:00:00:00:01" || l[0].ClientID != "01:02" {
+			t.Fatalf("%q: %+v", c.file, l[0])
+		}
+	}
+	// Another device on this address is still refused.
+	if res, err := s.ImportReservations(ctx, "ip;mac\n10.1.0.10;02:00:00:00:00:02\n", sc.ID, false); err != nil || res.Errors != 1 {
+		t.Fatalf("%+v %v", res, err)
 	}
 }
 

@@ -18,6 +18,16 @@ describe("cellules CSV", () => {
     expect(csvCell("salon, bureau")).toBe('"salon, bureau"')
     expect(csvCell('dit "test"')).toBe('"dit ""test"""')
   })
+  it("mêmes guillemets que ceux retirés par l'import des réservations", () => {
+    // Shared with TestUnquoteCSV (internal/dhcpconf).
+    const files = import.meta.glob("../../../internal/dhcpconf/testdata/csv-quotes.json", { query: "?raw", import: "default", eager: true })
+    const cases = JSON.parse(Object.values(files)[0] as string) as { text: string; cell: string }[]
+    expect(cases.length).toBeGreaterThan(5)
+    for (const { text, cell } of cases) {
+      const quoted = csvCell(text)
+      expect(quoted.startsWith('"') ? quoted.slice(1, -1).replace(/""/g, '"') : quoted, text).toBe(cell)
+    }
+  })
   it("aucune formule, au début ou après un séparateur", () => {
     expect(csvCell("=1+1")).toBe("'=1+1")
     expect(csvCell("@x")).toBe("'@x")

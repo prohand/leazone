@@ -8,7 +8,9 @@ export function csvCell(v: string | number | null | undefined): string {
   // A text that starts like a formula (=, +, -, @, tab, CR) would run in the spreadsheet: host names, option 82 and
   // descriptions come from clients or users. A leading quote makes it plain text. Also after each character that a
   // spreadsheet set for another separator takes as the start of a cell, quoted or not.
-  const s = v.replace(/^(?=[\t\r]|[\s"]*[=+\-@])/, "'").replace(/([,;\t\r\n])(?=[\s"]*[=+\-@])/g, "$1'")
+  // The import of reservations takes these quotes off (dhcpconf.unquoteCSV, same rule): a text that has its own quote
+  // there gets one more, else the import would take the user's.
+  const s = v.replace(/^(?='*(?:[\t\r]|[\s"]*[=+\-@]))/, "'").replace(/([,;\t\r\n])(?='*[\s"]*[=+\-@])/g, "$1'")
   return /[",;\t\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 

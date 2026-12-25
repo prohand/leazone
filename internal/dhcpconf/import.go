@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/prohand/leazone/internal/ids"
 )
@@ -67,6 +68,46 @@ type csvRow struct {
 	scope string
 	net   string
 	in    ReservationInput
+	// has: columns this line has (possibly empty). The others say nothing
+	// about the reservation: they do not erase what is saved.
+	has map[string]bool
+}
+
+// csvSpace: characters matched by \s in the regular expressions of csv.ts.
+func csvSpace(c rune) bool {
+	return unicode.IsSpace(c) && c != '\u0085' || c == '\ufeff'
+}
+
+// unquoteCSV takes off the quotes that the export adds before what a
+// spreadsheet would run as a formula, at the start of a text and after each
+// separator (csvCell in web/src/lib/csv.ts, same rule). It goes from the end:
+// the rule looks at what follows, as it was before the export.
+func unquoteCSV(s string) string {
+	if !strings.Contains(s, "'") {
+		return s
+	}
+	r := []rune(s)
+	out := make([]rune, len(r))
+	n := len(r) // out[n:] is the text read so far
+	// What this text starts with, own quotes aside: spaces, double quotes
+	// then a formula sign; a tab or a return (matters at the start only).
+	formula, tab := false, false
+	direct := false // formula, without any quote before
+	for i := len(r) - 1; i >= 0; i-- {
+		c := r[i]
+		if c == '\'' && (i == 0 && (formula || tab) || i > 0 && formula && strings.ContainsRune(",;\t\r\n", r[i-1])) {
+			continue
+		}
+		n--
+		out[n] = c
+		if c != '\'' {
+			direct = strings.ContainsRune("=+-@", c) || direct && (c == '"' || csvSpace(c))
+			formula, tab = direct, c == '\t' || c == '\r'
+			continue
+		}
+		direct = false
+	}
+	return string(out[n:])
 }
 
 // parseCSV reads a reservation file: a header line, then one reservation
@@ -110,13 +151,7 @@ func parseCSV(text string) ([]csvRow, error) {
 		if !ok || i >= len(rec) {
 			return ""
 		}
-		v := strings.TrimSpace(rec[i])
-		// The export puts a quote before a text that looks like a
-		// formula (spreadsheet injection): take it off again.
-		if len(v) > 1 && v[0] == '\'' && strings.ContainsRune("=+-@", rune(v[1])) {
-			v = v[1:]
-		}
-		return v
+		return unquoteCSV(strings.TrimSpace(rec[i]))
 	}
 	var out []csvRow
 	for {
@@ -143,7 +178,11 @@ func parseCSV(text string) ([]csvRow, error) {
 		if len(out) >= MaxImportLines {
 			return nil, fmt.Errorf("%d lignes au plus par import", MaxImportLines)
 		}
-		out = append(out, csvRow{line: line, scope: get(rec, "scope"), net: get(rec, "network"), in: ReservationInput{
+		has := map[string]bool{}
+		for c, i := range cols {
+			has[c] = i < len(rec)
+		}
+		out = append(out, csvRow{line: line, has: has, scope: get(rec, "scope"), net: get(rec, "network"), in: ReservationInput{
 			MAC: get(rec, "mac"), ClientID: get(rec, "clientId"), IP: get(rec, "ip"), Hostname: get(rec, "hostname"),
 			Description: get(rec, "description")}})
 	}
@@ -187,7 +226,7 @@ func humanError(err error) string {
 // (name or id) or network, mac, ip, hostname, description, clientId.
 // defaultScope is used for lines without scope nor network. A line equal
 // to an existing reservation is left as is, so an exported file can be
-// imported again.
+// imported again. A column that the file does not have changes nothing.
 func (s *Store) ImportReservations(ctx context.Context, text, defaultScope string, dryRun bool) (*ImportResult, error) {
 	rows, err := parseCSV(text)
 	if err != nil {
@@ -270,7 +309,8 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 		mac, _ := NormalizeMAC(in.MAC)
 		cid, _, _ := NormalizeHex(in.ClientID)
 		if a, err := parseV4(in.IP); err == nil {
-			if o := byScope[sc.ID].ip[a.String()]; o != nil && o.MAC == mac && o.ClientID == cid {
+			if o := byScope[sc.ID].ip[a.String()]; o != nil && (mac != "" || cid != "") &&
+				(o.MAC == mac || !row.has["mac"]) && (o.ClientID == cid || !row.has["clientId"]) {
 				same = o
 			}
 		}
@@ -278,6 +318,12 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 		if same != nil {
 			exceptID = same.ID
 			in.Boot = same.Boot // the file carries no boot settings: keep them
+			for c, f := range map[string][2]*string{"mac": {&in.MAC, &same.MAC}, "clientId": {&in.ClientID, &same.ClientID},
+				"hostname": {&in.Hostname, &same.Hostname}, "description": {&in.Description, &same.Description}} {
+				if !row.has[c] {
+					*f[0] = *f[1]
+				}
+			}
 		}
 		r, err := checkReservation(sc, byScope[sc.ID], in, exceptID)
 		if err != nil {

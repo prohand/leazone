@@ -4601,7 +4601,9 @@ export interface paths {
          * @description Header line required; separator ";", "," or tab. Columns (any order): scope (name or id) or network, mac, ip,
          *     hostname, description, clientId. Lines are checked like single reservations. Nothing is saved when one line has
          *     an error (all or nothing) or with dryRun=true. A line equal to an existing reservation (same scope, address and
-         *     device) is left as is, or only updates its hostname and description.
+         *     device) is left as is, or only updates its hostname and description. A missing column (or cell at the end of a
+         *     line) keeps the saved value; an empty cell erases it. The quote that the CSV export of the interface puts before
+         *     what a spreadsheet would run as a formula is taken off.
          */
         post: {
             parameters: {
