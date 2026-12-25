@@ -724,7 +724,7 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
   pour la HA). Avec un témoin conteneur, seul le primaire le contacte : « témoin joignable » est mesuré par lui.
 - Les classements gardent 100 noms par heure. Si la journalisation DNS est désactivée, aucun nom de domaine ou de
   client n'est enregistré : les classements ne couvrent alors que les dernières 24 h (en mémoire).
-- *Vider les journaux* efface aussi ces statistiques.
+- *Vider les journaux* efface aussi ces statistiques. Les compteurs des dernières 24 h restent, sans aucun nom.
 - Bouton *Exporter CSV* (séparateur `;`, virgule décimale). API : `GET /api/v1/stats?period=7d`.
 
 ### Journaux (page *Journaux*)

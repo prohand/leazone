@@ -53,6 +53,55 @@ func TestPurgeShrinksFile(t *testing.T) {
 	}
 }
 
+// A purge also removes the entries that Run holds and has not written yet, and
+// still answers when Run is over.
+func TestPurgeRemovesHeldEntries(t *testing.T) {
+	l := openTest(t)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	l.Start(ctx)
+	for round := range 5 {
+		for range 50 {
+			l.AddDNS(DNSEntry{Time: time.Now(), Client: "10.0.0.1", Name: "old.example", Type: "A"})
+		}
+		for len(l.dnsCh) > 0 { // taken by Run, written later
+			time.Sleep(time.Millisecond)
+		}
+		if err := l.Purge(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// Written after the older ones: once it is there, they would be too.
+		l.AddDNS(DNSEntry{Time: time.Now(), Client: "10.0.0.1", Name: "new.example", Type: "A"})
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			items, _, err := l.DNS(ctx, DNSFilter{Limit: 100})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(items) > 0 {
+				if len(items) != 1 || items[0].Name != "new.example" {
+					t.Fatalf("round %d: %d entries after the purge", round, len(items))
+				}
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("new entry not written")
+			}
+		}
+	}
+	stop()
+	l.Wait()
+	done := make(chan error, 1)
+	go func() { done <- l.Purge(context.Background()) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("purge of a closed database")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("purge stuck after the end of Run")
+	}
+}
+
 // A database created without auto_vacuum is converted at open.
 func TestOpenConvertsOldDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "logs.db")
