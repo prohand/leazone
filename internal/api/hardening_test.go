@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -298,5 +299,186 @@ func TestHSTSWithImportedCertificate(t *testing.T) {
 	importTestCert(t, p)
 	if v := hsts(t, p.client()); v != "" {
 		t.Fatalf("HSTS behind a trusted proxy: %q", v)
+	}
+}
+
+// addPasskey registers a passkey for the user signed in on c.
+func addPasskey(t *testing.T, c *testClient, sa *softAuthenticator) {
+	t.Helper()
+	var begin struct {
+		CeremonyID string          `json:"ceremonyId"`
+		Options    json.RawMessage `json:"options"`
+	}
+	if s := c.do("POST", "/api/v1/me/passkeys/begin", nil, &begin); s != 200 {
+		t.Fatalf("passkey begin: %d", s)
+	}
+	if s := c.do("POST", "/api/v1/me/passkeys/finish", map[string]any{"ceremonyId": begin.CeremonyID, "name": "k",
+		"credential": sa.create(begin.Options)}, nil); s != 200 {
+		t.Fatalf("passkey finish: %d", s)
+	}
+}
+
+// "Passkeys only" is refused while it would leave no admin able to log in.
+func TestPasskeyOnlyNeedsAWorkingPasskey(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	put := func(sec auth.SecuritySettings) (int, string) {
+		var p struct{ Errors map[string]string }
+		s := c.do("PUT", "/api/v1/settings/security", sec, &p)
+		return s, p.Errors["mfaMethods"]
+	}
+	sec := h.auth.Security()
+	sec.MFAMethods = "passkey"
+	if s, msg := put(sec); s != 422 || !strings.Contains(msg, "aucun administrateur") {
+		t.Fatalf("without any passkey: %d %q", s, msg)
+	}
+	// The passkey of a disabled admin, or of somebody else, opens nothing.
+	ctx := context.Background()
+	old, err := h.auth.CreateUser(ctx, "old", auth.RoleAdmin, "a long enough one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := h.client()
+	o.login("old", "a long enough one")
+	addPasskey(t, o, newSoftAuthenticator(t, "https://"+testHost, testHost))
+	off := true
+	if _, err := h.auth.UpdateUser(ctx, old.ID, nil, &off); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := put(sec); s != 422 {
+		t.Fatalf("passkey of a disabled admin: %d", s)
+	}
+	addPasskey(t, c, newSoftAuthenticator(t, "https://"+testHost, testHost))
+	// With another domain, the passkeys die at once.
+	moved := sec
+	moved.WebAuthnRPID, moved.WebAuthnOrigins = "test", []string{"https://" + testHost}
+	if s, msg := put(moved); s != 422 || !strings.Contains(msg, "RP ID") {
+		t.Fatalf("with another domain: %d %q", s, msg)
+	}
+	// An address where passkeys do not work.
+	h.srv.cfg.PublicURL = "https://autre.test"
+	if s, msg := put(sec); s != 422 || !strings.Contains(msg, "https://autre.test") {
+		t.Fatalf("at another address: %d %q", s, msg)
+	}
+	h.srv.cfg.PublicURL = ""
+	if h.auth.Security().MFAMethods == "passkey" {
+		t.Fatal("refused settings saved")
+	}
+	if s, msg := put(sec); s != 200 {
+		t.Fatalf("with a passkey: %d %q", s, msg)
+	}
+	// Already chosen: the other settings can still be saved.
+	h.srv.cfg.PublicURL = "https://autre.test"
+	sec.SessionMaxHours = 8
+	if s, _ := put(sec); s != 200 {
+		t.Fatalf("other setting: %d", s)
+	}
+}
+
+// Trusted proxies that would close the interface to the admin are refused.
+func TestTrustedProxiesKeepTheAdminIn(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	via := func(method, path string, body any) (int, string) {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, "https://"+testHost+path, strings.NewReader(string(b)))
+		req.Header.Set("Origin", c.origin)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", c.csrf)
+		req.Header.Set("X-Forwarded-For", "192.168.5.10")
+		resp, err := c.hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var p struct{ Errors map[string]string }
+		_ = json.NewDecoder(resp.Body).Decode(&p)
+		return resp.StatusCode, p.Errors["trustedProxies"]
+	}
+	const general = "/api/v1/settings/general"
+	proxies := func(v ...string) map[string]any { return map[string]any{"trustedProxies": append([]string{}, v...)} }
+	if s, _ := via("PUT", general, proxies("127.0.0.1")); s != 200 {
+		t.Fatalf("no allow-list: %d", s)
+	}
+	sec := h.auth.Security()
+	sec.UIAllowedNetworks = []string{"192.168.5.0/24"}
+	if s, _ := via("PUT", "/api/v1/settings/security", sec); s != 200 {
+		t.Fatalf("allow-list: %d", s)
+	}
+	for _, v := range []map[string]any{proxies(), proxies("127.0.0.2"), proxies("127.0.0.1", "192.168.5.10")} {
+		if s, msg := via("PUT", general, v); s != 422 || !strings.Contains(msg, "127.0.0.1") {
+			t.Fatalf("%v: %d %q", v, s, msg)
+		}
+	}
+	if s, msg := via("PUT", general, proxies("127.0.0.1", "nope")); s != 422 || !strings.Contains(msg, "invalide") {
+		t.Fatalf("invalid proxy: %d %q", s, msg)
+	}
+	if s, msg := via("PUT", general, proxies("127.0.0.0/8")); s != 200 {
+		t.Fatalf("wider proxy network: %d %q", s, msg)
+	}
+	if s, _ := via("GET", "/api/v1/me", nil); s != 200 {
+		t.Fatalf("locked out: %d", s)
+	}
+}
+
+// Passkeys work at the public address only, port included: on another port they
+// are announced off with the reason, and trying does not lock the second factor.
+func TestPasskeysOnAnotherPort(t *testing.T) {
+	const direct = "https://" + testHost + ":8443"
+	h := newHarness(t, map[string]string{"LEAZONE_PUBLIC_URL": "https://" + testHost})
+	_, secret, _ := adminWithSecret(t, h)
+	c := h.client()
+	at := func(method, host, page, path string, body any) (int, string) {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, host+path, strings.NewReader(string(b)))
+		if method == "GET" {
+			req.Header.Set(PageHeader, page)
+		} else {
+			req.Header.Set("Origin", page)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-CSRF-Token", c.csrf)
+		}
+		resp, err := c.hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		var st stateResp
+		if json.Unmarshal(out, &st) == nil && st.CSRFToken != "" {
+			c.csrf = st.CSRFToken
+		}
+		return resp.StatusCode, string(out)
+	}
+	for _, x := range []struct {
+		host, page string
+		want       bool
+	}{
+		{"https://" + testHost, "https://" + testHost, true},
+		{direct, direct, false},
+		{direct, "https://" + testHost, true},  // a proxy passing its own port
+		{"https://" + testHost, direct, false}, // a proxy dropping the port
+		{"https://" + testHost, "", true},      // not said: as before
+	} {
+		_, info := at("GET", x.host, x.page, "/api/v1/system/info", nil)
+		if got := strings.Contains(info, `"passkeysAvailable":true`); got != x.want {
+			t.Errorf("host %s, page %q: available %v, want %v", x.host, x.page, got, x.want)
+		}
+	}
+	if s, out := at("POST", direct, direct, "/api/v1/auth/login", map[string]string{"username": "admin", "password": adminPass}); s != 200 {
+		t.Fatalf("login: %d %s", s, out)
+	}
+	for range 2 * 5 {
+		for path, body := range map[string]any{"begin": nil, "finish": map[string]any{"ceremonyId": "x", "credential": map[string]any{}}} {
+			if s, out := at("POST", direct, direct, "/api/v1/auth/mfa/passkey/"+path, body); s != 400 || !strings.Contains(out, "pas par "+direct) {
+				t.Fatalf("%s: %d %s", path, s, out)
+			}
+		}
+	}
+	h.clock = 31 * time.Second
+	if s, out := at("POST", direct, direct, "/api/v1/auth/mfa/totp", map[string]string{"code": totpCode(t, secret, time.Now().Add(h.clock))}); s != 200 {
+		t.Fatalf("TOTP after the refused passkeys: %d %s", s, out)
 	}
 }

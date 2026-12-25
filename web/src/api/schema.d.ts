@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Public information used by the login page */
+        /** Public information used by the login page. The optional X-Leazone-Page header (address shown by the browser) makes passkeysAvailable exact for this address. */
         get: {
             parameters: {
                 query?: never;
@@ -1846,7 +1846,7 @@ export interface paths {
                 };
             };
         };
-        /** Update the general settings, shared by the nodes (admin, step-up). Missing fields are kept. */
+        /** Update the general settings, shared by the nodes (admin, step-up). Missing fields are kept. Trusted proxies that would close the interface to the caller (uiAllowedNetworks) are refused (422). */
         put: {
             parameters: {
                 query?: never;
@@ -2053,7 +2053,7 @@ export interface paths {
                 };
             };
         };
-        /** Update security settings (admin, step-up required). Sessions of users who must now use MFA but have no accepted factor are ended. */
+        /** Update security settings (admin, step-up required). Sessions of users who must now use MFA but have no accepted factor are ended. "passkey" is refused (422) when passkeys do not work at the address in use, or when no active admin has one. */
         put: {
             parameters: {
                 query?: never;
@@ -3907,7 +3907,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change the zones, names and types of a TSIG key (admin, step-up). Name, algorithm and secret do not change. */
+        /** Change the zones, names and types of a TSIG key (admin, step-up). Name, algorithm and secret do not change. The id of a zone deleted since is accepted when the key already has it. */
         put: {
             parameters: {
                 query?: never;

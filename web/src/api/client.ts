@@ -17,6 +17,9 @@ import { t } from "@/lib/i18n"
  * - GET requests sent while the user is idle (automatic refreshes) carry
  *   `X-Leazone-Background: 1`: they do not count as activity for the session
  *   idle timeout, so an open tab that polls does not keep the session alive.
+ * - `GET /system/info` carries the address shown by the browser in
+ *   `X-Leazone-Page` (browsers send no Origin on GET, and a proxy may change the
+ *   port of Host): the server tells whether passkeys work at this very address.
  */
 
 export const API_BASE = "/api/v1"
@@ -281,6 +284,7 @@ async function send<P extends Path, M extends Method>(
   const headers: Record<string, string> = { Accept: accept }
   if (method !== "get" && csrfToken) headers["X-CSRF-Token"] = csrfToken
   if (method === "get" && (options.background ?? !userActive())) headers[BACKGROUND_HEADER] = "1"
+  if (path === "/system/info") headers["X-Leazone-Page"] = window.location.origin
   let body: string | undefined
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json"

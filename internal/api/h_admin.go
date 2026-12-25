@@ -211,6 +211,17 @@ func (s *Server) putSecurity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	before := s.auth.Security()
+	if before.TOTPAllowed() && !in.TOTPAllowed() {
+		msg, err := s.passkeyOnlyLockOut(r, in)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if msg != "" {
+			s.fail(w, r, auth.ErrValidation{"mfaMethods": msg})
+			return
+		}
+	}
 	out, err := s.auth.SetSecurity(r.Context(), in)
 	if err != nil {
 		if errors.As(err, new(auth.SavedError)) {
@@ -221,6 +232,35 @@ func (s *Server) putSecurity(w http.ResponseWriter, r *http.Request) {
 	}
 	s.record(r, "settings.update", "security", audit.Success, map[string]any{"before": before, "after": out})
 	writeJSON(w, http.StatusOK, out)
+}
+
+// passkeyOnlyLockOut tells why "passkeys only" would leave no admin able to log
+// in ("" when it does not). A passkey registered at this address is the only
+// proof that they work here: the browser also wants a name and a certificate it
+// trusts, which the server cannot check.
+func (s *Server) passkeyOnlyLockOut(r *http.Request, in auth.SecuritySettings) (string, error) {
+	if len(in.Validate()) > 0 {
+		return "", nil // refused with its own messages
+	}
+	rp, reason := s.rpWith(r, in)
+	if reason != "" {
+		return "vous ne pourriez plus vous connecter à cette adresse. " + reason, nil
+	}
+	if p := current(r); p.Session != nil && p.Session.Via == auth.ViaSSOMFA {
+		return "", nil // the second factor of the provider is still accepted
+	}
+	ok, err := s.auth.AdminHasPasskey(r.Context())
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "aucun administrateur actif n'a de passkey : ajoutez-en une d'abord dans Mon compte", nil
+	}
+	if old, _ := s.rp(r); old.ID != rp.ID {
+		return "les passkeys existantes ne marcheront plus avec ce nouveau domaine (RP ID) : enregistrez d'abord le domaine, " +
+			"recréez votre passkey, puis choisissez « passkey seulement »", nil
+	}
+	return "", nil
 }
 
 func (s *Server) getTLS(w http.ResponseWriter, r *http.Request) {

@@ -163,6 +163,7 @@ le certificat de votre PKI et renvoie vers Leazone.
 
 Pourquoi la liste des proxies de confiance : Leazone n'accepte `X-Forwarded-For` **que** de ces adresses. Il connaît ainsi la
 vraie IP du client (blocage après échecs, audit, liste d'IP autorisées) sans qu'un client puisse mentir sur son IP.
+Une liste qui vous fermerait l'interface (votre adresse ne serait plus dans les réseaux autorisés) est refusée.
 
 **Sans nginx** : importez votre certificat dans *Paramètres > HTTPS*, ou déposez `cert.pem` + `key.pem`
 dans `/data/tls/` puis redémarrez. Le certificat auto-signé créé au premier démarrage ne sert qu'à l'installation.
@@ -183,9 +184,10 @@ d'être joignable depuis Internet** : il suffit d'un nom dans une zone publique 
    - OVHcloud : clés créées sur la page `createToken` de l'API, droits GET/POST/DELETE sur `/domain/zone/<zone>/*` ;
    - Gandi : jeton d'accès personnel limité au domaine ;
    - Infomaniak : jeton `domain:read` et `dns:write` ;
-   - CSC (Domain Manager) : clé d'API et jeton Bearer, sans approbation manuelle (publication lente : jusqu'à 20 min).
+   - CSC (Domain Manager) : clé d'API et jeton Bearer, sans approbation manuelle (publication lente : comptez jusqu'à 1 h par
+     nom, 6 h au plus par demande).
 2. Premier essai conseillé avec l'annuaire *staging* (certificat de test, non reconnu), puis *Let's Encrypt*.
-3. *Obtenir le certificat* : l'avancement s'affiche étape par étape (1 à 5 minutes). Rechargez ensuite la page.
+3. *Obtenir le certificat* : l'avancement s'affiche étape par étape (1 à 5 minutes, plus avec CSC). Rechargez ensuite la page.
 
 Les secrets sont stockés chiffrés et ne sont jamais réaffichés. Le certificat est **renouvelé automatiquement**
 30 jours avant l'échéance, ou au dernier tiers de sa durée s'il est court (nouvel essai toutes les 6 h en cas d'échec,
@@ -1082,12 +1084,15 @@ jusqu'à ce que les 3 hôtes soient à jour.
   une passkey ou un code TOTP si la dernière vérification date de plus de 5 minutes.
 - **Blocage** : 5 échecs sur un compte depuis une même IP, 25 sur un compte au total, ou 20 depuis une IP →
   blocage 1 min, doublé à chaque nouvel échec (max 1 h). En IPv6, 100 échecs depuis un même réseau /64 le bloquent 1 min.
+  Le compteur d'une IP baisse avec le temps (1 échec oublié toutes les 72 min, tous après 24 h sans échec) : quelques fautes
+  de frappe par jour derrière une adresse partagée ne bloquent personne.
   Une adresse connectée dans les dernières 24 h n'est bloquée que par ses propres échecs : un inconnu ne bloque donc pas
   votre compte sur votre poste habituel.
   Au plus 4 vérifications de mot de passe en même temps (4 par IP) : au-delà, « réessayez dans quelques secondes ».
 - **Ajouter une passkey, un TOTP ou un jeton** demande une confirmation récente : passkey/TOTP, ou le mot de passe
   pour un compte qui n'a encore aucun facteur. Après le passage à « passkey seulement », un compte qui n'a qu'un TOTP
-  doit donner un code TOTP avant d'enregistrer sa passkey.
+  doit donner un code TOTP avant d'enregistrer sa passkey. « Passkey seulement » est refusé si les passkeys ne marchent pas à
+  l'adresse que vous utilisez, ou si aucun administrateur actif n'en a une : ajoutez d'abord la vôtre dans *Mon compte*.
 - **Jetons d'API** (*Mon compte > Jetons*) : `Authorization: Bearer lz_…`. Un jeton « lecture » ne fait que des GET,
   et un jeton n'a jamais plus de droits que son propriétaire. Il est révoqué si le rôle change ou si le compte est
   désactivé, et refusé tant que le propriétaire n'a pas le second facteur exigé par la politique. 50 jetons par compte.
@@ -1315,7 +1320,7 @@ Les noms locaux répondent à tous. Pour les noms externes, ajoutez le réseau d
 - Le certificat doit être **de confiance** pour le navigateur (pas l'auto-signé).
 - Derrière nginx (*Paramètres > Général*) : l'adresse publique doit être exactement l'URL du navigateur, et les
   proxies de confiance l'IP de nginx.
-- Avec une adresse publique, les passkeys ne marchent qu'à cette adresse exacte.
+- Avec une adresse publique, les passkeys ne marchent qu'à cette adresse exacte, port compris (sauf *Adresses des passkeys*).
 - Si vous avez réglé un RP ID (*Paramètres > Sécurité*) : sans adresse publique, le nom du navigateur doit être
   exactement ce domaine ; pour un sous-domaine (RP ID parent), réglez l'adresse publique sur l'adresse de l'interface.
 - Une passkey est liée au nom : si vous changez de nom, il faut en enregistrer une nouvelle.

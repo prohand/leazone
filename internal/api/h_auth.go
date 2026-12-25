@@ -140,12 +140,15 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 // without it, the browser address is accepted only when it is the RP ID
 // itself. Otherwise, with a parent RP ID, a page on any sub-domain could
 // get an assertion and replay it here with a matching Host header.
-func (s *Server) rp(r *http.Request) (auth.RP, string) {
+func (s *Server) rp(r *http.Request) (auth.RP, string) { return s.rpWith(r, s.auth.Security()) }
+
+// rpWith is rp with other security settings.
+func (s *Server) rpWith(r *http.Request, sec auth.SecuritySettings) (auth.RP, string) {
 	c := client(r)
+	page := pageOrigin(r)
 	if net.ParseIP(c.Host) != nil || c.Host == "" {
 		return auth.RP{}, "Les passkeys exigent un nom de domaine. Ouvrez l'interface par son nom (ex : https://leazone.mondomaine.lan), pas par une adresse IP."
 	}
-	sec := s.auth.Security()
 	id := sec.WebAuthnRPID
 	if len(sec.WebAuthnOrigins) > 0 && id != "" {
 		// Several addresses (each node, the virtual IP...) under one
@@ -156,10 +159,10 @@ func (s *Server) rp(r *http.Request) (auth.RP, string) {
 				allowed = append(allowed, o)
 			}
 		}
-		here, _, err := auth.NormalizeOrigin(c.Origin)
+		here, _, err := auth.NormalizeOrigin(page)
 		if err != nil || !slices.Contains(allowed, here) {
 			return auth.RP{}, "Les passkeys ne fonctionnent qu'aux adresses configurées (" + strings.Join(allowed, ", ") +
-				"). Ouvrez l'interface par l'une d'elles, pas par " + c.Origin + ", ou ajoutez-la dans Paramètres > Sécurité."
+				"). Ouvrez l'interface par l'une d'elles, pas par " + page + ", ou ajoutez-la dans Paramètres > Sécurité."
 		}
 		if c.Host != id && !strings.HasSuffix(c.Host, "."+id) {
 			return auth.RP{}, "Le domaine des passkeys (" + id + ") ne correspond pas au nom utilisé dans le navigateur (" + c.Host + ")."
@@ -174,6 +177,14 @@ func (s *Server) rp(r *http.Request) (auth.RP, string) {
 		if c.Host != pub {
 			return auth.RP{}, "Les passkeys ne fonctionnent qu'à l'adresse configurée (" + publicURL +
 				"). Ouvrez l'interface par cette adresse, pas par " + c.Host + "."
+		}
+		// Same name, other port (the interface opened beside nginx): the
+		// browser signs the address it shows, which is not the public one.
+		if want, _, err := auth.NormalizeOrigin(publicURL); err == nil {
+			if here, _, err := auth.NormalizeOrigin(page); err != nil || here != want {
+				return auth.RP{}, "Les passkeys ne fonctionnent qu'à l'adresse configurée (" + publicURL +
+					"). Ouvrez l'interface par cette adresse, pas par " + page + "."
+			}
 		}
 		if id == "" {
 			id = pub
@@ -194,6 +205,24 @@ func (s *Server) rp(r *http.Request) (auth.RP, string) {
 		return auth.RP{}, "Le RP ID configuré (" + id + ") ne correspond pas au nom utilisé dans le navigateur (" + c.Host + ")."
 	}
 	return auth.RP{ID: id, Origins: []string{c.Origin}}, ""
+}
+
+// PageHeader carries the address shown by the browser on GET requests, where it
+// sends no Origin.
+const PageHeader = "X-Leazone-Page"
+
+// pageOrigin returns the address of the interface as the browser shows it, which
+// is the one a passkey answer carries. A proxy may drop or change the port of
+// Host: what the browser says is preferred when it has the same name. It only
+// serves to refuse early, with the reason: the accepted origins never come from it.
+func pageOrigin(r *http.Request) string {
+	c := client(r)
+	for _, h := range []string{"Origin", PageHeader} {
+		if o, host, err := auth.NormalizeOrigin(r.Header.Get(h)); err == nil && host == c.Host {
+			return o
+		}
+	}
+	return c.Origin
 }
 
 func (s *Server) rpOrFail(w http.ResponseWriter, r *http.Request) (auth.RP, bool) {
