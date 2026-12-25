@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -181,13 +182,49 @@ func summary(m Message) string {
 	return m.Title + "\n" + m.Text + "\n(" + m.Node + ")"
 }
 
+// Longest texts accepted: a longer one is refused by Discord, and made a file
+// by ntfy, when its server takes files. Discord counts characters; UTF-16
+// units are never fewer.
+const (
+	maxDiscord = 2000
+	maxNtfy    = 4096 // bytes
+)
+
+func utf16Len(t string) int {
+	n := 0
+	for _, r := range t {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+func byteLen(t string) int { return len(t) }
+
+// fit cuts text, at a whole character, so that head + text + tail counts at
+// most limit (as size counts).
+func fit(head, text, tail string, limit int, size func(string) int) string {
+	text = strings.ToValidUTF8(text, "\ufffd")
+	if size(head+text+tail) <= limit {
+		return head + text + tail
+	}
+	left := limit - size(head) - size(tail) - size("…")
+	end := 0
+	for i, r := range text {
+		if left -= size(string(r)); left < 0 {
+			break
+		}
+		end = i + utf8.RuneLen(r)
+	}
+	return head + text[:end] + "…" + tail
+}
+
 func (s *Service) sendWebhook(ctx context.Context, f ChannelFields, secret string, m Message) error {
 	var h map[string]string
 	if f.Header != "" && secret != "" {
 		h = map[string]string{f.Header: secret}
 	}
-	sum := summary(m)
-	body := webhookBody{Source: "leazone", Message: m, Summary: chatText(sum), Content: sum}
+	body := webhookBody{Source: "leazone", Message: m, Summary: chatText(summary(m)),
+		Content: fit(m.Title+"\n", m.Text, "\n("+m.Node+")", maxDiscord, utf16Len)}
 	body.AllowedMentions.Parse = []string{}
 	return s.post(ctx, f.URL, body, h, nil)
 }
@@ -197,7 +234,7 @@ func (s *Service) sendWebhook(ctx context.Context, f ChannelFields, secret strin
 // sendNtfy publishes as JSON to the root of the server (UTF-8 title
 // without header encoding). A token "user:password" is sent as basic auth.
 func (s *Service) sendNtfy(ctx context.Context, f ChannelFields, secret string, m Message) error {
-	body := map[string]any{"topic": f.Topic, "title": m.Title, "message": m.Text + "\n(" + m.Node + ")"}
+	body := map[string]any{"topic": f.Topic, "title": m.Title, "message": fit("", m.Text, "\n("+m.Node+")", maxNtfy, byteLen)}
 	switch {
 	case m.Resolved:
 		body["priority"], body["tags"] = 3, []string{"white_check_mark"}

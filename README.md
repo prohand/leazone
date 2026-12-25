@@ -751,7 +751,8 @@ Canaux : **webhook** (JSON, compatible Slack/Mattermost/Discord), **ntfy**, **e-
 autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat bientôt expiré, liste de
 blocage pas à jour, sauvegarde en échec, disque presque plein, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
 désactivé au départ). Un message « résolu » suit quand le problème disparaît ; la même alerte
-n'est pas renvoyée avant 30 min (réglable). Au plus 10 messages par heure pour les nouveaux appareils : les suivants
+n'est pas renvoyée avant 30 min (réglable). Si le rôle d'un nœud change sans arrêt, les messages s'espacent, mais le
+dernier donne toujours son rôle réel. Au plus 10 messages par heure pour les nouveaux appareils : les suivants
 sont regroupés (un message toutes les 2 h au-delà de 30 dans la journée). Les mots de passe et jetons des canaux sont chiffrés et
 jamais réaffichés ; d'une adresse de webhook, seul le serveur est réaffiché, et d'un sujet ntfy, le début. Laissez-les tels
 quels pour les garder.
