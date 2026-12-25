@@ -402,3 +402,26 @@ func freePort(t *testing.T) int {
 	t.Fatal("no free port")
 	return 0
 }
+
+// A zone without NS record gives the primary server of its SOA; its own NS
+// records come first.
+func TestZoneDefaultNS(t *testing.T) {
+	z, r := testZones()
+	e := New(quiet, 0)
+	e.Load(z, r, nil, dnsconf.DefaultSettings())
+	if m := ask(t, e, "maison.lan", dns.TypeNS, "192.168.1.2"); answers(m) != "maison.lan. NS ns.maison.lan." || !m.Authoritative {
+		t.Fatalf("zone without NS: %v", m)
+	}
+	r["z1"] = append(r["z1"], &dnsconf.Record{Name: "@", Type: "NS", Data: dnsconf.RecordData{Host: "dns1.maison.lan."}})
+	e.Load(z, r, nil, dnsconf.DefaultSettings())
+	if m := ask(t, e, "maison.lan", dns.TypeNS, "192.168.1.2"); answers(m) != "maison.lan. NS dns1.maison.lan." {
+		t.Fatalf("zone with its own NS: %v", m)
+	}
+	// It is not a delegation in the zone above.
+	child := *z[0]
+	child.ID, child.Name = "z2", "iot.maison.lan"
+	e.Load(append(z, &child), r, nil, dnsconf.DefaultSettings())
+	if m := ask(t, e, "iot.maison.lan", dns.TypeDS, "192.168.1.2"); len(m.Ns) != 1 || m.Ns[0].Header().Name != "iot.maison.lan." {
+		t.Fatalf("DS of a zone without delegation: %v", m)
+	}
+}

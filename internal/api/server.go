@@ -279,14 +279,9 @@ func client(r *http.Request) clientInfo {
 // headers are only trusted when the TCP peer is a configured trusted proxy.
 func (s *Server) clientInfo(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		peer := remoteAddr(r)
-		ci := clientInfo{IP: peer, Origin: "https://" + r.Host, Host: hostOnly(r.Host)}
+		ci := clientInfo{Origin: "https://" + r.Host, Host: hostOnly(r.Host)}
 		ci.Direct = ci.Origin
-		if inPrefixes(peer, s.cfg.Proxies()) {
-			ci.ViaProxy = true
-			if ip, ok := forwardedFor(r.Header.Values("X-Forwarded-For"), s.cfg.Proxies()); ok {
-				ci.IP = ip
-			}
+		if ci.IP, ci.ViaProxy = clientAddr(r, s.cfg.Proxies()); ci.ViaProxy {
 			host := r.Header.Get("X-Forwarded-Host")
 			if host == "" {
 				host = r.Host
@@ -309,6 +304,19 @@ func (s *Server) clientInfo(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), keyClient, ci)))
 	})
+}
+
+// clientAddr returns the address of the client with these trusted proxies, and
+// whether the request came through one of them.
+func clientAddr(r *http.Request, proxies []netip.Prefix) (ip netip.Addr, viaProxy bool) {
+	peer := remoteAddr(r)
+	if !inPrefixes(peer, proxies) {
+		return peer, false
+	}
+	if ip, ok := forwardedFor(r.Header.Values("X-Forwarded-For"), proxies); ok {
+		return ip, true
+	}
+	return peer, true
 }
 
 func remoteAddr(r *http.Request) netip.Addr {

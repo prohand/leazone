@@ -145,6 +145,13 @@ func (s *Server) saveReservation6(w http.ResponseWriter, r *http.Request, id str
 		s.fail(w, r, err)
 		return
 	}
+	kept := ""
+	if old, err := s.dhcp.Conf6.Reservation(r.Context(), id); err == nil {
+		kept = old.IP
+	}
+	if !s.reservableIP(w, r, in.IP, kept) {
+		return
+	}
 	res, err := s.dhcp.Conf6.SaveReservation(r.Context(), id, in)
 	if err != nil {
 		s.fail(w, r, err)
@@ -262,6 +269,9 @@ func (s *Server) reserveLease6(w http.ResponseWriter, r *http.Request) {
 	for _, l := range s.dhcp.Engine6.Leases() {
 		if l.ScopeID != r.PathValue("scope") || l.IP != ip || l.DUID == "" {
 			continue
+		}
+		if !s.reservableIP(w, r, ip.String(), "") {
+			return
 		}
 		host := ""
 		if sc := s.dhcp.Engine6.Scope(l.ScopeID); sc != nil {

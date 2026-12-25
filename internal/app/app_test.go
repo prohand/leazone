@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,10 +13,14 @@ import (
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/control"
 	"github.com/prohand/leazone/internal/dhcpsrv"
+	"github.com/prohand/leazone/internal/dnssrv"
+	"github.com/prohand/leazone/internal/netif"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
+	"github.com/prohand/leazone/internal/sysconf"
 )
 
 // Before the cluster node sets its policy, a cluster node hands out no
@@ -187,5 +192,43 @@ func TestStandaloneOpensItsOwnEpoch(t *testing.T) {
 	}
 	if again, _, _ := b.Position(ctx); again != epoch {
 		t.Fatalf("new epoch at each start: %d", again)
+	}
+}
+
+// A question of a type without a name is logged with its number.
+func TestLogEntryType(t *testing.T) {
+	for typ, want := range map[uint16]string{1: "A", 65: "HTTPS", 65280: "TYPE65280"} {
+		if e := logEntry(&dnssrv.QueryInfo{Name: "Www.Example.", Type: typ}); e.Type != want || e.Name != "www.example" {
+			t.Errorf("type %d: %+v", typ, e)
+		}
+	}
+}
+
+// "leazone cluster witness-key" gives the key of a cluster created in the
+// interface, the same as the interface.
+func TestWitnessKeyCommand(t *testing.T) {
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	db := openDB(t)
+	master, _ := secrets.NewBox(secrets.NewDEK())
+	cfg := &config.Config{}
+	n := &Node{db: db, log: log, cfg: cfg, audit: audit.New(db, "n", log)}
+	n.sys = &sysconf.Manager{DB: db, Master: master, Cfg: cfg, Log: log, Ifaces: func() []netif.Interface {
+		return []netif.Interface{{Name: "eth0", Addresses: []netif.Address{{Prefix: netip.MustParsePrefix("192.168.1.2/24")}}}}
+	}}
+	if r := n.control(ctx, control.Request{Cmd: "witness-key"}); r.OK || !strings.Contains(r.Message, "pas dans un cluster") {
+		t.Fatalf("single node: %+v", r)
+	}
+	cred, err := n.sys.CreateCluster(ctx, sysconf.ClusterRequest{NodeName: "dns1", Address: "192.168.1.2", Peer: "192.168.1.3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := n.control(ctx, control.Request{Cmd: "witness-key"}); !r.OK || r.Message != cred.WitnessKey {
+		t.Fatalf("witness key: %+v", r)
+	}
+	var logged int
+	db.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = 'cluster.credentials.show'`).Scan(&logged)
+	if logged != 1 {
+		t.Fatal("not in the audit log")
 	}
 }

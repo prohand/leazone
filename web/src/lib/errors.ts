@@ -63,6 +63,15 @@ export function fieldError(err: unknown, field: string): string | undefined {
   return undefined
 }
 
+/**
+ * Error of a field of a list item ("channels.2.url"). The server names an item by its place in what was sent (`sent`:
+ * the local keys, in that order): the list may have changed since.
+ */
+export function itemFieldError(err: unknown, list: string, sent: string[], key: string, field: string): string | undefined {
+  const i = sent.indexOf(key)
+  return i < 0 ? undefined : fieldError(err, `${list}.${i}.${field}`)
+}
+
 export function toastError(err: unknown, title?: string) {
   // Already reported by a global handler (e.g. read-only cluster node).
   if (err instanceof ApiError && err.notified) return

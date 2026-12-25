@@ -33,6 +33,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
@@ -166,6 +167,18 @@ func WitnessCA(witnessKey string) (*CA, error) {
 		return nil, err
 	}
 	return newCA(seed, "Leazone witness CA")
+}
+
+// WitnessCluster identifies the cluster of a witness key without revealing it.
+// It is the same for every form of the key of one cluster (WitnessKey,
+// WitnessInstallKey).
+func WitnessCluster(witnessKey string) (string, error) {
+	raw, _, err := parseWitnessKey(witnessKey)
+	if err != nil {
+		return "", err
+	}
+	id, err := hkdf.Key(sha256.New, raw, []byte("leazone-witness"), "cluster-id", 8)
+	return hex.EncodeToString(id), err
 }
 
 // WitnessServer is the TLS configuration of the witness. protected: its key

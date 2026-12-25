@@ -109,7 +109,14 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 		out.Host = host("host", d.Host)
 	case "MX":
 		out.Preference = d.Preference
-		out.Exchange = host("exchange", d.Exchange)
+		if strings.TrimSpace(d.Exchange) == "." { // RFC 7505: the domain gets no mail
+			out.Exchange = "."
+			if d.Preference != 0 {
+				errs["data.preference"] = "0 obligatoire avec le serveur « . »"
+			}
+		} else {
+			out.Exchange = host("exchange", d.Exchange)
+		}
 	case "TXT":
 		if d.Text == "" {
 			errs["data.text"] = "texte obligatoire"
@@ -336,9 +343,14 @@ func (old sibling) conflict(typ, data, view string) error {
 		return ErrConflict{"il ne peut y avoir qu'un seul CNAME pour un nom"}
 	case old.view == view && old.typ == typ && old.data == data:
 		return ErrConflict{"cet enregistrement existe déjà"}
+	case old.typ == "MX" && typ == "MX" && (old.data == nullMX || data == nullMX):
+		return ErrConflict{"un MX « . » (aucun courrier) doit être le seul MX de son nom"}
 	}
 	return nil
 }
+
+// nullMX is the stored data of a MX that says "no mail here" (RFC 7505).
+const nullMX = `{"exchange":"."}`
 
 // checkConsistency checks a record against the others of its name in the
 // database.
@@ -1093,6 +1105,13 @@ func SOARecord(z *Zone) *dns.SOA {
 		Expire:  z.SOA.Expire,
 		Minttl:  z.SOA.Minimum,
 	}
+}
+
+// DefaultNS is the NS record of a zone that has none at its name: the primary
+// server of its SOA. A zone must have one (RFC 1035 §5.2), or the servers that
+// copy it refuse it.
+func DefaultNS(z *Zone) *dns.NS {
+	return &dns.NS{Hdr: dns.RR_Header{Name: dns.Fqdn(z.Name), Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: z.TTL}, Ns: z.SOA.PrimaryNS}
 }
 
 // AllRecords returns every record grouped by zone id, without FQDN and Value:

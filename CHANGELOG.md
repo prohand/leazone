@@ -1,5 +1,84 @@
 # Changements
 
+## 1.9.1
+
+Version de corrections : 45 points trouvés par une relecture de tout le code. La base ne change pas de version.
+**En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- **Réservations DHCP** : une réservation sur une adresse de Leazone (un des nœuds ou l'IP virtuelle) n'est plus donnée. Changez
+  son adresse. Le journal du serveur affiche un avertissement quand l'appareil la demande.
+- **Témoin par ping** : donnez plusieurs IP qui répondent toujours. Un primaire qui ne voit plus ni l'autre nœud ni aucune
+  de ces IP rend maintenant son rôle et l'IP virtuelle.
+- **Redirecteur DoH dont l'URL contient une IP** : si vous aviez changé cette IP, ouvrez le redirecteur et enregistrez-le, pour
+  qu'il utilise la nouvelle.
+- **Étendues importées de Technitium** : vérifiez leurs serveurs DNS. L'import pouvait garder l'adresse de l'ancien serveur.
+
+### Ce qui change pour vous
+
+- **DNS**
+  - Une zone sans enregistrement NS donne le *Serveur principal* de son SOA. Les autres serveurs acceptent alors de la copier.
+  - Mode récursif : un alias public qui mène à une zone locale ou au domaine d'un redirecteur conditionnel y est suivi.
+  - Les TTL minimum et maximum s'appliquent dès la première réponse.
+  - L'interface avertit quand un redirecteur conditionnel n'est pas utilisé, parce qu'une zone locale répond à sa place.
+- **DHCP**
+  - Le nom d'un appareil qui change de VLAN le suit, si son ancienne adresse ne répond plus. Derrière un relais et en IPv6, il
+    reste à l'ancien bail jusqu'à sa fin.
+  - Import CSV des réservations : une colonne absente du fichier laisse la valeur enregistrée, une case vide l'efface.
+  - Un domaine DNS laissé vide suit le domaine de l'étendue.
+- **Connexion**
+  - Le nombre d'échecs retenu pour une adresse IP baisse avec le temps : quelques fautes de frappe par jour derrière une
+    adresse partagée ne la bloquent plus.
+  - Sur un autre port que celui de l'adresse publique, la page dit pourquoi les passkeys ne marchent pas.
+- **Cluster**
+  - Témoin par ping : si les deux nœuds se voient, un primaire est élu même quand les IP à pinguer ne répondent pas.
+  - `leazone cluster witness-key` marche aussi pour un cluster créé dans l'interface.
+- **Import Technitium** : chaque enregistrement non repris est listé avec la raison.
+
+### Sécurité
+
+- « Passkey seulement » et la liste des proxies de confiance sont refusés s'ils vous enferment dehors.
+- Clés TSIG : une clé limitée à une zone supprimée reste modifiable, et la zone supprimée ne donne aucun droit.
+- Mode récursif : un nom privé n'est plus demandé à Internet quand un alias public y mène.
+- Témoin : après un disque plein, il refuse toujours un nœud en retard, tant qu'il n'est pas redémarré.
+
+### Corrections
+
+- **Cluster**
+  - Un témoin qui ne peut plus écrire (disque plein) ne fait plus perdre son rôle au primaire. La page *Cluster* et l'alerte
+    donnent la raison.
+  - Le retour automatique au primaire d'origine a lieu même si la configuration change souvent.
+  - Un témoin réinstallé avec la clé d'un nouveau cluster repart de zéro.
+  - Toutes les formes d'adresse IPv6 du témoin sont acceptées dans le formulaire.
+- **DNS**
+  - DNSSEC : des réponses correctes ne sont plus refusées (zones en opt-out, alias placé après sa cible, nom `*`, type RRSIG).
+  - Un redirecteur ancien, sans EDNS, est utilisé au lieu de donner une erreur.
+  - Zones secondaires : les noms avec un point dans une étiquette ont une réponse.
+  - Une réponse trop grande donne une erreur tout de suite, au lieu de faire attendre le client.
+  - Un MX vide (`0 .`) est accepté.
+  - Blocage : une liste dont vous corrigez l'adresse est téléchargée tout de suite.
+- **DHCP**
+  - Une zone supprimée puis recréée, rétablie ou restaurée retrouve les noms des baux en cours.
+  - Le port du switch et le relais restent affichés après un renouvellement.
+  - Une adresse réservée trouvée occupée est mise de côté 5 minutes, au lieu d'une heure.
+  - La fiche d'un client ouverte par son adresse IP montre le bon appareil.
+  - Un export de réservations importé de nouveau ne change rien.
+  - Une étendue dont la suppression échoue garde ses noms DNS.
+- **Sauvegardes**
+  - Une restauration réussit même si un compte avec double authentification a été créé depuis.
+  - Après une restauration, les serveurs secondaires prennent bien le contenu restauré.
+  - Un disque plein ou un arrêt ne laisse plus de fichier incomplet. Une sauvegarde datée du futur ne bloque plus les envois.
+- **Journaux, statistiques et alertes**
+  - *Vider les journaux* efface aussi les dernières entrées, pas encore écrites.
+  - Les jours sont exacts autour du changement d'heure.
+  - Un type DNS sans nom est noté `TYPEnnn`.
+  - Le dernier message de bascule donne toujours le rôle réel du nœud.
+  - Un message trop long pour Discord ou ntfy est coupé, au lieu d'être refusé.
+  - Alerte « Nouvel appareil » : seuls les messages envoyés comptent dans la limite.
+- **Let's Encrypt** : une demande de plusieurs noms chez un fournisseur lent peut aller au bout.
+- **Interface** : une erreur de chargement (journal DNS en direct, carte DHCPv6) est affichée.
+
 ## 1.9.0
 
 Suite de la version de sécurité 1.8.0 : elle termine les corrections que celle-ci ne faisait qu'en partie. La base change de

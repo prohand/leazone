@@ -19,8 +19,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { fieldError, toastError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
-
-type WitnessKind = "none" | "container" | "ping"
+import { hostPort } from "@/lib/net"
+import { witnessOf, witnessValue, type WitnessKind } from "@/lib/witness"
 
 type Form = {
   nodeName: string
@@ -32,29 +32,12 @@ type Form = {
   preferredRole: "primary" | "secondary"
 }
 
-function witnessOf(w: string): { kind: WitnessKind; ip: string } {
-  if (w.startsWith("ping:")) return { kind: "ping", ip: w.slice(5).split(",").join(", ") }
-  if (w.startsWith("https://")) {
-    try {
-      const u = new URL(w)
-      return { kind: "container", ip: u.port && u.port !== "7443" ? `${u.hostname}:${u.port}` : u.hostname.replace(/^\[|\]$/g, "") }
-    } catch {
-      return { kind: "container", ip: "" }
-    }
-  }
-  return { kind: "none", ip: "" }
-}
-
 function toRequest(f: Form): ClusterSetupRequest {
-  let witness = ""
-  const ip = f.witnessIp.trim()
-  if (f.witnessKind === "ping") witness = `ping:${ip.split(/[\s,;]+/).filter(Boolean).join(",")}`
-  if (f.witnessKind === "container") witness = ip.includes(":") && !ip.includes("::") ? `https://${ip}` : ip
   return {
     nodeName: f.nodeName.trim(),
     address: f.address,
     peer: f.peer.trim(),
-    witness,
+    witness: witnessValue(f.witnessKind, f.witnessIp),
     vip: f.vip.trim(),
     preferredRole: f.preferredRole,
   }
@@ -478,11 +461,11 @@ export function ClusterSetupCard() {
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
               <dt className="text-muted-foreground">{t("Ce serveur")}</dt>
               <dd className="font-mono">
-                {s.address}:{s.port}
+                {hostPort(s.address, s.port)}
               </dd>
               <dt className="text-muted-foreground">{t("Autre serveur")}</dt>
               <dd className="font-mono">
-                {s.peer}:{s.port}
+                {hostPort(s.peer, s.port)}
               </dd>
               <dt className="text-muted-foreground">{t("Témoin")}</dt>
               <dd className="font-mono">{s.witness || t("aucun")}</dd>

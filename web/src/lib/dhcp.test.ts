@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Lease } from "@/api/types"
-import { checkOptionValue, countLabel, formatPercent, intToIp, ipToInt, leaseMatches, normalizeMac, parseNet4, suggestRange } from "./dhcp"
+import { checkOptionValue, countLabel, formatPercent, intToIp, ipToInt, leaseMatches, normalizeClientId, normalizeMac, ownDdnsDomain, parseNet4, suggestRange, withFreeIp } from "./dhcp"
 import { formatLatency } from "./dns"
 
 describe("DHCP", () => {
@@ -23,7 +23,28 @@ describe("DHCP", () => {
   it("MAC", () => {
     expect(normalizeMac("AA-BB-CC-DD-EE-FF")).toBe("aa:bb:cc:dd:ee:ff")
     expect(normalizeMac("aabb.ccdd.eeff")).toBe("aa:bb:cc:dd:ee:ff")
+    expect(normalizeMac("AABBCCDDEEFF")).toBe("aa:bb:cc:dd:ee:ff")
     expect(normalizeMac("aa:bb:cc")).toBeNull()
+    for (const ip of ["192.168.178.123", "fe80::aabb:ccdd", "fd00::1234:5678"]) expect(normalizeMac(ip), ip).toBeNull()
+  })
+  it("identifiant client : mêmes règles que dhcpconf.NormalizeHex", () => {
+    for (const v of ["01:AA:bb", "01-aa-bb", "01 aa bb", " 01aabb "]) expect(normalizeClientId(v), v).toBe("01:aa:bb")
+    expect(normalizeClientId("01")).toBe("01")
+    expect(normalizeClientId("ab".repeat(255))).not.toBeNull()
+    for (const v of ["", "1", "0g", ":", "ab".repeat(256)]) expect(normalizeClientId(v), v).toBeNull()
+  })
+  it("prochaine IP libre : une réponse en retard ne va pas dans une autre étendue", () => {
+    const f = { scopeId: "a", ip: "10.0.0.9", hostname: "nas" }
+    expect(withFreeIp(f, "a", "10.0.0.20")).toEqual({ ...f, ip: "10.0.0.20" })
+    expect(withFreeIp(f, "b", "10.1.0.20")).toBe(f)
+    expect(withFreeIp(f, "a", undefined)).toBe(f)
+  })
+  it("domaine DNS d'une étendue : vide quand il suit celui de l'étendue", () => {
+    expect(ownDdnsDomain({ domain: "maison.lan", ddnsDomain: "maison.lan" })).toBe("")
+    expect(ownDdnsDomain({ domain: "Maison.lan", ddnsDomain: "maison.lan" })).toBe("")
+    expect(ownDdnsDomain({ domain: "maison.lan", ddnsDomain: "invites.lan" })).toBe("invites.lan")
+    expect(ownDdnsDomain({ domain: "", ddnsDomain: "invites.lan" })).toBe("invites.lan")
+    expect(ownDdnsDomain({})).toBe("")
   })
 })
 

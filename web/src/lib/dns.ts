@@ -88,6 +88,37 @@ export function forwarderTarget(f: ForwarderConfig): string {
   return `${addr}:${port}`
 }
 
+const bareName = (v: string) => v.trim().toLowerCase().replace(/\.$/, "")
+
+/** Reports whether `name` is `domain` or below it. */
+export function inDomain(name: string, domain: string): boolean {
+  const n = bareName(name)
+  const d = bareName(domain)
+  return d !== "" && (n === d || n.endsWith("." + d))
+}
+
+/** The local zone that answers for a domain: the longest one that contains it. */
+export function localZoneOf<Z extends { name?: string }>(domain: string, zones: Z[]): Z | undefined {
+  return zones
+    .filter((z) => inDomain(domain, z.name ?? ""))
+    .sort((a, b) => bareName(b.name ?? "").length - bareName(a.name ?? "").length)[0]
+}
+
+/**
+ * Reports whether a local zone gives a domain away: a NS record on the domain,
+ * or above it, below the top of the zone. `names` are the owners of its NS records.
+ */
+export function delegatedIn(domain: string, zone: string, names: string[]): boolean {
+  return names.some((n) => bareName(n) !== bareName(zone) && inDomain(n, zone) && inDomain(domain, n))
+}
+
+/** Name of a domain relative to its zone: "ad" for ad.maison.lan in maison.lan. */
+export function relativeName(domain: string, zone: string): string {
+  const d = bareName(domain)
+  const z = bareName(zone)
+  return d === z ? "@" : inDomain(d, z) ? d.slice(0, -z.length - 1) : d
+}
+
 export function formatLatency(ms: number | undefined | null): string {
   if (ms === undefined || ms === null || !Number.isFinite(ms)) return ""
   return ms < 10 ? `${ms.toLocaleString(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ms` : `${Math.round(ms)} ms`

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
@@ -340,5 +342,31 @@ func TestNtfy(t *testing.T) {
 	s.Wait()
 	if body["priority"] != 5.0 || !strings.Contains(body["message"].(string), "injoignable") {
 		t.Fatalf("critical: %+v", body)
+	}
+}
+
+// A long message is cut to what the receiver accepts, at a whole character,
+// and still names the node; the full text stays in the other fields.
+func TestLongMessageCut(t *testing.T) {
+	s := newService(t)
+	h := newHook(t)
+	text := strings.Repeat("é😀", 1500)
+	m := Message{Title: "Titre", Text: text, Node: "dns1"}
+	if err := s.sendWebhook(t.Context(), ChannelFields{URL: h.srv.URL}, "", m); err != nil {
+		t.Fatal(err)
+	}
+	b := h.got()[0]
+	if n := len(utf16.Encode([]rune(b.Content))); n > 2000 || n < 1990 || !utf8.ValidString(b.Content) ||
+		!strings.HasPrefix(b.Content, "Titre\né😀") || !strings.HasSuffix(b.Content, "…\n(dns1)") || strings.Contains(b.Content, "\ufffd") {
+		t.Fatalf("content of %d characters: %q", n, b.Content)
+	}
+	if b.Text != text || !strings.Contains(b.Summary, text) {
+		t.Fatal("other fields cut")
+	}
+	if got := fit("", text, "\n(dns1)", maxNtfy, byteLen); len(got) > maxNtfy || len(got) < maxNtfy-10 || !utf8.ValidString(got) {
+		t.Fatalf("ntfy: %d bytes", len(got))
+	}
+	if got := fit("a", "b", "c", 3, byteLen); got != "abc" {
+		t.Fatalf("short text: %q", got)
 	}
 }

@@ -4,7 +4,7 @@ import { toast } from "sonner"
 import { api } from "@/api/client"
 import { dhcp6Query, interfacesQuery, qk } from "@/api/queries"
 import type { Dhcp6Settings } from "@/api/types"
-import { Field } from "@/components/form-field"
+import { Field, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { StatusDot } from "@/components/status-dot"
 import { Button } from "@/components/ui/button"
@@ -71,6 +71,17 @@ export function Dhcp6Card() {
     },
   })
 
+  if (view.isLoadingError)
+    return (
+      <Card className="mt-6" data-testid="dhcp6-card">
+        <CardHeader>
+          <CardTitle>IPv6 (DHCPv6)</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <LoadError error={view.error} onRetry={() => void view.refetch()} retrying={view.isFetching} />
+        </CardContent>
+      </Card>
+    )
   if (!form || !view.data) return null
   const st = view.data.status
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(view.data.settings))

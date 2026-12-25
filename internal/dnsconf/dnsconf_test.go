@@ -150,6 +150,13 @@ func TestForwarderValidationAndOrder(t *testing.T) {
 	if err != nil || f.Port != 443 || f.Address != "1.1.1.1" {
 		t.Fatalf("%+v %v", f, err)
 	}
+	// The IP of the URL wins over an address left from an older URL.
+	for url, want := range map[string]string{"https://1.1.1.1/dns-query": "1.1.1.1", "https://[2606:4700:4700::1111]/dns-query": "2606:4700:4700::1111",
+		"https://dns.quad9.net/dns-query": "9.9.9.9"} {
+		if f, err := ValidateForwarder(ForwarderInput{Protocol: "doh", DoHURL: url, Address: "9.9.9.9"}); err != nil || f.Address != want {
+			t.Errorf("%s: %q %v, want %s", url, f.Address, err, want)
+		}
+	}
 	a, _ := s.CreateForwarder(ctx, ForwarderInput{Protocol: "udp", Address: "192.168.1.1"})
 	b, _ := s.CreateForwarder(ctx, ForwarderInput{Protocol: "dot", Address: "9.9.9.9", TLSServerName: "dns.quad9.net"})
 	c, _ := s.CreateForwarder(ctx, ForwarderInput{Protocol: "tcp", Address: "10.0.0.53", Domain: "corp.local"})

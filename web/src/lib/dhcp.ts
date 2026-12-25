@@ -174,11 +174,35 @@ export function reservedOptionMessage(code: number): string | undefined {
   return why ? t("L'option {code} est gérée par Leazone : {why}.", { code, why }) : undefined
 }
 
-/** "aa-bb-cc-dd-ee-ff", "AABBCCDDEEFF"... -> "aa:bb:cc:dd:ee:ff"; null when not a MAC. */
+/**
+ * "aa-bb-cc-dd-ee-ff", "aabb.ccdd.eeff", "AABBCCDDEEFF"... -> "aa:bb:cc:dd:ee:ff"; null when not a MAC.
+ * The digits must go in pairs: 192.168.178.123 and fd00::1234:5678 also have 12 of them.
+ */
 export function normalizeMac(v: string): string | null {
-  const hex = v.trim().replace(/[:\-.\s]/g, "").toLowerCase()
-  if (!/^[0-9a-f]{12}$/.test(hex)) return null
+  const s = v.trim().toLowerCase()
+  if (!/^[0-9a-f]{2}([:\-.\s]?[0-9a-f]{2}){5}$/.test(s)) return null
+  return s.replace(/[^0-9a-f]/g, "").match(/../g)!.join(":")
+}
+
+/** Client identifier (option 61), as dhcpconf.NormalizeHex: 1 to 255 bytes, separators ":", "-", space or none; null when not one. */
+export function normalizeClientId(v: string): string | null {
+  const hex = v.trim().replace(/[: -]/g, "").toLowerCase()
+  if (!/^([0-9a-f]{2}){1,255}$/.test(hex)) return null
   return hex.match(/../g)!.join(":")
+}
+
+/** Answer of "next free IP" for the scope `asked`: ignored when the form is on another scope since. */
+export function withFreeIp<F extends { scopeId: string; ip: string }>(form: F, asked: string, ip: string | null | undefined): F {
+  return ip && form.scopeId === asked ? { ...form, ip } : form
+}
+
+/**
+ * DNS registration domain shown in a scope form: empty when it is the scope's own domain. The server stores that domain
+ * when the field is empty; shown as typed, it would stay behind when the scope domain changes.
+ */
+export function ownDdnsDomain(s: { domain?: string; ddnsDomain?: string }): string {
+  const d = s.ddnsDomain ?? ""
+  return d.toLowerCase() === (s.domain ?? "").toLowerCase() ? "" : d
 }
 
 /** Scope -> body for PUT (drops read-only fields). */

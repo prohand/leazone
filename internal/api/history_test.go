@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"net"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 
 	"github.com/prohand/leazone/internal/auth"
 )
@@ -248,4 +251,40 @@ func TestHistorySettingsAndRestore(t *testing.T) {
 		t.Fatalf("history after the restore: %+v", list)
 	}
 	c.expect("POST", "/api/v1/history/"+zone+"/undo", map[string]any{}, 409, TConflict)
+}
+
+// A zone comes back with the names of the DHCP clients, which are not in the
+// history: they only renew their lease meanwhile.
+func TestUndoZoneDeletionDHCPNames(t *testing.T) {
+	h := newHarness(t, nil)
+	addVLANIface(h)
+	c := adminClient(t, h)
+	if s := c.do("POST", "/api/v1/dhcp/scopes", map[string]any{"name": "20", "network": "10.20.0.0/24", "rangeStart": "10.20.0.100",
+		"rangeEnd": "10.20.0.199", "interface": "eth0.20", "ddnsDomain": "invites.lan"}, nil); s != 201 {
+		t.Fatalf("scope: %d", s)
+	}
+	if s := c.do("PATCH", "/api/v1/interfaces/eth0.20", map[string]any{"dhcpEnabled": true}, nil); s != 200 {
+		t.Fatalf("interface: %d", s)
+	}
+	ip := lease(t, h, net.HardwareAddr{2, 0, 0, 0, 0, 1}, "tablette").String()
+	waitLookup(t, c, "tablette.invites.lan", "A", ip)
+	for _, name := range []string{"invites.lan", "0.20.10.in-addr.arpa"} {
+		var zones struct{ Items []struct{ ID, Name string } }
+		c.do("GET", "/api/v1/dns/zones", nil, &zones)
+		for _, z := range zones.Items {
+			if z.Name != name {
+				continue
+			}
+			if s := c.do("DELETE", "/api/v1/dns/zones/"+z.ID, nil, nil); s != 204 {
+				t.Fatalf("delete %s: %d", name, s)
+			}
+			id := c.header.Get(HistoryHeader)
+			if s := c.do("POST", "/api/v1/history/"+id+"/undo", map[string]any{}, nil); s != 200 {
+				t.Fatalf("undo %s: %d", name, s)
+			}
+		}
+		waitLookup(t, c, "tablette.invites.lan", "A", ip)
+		ptr, _ := dns.ReverseAddr(ip)
+		waitLookup(t, c, ptr, "PTR", "tablette.invites.lan.")
+	}
 }

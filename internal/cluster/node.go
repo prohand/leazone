@@ -174,6 +174,19 @@ type Node struct {
 	handingOff  bool
 	frozen      string // non-empty: config writes blocked (mixed versions)
 	inSyncSince time.Time
+	// lagSeq: position of this node at lagSince, that the original primary has
+	// not reached yet since then (see maybeFailback).
+	lagSeq   uint64
+	lagSince time.Time
+	// pingSeen: a ping witness answered since this node became primary.
+	// Before that, no answer says nothing about the network of the node (no
+	// NET_RAW right, address down, role taken by hand because of it).
+	pingSeen bool
+	pingMiss int // pings without an answer in a row
+	// pingLost: this node saw itself isolated, or could not tell. pingBack:
+	// a ping answered again since then.
+	pingLost    bool
+	pingBack    time.Time
 	forceResync bool
 	blocked     string // last reason the node could not promote
 	lastApplied time.Time
@@ -205,6 +218,7 @@ type witnessState struct {
 	reachable bool
 	lastOK    time.Time // last successful renew (we sent it at this time)
 	lastErr   string
+	refusal   string // it answers, but does not extend our lease (see witnessCall)
 	state     proto.WitnessState
 	protected *bool // proto.LeaseResponse.Protected; nil: no answer yet
 }
@@ -662,6 +676,10 @@ func (n *Node) peerSeenWithin(d time.Duration) bool {
 // plus one interval for the rest of the round.
 func (n *Node) leaseMargin() time.Duration { return 3 * n.interval() }
 
+// isolatedAfter is how long a primary with a ping witness hears nobody before
+// it steps aside: before the other node takes the role (see asFollower).
+func (n *Node) isolatedAfter() time.Duration { return n.deadAfter() + 2*n.interval() }
+
 func (n *Node) decide(ctx context.Context) {
 	n.mu.Lock()
 	role := n.role
@@ -715,6 +733,10 @@ func (n *Node) asFollower(ctx context.Context) {
 			n.epoch = p.status.Epoch
 		}
 		n.lastPrimary = time.Now()
+		n.pingLost = false
+		// A secondary does not ask the witness anything: what it answered
+		// during the last election is over.
+		n.witness.lastErr, n.witness.refusal = "", ""
 		n.mu.Unlock()
 		return
 	}
@@ -800,7 +822,30 @@ func (n *Node) asFollower(ctx context.Context) {
 		if ok {
 			n.witness.lastOK = time.Now()
 		}
+		// Back after a cut, a ping may answer before the first heartbeat of
+		// the other node, maybe primary by now: let it be heard first.
+		settling := false
+		switch {
+		case !ok:
+			n.pingLost, n.pingBack = true, time.Time{}
+		case n.pingLost && n.pingBack.IsZero():
+			n.pingBack = time.Now()
+			settling = true
+		case n.pingLost:
+			settling = time.Since(n.pingBack) < n.isolatedAfter()
+			n.pingLost = settling
+		}
 		n.mu.Unlock()
+		// The other node is there and does not claim the role: neither is cut
+		// from the network, whatever happens to the pinged addresses. One of
+		// them only takes it: the one ahead (checked above), else the preferred.
+		if peerUp != nil && (n.d.Config.PreferredRole == "primary" || myEpoch > peerEpoch || mySeq > peerSeq) {
+			ok, settling = true, false
+		}
+		if settling {
+			n.setRole(proto.RoleIsolated)
+			return
+		}
 		if !ok {
 			n.setRole(proto.RoleIsolated)
 			n.noteBlocked("aucune IP témoin ne répond (" + strings.TrimPrefix(n.d.Config.Witness, "ping:") + ") : ce nœud est peut-être isolé")
@@ -918,6 +963,7 @@ func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) e
 	n.mu.Lock()
 	n.role, n.epoch, n.primaryID, n.primaryURL = proto.RolePrimary, epoch, n.d.NodeID, n.d.Config.PublicURL
 	n.inSyncSince, n.blocked = time.Time{}, ""
+	n.pingSeen, n.pingMiss, n.pingLost = false, 0, false
 	n.forceResync = false // asked as a secondary: must not fire at a later step-down
 	// The witness just confirmed the peer is gone: serve all DHCP clients.
 	n.partnerDown = n.witnessM == "container" && n.anyAlivePeer() == nil
@@ -1007,7 +1053,11 @@ func (n *Node) asPrimary(ctx context.Context) {
 		case err == nil:
 			n.witness.reachable, n.witness.lastErr = true, resp.Reason
 			n.mu.Unlock()
-			n.becomeSecondary(ctx, "le témoin a donné le rôle à un autre nœud")
+			reason := "le témoin a donné le rôle à un autre nœud"
+			if resp.PrimaryID == "" || resp.PrimaryID == n.d.NodeID {
+				reason = "le témoin ne reconnaît plus le mandat de ce nœud : " + resp.Reason
+			}
+			n.becomeSecondary(ctx, reason)
 			return
 		default:
 			n.witness.reachable, n.witness.lastErr = false, err.Error()
@@ -1015,9 +1065,14 @@ func (n *Node) asPrimary(ctx context.Context) {
 			// margin covering the time until the next check.
 			witnessOK = time.Since(n.witness.lastOK) < n.leaseDur()-n.leaseMargin()
 		}
+		refusal := n.witness.refusal
 		n.mu.Unlock()
 		if peerUp == nil && !witnessOK {
-			n.becomeSecondary(ctx, "plus de quorum (ni l'autre nœud ni le témoin)")
+			reason := "plus de quorum (ni l'autre nœud ni le témoin)"
+			if refusal != "" {
+				reason = "plus de quorum (l'autre nœud ne répond pas, le témoin ne confirme plus le rôle : " + refusal + ")"
+			}
+			n.becomeSecondary(ctx, reason)
 			n.setRole(proto.RoleIsolated)
 			return
 		}
@@ -1026,9 +1081,25 @@ func (n *Node) asPrimary(ctx context.Context) {
 		n.mu.Lock()
 		n.witness.reachable = ok
 		if ok {
-			n.witness.lastOK = time.Now()
+			n.witness.lastOK, n.pingSeen, n.pingMiss = time.Now(), true, 0
+		} else {
+			n.pingMiss++
+		}
+		// Neither the other node nor any pinged address, for as long as it
+		// takes to call the other node dead plus two rounds: this node is the
+		// one that is cut. Three pings at least: a late round (host paused)
+		// or a lost ping proves nothing.
+		isolated := len(n.peers) > 0 && n.pingSeen && n.pingMiss >= 3 &&
+			!n.peerSeenWithin(n.isolatedAfter()) && time.Since(n.witness.lastOK) > n.isolatedAfter()
+		if isolated {
+			n.pingLost, n.pingBack = true, time.Time{}
 		}
 		n.mu.Unlock()
+		if isolated {
+			n.becomeSecondary(ctx, "ce nœud est isolé (ni l'autre nœud ni aucune IP témoin ne répond)")
+			n.setRole(proto.RoleIsolated)
+			return
+		}
 	}
 	n.mu.Lock()
 	// Partner down: only when the witness confirms we hold the lease.
@@ -1048,8 +1119,7 @@ func (n *Node) maybeFailback(ctx context.Context, mySeq uint64) {
 	var target *peer
 	for _, p := range n.peers {
 		st := p.status
-		if p.alive(n.deadAfter()) && p.compat.config && st.Preferred == "primary" && st.Role == proto.RoleSecondary &&
-			st.Seq == mySeq && st.ConfigHash == myHash {
+		if p.alive(n.deadAfter()) && p.compat.config && st.Preferred == "primary" && st.Role == proto.RoleSecondary {
 			target = p
 		}
 	}
@@ -1058,12 +1128,29 @@ func (n *Node) maybeFailback(ctx context.Context, mySeq uint64) {
 		n.mu.Unlock()
 		return
 	}
-	if n.inSyncSince.IsZero() {
-		n.inSyncSince = time.Now()
-		n.log().Info("original primary is back and in sync", "node", target.status.Name)
+	now, st := time.Now(), target.status
+	same := st.Seq == mySeq && st.ConfigHash == myHash
+	switch {
+	case same:
+		if n.inSyncSince.IsZero() {
+			n.inSyncSince = now
+			n.log().Info("original primary is back and in sync", "node", st.Name)
+		}
+		n.lagSeq, n.lagSince = mySeq, now
+	case n.inSyncSince.IsZero():
+	case st.Seq != mySeq && min(st.Seq, target.acked) >= n.lagSeq:
+		// Its last heartbeat is older than our last change: it still follows,
+		// or a configuration that changes often would never let the original
+		// primary take its role back.
+		n.lagSeq, n.lagSince = mySeq, now
+	case now.Sub(n.lagSince) > n.deadAfter()+2*n.interval():
+		n.inSyncSince = time.Time{} // really behind, or another content
 	}
 	s := n.Settings()
-	ready := s.FailbackMode == "auto" && time.Since(n.inSyncSince) >= time.Duration(s.FailbackDelaySec)*time.Second
+	// The handoff refuses the config writes until the target has every
+	// change: start it only when it already does.
+	ready := s.FailbackMode == "auto" && !n.inSyncSince.IsZero() && (same || st.Seq != mySeq && target.acked >= mySeq) &&
+		now.Sub(n.inSyncSince) >= time.Duration(s.FailbackDelaySec)*time.Second
 	n.mu.Unlock()
 	if ready {
 		// The witness lease is not renewed meanwhile: give up in time.

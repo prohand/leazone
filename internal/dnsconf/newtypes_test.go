@@ -133,3 +133,44 @@ func TestNewTypesValidation(t *testing.T) {
 		}
 	}
 }
+
+// A MX "0 ." says that the name gets no mail (RFC 7505): accepted, alone, and
+// kept by an export and an import.
+func TestNullMX(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	z, err := s.CreateZone(ctx, ZoneInput{Name: "example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mx := func(name string, pref uint16, host string) RecordInput {
+		return RecordInput{Name: name, Type: "MX", Data: RecordData{Preference: pref, Exchange: host}}
+	}
+	if _, err := s.CreateRecord(ctx, z.ID, mx("@", 10, ".")); err == nil {
+		t.Error("null MX with a preference accepted")
+	}
+	r, err := s.CreateRecord(ctx, z.ID, mx("@", 0, "."))
+	if err != nil || r.Value != "0 ." {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := s.UpdateRecord(ctx, z.ID, r.ID, mx("@", 0, ".")); err != nil {
+		t.Errorf("same value saved again: %v", err)
+	}
+	if _, err := s.CreateRecord(ctx, z.ID, mx("@", 10, "mail")); err == nil {
+		t.Error("another MX accepted next to a null MX")
+	}
+	if _, err := s.CreateRecord(ctx, z.ID, mx("sub", 10, "mail")); err != nil {
+		t.Error(err)
+	}
+	if _, err := s.CreateRecord(ctx, z.ID, mx("sub", 0, ".")); err == nil {
+		t.Error("null MX accepted next to another MX")
+	}
+	text, err := s.Export(ctx, z.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Import(ctx, z.ID, text, true)
+	if err != nil || res.Imported != 2 || len(res.Errors) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}

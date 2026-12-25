@@ -215,3 +215,106 @@ func TestMonitorShortLivedCertificate(t *testing.T) {
 		t.Fatalf("not reported: %v", got)
 	}
 }
+
+// The last role message always gives the real role, however fast it changes,
+// and a node that goes back and forth does not flood.
+func TestRoleBackAndForth(t *testing.T) {
+	s, h, now, m := monitored(t)
+	ctx := context.Background()
+	titles := func() []string {
+		s.Wait()
+		var out []string
+		for _, b := range h.got() {
+			out = append(out, b.Title)
+		}
+		return out
+	}
+	const up, down = "dns1 est maintenant primaire", "dns1 n'est plus primaire"
+	change := func(primary bool) {
+		action := "cluster.stepdown"
+		if primary {
+			action = "cluster.primary"
+		}
+		s.ClusterEvent(ctx, action, map[string]any{"reason": "bascule demandée"})
+		s.Wait()
+	}
+	change(false)
+	*now = now.Add(10 * time.Minute)
+	change(true)
+	if got := titles(); !slices.Equal(got, []string{down, up}) {
+		t.Fatalf("switch and back: %v", got)
+	}
+	// Many changes: nothing more for now, then only the last role.
+	for range 5 {
+		*now = now.Add(time.Minute)
+		change(false)
+		m.Check(ctx)
+		s.Wait()
+		change(true)
+		m.Check(ctx)
+		s.Wait()
+	}
+	change(false)
+	m.Check(ctx)
+	if got := titles(); len(got) != 2 {
+		t.Fatalf("flood: %v", got)
+	}
+	for range 60 {
+		*now = now.Add(time.Minute)
+		m.Check(ctx)
+		s.Wait()
+	}
+	if got := titles(); !slices.Equal(got, []string{down, up, down}) {
+		t.Fatalf("last role: %v", got)
+	}
+	// Back to the role already told: nothing to add.
+	change(true)
+	change(false)
+	*now = now.Add(time.Hour)
+	m.Check(ctx)
+	s.Wait()
+	if got := titles(); len(got) > 5 || got[len(got)-1] != down {
+		t.Fatalf("end: %v", got)
+	}
+}
+
+// Devices seen while nothing is sent about them do not use up the messages of
+// the hour or of the day.
+func TestDeviceQuotaCountsSentOnly(t *testing.T) {
+	s, h, now, m := monitored(t)
+	ctx := context.Background()
+	var fresh []DeviceState
+	m.Src = Sources{NewDevices: func(context.Context) ([]DeviceState, error) { return fresh, nil }}
+	for i := range 40 { // off
+		fresh = []DeviceState{{MAC: fmt.Sprintf("aa:bb:cc:00:00:%02x", i)}}
+		m.Check(ctx)
+		s.Wait()
+		*now = now.Add(time.Minute)
+	}
+	if _, err := s.Save(ctx, Input{Channels: []ChannelInput{webhookInput(h.srv.URL, "", "")}, Events: map[string]bool{EvDevice: true}}); err != nil {
+		t.Fatal(err)
+	}
+	fresh = []DeviceState{{MAC: "02:00:00:00:00:01", Hostname: "intrus"}}
+	m.Check(ctx)
+	s.Wait()
+	if got := h.got(); len(got) != 1 || got[0].Title != "Nouvel appareil : intrus" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A witness that answers but no longer confirms the role: the alert says why.
+func TestMonitorWitnessRefusal(t *testing.T) {
+	s, h, now, m := monitored(t)
+	ctx := context.Background()
+	m.Src = Sources{Cluster: func() ClusterState {
+		return ClusterState{Primary: true, WitnessMode: "container", WitnessRefusal: "témoin : écriture impossible"}
+	}}
+	m.Check(ctx)
+	*now = now.Add(10 * time.Minute)
+	m.Check(ctx)
+	s.Wait()
+	got := h.got()
+	if len(got) != 1 || !strings.Contains(got[0].Text, "écriture impossible") || strings.Contains(got[0].Text, "joindre") {
+		t.Fatalf("alerts: %+v", got)
+	}
+}

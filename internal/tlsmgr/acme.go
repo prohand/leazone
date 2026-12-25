@@ -41,9 +41,11 @@ const (
 	aadACMEAccount = "acme:account"
 	// acmeRetryAfter: delay before an automatic renewal tries again after a failure.
 	acmeRetryAfter = 6 * time.Hour
-	// acmeTimeout bounds a whole request (slow providers wait up to 30 min).
-	acmeTimeout  = 45 * time.Minute
-	maxACMENames = 10
+	// Bounds of a whole request, see acmeTimeout. The longest is the delay of
+	// the automatic retry, so that one never waits for the request before it.
+	acmeMinTimeout = 45 * time.Minute
+	acmeMaxTimeout = acmeRetryAfter
+	maxACMENames   = 10
 	// acmeCleanupTimeout bounds the removal of a challenge record (CSC takes
 	// up to 15 min): without it a stuck provider would block every request.
 	acmeCleanupTimeout = 20 * time.Minute
@@ -58,6 +60,20 @@ const (
 	StepValidation  = "validation"  // Let's Encrypt checks the TXT record
 	StepIssue       = "issue"       // Let's Encrypt signs the certificate
 )
+
+// acmeTimeout bounds a whole request. The names are validated one after the
+// other, each with a record to add, its publication and its removal: a slow
+// provider (CSC) takes up to an hour for each.
+func acmeTimeout(c acmeConfig) time.Duration {
+	p, _ := newProvider(c.Provider, nil, c.Zone, nil, nil)
+	maxWait, _ := waits(c.MaxWait, p)
+	change := 2 * time.Minute
+	if _, slow := p.(interface{ propagationDelay() time.Duration }); slow {
+		change = acmeCleanupTimeout
+	}
+	d := 10*time.Minute + time.Duration(len(c.Names))*(2*change+maxWait)
+	return min(max(d, acmeMinTimeout), acmeMaxTimeout)
+}
 
 // ErrACMEBusy is returned when a request is already running.
 var ErrACMEBusy = errors.New("une demande de certificat Let's Encrypt est déjà en cours")
@@ -355,7 +371,7 @@ func (m *Manager) StartACME(ctx context.Context) error {
 			m.acmeRunning = false
 			m.acmeMu.Unlock()
 		}()
-		jctx, cancel := context.WithTimeout(base, acmeTimeout)
+		jctx, cancel := context.WithTimeout(base, acmeTimeout(c))
 		defer cancel()
 		m.runACME(jctx)
 	}()

@@ -126,7 +126,7 @@ export function ReservationImportDialog({
           <DialogTitle>{t("Importer des réservations")}</DialogTitle>
           <DialogDescription>
             {t(
-              "Fichier CSV avec une ligne d'en-tête. Colonnes : scope (nom de l'étendue) ou network, mac, ip, hostname, description, clientId (facultatif). Séparateur « ; » ou « , ». Astuce : exportez d'abord pour obtenir un modèle.",
+              "Fichier CSV avec une ligne d'en-tête. Colonnes : scope (nom de l'étendue) ou network, mac, ip, hostname, description, clientId (facultatif). Séparateur « ; » ou « , ». Une colonne absente du fichier ne change rien aux réservations existantes. Astuce : exportez d'abord pour obtenir un modèle.",
             )}
           </DialogDescription>
         </DialogHeader>

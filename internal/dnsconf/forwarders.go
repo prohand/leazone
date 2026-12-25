@@ -106,7 +106,12 @@ func ValidateForwarder(in ForwarderInput) (Forwarder, error) {
 			break
 		}
 		host := u.Hostname()
-		if _, err := netip.ParseAddr(host); err != nil && addr == "" {
+		if ip, err := netip.ParseAddr(host); err == nil {
+			// The URL names the server: an address left from an older URL
+			// would send the queries elsewhere.
+			f.Address = ip.Unmap().String()
+			delete(errs, "address")
+		} else if addr == "" {
 			errs["address"] = "indiquez l'IP de démarrage du serveur DoH (Leazone ne peut pas résoudre son nom tout seul)"
 		}
 		if f.Port == 0 {
@@ -114,9 +119,6 @@ func ValidateForwarder(in ForwarderInput) (Forwarder, error) {
 			if p := u.Port(); p != "" {
 				f.Port = atoi(p)
 			}
-		}
-		if f.Address == "" {
-			f.Address = host
 		}
 		if f.TLSServerName == "" {
 			f.TLSServerName = strings.ToLower(host)

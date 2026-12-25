@@ -101,7 +101,7 @@ export const dhcpDialogs: Record<string, string> = {
   "DNS automatique": "Automatic DNS",
   "Les clients reçoivent un nom dans le DNS, ex. : pc-marie.invites.lan.": "Clients get a name in the DNS, e.g. pc-mary.guests.lan.",
   "Enregistrer les clients dans le DNS": "Register clients in the DNS",
-  "Vide : le domaine de l'étendue. La zone est créée si besoin.": "Empty: the domain of the scope. The zone is created if needed.",
+  "Vide : suit le domaine de l'étendue. La zone est créée si besoin.": "Empty: follows the domain of the scope. The zone is created if needed.",
   "Obligatoire. La zone est créée si besoin.": "Required. The zone is created if needed.",
   "Les zones inverses": "The reverse zones",
   "La zone inverse": "The reverse zone",
@@ -228,8 +228,8 @@ export const dhcpDialogs: Record<string, string> = {
   "erreurs": "errors",
   "Fichier trop gros (900 Ko au plus) : découpez-le en plusieurs imports.": "File too large (at most 900 KB): split it into several imports.",
   "Importer des réservations": "Import reservations",
-  "Fichier CSV avec une ligne d'en-tête. Colonnes : scope (nom de l'étendue) ou network, mac, ip, hostname, description, clientId (facultatif). Séparateur « ; » ou « , ». Astuce : exportez d'abord pour obtenir un modèle.":
-    "CSV file with a header row. Columns: scope (name of the scope) or network, mac, ip, hostname, description, clientId (optional). Separator \";\" or \",\". Tip: export first to get a template.",
+  "Fichier CSV avec une ligne d'en-tête. Colonnes : scope (nom de l'étendue) ou network, mac, ip, hostname, description, clientId (facultatif). Séparateur « ; » ou « , ». Une colonne absente du fichier ne change rien aux réservations existantes. Astuce : exportez d'abord pour obtenir un modèle.":
+    "CSV file with a header row. Columns: scope (name of the scope) or network, mac, ip, hostname, description, clientId (optional). Separator \";\" or \",\". A column missing from the file leaves existing reservations unchanged. Tip: export first to get a template.",
   "Contenu": "Content",
   "Vous pouvez aussi coller le contenu ici.": "You can also paste the content here.",
   "Étendue par défaut": "Default scope",

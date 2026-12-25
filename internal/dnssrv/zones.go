@@ -54,6 +54,9 @@ func buildZones(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, sg *si
 				zd.add(rr)
 			}
 		}
+		if len(zd.rrs[zd.name][dns.TypeNS]) == 0 {
+			zd.add(dnsconf.DefaultNS(z))
+		}
 		if sg != nil && len(sg.keys[z.ID]) > 0 {
 			zd.sign(sg.keys[z.ID], sg.nsec[z.ID] != "nsec", sg.now, sg.cache)
 		}
@@ -72,16 +75,11 @@ func (z *zoneData) add(rr dns.RR) {
 	z.rrs[owner][t] = append(z.rrs[owner][t], rr)
 	// Mark the owner and every ancestor up to the apex as existing
 	// (empty non-terminals answer NODATA, not NXDOMAIN).
-	for n := owner; ; {
+	for n := owner; n != "."; n = parentName(n) {
 		z.names[n] = true
 		if n == z.name {
 			break
 		}
-		i := strings.IndexByte(n, '.')
-		if i < 0 || i == len(n)-1 {
-			break
-		}
-		n = n[i+1:]
 	}
 }
 
@@ -90,16 +88,12 @@ func (zs *zoneSet) find(qname string) *zoneData {
 	if zs == nil {
 		return nil
 	}
-	for n := qname; ; {
+	for n := qname; n != "."; n = parentName(n) {
 		if z, ok := zs.zones[n]; ok {
 			return z
 		}
-		i := strings.IndexByte(n, '.')
-		if i < 0 || i == len(n)-1 {
-			return nil
-		}
-		n = n[i+1:]
 	}
+	return nil
 }
 
 // zoneFor returns the zone that answers name/qtype: the longest suffix
@@ -256,24 +250,19 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 }
 
 func (z *zoneData) wildcard(name string) (map[uint16][]dns.RR, bool) {
-	for n := name; n != z.name; {
-		i := strings.IndexByte(n, '.')
-		if i < 0 {
-			return nil, false
-		}
-		parent := n[i+1:]
-		if z.names[parent] || parent == z.name {
-			sets, ok := z.rrs["*."+parent]
+	for n := name; n != z.name && n != "."; {
+		n = parentName(n)
+		if z.names[n] || n == z.name {
+			sets, ok := z.rrs["*."+n]
 			return sets, ok
 		}
-		n = parent
 	}
 	return nil, false
 }
 
 // referral returns a referral when name is at or below a delegation point.
 func (z *zoneData) referral(name string, qtype uint16) *dns.Msg {
-	for n := name; n != z.name; {
+	for n := name; n != z.name && n != "."; n = parentName(n) {
 		// The DS set of a delegation lives in the parent zone.
 		if ns := z.rrs[n][dns.TypeNS]; len(ns) > 0 && !(n == name && qtype == dns.TypeDS) {
 			m := new(dns.Msg)
@@ -287,23 +276,14 @@ func (z *zoneData) referral(name string, qtype uint16) *dns.Msg {
 			}
 			return m
 		}
-		i := strings.IndexByte(n, '.')
-		if i < 0 || i == len(n)-1 {
-			return nil
-		}
-		n = n[i+1:]
 	}
 	return nil
 }
 
 // dname returns the DNAME record of the closest ancestor of name, nil if none.
 func (z *zoneData) dname(name string) *dns.DNAME {
-	for n := name; n != z.name; {
-		i := strings.IndexByte(n, '.')
-		if i < 0 || i == len(n)-1 {
-			return nil
-		}
-		n = n[i+1:]
+	for n := name; n != z.name && n != "."; {
+		n = parentName(n)
 		if l := z.rrs[n][dns.TypeDNAME]; len(l) > 0 {
 			d, _ := l[0].(*dns.DNAME)
 			return d

@@ -22,8 +22,9 @@ import { Switch } from "@/components/ui/switch"
 import { defaultPort, formatLatency, protocolLongLabel } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
-import { isIP, urlHost } from "@/lib/net"
+import { dohIP, isIP, urlHost } from "@/lib/net"
 import { cn } from "@/lib/utils"
+import { LocalZoneNotice } from "./local-zone-notice"
 
 type Form = {
   domain: string
@@ -53,12 +54,13 @@ const emptyForm = (domain = ""): Form => ({
   dohUrl: "",
 })
 
-function toForm(f: Forwarder): Form {
+export function toForm(f: Forwarder): Form {
   const protocol = f.protocol ?? "udp"
   return {
     domain: f.domain ?? "",
     protocol,
-    address: f.address ?? "",
+    // The IP of the URL, when it has one: not a value to keep when the URL changes.
+    address: protocol === "doh" && dohIP(f.dohUrl ?? "") ? "" : (f.address ?? ""),
     port: f.port ? String(f.port) : protocol === "doh" ? "" : String(defaultPort[protocol]),
     tlsServerName: f.tlsServerName ?? "",
     tlsVerify: f.tlsVerify !== false,
@@ -67,17 +69,19 @@ function toForm(f: Forwarder): Form {
 }
 
 /** Body sent to the API: only the fields that make sense for the protocol. */
-function toInput(f: Form, base?: Forwarder): ForwarderInput {
+export function toInput(f: Form, base?: Forwarder): ForwarderInput {
   const p = f.protocol
   const input: ForwarderInput = { domain: f.domain.trim().replace(/\.$/, ""), protocol: p }
-  if (f.address.trim()) input.address = f.address.trim()
+  const address = (p === "doh" && dohIP(f.dohUrl)) || f.address.trim()
+  if (address) input.address = address
   if (p !== "doh" && f.port.trim()) input.port = Number(f.port)
   if (p === "dot") input.tlsServerName = f.tlsServerName.trim()
   if (p === "doh") input.dohUrl = f.dohUrl.trim()
   if (p === "dot" || p === "doh") input.tlsVerify = f.tlsVerify
   if (base) {
     input.enabled = base.enabled !== false
-    if (base.position !== undefined) input.position = base.position
+    // Its place is the one in its group: another domain is another group, where it goes last.
+    if (base.position !== undefined && (base.domain ?? "") === input.domain?.toLowerCase()) input.position = base.position
   }
   return input
 }
@@ -92,7 +96,7 @@ function validate(f: Form): Record<string, string> {
     const host = urlHost(url)
     if (!/^https:\/\//i.test(url) || !host) e.dohUrl = t("Adresse https:// complète (ex. : https://dns.quad9.net/dns-query).")
     else if (!address && !isIP(host)) e.address = t("Indiquez l'IP du serveur : le nom dans l'URL ne peut pas être résolu sans elle.")
-    if (address && !isIP(address)) e.address = t("Adresse IP non valide.")
+    if (address && !dohIP(url) && !isIP(address)) e.address = t("Adresse IP non valide.")
   } else {
     if (!address) e.address = t("Obligatoire.")
     else if (!isIP(address)) e.address = t("Adresse IP non valide (ex. : 9.9.9.9).")
@@ -187,7 +191,8 @@ export function ForwarderDialog({
     setForm((f) => {
       // Follow the protocol's default port unless the user typed another one.
       const wasDefault = !f.port || Number(f.port) === defaultPort[f.protocol]
-      return { ...f, protocol: p, port: wasDefault ? (p === "doh" ? "" : String(defaultPort[p])) : f.port }
+      const address = (f.protocol === "doh" && dohIP(f.dohUrl)) || f.address
+      return { ...f, protocol: p, address, port: wasDefault ? (p === "doh" ? "" : String(defaultPort[p])) : f.port }
     })
     // Other fields, other checks: the previous test and errors no longer apply.
     setLocal({})
@@ -215,6 +220,8 @@ export function ForwarderDialog({
 
   const p = form.protocol
   const tls = p === "dot" || p === "doh"
+  // The URL already gives the IP: shown, but not typed twice.
+  const urlIP = p === "doh" ? dohIP(form.dohUrl) : null
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -262,6 +269,7 @@ export function ForwarderDialog({
               placeholder={t("tous les noms")}
             />
           </Field>
+          {form.domain.trim() && <LocalZoneNotice domain={form.domain} />}
 
           <Field label={t("Protocole")} htmlFor="fw-protocol" error={err("protocol")}>
             <Select value={p} onValueChange={(v) => setProtocol(v as ForwarderProtocol)}>
@@ -296,7 +304,7 @@ export function ForwarderDialog({
             <Field
               label={p === "doh" ? t("IP de démarrage") : t("Adresse IP")}
               htmlFor="fw-address"
-              help={p === "doh" ? t("IP du serveur de l'URL. Facultatif si l'URL contient déjà une IP.") : undefined}
+              help={urlIP ? t("C'est l'IP de l'URL.") : p === "doh" ? t("IP du serveur de l'URL. Facultatif si l'URL contient déjà une IP.") : undefined}
               error={err("address")}
             >
               <Input
@@ -304,7 +312,8 @@ export function ForwarderDialog({
                 autoCapitalize="none"
                 spellCheck={false}
                 className="font-mono"
-                value={form.address}
+                value={urlIP ?? form.address}
+                disabled={!!urlIP}
                 onChange={(e) => set({ address: e.target.value })}
                 placeholder="9.9.9.9"
               />

@@ -202,3 +202,66 @@ func TestReloadReusesLists(t *testing.T) {
 	check("both.example", "liste « z »")
 	check("only-b.example", "")
 }
+
+// The address of a list is corrected after its first download failed, or while
+// this node was stopped (on the other node): the new one is downloaded at once,
+// not after the delay of a failure or at the next daily refresh.
+func TestCorrectedListDownloadedAtOnce(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/wrong" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprintln(w, r.URL.Path[1:]+".example")
+	}))
+	defer srv.Close()
+	m := newManager(t)
+	m.Client = srv.Client()
+	refresh := func() {
+		t.Helper()
+		if _, err := m.Refresh(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	content := func(id, want string) {
+		t.Helper()
+		if b, _ := os.ReadFile(m.file(id)); strings.TrimSpace(string(b)) != want {
+			t.Fatalf("content %q, want %q", b, want)
+		}
+	}
+	// Created and downloaded without a reload in between, as the API does.
+	l, err := m.Store.CreateList(ctx, ListInput{Name: "l", URL: srv.URL + "/wrong"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh()
+	if _, err := m.Store.UpdateList(ctx, l.ID, ListInput{Name: "l", URL: srv.URL + "/right"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.wakeup) == 0 {
+		t.Fatal("download not asked for")
+	}
+	refresh()
+	content(l.ID, "right.example")
+
+	// This node stops, the address changes on the other one: only the row of
+	// the list comes with the replication.
+	if _, err := m.db.ExecContext(ctx, `UPDATE block_lists SET url = ? WHERE id = ?`, srv.URL+"/moved", l.ID); err != nil {
+		t.Fatal(err)
+	}
+	again := NewManager(m.db, NewEngine(), filepath.Dir(m.dir), m.log)
+	again.Client, m = m.Client, again
+	if err := m.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	refresh()
+	content(l.ID, "moved.example")
+	m.Forget(l.ID)
+	if left, _ := os.ReadDir(m.dir); len(left) != 0 {
+		t.Fatalf("files left: %v", left)
+	}
+}

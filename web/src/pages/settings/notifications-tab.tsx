@@ -24,7 +24,7 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
-import { fieldError, formError, toastError } from "@/lib/errors"
+import { fieldError, formError, itemFieldError, toastError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
 import { parsePort } from "@/lib/net"
@@ -171,7 +171,7 @@ function NotificationsForm({ view }: { view: NotifyView }) {
   useUnsavedChanges(dirty)
 
   const save = useMutation({
-    mutationFn: (body: { channels: NotifyChannelInput[]; events: Record<string, boolean>; cooldownMinutes: number }) =>
+    mutationFn: ({ body }: { body: { channels: NotifyChannelInput[]; events: Record<string, boolean>; cooldownMinutes: number }; keys: string[] }) =>
       api.put("/settings/notifications", { body }),
     meta: { silent: true },
     onSuccess: (v) => {
@@ -203,11 +203,13 @@ function NotificationsForm({ view }: { view: NotifyView }) {
     setCooldownError(badCooldown ? t("Entre 1 et 1440 minutes.") : "")
     setShowPorts(true)
     if (badCooldown || form.channels.some(portError)) return
-    save.mutate({ channels: form.channels.map(channelInput), events: form.events, cooldownMinutes: cd })
+    save.mutate({
+      body: { channels: form.channels.map(channelInput), events: form.events, cooldownMinutes: cd },
+      keys: form.channels.map((c) => c.key),
+    })
   }
 
   const err = save.error
-  const channelFieldErr = (i: number, f: string) => fieldError(err, `channels.${i}.${f}`)
   const shown = (k: string) => k.startsWith("channels.") || k === "cooldownMinutes"
 
   return (
@@ -234,7 +236,7 @@ function NotificationsForm({ view }: { view: NotifyView }) {
                 c={c}
                 status={(view.status ?? []).find((s) => s.id === c.id)}
                 index={i}
-                error={(f) => (f === "port" && showPorts && portError(c)) || channelFieldErr(i, f)}
+                error={(f) => (f === "port" && showPorts && portError(c)) || itemFieldError(err, "channels", save.variables?.keys ?? [], c.key, f)}
                 onChange={(patch) => setChannel(c.key, patch)}
                 onRemove={() => setForm((f) => ({ ...f, channels: f.channels.filter((x) => x.key !== c.key) }))}
                 testDisabledReason={changed ? t("Enregistrez d'abord le canal pour le tester.") : undefined}

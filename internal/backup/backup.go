@@ -259,6 +259,8 @@ func (s *Service) Restore(ctx context.Context, data []byte, password string, dry
 //     (revoked or deleted since the backup) stay revoked, and SSO links that
 //     were removed here are dropped.
 //
+// The serial of a zone never goes back either (see raiseSerials).
+//
 // On a new installation (none of this is known) the accounts of the backup
 // work again: this is the disaster recovery case. Its API tokens are revoked,
 // unless opt.KeepTokens.
@@ -286,6 +288,11 @@ func (s *Service) RestoreWith(ctx context.Context, data []byte, password string,
 	if err != nil {
 		return nil, err
 	}
+	serials, err := localSerials(ctx, s.DB)
+	if err != nil {
+		return nil, err
+	}
+	s.raiseSerials(f.Tables["zones"], serials)
 	// Same data key: a backup of this installation, even when every
 	// account was deleted and recreated since (it must not bring them back).
 	same := sameInstall(f.Tables["users"], local.accounts, !res.KeyChanged)
@@ -625,6 +632,12 @@ func (s *Service) Auto(ctx context.Context, dataDir, password string) (string, e
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
+	// Left by a stop or a full disk in the middle of a write (each day has its
+	// own name: nothing else would remove them).
+	parts, _ := filepath.Glob(filepath.Join(dir, "leazone-*.yaml.tmp"))
+	for _, p := range parts {
+		_ = os.Remove(p)
+	}
 	name := "leazone-" + s.now().UTC().Format("20060102") + ".yaml"
 	path := filepath.Join(dir, name)
 	if _, err := os.Stat(path); err == nil {
@@ -635,17 +648,30 @@ func (s *Service) Auto(ctx context.Context, dataDir, password string) (string, e
 		return "", err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return "", err
+	err = os.WriteFile(tmp, data, 0o600)
+	if err == nil {
+		err = os.Rename(tmp, path)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err != nil {
+		_ = os.Remove(tmp) // half a file would only fill the disk more
 		return "", err
 	}
 	files, _ := ListAuto(dataDir)
+	// Files of days to come were written before today, with a wrong clock:
+	// kept as the newest, they would push out the real ones.
+	sort.SliceStable(files, func(i, j int) bool { return !Future(files[i].Name, s.now()) && Future(files[j].Name, s.now()) })
 	for i := AutoKeep; i < len(files); i++ {
 		_ = os.Remove(filepath.Join(dir, files[i].Name))
 	}
 	return path, nil
+}
+
+// Future reports whether the name of a daily backup has a day after tomorrow
+// or later: the clock was wrong when it was written. (Tomorrow: a clock set
+// back a little around midnight.)
+func Future(name string, now time.Time) bool {
+	day, err := time.Parse("leazone-20060102.yaml", name)
+	return err == nil && day.After(now.UTC().AddDate(0, 0, 1))
 }
 
 // ListAuto lists stored backups, newest first.

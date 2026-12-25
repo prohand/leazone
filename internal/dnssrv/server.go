@@ -251,6 +251,7 @@ type recursionSlot struct {
 	tool    *toolQuery   // set for a query of the lookup tool
 	release func()       // nil = not taken
 	queries atomic.Int64 // left for the recursive resolver
+	routed  int          // aliases followed out of the servers of the Internet
 }
 
 type recursionSlotKey struct{}
@@ -430,6 +431,14 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 	for _, d := range changed {
 		e.cache.flush(d)
 	}
+	if st.Recursive {
+		// The aliases that lead to a new local zone are followed there now.
+		for name := range zs.zones {
+			if old.zones == nil || old.zones.zones[name] == nil {
+				e.cache.flush(name)
+			}
+		}
+	}
 	if c == nil || !c.Validate {
 		e.validator.Store(nil)
 	} else if v := e.validator.Load(); v == nil || len(changed) > 0 || !slices.Equal(v.anchors, e.anchors) {
@@ -484,6 +493,23 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	resp, src := e.handleFrom(context.Background(), r, client, local)
 	if resp == nil {
 		return
+	}
+	if !udp {
+		size := dns.MaxMsgSize
+		if key != nil {
+			size -= tsigSize(key)
+		}
+		// Compressed if needed. TCP has nothing larger to offer: an answer
+		// still too long fails, or the client would wait for it in vain.
+		if resp.Truncate(size); resp.Truncated {
+			e.failed.Add(1)
+			ra := resp.RecursionAvailable
+			resp, src = new(dns.Msg).SetRcode(r, dns.RcodeServerFailure), SourceError
+			resp.RecursionAvailable = ra
+			if r.IsEdns0() != nil {
+				resp.SetEdns0(ednsSize, r.IsEdns0().Do())
+			}
+		}
 	}
 	if e.observer != nil && len(r.Question) == 1 {
 		qi := &QueryInfo{Time: start, Client: client, Name: r.Question[0].Name, Type: r.Question[0].Qtype,
@@ -605,7 +631,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		if res.expired {
 			e.failed.Add(1)
 			m.Rcode = dns.RcodeServerFailure
-			ede = &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNotReady, ExtraText: "zone secondaire sans copie à jour"}
+			ede = &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNotReady, ExtraText: errExpiredZone.Error()}
 			return finish(SourceError)
 		}
 		e.local.Add(1)
@@ -769,7 +795,75 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 			ede.InfoCode = dns.ExtendedErrorCodeStaleNXDOMAINAnswer
 		}
 	}
+	if held.next != "" {
+		if e.blocker != nil && e.blocker.Allowed(q.Name) {
+			orig = q // it allows the rest of the chain too
+		}
+		return e.follow(ctx, st, m, orig, q, up, held.next, src, ede, clientCD, do, client, local)
+	}
 	return up, secure, src, ede, nil
+}
+
+// elsewhere tells the names that the servers of the Internet are not asked for:
+// those of the local zones and of the conditional forwarders, and the private
+// ones.
+func (st *state) elsewhere(name string, qtype uint16) bool {
+	return st.zones.find(strings.ToLower(name)) != nil || len(st.fwd.pickConditional(name)) > 0 ||
+		localOnly(dns.Question{Name: name, Qtype: qtype}) != ""
+}
+
+// maxRouted is how many times the aliases of a query may leave the servers of
+// the Internet: two of them may lead to each other.
+const maxRouted = 8
+
+// errExpiredZone is returned for a name of a secondary zone without usable copy.
+var errExpiredZone = errors.New("zone secondaire sans copie à jour")
+
+// follow ends the answer up to q, whose aliases lead to name (see elsewhere),
+// as if the client had asked for it: its view of the local zones, the
+// conditional forwarders, the blocking. The result is as in recurse, never
+// marked as validated: these names have no public chain of trust.
+func (e *Engine) follow(ctx context.Context, st *state, m *dns.Msg, orig, q dns.Question, up *dns.Msg, name, src string,
+	ede *dns.EDNS0_EDE, clientCD, do bool, client, local netip.Addr) (*dns.Msg, bool, string, *dns.EDNS0_EDE, error) {
+	if slot, ok := ctx.Value(recursionSlotKey{}).(*recursionSlot); ok {
+		if slot.routed++; slot.routed > maxRouted {
+			return nil, false, SourceError, nil, errTooManyCNAMEs
+		}
+	}
+	add := func(r *dns.Msg) {
+		up.Answer = append(up.Answer, r.Answer...)
+		up.Ns = append(up.Ns, r.Ns...)
+		up.Rcode = r.Rcode
+	}
+	zones := st.zonesFor(client)
+	if res := zones.answer(name, q.Qtype, false); res.authorized && !(res.referral && st.upstreamFor(name, true)) {
+		if res.expired {
+			return nil, false, SourceError, &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNotReady, ExtraText: errExpiredZone.Error()}, errExpiredZone
+		}
+		if res.referral {
+			return up, false, src, ede, nil // nobody to ask, as for a local alias
+		}
+		if do {
+			zones.addDNSSEC(res.msg, name, q.Qtype)
+		}
+		add(res.msg)
+		if res.cnameOut == "" || res.delegated && !st.upstreamFor(res.cnameOut, true) {
+			return up, false, src, ede, nil
+		}
+		name = res.cnameOut
+	}
+	r, _, from, x, err := e.recurse(ctx, st, m, orig, dns.Question{Name: name, Qtype: q.Qtype, Qclass: q.Qclass}, clientCD, do, client, local, false)
+	if err != nil || r == nil {
+		return nil, false, from, x, err // unreachable, blocked or bogus
+	}
+	if x != nil {
+		ede = x
+	}
+	if from == SourceStale {
+		src = from
+	}
+	add(r)
+	return up, false, src, ede, nil
 }
 
 // blockedReply turns m into the answer for a blocked name.
@@ -908,8 +1002,9 @@ func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns
 		qm.SetEdns0(ednsSize, do)
 		var r *dns.Msg
 		var err error
+		var next string
 		if st.recursive && len(st.fwd.pickConditional(q.Name)) == 0 {
-			r, err = e.iter.resolve(sctx, qm)
+			r, next, err = e.iter.resolveUntil(sctx, qm, func(name string) bool { return st.elsewhere(name, q.Qtype) })
 		} else {
 			r, _, err = st.fwd.resolve(sctx, qm)
 		}
@@ -922,6 +1017,7 @@ func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns
 			e.cache.refreshFailed(q, do, cd)
 		}
 		h := hold(r)
+		h.next = next
 		e.cache.setIf(gen, q, do, cd, h)
 		return h, nil
 	})
@@ -962,7 +1058,7 @@ func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns
 		return nil, nil, "", res.Err
 	}
 	h := res.Val.(*heldMsg)
-	return h.m.Copy(), h, SourceForwarder, nil
+	return e.cache.first(q.Qtype, h), h, SourceForwarder, nil
 }
 
 // logResolveFailure logs a query no upstream answered, with the error of

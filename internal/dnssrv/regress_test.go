@@ -319,3 +319,26 @@ func TestLocalCNAMETargetValidated(t *testing.T) {
 		}
 	}
 }
+
+// A conditional forwarder below a local zone is used once the zone delegates
+// its domain (README): without the NS record, the zone answers.
+func TestConditionalForwarderBelowZone(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		e := New(quiet, 0)
+		st := dnsconf.DefaultSettings()
+		st.Recursive = recursive
+		z, r := testZones()
+		fs := []*dnsconf.Forwarder{fwd("c", "ad.maison.lan", "udp", "127.0.0.1", startUDPTCP(t, &upstreamHandler{ip: "10.9.9.9"}))}
+		e.Load(z, r, fs, st)
+		if m := ask(t, e, "pc.ad.maison.lan", dns.TypeA, "192.168.1.2"); m.Rcode != dns.RcodeNameError {
+			t.Fatalf("without NS: %v", m)
+		}
+		r["z1"] = append(r["z1"], &dnsconf.Record{Name: "ad", Type: "NS", Data: dnsconf.RecordData{Host: "dc1.ad.maison.lan."}})
+		e.Load(z, r, fs, st)
+		for _, name := range []string{"ad.maison.lan", "pc.ad.maison.lan"} {
+			if m := ask(t, e, name, dns.TypeA, "192.168.1.2"); answers(m) != name+". A 10.9.9.9" {
+				t.Fatalf("%s with NS: %v", name, m)
+			}
+		}
+	}
+}

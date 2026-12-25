@@ -358,6 +358,24 @@ func TestReservationImportAndNextFreeIP(t *testing.T) {
 		t.Fatalf("next free ip after import: %+v", next)
 	}
 	op.expect("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": "", "scopeId": sc.ID}, 422, TValidation)
+
+	// The virtual IP and the addresses of the nodes, as when one is typed in.
+	h.dhcp.Engine.SetHostAddresses([]netip.Addr{netip.MustParseAddr("10.20.0.10")})
+	for _, ip := range []string{"10.20.0.10", "10.20.0.2"} {
+		c.expect("POST", "/api/v1/dhcp/reservations", map[string]any{"scopeId": sc.ID, "mac": "02:00:00:00:00:03", "ip": ip}, 422, TValidation)
+		for _, dry := range []bool{true, false} {
+			if s := op.do("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv + "02:00:00:00:00:03;" + ip + ";\n",
+				"scopeId": sc.ID, "dryRun": dry}, &res); s != 200 || res.Applied || res.Errors != 1 || res.Lines[2].Line != 4 ||
+				!strings.Contains(res.Lines[2].Error, "adresse de Leazone") {
+				t.Fatalf("import of %s: %d %+v", ip, s, res)
+			}
+		}
+	}
+	// Reserved before it became one: the exported file can still be imported.
+	h.dhcp.Engine.SetHostAddresses([]netip.Addr{netip.MustParseAddr("10.20.0.3")})
+	if s := op.do("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv, "scopeId": sc.ID}, &res); s != 200 || res.Errors != 0 {
+		t.Fatalf("import of what is there: %d %+v", s, res)
+	}
 }
 
 // The DNS log gives the host name of the client's active lease.
@@ -468,5 +486,50 @@ func TestLeaseHostname(t *testing.T) {
 		if got := leaseHostname(c.host, c.dns, c.registers); got != c.want {
 			t.Errorf("%+v: %q", c, got)
 		}
+	}
+}
+
+// A scope that could not be deleted keeps the DNS names of its leases.
+func TestScopeKeptKeepsItsNames(t *testing.T) {
+	h := newHarness(t, nil)
+	addVLANIface(h)
+	c := adminClient(t, h)
+	var sc struct{ ID string }
+	in := map[string]any{"name": "20", "vlanId": 20, "network": "10.20.0.0/24", "rangeStart": "10.20.0.100",
+		"rangeEnd": "10.20.0.199", "interface": "eth0.20", "ddnsDomain": "invites.lan"}
+	if s := c.do("POST", "/api/v1/dhcp/scopes", in, &sc); s != 201 {
+		t.Fatalf("create scope: %d", s)
+	}
+	if s := c.do("PATCH", "/api/v1/interfaces/eth0.20", map[string]any{"dhcpEnabled": true}, nil); s != 200 {
+		t.Fatalf("enable DHCP: %d", s)
+	}
+	ip := lease(t, h, net.HardwareAddr{2, 0, 0, 0, 0, 1}, "Tablette")
+	waitLookup(t, c, "tablette.invites.lan", "A", ip.String())
+	records := func() (n int) {
+		if err := h.srv.db.QueryRow(`SELECT COUNT(*) FROM records WHERE name = 'tablette'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if records() == 0 {
+		t.Fatal("no record for the lease")
+	}
+	if _, err := h.srv.db.Exec(`CREATE TRIGGER no_delete BEFORE DELETE ON dhcp_scopes BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.do("DELETE", "/api/v1/dhcp/scopes/"+sc.ID, nil, nil); s != 500 {
+		t.Fatalf("delete: %d, want 500", s)
+	}
+	if records() == 0 {
+		t.Fatal("DNS names removed, but the scope is still there")
+	}
+	if _, err := h.srv.db.Exec(`DROP TRIGGER no_delete`); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.do("DELETE", "/api/v1/dhcp/scopes/"+sc.ID, nil, nil); s != 204 {
+		t.Fatalf("delete: %d", s)
+	}
+	if records() != 0 {
+		t.Fatal("DNS names left without their scope")
 	}
 }

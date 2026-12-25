@@ -10,6 +10,9 @@ describe("fiche client", () => {
   it("clé", () => {
     expect(parseClientKey("aa:bb:cc:dd:ee:ff")).toEqual({ kind: "mac", mac: "aa:bb:cc:dd:ee:ff" })
     expect(parseClientKey("fd00::5")).toEqual({ kind: "ip", ip: "fd00::5" })
+    // As many digits as a MAC address.
+    for (const ip of ["192.168.178.123", "100.100.100.100", "fe80::aabb:ccdd", "fd00::1234:5678", "2001:db8::12:345"])
+      expect(parseClientKey(decodeURIComponent(clientPath({ ip }).slice("/clients/".length)))).toEqual({ kind: "ip", ip })
     expect(parseClientKey("<script>")).toEqual({ kind: "invalid" })
   })
   it("baux du client, l'actif d'abord", () => {

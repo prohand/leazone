@@ -5,18 +5,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/dnsconf"
+	"github.com/prohand/leazone/internal/dnssrv"
 	"github.com/prohand/leazone/internal/secrets"
+	"github.com/prohand/leazone/internal/store"
 )
 
 // keepLocal puts back in the tables of a backup of this installation the
 // current values of what decides who may enter or copy data, and notes in res
 // those that differ:
 //   - TOTP, passkeys and unused recovery codes of the accounts that exist
-//     here. With those of the backup, an account whose factor was replaced
-//     since would have an old factor, or none;
+//     here and in the backup. With those of the backup, an account whose
+//     factor was replaced since would have an old factor, or none. Those of an
+//     account created since go away with it;
 //   - the access settings (repl.AccessSettings), absent when they are here;
 //   - zones, names and types of the TSIG keys;
 //   - transfer rules of the zones, none for a zone deleted here since;
@@ -98,6 +103,7 @@ func copyCols(dst, src map[string]any, cols ...string) (changed bool) {
 // keepFactors replaces the second factors of the accounts that exist here.
 func keepFactors(tables, cur map[string][]map[string]any, local *factors, res *Result) {
 	differ := map[string]bool{}
+	accounts := byID(tables["users"], "id")
 	for _, t := range []struct{ table, id, version string }{
 		{"totp", "user_id", "created_at"},
 		{"webauthn_credentials", "id", "credential_id"},
@@ -113,6 +119,11 @@ func keepFactors(tables, cur map[string][]map[string]any, local *factors, res *R
 			return mine(r)
 		})
 		for _, r := range cur[t.table] {
+			if accounts[fmt.Sprint(r["user_id"])] == nil {
+				// Created since the backup: the restore removes the account,
+				// and a factor without account would make it fail.
+				continue
+			}
 			b := saved[fmt.Sprint(r[t.id])]
 			if b == nil || fmt.Sprint(b[t.version]) != fmt.Sprint(r[t.version]) {
 				differ[fmt.Sprint(r["user_id"])] = true
@@ -148,6 +159,52 @@ func keepFactors(tables, cur map[string][]map[string]any, local *factors, res *R
 		}
 		res.Users[i].Kept = append(res.Users[i].Kept, "factors")
 	}
+}
+
+// raiseSerials gives each restored zone that exists here (same id, or same
+// name when it was created again) a serial after the current one. With the
+// lower one of the backup, the servers that copy the zone would keep what they
+// have, that is the content from before the restore.
+func (s *Service) raiseSerials(zones []map[string]any, local []zoneSerial) {
+	next := dnsconf.Store{Now: s.now}
+	for _, z := range zones {
+		serial, found := uint32(asInt(z["serial"])), false //nolint:gosec // a serial is 32 bits
+		for _, l := range local {
+			if l.id != fmt.Sprint(z["id"]) && !strings.EqualFold(l.name, fmt.Sprint(z["name"])) {
+				continue
+			}
+			found = true
+			if dnssrv.SerialNewer(l.serial, serial) {
+				serial = l.serial
+			}
+		}
+		if found {
+			z["serial"] = int64(next.NextSerial(serial))
+		}
+	}
+}
+
+// zoneSerial is the serial of a zone before a restore.
+type zoneSerial struct {
+	id, name string
+	serial   uint32
+}
+
+func localSerials(ctx context.Context, db *store.DB) ([]zoneSerial, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id, name, serial FROM zones`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []zoneSerial
+	for rows.Next() {
+		var z zoneSerial
+		if err := rows.Scan(&z.id, &z.name, &z.serial); err != nil {
+			return nil, err
+		}
+		out = append(out, z)
+	}
+	return out, rows.Err()
 }
 
 // reseal encrypts the current secrets kept by keepLocal with the data key of

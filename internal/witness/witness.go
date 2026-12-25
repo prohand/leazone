@@ -42,6 +42,9 @@ type persisted struct {
 	// LeaseMs is the duration of the last lease granted (0: unknown, e.g. a
 	// state file written by an older version).
 	LeaseMs int64 `json:"leaseMs,omitempty"`
+	// Cluster tells which cluster the state is about (pki.WitnessCluster).
+	// "": unknown, a state file written by an older version.
+	Cluster string `json:"cluster,omitempty"`
 }
 
 // Witness holds the lease.
@@ -52,8 +55,14 @@ type Witness struct {
 	// protected: only the nodes are served (see pki.WitnessServer).
 	protected bool
 
-	mu      sync.Mutex
-	st      persisted
+	cluster string // written in the state file at each change (see bind)
+
+	mu sync.Mutex
+	st persisted
+	// unsaved is the committed position that the primary reported and that
+	// could not be written: as long as the witness runs, it counts to refuse
+	// a node that is behind.
+	unsaved persisted
 	expires time.Time
 }
 
@@ -78,17 +87,36 @@ func New(dataDir string, log *slog.Logger) (*Witness, error) {
 	return w, nil
 }
 
+// bind ties the witness to the cluster of its key. The state of another
+// cluster is left out: its committed position would refuse every node of a new
+// one for ever. The file itself only changes with the first request granted,
+// from a node that has the key: a wrong key given for a while loses nothing.
+func (w *Witness) bind(witnessKey string) error {
+	id, err := pki.WitnessCluster(witnessKey)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.cluster = id
+	if w.st.Cluster != "" && w.st.Cluster != id {
+		w.log.Warn("the witness key is the one of another cluster: starting with an empty state", "epoch", w.st.Epoch, "primary", w.st.PrimaryName)
+		w.st = persisted{}
+	}
+	return nil
+}
+
 // commit saves st then makes it the current state, with a lease of leaseMs
 // from now. On a write error nothing changes (neither the state nor the lease).
 func (w *Witness) commit(st persisted, now time.Time, leaseMs int64) error {
 	lease := leaseOf(leaseMs)
-	st.LeaseMs = lease.Milliseconds()
+	st.LeaseMs, st.Cluster = lease.Milliseconds(), w.cluster
 	if st != w.st {
 		if err := w.save(st); err != nil {
 			return err
 		}
 	}
-	w.st, w.expires = st, now.Add(lease)
+	w.st, w.unsaved, w.expires = st, persisted{}, now.Add(lease)
 	return nil
 }
 
@@ -192,6 +220,7 @@ func (w *Witness) Renew(r proto.LeaseRequest) proto.LeaseResponse {
 	next := w.st
 	next.raise(r.LastEpoch, r.Seq)
 	if err := w.commit(next, w.now(), r.LeaseMs); err != nil {
+		w.unsaved = next
 		return w.resp(false, "témoin : écriture impossible : "+err.Error())
 	}
 	return w.resp(true, "")
@@ -209,7 +238,7 @@ func (w *Witness) Acquire(r proto.LeaseRequest) proto.LeaseResponse {
 	if !w.st.plausible(r) {
 		return w.resp(false, implausible)
 	}
-	if w.st.behind(r.LastEpoch, r.Seq) {
+	if w.st.behind(r.LastEpoch, r.Seq) || w.unsaved.behind(r.LastEpoch, r.Seq) {
 		return w.resp(false, "ce nœud n'a pas toutes les modifications validées : il ne peut pas devenir primaire")
 	}
 	next := w.st
@@ -318,6 +347,9 @@ func ResolveKey(witnessKey, clusterKey string) (key string, legacy bool, err err
 func (w *Witness) Server(witnessKey string) (*http.Server, error) {
 	cfg, protected, err := pki.WitnessServer(witnessKey)
 	if err != nil {
+		return nil, err
+	}
+	if err := w.bind(witnessKey); err != nil {
 		return nil, err
 	}
 	w.protected = protected

@@ -73,6 +73,7 @@ export const dnsPages: Record<string, string> = {
   "nas.maison.lan.": "nas.home.lan.",
   "Nom complet avec un point final.": "Full name with a final dot.",
   "Serveur cible": "Target server",
+  "« . » avec la priorité 0 : ce nom ne reçoit pas de courrier.": "\".\" with priority 0: this name receives no mail.",
   "sip.maison.lan.": "sip.home.lan.",
   "Machine qui offre le service.": "Machine that offers the service.",
   "Serveur DNS": "DNS server",
@@ -131,6 +132,14 @@ export const dnsPages: Record<string, string> = {
   "Envoient un domaine précis (et ses sous-domaines) à un autre serveur, par exemple le DNS de l'entreprise.":
     "Send a given domain (and its subdomains) to another server, for example the company DNS.",
   "Aucun redirecteur conditionnel.": "No conditional forwarder.",
+  "Redirecteur non utilisé : {zone} est aussi une zone locale, et c'est elle qui répond. Supprimez l'un des deux.":
+    "Forwarder not used: {zone} is also a local zone, and the zone answers. Delete one of them.",
+  "Redirecteur non utilisé : la zone locale {zone} répond pour ce domaine. Pour l'utiliser, ajoutez dans cette zone un enregistrement NS au nom « {name} », avec le nom de l'autre serveur DNS.":
+    "Forwarder not used: the local zone {zone} answers for this domain. To use it, add a NS record named “{name}” to this zone, with the name of the other DNS server.",
+  "Redirecteur non utilisé : la zone secondaire {zone} répond pour ce domaine. Pour l'utiliser, ajoutez un enregistrement NS au nom « {name} » sur le serveur primaire de cette zone.":
+    "Forwarder not used: the secondary zone {zone} answers for this domain. To use it, add a NS record named “{name}” on the primary server of this zone.",
+  "Un redirecteur conditionnel existe pour {domains} : il ne sera plus utilisé, cette zone répondra à sa place. Pour un sous-domaine, ajoutez ensuite dans la zone un enregistrement NS à son nom.":
+    "A conditional forwarder exists for {domains}: it will no longer be used, this zone will answer instead. For a subdomain, then add a NS record with its name to the zone.",
   "et ses sous-domaines": "and its subdomains",
   "Supprimer ce redirecteur ?": "Delete this forwarder?",
   " pour {d}": " for {d}",
@@ -156,6 +165,7 @@ export const dnsPages: Record<string, string> = {
     "Empty = global forwarder. E.g. corp.local to send this domain to another server.",
   "tous les noms": "all names",
   "IP de démarrage": "Bootstrap IP",
+  "C'est l'IP de l'URL.": "This is the IP of the URL.",
   "IP du serveur de l'URL. Facultatif si l'URL contient déjà une IP.": "IP of the server in the URL. Optional if the URL already contains an IP.",
   "Nom attendu dans le certificat, ex. : dns.quad9.net.": "Name expected in the certificate, e.g. dns.quad9.net.",
   "Protège contre un faux serveur. Laissez activé.": "Protects against a fake server. Leave it on.",

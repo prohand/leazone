@@ -7,6 +7,7 @@ import { logSettingsQuery, qk } from "@/api/queries"
 import type { DnsLogEntry } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { TableError } from "@/components/data-table"
+import { LoadError } from "@/components/form-field"
 import { HelpTip } from "@/components/help-tip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -151,6 +152,11 @@ export function DnsTab() {
         <p className="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-sm" data-testid="dns-log-off">
           {t("Le journal des requêtes DNS est désactivé : rien de nouveau n'est enregistré (voir « Conservation »).")}
         </p>
+      )}
+
+      {/* The rows shown are then old ones: following live would look like a quiet network. */}
+      {logs.isRefetchError && rows.length > 0 && (
+        <LoadError error={logs.error} onRetry={() => void logs.refetch()} retrying={logs.isFetching} />
       )}
 
       <div className={cn("rounded-lg border transition-opacity", logs.isPlaceholderData && "opacity-60")} data-testid="dns-log">

@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Public information used by the login page */
+        /** Public information used by the login page. The optional X-Leazone-Page header (address shown by the browser) makes passkeysAvailable exact for this address. */
         get: {
             parameters: {
                 query?: never;
@@ -1846,7 +1846,7 @@ export interface paths {
                 };
             };
         };
-        /** Update the general settings, shared by the nodes (admin, step-up). Missing fields are kept. */
+        /** Update the general settings, shared by the nodes (admin, step-up). Missing fields are kept. Trusted proxies that would close the interface to the caller (uiAllowedNetworks) are refused (422). */
         put: {
             parameters: {
                 query?: never;
@@ -2053,7 +2053,7 @@ export interface paths {
                 };
             };
         };
-        /** Update security settings (admin, step-up required). Sessions of users who must now use MFA but have no accepted factor are ended. */
+        /** Update security settings (admin, step-up required). Sessions of users who must now use MFA but have no accepted factor are ended. "passkey" is refused (422) when passkeys do not work at the address in use, or when no active admin has one. */
         put: {
             parameters: {
                 query?: never;
@@ -3907,7 +3907,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change the zones, names and types of a TSIG key (admin, step-up). Name, algorithm and secret do not change. */
+        /** Change the zones, names and types of a TSIG key (admin, step-up). Name, algorithm and secret do not change. The id of a zone deleted since is accepted when the key already has it. */
         put: {
             parameters: {
                 query?: never;
@@ -4601,7 +4601,9 @@ export interface paths {
          * @description Header line required; separator ";", "," or tab. Columns (any order): scope (name or id) or network, mac, ip,
          *     hostname, description, clientId. Lines are checked like single reservations. Nothing is saved when one line has
          *     an error (all or nothing) or with dryRun=true. A line equal to an existing reservation (same scope, address and
-         *     device) is left as is, or only updates its hostname and description.
+         *     device) is left as is, or only updates its hostname and description. A missing column (or cell at the end of a
+         *     line) keeps the saved value; an empty cell erases it. The quote that the CSV export of the interface puts before
+         *     what a spreadsheet would run as a formula is taken off.
          */
         post: {
             parameters: {
@@ -7343,13 +7345,15 @@ export interface paths {
         };
         /**
          * Statistics of this node over a period (any role)
-         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only). The same report is kept 5 seconds and shared by the callers; 429 while too many are built.
+         * @description Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight in the time zone given by timeZone (23 or 25 hours long when the clock changes), else utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query log is on (otherwise names are kept 24 hours in memory only). The same report is kept 5 seconds and shared by the callers; 429 while too many are built.
          */
         get: {
             parameters: {
                 query?: {
                     period?: "24h" | "7d" | "30d" | "90d";
-                    /** @description Minutes east of UTC (e.g. 60 for UTC+1), for daily buckets */
+                    /** @description IANA time zone (e.g. Europe/Paris), for daily buckets. A name unknown here is refused, unless utcOffset is given too. */
+                    timeZone?: string;
+                    /** @description Minutes east of UTC now (e.g. 60 for UTC+1), for daily buckets, without timeZone */
                     utcOffset?: number;
                     /** @description In a cluster: all (every node, added up), self, or a node id. A peer that cannot be read is listed in nodes with an error. */
                     node?: string;
@@ -9110,7 +9114,7 @@ export interface components {
             /** @description Empty = global forwarder; otherwise conditional for this domain and its sub-domains */
             domain?: string;
             protocol: components["schemas"]["ForwarderProtocol"];
-            /** @description IP address (required for udp/tcp/dot; for doh: bootstrap IP, optional if the URL host is an IP) */
+            /** @description IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address) */
             address?: string;
             /** @description Default 53 (udp/tcp), 853 (dot), 443 (doh) */
             port?: number;
@@ -9311,7 +9315,7 @@ export interface components {
             relayAgents?: string[];
             /** @default true */
             ddnsEnabled?: boolean;
-            /** @description Zone for automatic A records, e.g. invites.lan (created if missing) */
+            /** @description Zone for automatic A records, e.g. invites.lan (created if missing). Empty: the domain, stored here at that time */
             ddnsDomain?: string;
             /** @default false */
             pingCheck?: boolean;

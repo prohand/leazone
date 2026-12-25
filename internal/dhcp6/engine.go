@@ -292,6 +292,8 @@ func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservat
 		delete(e.clients, id)
 		e.version.Add(1)
 	}
+	freed := freedNames(e.scopes, rt)
+	var refused []*Lease // may have the name they were refused
 	for id, s := range rt {
 		old := e.scopes[id]
 		if old == nil {
@@ -299,10 +301,17 @@ func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservat
 		}
 		dns := old.DDNSEnabled != s.DDNSEnabled || s.DDNSEnabled && old.DDNSDomain != s.DDNSDomain
 		for ip, l := range e.leases[id] {
-			if l.State == StateBound && (dns || old.reservedName(ip) != s.reservedName(ip)) {
+			switch {
+			case l.State != StateBound:
+			case dns || old.reservedName(ip) != s.reservedName(ip):
 				e.queueBound(*l)
+			case l.DNSName == "" && freed[l.Hostname]:
+				refused = append(refused, l)
 			}
 		}
+	}
+	for _, l := range refused { // once the device of the reservation left it
+		e.queueBound(*l)
 	}
 	e.scopes, e.ordered = rt, ordered
 	e.gen++
@@ -316,6 +325,25 @@ func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservat
 	}
 	e.Paths.Watch(keys)
 	e.callEnded(ctx, ended)
+}
+
+// freedNames returns the names that no reservation has any more: a client that
+// was refused one of them, or lost it to the reservation, may have it now.
+func freedNames(old, new map[string]*scopeRT) map[string]bool {
+	freed := map[string]bool{}
+	for _, s := range old {
+		for _, r := range s.reserved {
+			if r.Hostname != "" {
+				freed[r.Hostname] = true
+			}
+		}
+	}
+	for _, s := range new {
+		for _, r := range s.reserved {
+			delete(freed, r.Hostname)
+		}
+	}
+	return freed
 }
 
 // SetInterfaces replaces the snapshot of the host interfaces.
@@ -344,6 +372,13 @@ func (e *Engine) SetHostAddresses(list []netip.Addr) {
 	e.fixed = m
 	e.resetFree()
 	e.mu.Unlock()
+}
+
+// HostAddress reports whether ip is one of this host or of the cluster.
+func (e *Engine) HostAddress(ip netip.Addr) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.own[ip] || e.fixed[ip]
 }
 
 // SetPolicy sets the HA rules: owns, the free addresses this node may give
@@ -709,6 +744,28 @@ func (e *Engine) queueBound(l Lease) {
 		}
 	})
 }
+
+// Register registers again in DNS, in the background, the bound leases for
+// which need is true (see dhcpsrv.Engine.Register).
+func (e *Engine) Register(need func(sc *Scope, l Lease) bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.Now()
+	for id, m := range e.leases {
+		s := e.scopes[id]
+		if s == nil {
+			continue
+		}
+		for _, l := range m {
+			if l.State == StateBound && l.Active(now) && need(s.Scope, *l) {
+				e.queueBound(*l)
+			}
+		}
+	}
+}
+
+// AfterHooks runs a job once the DNS registrations queued so far are done.
+func (e *Engine) AfterHooks(job func(ctx context.Context)) { e.hooks.Add(job) }
 
 // boundNow returns the lease the client of l holds now on the same address,
 // and its scope. bound is false when it has none.

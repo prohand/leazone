@@ -76,6 +76,9 @@ type Engine struct {
 	Pinger Pinger
 	// Who asks a link which machines have an address (nil: not asked).
 	Who func(ctx context.Context, ifIndex int, ip netip.Addr) []string
+	// CanAsk reports whether Who can ask for this address: its silence means
+	// something only then (nil: never).
+	CanAsk func(ifIndex int, ip netip.Addr) bool
 	// Paths to the relayed networks (nil: unknown, only the relays whose
 	// address is in the configuration are accepted).
 	Paths  *Paths
@@ -101,6 +104,7 @@ type Engine struct {
 	outbox map[outKey]Lease // last change of each address
 	hooks  HookQueue        // DNS registrations nobody waits for
 	checks checks           // addresses said to be free, checked before they are
+	moves  checks           // addresses left by a device, checked before its name follows it
 
 	mu      sync.Mutex
 	hlc     int64 // highest lease clock seen (local or from the peer)
@@ -130,9 +134,18 @@ const offerHold = 60 * time.Second
 // declineHold keeps an address flagged as in use after a conflict.
 const declineHold = time.Hour
 
-// reservedHold is declineHold for an address declined by the client it is
-// reserved for: that client gets no other address meanwhile.
+// reservedHold is declineHold for an address in conflict when the client it is
+// reserved for asks for it: that client gets no other address meanwhile.
 const reservedHold = 5 * time.Minute
+
+// conflictHold is how long an address in conflict is kept aside, when the
+// conflict was found for this client.
+func (s *scopeRT) conflictHold(ip uint32, mac, cid string) time.Duration {
+	if r := s.reserved[ip]; r != nil && reservationMatches(r, mac, cid) {
+		return reservedHold
+	}
+	return declineHold
+}
 
 // declineWindow is how long after its lease began a client may decline its
 // address: it checks it before using it.
@@ -202,6 +215,8 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 	defer e.Paths.Watch(pathKeys(ordered)) // after e.mu
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	freed := freedNames(e.scopes, rt)
+	var refused []*Lease // may have the name they were refused
 	for id, s := range rt {
 		old := e.scopes[id]
 		if old == nil {
@@ -211,10 +226,17 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 		s.cursor = old.cursor
 		dns := old.DDNSEnabled != s.DDNSEnabled || s.DDNSEnabled && old.DDNSDomain != s.DDNSDomain
 		for ip, l := range e.leases[id] {
-			if l.State == StateBound && (dns || old.reservedName(ip) != s.reservedName(ip)) {
+			switch {
+			case l.State != StateBound:
+			case dns || old.reservedName(ip) != s.reservedName(ip):
 				e.queueBound(*l)
+			case l.DNSName == "" && freed[l.Hostname]:
+				refused = append(refused, l)
 			}
 		}
+	}
+	for _, l := range refused { // once the device of the reservation left it
+		e.queueBound(*l)
 	}
 	for id := range e.leases {
 		if rt[id] == nil {
@@ -223,6 +245,25 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 	}
 	e.scopes, e.ordered = rt, ordered
 	e.gen++
+}
+
+// freedNames returns the names that no reservation has any more: a client that
+// was refused one of them, or lost it to the reservation, may have it now.
+func freedNames(old, new map[string]*scopeRT) map[string]bool {
+	freed := map[string]bool{}
+	for _, s := range old {
+		for _, r := range s.reserved {
+			if r.Hostname != "" {
+				freed[r.Hostname] = true
+			}
+		}
+	}
+	for _, s := range new {
+		for _, r := range s.reserved {
+			delete(freed, r.Hostname)
+		}
+	}
+	return freed
 }
 
 // dropLeases sets aside the leases of a deleted scope and ends their DNS
@@ -297,6 +338,29 @@ func (e *Engine) queueBound(l Lease) {
 		e.setDNSName(ctx, cur, name)
 	})
 }
+
+// Register registers again in DNS, in the background, the bound leases for
+// which need is true: their records are gone although nothing changed for the
+// client. need is called with the engine locked.
+func (e *Engine) Register(need func(sc *dhcpconf.Scope, l Lease) bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.Now()
+	for id, m := range e.leases {
+		s := e.scopes[id]
+		if s == nil {
+			continue
+		}
+		for _, l := range m {
+			if l.State == StateBound && l.Active(now) && need(s.Scope, *l) {
+				e.queueBound(*l)
+			}
+		}
+	}
+}
+
+// AfterHooks runs a job once the DNS registrations queued so far are done.
+func (e *Engine) AfterHooks(job func(ctx context.Context)) { e.hooks.Add(job) }
 
 // boundNow returns the lease the client of l holds now on the same address,
 // and its scope. bound is false when it has none.
@@ -579,8 +643,8 @@ func (s *scopeRT) reservationFor(mac, cid string) *dhcpconf.Reservation {
 func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now time.Time, skip map[uint32]bool) (netip.Addr, bool) {
 	if r := s.reservationFor(mac, cid); r != nil {
 		a, _ := netip.ParseAddr(r.IP)
-		if e.own[a] {
-			e.log.Warn("DHCP: reserved address is one of this server, not offered", "ip", a, "reservedFor", mac, "scope", s.Name)
+		if e.own[a] || e.fixed[a] {
+			e.log.Warn("DHCP: reserved address is one of this server or of the cluster, not offered", "ip", a, "reservedFor", mac, "scope", s.Name)
 			return netip.Addr{}, false
 		}
 		if l := e.leaseAt(s.ID, dhcpconf.U32(a)); l != nil && l.Active(now) && !l.sameClient(mac, cid) &&

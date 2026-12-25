@@ -281,16 +281,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 			activity.Touch(qi.Client, qi.Time)
 		}
 		failed := qi.Rcode == dns.RcodeServerFailure || qi.Source == dnssrv.SourceError
-		client := qi.Client.String()
-		qtype, rcode := dns.TypeToString[qi.Type], dns.RcodeToString[qi.Rcode]
-		if qtype == "" {
-			qtype = "TYPE" + strconv.Itoa(int(qi.Type))
-		}
-		rec.Record(stats.Query{Time: qi.Time, Client: client, Name: qi.Name, Source: qi.Source, Failed: failed,
-			Type: qtype, Rcode: rcode, Latency: qi.Latency})
-		qlog.AddDNS(querylog.DNSEntry{Time: qi.Time, Client: client, Name: strings.TrimSuffix(strings.ToLower(qi.Name), "."),
-			Type: dns.TypeToString[qi.Type], Rcode: rcode, Source: qi.Source,
-			LatencyMs: float64(qi.Latency.Microseconds()) / 1000, Answer: qi.Answer})
+		rec.Record(stats.Query{Time: qi.Time, Client: qi.Client.String(), Name: qi.Name, Source: qi.Source, Failed: failed,
+			Type: typeName(qi.Type), Rcode: dns.RcodeToString[qi.Rcode], Latency: qi.Latency})
+		qlog.AddDNS(logEntry(qi))
 	})
 
 	// DHCP: lease engine, socket, DNS registration of leases.
@@ -317,11 +310,15 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	if p := dhcpsrv.NewPinger(log); p != nil {
 		dhcpEngine.Pinger, hm.PingAvailable = p, true
 	}
+	dhcpEngine.CanAsk = ethsrc.CanAsk
 	dhcpEngine.Who, dhcpEngine.Paths = ethsrc.Who, &dhcpsrv.Paths{Route: dhcpsrv.KernelRoute, Who: ethsrc.Who}
 	dhcpEngine6.Paths = &dhcpsrv.Paths{Route: dhcpsrv.KernelRoute}
 	names := &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, DHCP6: dhcpConf6, Reload: dm, Log: log}
 	names.Active, names.Shares = ddns.EngineHolders(dhcpEngine, dhcpEngine6)
+	names.Follow = ddns.EngineFollow(dhcpEngine)
 	dhcpEngine.Hooks, dhcpEngine6.Hooks = names, ddns.V6{Updater: names}
+	restorer := &ddns.Restorer{Updater: names, V4: dhcpEngine, V6: dhcpEngine6}
+	dm.OnReload(restorer.Check)
 	// On the way out, the DNS records of the last lease changes received from
 	// the other node are written before the database is closed.
 	defer func() {
@@ -388,6 +385,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 		if err := hm.Reload(ctx); err != nil {
 			return fmt.Errorf("DHCP: %w", err)
 		}
+		restorer.Check() // the scopes are known now
 		go hm.Run(ctx)
 		return nil
 	}
@@ -910,6 +908,14 @@ func (n *Node) control(ctx context.Context, req control.Request) control.Respons
 			msg += "\nÀ noter : " + sum + "."
 		}
 		return control.Response{OK: true, Message: msg}
+	case "witness-key":
+		c, err := n.sys.Credentials(ctx)
+		if err != nil {
+			return control.Response{Message: err.Error()}
+		}
+		// Recorded like the same reading in the interface.
+		n.audit.Record(ctx, audit.Entry{Actor: "cli (docker exec)", Action: "cluster.credentials.show", Target: "cluster"})
+		return control.Response{OK: true, Message: c.WitnessKey}
 	case "setup-code":
 		if n.setupCode == "" {
 			return control.Response{Message: "pas de code : le compte administrateur existe déjà"}
@@ -975,4 +981,20 @@ func checkWritable(dir string) error {
 	name := f.Name()
 	f.Close()
 	return os.Remove(name)
+}
+
+// logEntry is the line of the query log for a question.
+func logEntry(qi *dnssrv.QueryInfo) querylog.DNSEntry {
+	return querylog.DNSEntry{Time: qi.Time, Client: qi.Client.String(), Name: strings.TrimSuffix(strings.ToLower(qi.Name), "."),
+		Type: typeName(qi.Type), Rcode: dns.RcodeToString[qi.Rcode], Source: qi.Source,
+		LatencyMs: float64(qi.Latency.Microseconds()) / 1000, Answer: qi.Answer}
+}
+
+// typeName names a record type for the log and the statistics: TYPE12345 for
+// one without a name (RFC 3597), never an empty text.
+func typeName(t uint16) string {
+	if s := dns.TypeToString[t]; s != "" {
+		return s
+	}
+	return "TYPE" + strconv.Itoa(int(t))
 }

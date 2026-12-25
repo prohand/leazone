@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -255,5 +257,34 @@ func TestCNAMECloakingBounded(t *testing.T) {
 	links, n = 400, 0
 	if m := ask(t, e, "c0.example", dns.TypeA, "192.168.1.2"); m.Rcode != dns.RcodeServerFailure || n > maxFilteredCNAMEs+1 {
 		t.Fatalf("%d names looked up: %v", n, m.Rcode)
+	}
+}
+
+// Over TCP, an answer that fits once compressed is given, and one that never
+// fits fails at once.
+func TestHugeAnswerOverTCP(t *testing.T) {
+	e := New(quiet, 0)
+	z, r := testZones()
+	name := strings.Repeat("n", 60)
+	for i := range 700 {
+		r["z1"] = append(r["z1"], &dnsconf.Record{Name: name, Type: "MX", Data: dnsconf.RecordData{Preference: uint16(i), Exchange: name + ".maison.lan."}})
+	}
+	for i := range 20 {
+		r["z1"] = append(r["z1"], &dnsconf.Record{Name: "big", Type: "TXT", Data: dnsconf.RecordData{Text: strings.Repeat("x", 3900) + strconv.Itoa(i)}})
+	}
+	e.Load(z, r, nil, dnsconf.DefaultSettings())
+	c := &dns.Client{Net: "tcp", Timeout: 5 * time.Second}
+	for _, q := range []struct {
+		name         string
+		qtype        uint16
+		rcode, count int
+	}{{name, dns.TypeMX, dns.RcodeSuccess, 700}, {"big", dns.TypeTXT, dns.RcodeServerFailure, 0}} {
+		m := new(dns.Msg)
+		m.SetQuestion(q.name+".maison.lan.", q.qtype)
+		m.SetEdns0(1232, false)
+		got, _, err := c.Exchange(m, "127.0.0.1:"+strconv.Itoa(startUDPTCP(t, e)))
+		if err != nil || got.Rcode != q.rcode || len(got.Answer) != q.count || got.Truncated {
+			t.Errorf("%.10s: %v %v", q.name, err, got)
+		}
 	}
 }

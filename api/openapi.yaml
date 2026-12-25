@@ -35,7 +35,7 @@ security:
 paths:
   /system/info:
     get:
-      summary: Public information used by the login page
+      summary: Public information used by the login page. The optional X-Leazone-Page header (address shown by the browser) makes passkeysAvailable exact for this address.
       security: []
       responses:
         "200":
@@ -734,7 +734,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GeneralSettings" }
     put:
-      summary: Update the general settings, shared by the nodes (admin, step-up). Missing fields are kept.
+      summary: Update the general settings, shared by the nodes (admin, step-up). Missing fields are kept. Trusted proxies that would close the interface to the caller (uiAllowedNetworks) are refused (422).
       requestBody:
         required: true
         content:
@@ -808,7 +808,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SecuritySettings" }
     put:
-      summary: Update security settings (admin, step-up required). Sessions of users who must now use MFA but have no accepted factor are ended.
+      summary: Update security settings (admin, step-up required). Sessions of users who must now use MFA but have no accepted factor are ended. "passkey" is refused (422) when passkeys do not work at the address in use, or when no active admin has one.
       requestBody:
         required: true
         content:
@@ -1538,7 +1538,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
     put:
-      summary: Change the zones, names and types of a TSIG key (admin, step-up). Name, algorithm and secret do not change.
+      summary: Change the zones, names and types of a TSIG key (admin, step-up). Name, algorithm and secret do not change. The id of a zone deleted since is accepted when the key already has it.
       requestBody:
         required: true
         content:
@@ -1784,7 +1784,9 @@ paths:
         Header line required; separator ";", "," or tab. Columns (any order): scope (name or id) or network, mac, ip,
         hostname, description, clientId. Lines are checked like single reservations. Nothing is saved when one line has
         an error (all or nothing) or with dryRun=true. A line equal to an existing reservation (same scope, address and
-        device) is left as is, or only updates its hostname and description.
+        device) is left as is, or only updates its hostname and description. A missing column (or cell at the end of a
+        line) keeps the saved value; an empty cell erases it. The quote that the CSV export of the interface puts before
+        what a spreadsheet would run as a formula is taken off.
       requestBody:
         required: true
         content:
@@ -2751,12 +2753,13 @@ paths:
       description: >
         Built from hourly aggregates kept 90 days in the log database of the node (not replicated) and from the
         hours in memory. Periods 24h and 7d have hourly buckets, 30d and 90d daily buckets starting at midnight
-        in the time zone given by utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query
+        in the time zone given by timeZone (23 or 25 hours long when the clock changes), else utcOffset. Top lists are kept 100 entries per hour, and only while the DNS query
         log is on (otherwise names are kept 24 hours in memory only). The same report is kept 5 seconds and
         shared by the callers; 429 while too many are built.
       parameters:
         - { name: period, in: query, schema: { type: string, enum: ["24h", "7d", "30d", "90d"], default: "24h" } }
-        - { name: utcOffset, in: query, description: "Minutes east of UTC (e.g. 60 for UTC+1), for daily buckets", schema: { type: integer, minimum: -840, maximum: 840, default: 0 } }
+        - { name: timeZone, in: query, description: "IANA time zone (e.g. Europe/Paris), for daily buckets. A name unknown here is refused, unless utcOffset is given too.", schema: { type: string, maxLength: 98 } }
+        - { name: utcOffset, in: query, description: "Minutes east of UTC now (e.g. 60 for UTC+1), for daily buckets, without timeZone", schema: { type: integer, minimum: -840, maximum: 840, default: 0 } }
         - { name: node, in: query, description: "In a cluster: all (every node, added up), self, or a node id. A peer that cannot be read is listed in nodes with an error.", schema: { type: string, default: all } }
       responses:
         "200":
@@ -3965,7 +3968,7 @@ components:
       properties:
         domain: { type: string, description: "Empty = global forwarder; otherwise conditional for this domain and its sub-domains" }
         protocol: { $ref: "#/components/schemas/ForwarderProtocol" }
-        address: { type: string, description: "IP address (required for udp/tcp/dot; for doh: bootstrap IP, optional if the URL host is an IP)" }
+        address: { type: string, description: "IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address)" }
         port: { type: integer, description: "Default 53 (udp/tcp), 853 (dot), 443 (doh)" }
         tlsServerName: { type: string, description: "Name checked in the certificate (dot), e.g. dns.quad9.net" }
         tlsVerify: { type: boolean, default: true }
@@ -4164,7 +4167,7 @@ components:
         relay: { type: boolean, description: "Relay mode: accept requests relayed with a giaddr in this network" }
         relayAgents: { type: array, items: { type: string }, description: "Trusted relays: giaddr outside the network, or UDP source address of a relay that sends from neither giaddr, the gateway nor the router this host uses to reach giaddr. Link selection (82.5) and subnet selection (118) are honored only for these relays. Once the list is not empty, a relay whose giaddr is not listed is refused unless it sends from giaddr, the gateway or a listed address." }
         ddnsEnabled: { type: boolean, default: true }
-        ddnsDomain: { type: string, description: "Zone for automatic A records, e.g. invites.lan (created if missing)" }
+        ddnsDomain: { type: string, description: "Zone for automatic A records, e.g. invites.lan (created if missing). Empty: the domain, stored here at that time" }
         pingCheck: { type: boolean, default: false }
         alertThreshold: { type: integer, default: 80 }
 

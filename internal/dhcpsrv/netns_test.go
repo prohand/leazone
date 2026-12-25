@@ -122,6 +122,14 @@ func TestServerOnLink(t *testing.T) {
 		t.Fatalf("server: %v %s", ok, msg)
 	}
 
+	canAsk := func(i int, ip string) (ok bool) {
+		inside(func() { ok = ethsrc.CanAsk(i, addr(ip)) })
+		return ok
+	}
+	if !canAsk(lan.Index, "10.0.10.120") || canAsk(uplink.Index, "10.0.10.120") || canAsk(lan.Index, "10.0.10.2") {
+		t.Fatal("addresses that can be asked for")
+	}
+
 	own, evil := lan1.HardwareAddr, net.HardwareAddr{2, 0, 0, 0, 0, 0x66}
 	server := netip.AddrPortFrom(addr("10.0.10.2"), 67)
 	all := netip.AddrPortFrom(bcast, 67)
@@ -189,4 +197,12 @@ func TestServerOnLink(t *testing.T) {
 	if l := leaseOf(e, rip2); l != nil {
 		t.Fatalf("given to a machine passing for the relay: %+v", l)
 	}
+
+	// The link is cut: nobody can be said to be gone.
+	in(far, func() {
+		l, err := netlink.LinkByName("lan1")
+		must(err)
+		must(netlink.LinkSetDown(l))
+	})
+	want("cut link", func() bool { return !canAsk(lan.Index, "10.0.10.120") })
 }

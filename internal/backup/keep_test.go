@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prohand/leazone/internal/store"
 )
@@ -305,6 +306,84 @@ func TestRestoreReencryptsKeptSecrets(t *testing.T) {
 		str, _ := c.sealed.(string)
 		if pt, err := s.Box.Open(str, c.aad); err != nil || string(pt) != c.want {
 			t.Errorf("%s: %q %v", c.aad, pt, err)
+		}
+	}
+}
+
+// An account created since the backup goes away with its second factors: they
+// must not make the restore fail.
+func TestRestoreDropsFactorsOfNewAccounts(t *testing.T) {
+	ctx := context.Background()
+	s := newService(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := s.DB.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addUser(t, s, "admin", "admin", "h", 100, 0)
+	exec(`INSERT INTO totp(user_id, secret_enc, confirmed_at, created_at) VALUES ('admin', 'old', 1, 1)`)
+	file, err := s.Create(ctx, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE totp SET secret_enc = 'new', created_at = 9`)
+	addUser(t, s, "late", "operator", "h", 200, 0)
+	addToken(t, s, "late-token", "late")
+	exec(`INSERT INTO totp(user_id, secret_enc, confirmed_at, created_at) VALUES ('late', 'x', 1, 1)`)
+	exec(`INSERT INTO webauthn_credentials(id, user_id, name, credential_id, data, created_at) VALUES ('pk', 'late', 'n', ?, '{}', 1)`, []byte("c"))
+	exec(`INSERT INTO recovery_codes(id, user_id, code_hash, created_at) VALUES ('rc', 'late', 'h', 1)`)
+	exec(`INSERT INTO sso_links(id, user_id, issuer, subject, created_at) VALUES ('l', 'late', 'i', 's', 1)`)
+	for _, dry := range []bool{true, false} {
+		if _, err := s.Restore(ctx, file, testPassword, dry); err != nil {
+			t.Fatalf("dry=%v: %v", dry, err)
+		}
+	}
+	for q, want := range map[string]string{
+		`SELECT group_concat(id, ',') FROM users`:                          "admin",
+		`SELECT group_concat(user_id || '=' || secret_enc, ',') FROM totp`: "admin=new",
+		`SELECT (SELECT COUNT(*) FROM webauthn_credentials) + (SELECT COUNT(*) FROM recovery_codes) + (SELECT COUNT(*) FROM sso_links) + (SELECT COUNT(*) FROM api_tokens)`: "0",
+	} {
+		if got := one(t, s.DB, q); got != want {
+			t.Errorf("%s: %q, want %q", q, got, want)
+		}
+	}
+}
+
+// A restored zone has a serial after the one served before, even when the
+// zone was created again: the servers that copy it would ignore it otherwise.
+func TestRestoreRaisesSerials(t *testing.T) {
+	ctx := context.Background()
+	s := newService(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	addUser(t, s, "admin", "admin", "h", 100, 0)
+	for _, z := range []string{"kept", "again", "gone", "wrap"} {
+		addZone(t, s, z, z+".lan", "")
+	}
+	set := func(q string) {
+		t.Helper()
+		if _, err := s.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(`UPDATE zones SET serial = 2026050100`)
+	set(`UPDATE zones SET serial = 4294967290 WHERE id = 'wrap'`)
+	file, err := s.Create(ctx, testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set(`UPDATE zones SET serial = 2026060107 WHERE id = 'kept'`)
+	set(`UPDATE zones SET serial = 4294967295 WHERE id = 'wrap'`)
+	set(`DELETE FROM zones WHERE id IN ('again', 'gone')`)
+	addZone(t, s, "again-2", "again.lan", "")
+	set(`UPDATE zones SET serial = 2026060155 WHERE id = 'again-2'`)
+	if _, err := s.Restore(ctx, file, testPassword, false); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"kept": "2026060108", "again": "2026060156", "gone": "2026050100", "wrap": "0"} {
+		if got := one(t, s.DB, `SELECT CAST(serial AS TEXT) FROM zones WHERE id = ?`, id); got != want {
+			t.Errorf("%s: serial %s, want %s", id, got, want)
 		}
 	}
 }

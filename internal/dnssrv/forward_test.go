@@ -205,3 +205,47 @@ func TestDoHRetriesOnClosedReusedConn(t *testing.T) {
 		t.Fatalf("%d requests, want 3 (the cut one sent again)", got)
 	}
 }
+
+// oldServer does not know EDNS: it refuses the queries that have it.
+func oldServer(t *testing.T, rcode int, always bool) dns.Handler {
+	return dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		m := new(dns.Msg)
+		m.SetReply(r)
+		if always || r.IsEdns0() != nil {
+			m.Rcode = rcode
+		} else {
+			m.Answer = []dns.RR{mustRR(t, r.Question[0].Name+" 60 IN A 10.0.0.1")}
+		}
+		_ = w.WriteMsg(m)
+	})
+}
+
+// A forwarder without EDNS is asked again without it; one that does not
+// understand the query at all leaves its place to the next one.
+func TestForwarderWithoutEDNS(t *testing.T) {
+	next := fwd("next", "", "udp", "127.0.0.1", startUDPTCP(t, &upstreamHandler{ip: "10.0.0.2"}))
+	next.Position = 1
+	for _, rcode := range []int{dns.RcodeFormatError, dns.RcodeNotImplemented} {
+		for _, proto := range []string{"udp", "tcp"} {
+			for always, want := range map[bool]string{false: "10.0.0.1", true: "10.0.0.2"} {
+				e := New(quiet, 0)
+				old := fwd("old", "", proto, "127.0.0.1", startUDPTCP(t, oldServer(t, rcode, always)))
+				e.Load(nil, nil, []*dnsconf.Forwarder{old, next}, dnsconf.DefaultSettings())
+				if m := ask(t, e, "a.example", dns.TypeA, "192.168.1.2"); answers(m) != "a.example. A "+want {
+					t.Errorf("%s %s always=%v: %v", dns.RcodeToString[rcode], proto, always, m)
+				}
+				if h := e.Health()["old"]; !h.Healthy {
+					t.Errorf("a query not understood counts as a failure: %+v", h)
+				}
+			}
+		}
+	}
+}
+
+// The internal name of a server ends where its labels do.
+func TestConditionalForwarderEscapedDot(t *testing.T) {
+	f := buildForwarders([]*dnsconf.Forwarder{fwd("c", "corp.lan", "udp", "127.0.0.1", 53)}, nil, nil)
+	if len(f.pickConditional("a.CORP.lan.")) != 1 || len(f.pickConditional(`a\.corp.lan.`)) != 0 {
+		t.Fatal("conditional forwarder chosen on a part of a label")
+	}
+}

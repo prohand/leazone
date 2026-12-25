@@ -53,7 +53,7 @@ export const dhcp6: Record<string, string> = {
   "Enregistrer les noms dans le DNS": "Register the names in DNS",
   "Un enregistrement AAAA et son inverse (PTR) pour chaque bail.": "An AAAA record and its reverse (PTR) for each lease.",
   "Domaine des noms": "Domain of the names",
-  "Vide : le domaine de recherche.": "Empty: the search domain.",
+  "Vide : suit le domaine de recherche.": "Empty: follows the search domain.",
   "Attribution rapide (rapid commit)": "Fast assignment (rapid commit)",
   "Adresse donnée en un seul échange, aux clients qui le demandent. À éviter s'il y a un autre serveur DHCPv6 sur le réseau.":
     "Address given in a single exchange, to the clients that ask for it. Avoid it when there is another DHCPv6 server on the network.",

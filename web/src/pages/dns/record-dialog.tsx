@@ -72,7 +72,7 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
     case "preference":
       return { label: t("Priorité"), placeholder: "10", help: t("Le plus petit nombre est essayé en premier.") }
     case "exchange":
-      return { label: t("Serveur de messagerie"), placeholder: "mail" }
+      return { label: t("Serveur de messagerie"), placeholder: "mail", help: t("« . » avec la priorité 0 : ce nom ne reçoit pas de courrier.") }
     case "text":
       return { label: t("Texte"), placeholder: "v=spf1 mx -all", help: t("Les textes longs sont découpés automatiquement.") }
     case "priority":

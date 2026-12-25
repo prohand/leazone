@@ -631,10 +631,18 @@ func servesAny(serves func(byte) bool) bool {
 // LoadBalanceMaxSecs: above this "secs" value, both nodes answer a client.
 const LoadBalanceMaxSecs = 5
 
-func (e *Engine) leaseFields(p Packet, l *Lease) {
+// leaseFields notes what a request says of its client; cur is the lease the
+// client has on this address, nil if none.
+func (e *Engine) leaseFields(p Packet, l, cur *Lease) {
 	m := p.Msg
 	if h := dhcpconf.Hostname(m.HostName()); h != "" {
 		l.Hostname = h
+	}
+	if p.renewing && cur != nil {
+		// A relayed client renews without its relay, which is the only one to
+		// tell where the client is: what it said still holds.
+		l.GIAddr, l.CircuitID, l.RemoteID = cur.GIAddr, cur.CircuitID, cur.RemoteID
+		return
 	}
 	if gi := ipOf(m.GatewayIPAddr); gi.IsValid() && !gi.IsUnspecified() {
 		l.GIAddr = gi.String()
@@ -685,7 +693,7 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 				if prev != nil {
 					was = *prev
 				}
-				e.store(ctx, &Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(declineHold)})
+				e.store(ctx, &Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(s.conflictHold(u, mac, cid))})
 				e.mu.Unlock()
 				e.endReplaced(ctx, s, was)
 				skip[u] = true
@@ -717,7 +725,7 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 				keep = true
 			}
 		}
-		e.leaseFields(p, l)
+		e.leaseFields(p, l, sameHolder(cur, mac, cid))
 		l.seenFrom(p, sameHolder(cur, mac, cid))
 		if keep {
 			// The lease stays as registered in DNS (name, owner key): the
@@ -802,9 +810,9 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		e.mu.Unlock()
 		e.log.Info("DHCP NAK: lease was released", "mac", mac, "ip", want, "scope", s.Name)
 		return e.nak(p, s, src), nil
-	case res != nil && e.own[want]:
+	case res != nil && (e.own[want] || e.fixed[want]):
 		e.mu.Unlock()
-		e.log.Warn("DHCP NAK: reserved address is one of this server", "mac", mac, "ip", want, "scope", s.Name)
+		e.log.Warn("DHCP NAK: reserved address is one of this server or of the cluster", "mac", mac, "ip", want, "scope", s.Name)
 		return e.nak(p, s, src), nil
 	case res != nil:
 		// Reserved for this client (maybe no lease yet, e.g. after a restart).
@@ -861,7 +869,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 	if cur != nil && cur.sameClient(mac, cid) {
 		l.Hostname, l.DNSName = cur.Hostname, cur.DNSName
 	}
-	e.leaseFields(p, l)
+	e.leaseFields(p, l, sameHolder(cur, mac, cid))
 	if cur != nil && (p.renewing || direct(p) && cur.sameClient(mac, cid) && !cur.fromHolder(p)) {
 		// Renamed through its relay only, the source may be forged; and by the
 		// client itself, not by a neighbor.
@@ -993,10 +1001,7 @@ func (e *Engine) decline(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 			e.mu.Unlock()
 			return false
 		}
-		hold := declineHold
-		if r := s.reserved[dhcpconf.U32(ip)]; r != nil && reservationMatches(r, mac, cid) {
-			hold = reservedHold
-		}
+		hold := s.conflictHold(dhcpconf.U32(ip), mac, cid)
 		was := *cur
 		e.log.Warn("DHCP DECLINE: address already used on the network", "ip", ip, "mac", mac, "scope", s.Name)
 		e.store(ctx, &Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(hold)})

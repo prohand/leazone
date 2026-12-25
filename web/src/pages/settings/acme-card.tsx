@@ -167,7 +167,9 @@ function AcmeForm({ view }: { view: AcmeView }) {
     onSuccess: (v) => {
       qc.setQueryData(qk.acme, v)
       wasRunning.current = true
-      toast.info(t("Demande envoyée à Let's Encrypt."), { description: t("Comptez 1 à 5 minutes.") })
+      toast.info(t("Demande envoyée à Let's Encrypt."), {
+        description: form.provider === "csc" ? t("CSC publie lentement : comptez jusqu'à 1 heure par nom.") : t("Comptez 1 à 5 minutes."),
+      })
     },
   })
 

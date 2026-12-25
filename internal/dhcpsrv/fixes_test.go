@@ -14,6 +14,7 @@ import (
 	"github.com/insomniacslk/dhcp/dhcpv4"
 
 	"github.com/prohand/leazone/internal/dhcpconf"
+	"github.com/prohand/leazone/internal/netif"
 )
 
 // A lease still bound here but past its end, expired by the peer: its DNS
@@ -347,5 +348,83 @@ func TestRelayedClientReleasesByUnicast(t *testing.T) {
 	}
 	if ev := evs[len(evs)-1]; ev.Kind != "release" || ev.ScopeID != scopeID {
 		t.Fatalf("release event: %+v", ev)
+	}
+}
+
+// A relayed client renews without its relay: what the relay said of its place
+// is kept, until the client asks from somewhere else.
+func TestRelayInfoKeptOnRenewal(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ctx := context.Background()
+	port := func(name string) dhcpv4.Modifier {
+		return dhcpv4.WithOption(dhcpv4.OptRelayAgentInfo(dhcpv4.OptGeneric(subCircuitID, []byte(name)), dhcpv4.OptGeneric(subRemoteID, []byte("sw1"))))
+	}
+	ip, _ := dora(t, e, mac(1), 1, gi40, port("Gi1/0/7"))
+	where := func() string {
+		l := leaseOf(e, ip)
+		return l.GIAddr + " " + l.CircuitID + " " + l.RemoteID
+	}
+	if r := e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 1, Dst: addr("192.168.1.2"), Src: ip}); !isAck(r) {
+		t.Fatalf("renewal: %v", r)
+	}
+	if got := where(); got != "10.0.40.1 Gi1/0/7 sw1" {
+		t.Fatalf("after the renewal: %q", got)
+	}
+	if ip2, _ := dora(t, e, mac(1), 1, gi40, port("Gi1/0/8")); ip2 != ip || where() != "10.0.40.1 Gi1/0/8 sw1" {
+		t.Fatalf("other port: %v %q", ip2, where())
+	}
+	// The network is now served directly.
+	scopes := scopesOf(e)
+	for _, s := range scopes {
+		if s.Relay {
+			s.Relay, s.Interface = false, ptr("eth0.40")
+		}
+	}
+	setConfig(e, scopes)
+	e.SetInterfaces([]netif.Interface{iface(40, "eth0.40", "10.0.40.2/24")}, map[string]bool{"eth0.40": true})
+	if r := e.Handle(ctx, Packet{Msg: renew(mac(1), ip), IfIndex: 40, Dst: addr("10.0.40.2"), Src: ip}); !isAck(r) {
+		t.Fatalf("direct renewal: %v", r)
+	}
+	if l := leaseOf(e, ip); l.GIAddr != "" {
+		t.Fatalf("relay kept on a direct network: %+v", l)
+	}
+}
+
+// A reservation made before the address became the virtual IP, or the one of
+// the other node: it is not given, even asked for by its client.
+func TestReservedHostAddressNotGiven(t *testing.T) {
+	e, _, _ := newEngine(t)
+	vip := addr("10.0.10.9")
+	setConfig(e, scopesOf(e), &dhcpconf.Reservation{ID: "r1", ScopeID: firstScope(e, "eth0.10"), MAC: mac(1).String(), IP: vip.String()})
+	e.SetHostAddresses([]netip.Addr{vip})
+	if r := e.Handle(context.Background(), Packet{Msg: discover(mac(1)), IfIndex: 10}); r != nil {
+		t.Fatalf("offered: %v", r.Msg)
+	}
+	r := e.Handle(context.Background(), Packet{Msg: request(mac(1), vip, netip.Addr{}), IfIndex: 10})
+	if r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeNak {
+		t.Fatalf("request: %v", r)
+	}
+}
+
+// A reserved address that answers a ping: its client, which gets no other one,
+// does not wait as long as for an address of the range.
+func TestReservedAddressPingedHold(t *testing.T) {
+	e, _, now := newEngine(t)
+	id := firstScope(e, "eth0.10")
+	scopes := scopesOf(e)
+	scopes[id].PingCheck = true
+	setConfig(e, scopes, &dhcpconf.Reservation{ID: "r1", ScopeID: id, MAC: mac(1).String(), IP: "10.0.10.9"})
+	e.Pinger = fakePing{"10.0.10.9": true, "10.0.10.100": true}
+	if ip, _ := dora(t, e, mac(1), 10); ip.IsValid() {
+		t.Fatalf("address in use given: %v", ip)
+	}
+	dora(t, e, mac(2), 10)
+	if d := leaseOf(e, addr("10.0.10.100")).Ends.Sub(*now); d != declineHold {
+		t.Fatalf("address of the range: %v", d)
+	}
+	e.Pinger = fakePing{}
+	*now = now.Add(reservedHold)
+	if ip, _ := dora(t, e, mac(1), 10); ip.String() != "10.0.10.9" {
+		t.Fatalf("after %v: %v", reservedHold, ip)
 	}
 }

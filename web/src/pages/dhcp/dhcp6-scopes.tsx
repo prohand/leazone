@@ -20,7 +20,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useDiscardGuard } from "@/components/unsaved-changes"
 import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
-import { activeLeasesLabel, fmtInt } from "@/lib/dhcp"
+import { activeLeasesLabel, fmtInt, ownDdnsDomain } from "@/lib/dhcp"
 import { fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
 import { isIPv6 } from "@/lib/net"
@@ -251,7 +251,7 @@ const toForm = (s: Scope6 | null): Form => ({
   domain: s?.domain ?? "",
   rapidCommit: s?.rapidCommit ?? false,
   ddnsEnabled: s?.ddnsEnabled ?? true,
-  ddnsDomain: s?.ddnsDomain ?? "",
+  ddnsDomain: ownDdnsDomain(s ?? {}),
 })
 
 const known = (k: string) =>
@@ -395,7 +395,7 @@ function Scope6Dialog({ open, onOpenChange, scope }: { open: boolean; onOpenChan
             <Switch id="s6-ddns" checked={form.ddnsEnabled} onCheckedChange={(v) => set({ ddnsEnabled: v })} />
           </SwitchRow>
           {form.ddnsEnabled && (
-            <Field label={t("Domaine des noms")} htmlFor="s6-ddnsDomain" error={err("ddnsDomain")} help={t("Vide : le domaine de recherche.")}>
+            <Field label={t("Domaine des noms")} htmlFor="s6-ddnsDomain" error={err("ddnsDomain")} help={t("Vide : suit le domaine de recherche.")}>
               {text("ddnsDomain", form.domain || "maison.lan")}
             </Field>
           )}
