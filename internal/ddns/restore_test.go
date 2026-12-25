@@ -277,3 +277,49 @@ func TestNameBackFromReservation(t *testing.T) {
 		t.Fatalf("reservations deleted: %s", got)
 	}
 }
+
+// Two reservations with one name (the wired and the Wi-Fi card of a laptop):
+// the last one bound has it. The checks must not give it back and forth, each
+// time with a reload that asks for another check.
+func TestSharedReservedNameStays(t *testing.T) {
+	ctx := context.Background()
+	n := newNode(t)
+	for i, mac := range []string{"02:00:00:00:00:01", "02:00:00:00:00:02"} {
+		if _, err := n.u.DHCP.CreateReservation(ctx, dhcpconf.ReservationInput{ScopeID: n.sc4.ID, MAC: mac,
+			IP: fmt.Sprintf("10.0.10.%d", 11+i), Hostname: "pc"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := n.u.DHCP6.SaveReservation(ctx, "", dhcp6.ReservationInput{ScopeID: n.sc6.ID, DUID: fmt.Sprintf("00:04:0%d", i+1),
+			IP: fmt.Sprintf("fd00:10::1%d", i+1), Hostname: "box"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.conf()
+	n.bind4("10.0.10.11", "02:00:00:00:00:01", "")
+	n.bind4("10.0.10.12", "02:00:00:00:00:02", "")
+	n.bind6("fd00:10::11", "00:04:01", "02:00:00:00:00:03", "")
+	n.bind6("fd00:10::12", "00:04:02", "02:00:00:00:00:04", "")
+	n.wait()
+	reloads := n.u.Reload.(*countReload)
+	before := reloads.n.Load()
+	for range 5 {
+		n.check()
+	}
+	if got := reloads.n.Load() - before; got != 0 {
+		t.Fatalf("%d reloads", got)
+	}
+	// The holder leaves: the name goes to the other one.
+	n.e4.Release(ctx, n.sc4.ID, netip.MustParseAddr("10.0.10.12"))
+	n.check()
+	recs, err := n.u.DNS.AllDHCPNames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for owner, r := range recs {
+		if r.Name == "pc" && r.IP == "10.0.10.11" {
+			return
+		}
+		t.Log(owner, r)
+	}
+	t.Fatal("name not given to the other reservation")
+}

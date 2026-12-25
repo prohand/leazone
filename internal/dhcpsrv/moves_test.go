@@ -180,26 +180,18 @@ func TestNameKeptWhenRenewedMeanwhile(t *testing.T) {
 	}
 }
 
-// Behind a relay, the old address is pinged, and the relay must answer too.
-func TestNameFollowsRelayedDevice(t *testing.T) {
-	for _, up := range []bool{true, false} {
-		e, h, link, _ := newMoves(t)
-		h.owner = nil
-		e.Release(context.Background(), firstScope(e, "eth0.10"), addr("10.0.10.100"))
-		old, _ := dora(t, e, mac(1), 1, gi40)
-		if got := h.at(); got != old.String() || !strings.HasPrefix(got, "10.0.40.") {
-			t.Fatalf("relayed lease: name at %s", got)
-		}
-		if !up {
-			link.set(addr("10.0.40.1"))
-		}
-		ip, _ := dora(t, e, mac(1), 20)
-		want := old
-		if up {
-			want = ip
-		}
-		if got := h.at(); got != want.String() {
-			t.Fatalf("relay answers %v: name at %s, want %s", up, got, want)
-		}
+// Behind a relay, a device that ignores the ping looks gone while it is in use:
+// the name stays with its lease.
+func TestNameStaysBehindRelay(t *testing.T) {
+	e, h, _, _ := newMoves(t)
+	h.owner = nil
+	e.Release(context.Background(), firstScope(e, "eth0.10"), addr("10.0.10.100"))
+	old, _ := dora(t, e, mac(1), 1, gi40)
+	if got := h.at(); got != old.String() || !strings.HasPrefix(got, "10.0.40.") {
+		t.Fatalf("relayed lease: name at %s", got)
+	}
+	dora(t, e, mac(1), 20)
+	if got := h.at(); got != old.String() {
+		t.Fatalf("name at %s, want %s", got, old)
 	}
 }

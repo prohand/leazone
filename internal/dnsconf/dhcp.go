@@ -271,22 +271,22 @@ type DHCPRecord struct {
 // DHCPNames is where the names of a DHCP lease are: its A or AAAA record, and
 // its PTR.
 type DHCPNames struct {
-	ZoneID, IP string
-	PTRZoneID  string
+	ZoneID, Name, IP string
+	PTRZoneID        string
 }
 
 // AllDHCPNames returns the names of every lease in DNS, by owner. The records
 // go with their zone when it is deleted.
 func (s *Store) AllDHCPNames(ctx context.Context) (map[string]DHCPNames, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT dhcp_owner, type, zone_id, data FROM records WHERE source = 'dhcp'`)
+	rows, err := s.db.QueryContext(ctx, `SELECT dhcp_owner, type, zone_id, name, data FROM records WHERE source = 'dhcp'`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]DHCPNames{}
 	for rows.Next() {
-		var owner, typ, zone, raw string
-		if err := rows.Scan(&owner, &typ, &zone, &raw); err != nil {
+		var owner, typ, zone, name, raw string
+		if err := rows.Scan(&owner, &typ, &zone, &name, &raw); err != nil {
 			return nil, err
 		}
 		n := out[owner]
@@ -297,7 +297,7 @@ func (s *Store) AllDHCPNames(ctx context.Context) (map[string]DHCPNames, error) 
 			if err := json.Unmarshal([]byte(raw), &d); err != nil {
 				return nil, err
 			}
-			n.ZoneID, n.IP = zone, d.IP
+			n.ZoneID, n.Name, n.IP = zone, name, d.IP
 		}
 		out[owner] = n
 	}

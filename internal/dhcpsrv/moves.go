@@ -82,35 +82,27 @@ func (e *Engine) silence(l Lease) func(ctx context.Context) bool {
 	if s == nil {
 		return nil
 	}
-	ours := func(a netip.Addr) bool { return !a.IsValid() || a.IsUnspecified() || e.own[a] || e.fixed[a] }
+	// Behind a relay there is only the ping, which many devices ignore
+	// (firewall): their silence does not mean that they are gone.
+	if s.Interface == nil || l.GIAddr != "" || e.Who == nil || e.CanAsk == nil {
+		return nil
+	}
+	idx := 0
+	for i, it := range e.ifaces {
+		if it.Name == *s.Interface {
+			idx = i
+		}
+	}
+	if idx == 0 {
+		return nil
+	}
+	canAsk := func() bool { return e.CanAsk(idx, l.IP) }
+	answers := func(ctx context.Context, ip netip.Addr) bool { return len(e.Who(ctx, idx, ip)) > 0 }
 	// witness: another machine of that network, which must answer too, else
 	// the network itself may be cut from this node.
 	witness := s.gateway
-	canAsk := func() bool { return true }
-	var answers func(context.Context, netip.Addr) bool
-	if s.Interface != nil && l.GIAddr == "" {
-		idx := 0
-		for i, it := range e.ifaces {
-			if it.Name == *s.Interface {
-				idx = i
-			}
-		}
-		if e.Who == nil || e.CanAsk == nil || idx == 0 {
-			return nil
-		}
-		canAsk = func() bool { return e.CanAsk(idx, l.IP) }
-		answers = func(ctx context.Context, ip netip.Addr) bool { return len(e.Who(ctx, idx, ip)) > 0 }
-		if ours(witness) || !s.prefix.Contains(witness) {
-			witness = netip.Addr{}
-		}
-	} else {
-		if gi, err := netip.ParseAddr(l.GIAddr); err == nil {
-			witness = gi
-		}
-		if e.Pinger == nil || ours(witness) {
-			return nil
-		}
-		answers = e.Pinger.InUse
+	if !witness.IsValid() || witness.IsUnspecified() || e.own[witness] || e.fixed[witness] || !s.prefix.Contains(witness) {
+		witness = netip.Addr{}
 	}
 	if witness == l.IP {
 		return nil
