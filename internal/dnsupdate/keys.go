@@ -161,14 +161,17 @@ func (s *Store) ByName(ctx context.Context, name string) (*Key, error) {
 
 func normName(n string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(n)), ".") }
 
-// check validates the zones, names and types of a key.
-func (s *Store) check(ctx context.Context, in *KeyInput, errs dnsconf.Validation) error {
+// check validates the zones, names and types of a key. had are the zones it has
+// already: one deleted since is kept (it gives no right, and an undo of the
+// deletion brings the zone back with the same id), instead of refusing every
+// change of the key.
+func (s *Store) check(ctx context.Context, in *KeyInput, had []string, errs dnsconf.Validation) error {
 	zones := []string{}
 	for _, id := range in.Zones {
 		if slices.Contains(zones, id) {
 			continue
 		}
-		if _, err := s.dns.Zone(ctx, id); err != nil {
+		if _, err := s.dns.Zone(ctx, id); err != nil && !(errors.Is(err, store.ErrNotFound) && slices.Contains(had, id)) {
 			if errors.Is(err, store.ErrNotFound) {
 				errs["zones"] = "zone inconnue : " + id
 				continue
@@ -315,7 +318,7 @@ func (s *Store) Create(ctx context.Context, in KeyInput) (*Key, string, error) {
 		if in.Secret != "" {
 			errs["secret"] = "le secret d'une clé de mise à jour est créé par le serveur"
 		}
-		if err := s.check(ctx, &in, errs); err != nil {
+		if err := s.check(ctx, &in, nil, errs); err != nil {
 			return nil, "", err
 		}
 	case UsageTransfer:
@@ -372,7 +375,7 @@ func (s *Store) Update(ctx context.Context, id string, in KeyInput) (*Key, error
 		return nil, dnsconf.ErrConflict{Msg: "une clé de transfert n'a pas de réglage : choisissez-la dans les zones à copier"}
 	}
 	errs := dnsconf.Validation{}
-	if err := s.check(ctx, &in, errs); err != nil {
+	if err := s.check(ctx, &in, k.Zones, errs); err != nil {
 		return nil, err
 	}
 	if len(errs) > 0 {

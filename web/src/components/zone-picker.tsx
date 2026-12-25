@@ -6,7 +6,11 @@ import { LoadError } from "./form-field"
 import { BlockSpinner } from "./spinner"
 import { t } from "@/lib/i18n"
 
-/** Checkbox list of the DNS zones (ids in `value`). */
+/**
+ * Checkbox list of the DNS zones (ids in `value`). A chosen zone deleted since is
+ * listed too: it comes back with the same id when its deletion is undone, and
+ * the user may want to remove it.
+ */
 export function ZonePicker({
   id,
   value,
@@ -22,7 +26,8 @@ export function ZonePicker({
   const items = zones.data?.items ?? []
   if (zones.isPending) return <BlockSpinner />
   if (zones.isError && !zones.data) return <LoadError error={zones.error} onRetry={() => void zones.refetch()} retrying={zones.isFetching} />
-  if (items.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucune zone DNS. Créez d'abord une zone.")}</p>
+  const gone = value.filter((v) => !items.some((z) => z.id === v))
+  if (items.length === 0 && gone.length === 0) return <p className="text-sm text-muted-foreground">{t("Aucune zone DNS. Créez d'abord une zone.")}</p>
   const toggle = (zid: string, on: boolean) => onChange(on ? [...value, zid] : value.filter((v) => v !== zid))
   return (
     <div
@@ -42,6 +47,14 @@ export function ZonePicker({
           </div>
         )
       })}
+      {gone.map((zid) => (
+        <div key={zid} className="flex items-center gap-2">
+          <Checkbox id={`${id}-${zid}`} checked onCheckedChange={() => toggle(zid, false)} />
+          <Label htmlFor={`${id}-${zid}`} className="text-sm font-normal text-muted-foreground">
+            {t("zone supprimée")}
+          </Label>
+        </div>
+      ))}
     </div>
   )
 }
