@@ -102,6 +102,7 @@ export const settingsPages: Record<string, string> = {
   "Certificat Let's Encrypt obtenu.": "Let's Encrypt certificate obtained.",
   "Demande envoyée à Let's Encrypt.": "Request sent to Let's Encrypt.",
   "Comptez 1 à 5 minutes.": "Allow 1 to 5 minutes.",
+  "CSC publie lentement : comptez jusqu'à 1 heure par nom.": "CSC publishes slowly: allow up to 1 hour per name.",
   "Le certificat est fourni par fichier dans /data/tls. Retirez ces fichiers et redémarrez Leazone pour utiliser Let's Encrypt.":
     "The certificate comes from files in /data/tls. Remove these files and restart Leazone to use Let's Encrypt.",
   "Fournisseur DNS de la zone publique": "DNS provider of the public zone",

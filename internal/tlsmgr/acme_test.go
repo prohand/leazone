@@ -509,3 +509,24 @@ func TestACMERenewalDelays(t *testing.T) {
 		t.Errorf("imported: %s", w)
 	}
 }
+
+// The names are validated one after the other: the time given to a request
+// follows their number, up to a bound.
+func TestACMETimeout(t *testing.T) {
+	names := func(n int) []string { return make([]string, n) }
+	for _, c := range []struct {
+		conf acmeConfig
+		want time.Duration
+	}{
+		{acmeConfig{Provider: "desec", Names: names(1)}, acmeMinTimeout},
+		{acmeConfig{Provider: "ovh", Names: names(10)}, 80 * time.Minute},
+		{acmeConfig{Provider: "csc", Names: names(1)}, 70 * time.Minute},
+		{acmeConfig{Provider: "csc", Names: names(3)}, 190 * time.Minute},
+		{acmeConfig{Provider: "csc", Names: names(10)}, acmeMaxTimeout},
+		{acmeConfig{Provider: "desec", MaxWait: 1800, Names: names(2)}, 78 * time.Minute},
+	} {
+		if got := acmeTimeout(c.conf); got != c.want {
+			t.Errorf("%s, %d names: %s, want %s", c.conf.Provider, len(c.conf.Names), got, c.want)
+		}
+	}
+}
