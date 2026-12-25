@@ -25,6 +25,7 @@ import { formatLatency, forwarderTarget, protocolLabel } from "@/lib/dns"
 import { formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { ForwarderDialog } from "./forwarder-dialog"
+import { LocalZoneNotice } from "./local-zone-notice"
 
 /** Full input of a saved forwarder, used for PUT (enable switch, reorder). */
 function inputOf(f: Forwarder, patch: Partial<ForwarderInput> = {}): ForwarderInput {
@@ -339,6 +340,11 @@ export default function ForwardersPage() {
                       </Button>
                     )}
                   </CardHeader>
+                  {items.some((f) => f.enabled !== false) && (
+                    <div className="px-4 empty:hidden">
+                      <LocalZoneNotice domain={domain} />
+                    </div>
+                  )}
                   <CardContent className="px-0">{renderList(items, true)}</CardContent>
                 </Card>
               ))

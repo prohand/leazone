@@ -1,9 +1,9 @@
 import * as React from "react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRight, FileUp, Loader2, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
-import { qk } from "@/api/queries"
+import { forwardersQuery, qk } from "@/api/queries"
 import type { Soa, Zone } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
 import { useUndoToast } from "@/components/undo-toast"
@@ -23,12 +23,13 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { countLabel } from "@/lib/dhcp"
-import { humanDuration } from "@/lib/dns"
+import { humanDuration, inDomain } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
 import { isCidr } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import { LOCALE } from "@/lib/format"
+import { DnsWarning } from "./local-zone-notice"
 
 // ---- SOA fields shared by "Nouvelle zone" and "Paramètres" ----
 
@@ -223,6 +224,9 @@ export function ZoneCreateDialog({
   }
 
   const reverse = isCidr(name.trim())
+  // The zone will answer instead of these conditional forwarders.
+  const forwarders = useQuery({ ...forwardersQuery, enabled: open }).data?.items ?? []
+  const hidden = [...new Set(forwarders.filter((f) => f.enabled !== false && inDomain(f.domain ?? "", name)).map((f) => f.domain ?? ""))]
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -255,6 +259,13 @@ export function ZoneCreateDialog({
               placeholder={t("maison.lan")}
             />
           </Field>
+          {hidden.length > 0 && (
+            <DnsWarning>
+              {t("Un redirecteur conditionnel existe pour {domains} : il ne sera plus utilisé, cette zone répondra à sa place. Pour un sous-domaine, ajoutez ensuite dans la zone un enregistrement NS à son nom.", {
+                domains: hidden.join(", "),
+              })}
+            </DnsWarning>
+          )}
           <Field label={t("TTL par défaut (secondes)")} htmlFor="zone-ttl" help={ttlHelp(ttl)} error={err("ttl")}>
             <Input
               id="zone-ttl"

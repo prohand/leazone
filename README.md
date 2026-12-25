@@ -346,6 +346,9 @@ END
 - **Globaux** : utilisés pour tout nom qui n'est pas dans une zone locale.
 - **Conditionnels** : pour un domaine précis (ex : `corp.local` → le DNS de l'Active Directory). Leurs réponses ne
   sont pas validées par DNSSEC (un domaine interne n'a pas de chaîne de confiance publique).
+- Une **zone locale passe avant** un redirecteur conditionnel. Pour envoyer `ad.maison.lan` à un autre serveur alors que
+  `maison.lan` est une zone locale, ajoutez dans cette zone un enregistrement NS au nom `ad` (valeur : le nom de l'autre
+  serveur). L'interface avertit quand un redirecteur n'est pas utilisé.
 - Protocoles : UDP, TCP, **DoT** (DNS over TLS, port 853), **DoH** (DNS over HTTPS).
 - Ordre = priorité. Si un redirecteur ne répond pas, Leazone passe au suivant et le met de côté quelques secondes.
 - Bouton **Tester** : vraie requête, avec la latence ou l'erreur en clair (certificat invalide, délai dépassé…).
