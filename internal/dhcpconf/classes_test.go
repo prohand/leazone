@@ -134,7 +134,7 @@ func TestImportReservationsCSV(t *testing.T) {
 		"LAN;02:00:00:00:00:05;10.1.0.11;;\n" + // 6 same IP as line 2
 		"\n" +
 		"LAN;02:00:00:00:00:06;10.1.0.10;;\n" // 8 already reserved for nas
-	res, err := s.ImportReservations(ctx, bad, "", false)
+	res, err := s.ImportReservations(ctx, bad, "", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestImportReservationsCSV(t *testing.T) {
 		",,10.1.0.12,pc,,01:02:00:00:00:00:07\n" +
 		"10.1.0.0/24,02:00:00:00:00:01,10.1.0.10,nas,,\n" +
 		"10.1.0.0/24,02:00:00:00:00:01,10.1.0.10,nas,baie 2,\n"
-	if res, err = s.ImportReservations(ctx, good, a.ID, true); err != nil {
+	if res, err = s.ImportReservations(ctx, good, a.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Lines 4 and 5 are the same device: the second is a duplicate.
@@ -164,7 +164,7 @@ func TestImportReservationsCSV(t *testing.T) {
 	}
 	good = strings.TrimSuffix(good, "10.1.0.0/24,02:00:00:00:00:01,10.1.0.10,nas,,\n10.1.0.0/24,02:00:00:00:00:01,10.1.0.10,nas,baie 2,\n") +
 		"10.1.0.0/24,02:00:00:00:00:01,10.1.0.10,nas,baie 2,\n"
-	if res, err = s.ImportReservations(ctx, good, a.ID, false); err != nil {
+	if res, err = s.ImportReservations(ctx, good, a.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !res.Applied || res.Created != 2 || res.Updated != 1 || count() != 3 {
@@ -175,12 +175,12 @@ func TestImportReservationsCSV(t *testing.T) {
 		t.Fatalf("IoT: %+v", list)
 	}
 	// Same file again: nothing changes.
-	if res, _ = s.ImportReservations(ctx, good, a.ID, false); res.Unchanged != 3 || res.Created+res.Updated != 0 {
+	if res, _ = s.ImportReservations(ctx, good, a.ID, false, nil); res.Unchanged != 3 || res.Created+res.Updated != 0 {
 		t.Fatalf("again: %+v", res)
 	}
 	for _, f := range []string{"", "mac;hostname\n02:00:00:00:00:09;x\n", "ip;mac\n"} {
 		var v Validation
-		if _, err := s.ImportReservations(ctx, f, a.ID, true); !errors.As(err, &v) || v["csv"] == "" {
+		if _, err := s.ImportReservations(ctx, f, a.ID, true, nil); !errors.As(err, &v) || v["csv"] == "" {
 			t.Errorf("%q: %v", f, err)
 		}
 	}
@@ -227,7 +227,7 @@ func TestImportKeepsSavedFields(t *testing.T) {
 		{"ip;mac;hostname;description\n10.1.0.10;02:00:00:00:00:01;nas3\n", "update", "nas3", desc}, // short line
 		{"ip;mac;description\n10.1.0.10;02:00:00:00:00:01;\n", "update", "nas3", ""},                // empty cell: erased
 	} {
-		res, err := s.ImportReservations(ctx, c.file, sc.ID, false)
+		res, err := s.ImportReservations(ctx, c.file, sc.ID, false, nil)
 		if err != nil || res.Errors != 0 || res.Lines[0].Action != c.action {
 			t.Fatalf("%q: %+v %v", c.file, res, err)
 		}
@@ -237,7 +237,7 @@ func TestImportKeepsSavedFields(t *testing.T) {
 		}
 	}
 	// Another device on this address is still refused.
-	if res, err := s.ImportReservations(ctx, "ip;mac\n10.1.0.10;02:00:00:00:00:02\n", sc.ID, false); err != nil || res.Errors != 1 {
+	if res, err := s.ImportReservations(ctx, "ip;mac\n10.1.0.10;02:00:00:00:00:02\n", sc.ID, false, nil); err != nil || res.Errors != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
@@ -245,7 +245,7 @@ func TestImportKeepsSavedFields(t *testing.T) {
 // A stray quote in the first field is an error of the file, not a panic.
 func TestImportBadQuote(t *testing.T) {
 	var v Validation
-	_, err := newStore(t).ImportReservations(context.Background(), "ip;mac\n10.1.0.10;02:00:00:00:00:01\na\"b;c\n", "", true)
+	_, err := newStore(t).ImportReservations(context.Background(), "ip;mac\n10.1.0.10;02:00:00:00:00:01\na\"b;c\n", "", true, nil)
 	if !errors.As(err, &v) || !strings.Contains(v["csv"], "ligne 3 illisible") {
 		t.Fatalf("%v", err)
 	}
@@ -267,11 +267,11 @@ func TestImportLargeFile(t *testing.T) {
 	for i := range n {
 		fmt.Fprintf(&b, "02:00:00:00:%02x:%02x;10.0.%d.%d\n", i>>8, i&255, 1+i/250, 1+i%250)
 	}
-	res, err := s.ImportReservations(ctx, b.String(), sc.ID, false)
+	res, err := s.ImportReservations(ctx, b.String(), sc.ID, false, nil)
 	if err != nil || !res.Applied || res.Created != n {
 		t.Fatalf("import: %v %+v", err, res)
 	}
-	res, err = s.ImportReservations(ctx, b.String(), sc.ID, false)
+	res, err = s.ImportReservations(ctx, b.String(), sc.ID, false, nil)
 	if err != nil || res.Unchanged != n || res.Errors != 0 {
 		t.Fatalf("again: %v %+v", err, res)
 	}
@@ -303,7 +303,7 @@ func TestReservationLimits(t *testing.T) {
 	for i := 1; i < maxReservations; i++ {
 		fmt.Fprintf(&b, "10.1.%d.%d;02:01:00:00:%02x:%02x\n", 1+i/250, 1+i%250, i>>8, i&255)
 	}
-	if res, err := s.ImportReservations(ctx, b.String(), sc.ID, false); err != nil || !res.Applied {
+	if res, err := s.ImportReservations(ctx, b.String(), sc.ID, false, nil); err != nil || !res.Applied {
 		t.Fatalf("import: %v %+v", err, res.Errors)
 	}
 	// Full: nothing more, but those there may change.
@@ -311,7 +311,7 @@ func TestReservationLimits(t *testing.T) {
 	if _, err := s.CreateReservation(ctx, in); !errors.As(err, new(ErrConflict)) {
 		t.Fatalf("one too many: %v", err)
 	}
-	if res, err := s.ImportReservations(ctx, "ip;mac\n10.1.200.1;02:00:00:00:00:02\n", sc.ID, false); err != nil || res.Errors != 1 {
+	if res, err := s.ImportReservations(ctx, "ip;mac\n10.1.200.1;02:00:00:00:00:02\n", sc.ID, false, nil); err != nil || res.Errors != 1 {
 		t.Fatalf("one too many imported: %v %+v", err, res)
 	}
 	if _, err := s.UpdateReservation(ctx, one.ID, in); err != nil {

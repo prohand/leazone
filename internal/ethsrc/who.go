@@ -3,6 +3,7 @@ package ethsrc
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -16,37 +17,14 @@ const whoWait = 400 * time.Millisecond
 
 // Who asks the link of an interface which machines have an IPv4 address (ARP)
 // and returns their MAC addresses: none when nobody answers, or when it cannot
-// ask (no NET_RAW, no address of ours in that network).
+// ask (see CanAsk).
 func Who(ctx context.Context, ifIndex int, ip netip.Addr) []string {
-	ifi, err := net.InterfaceByIndex(ifIndex)
-	if err != nil || len(ifi.HardwareAddr) != 6 || !ip.Is4() {
-		return nil
-	}
-	// Our own address as the sender: a request without one means that its
-	// sender wants to take the address (RFC 5227).
-	var us netip.Addr
-	addrs, _ := ifi.Addrs()
-	for _, a := range addrs {
-		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Contains(ip) {
-			us = p.Addr()
-		}
-	}
-	if !us.IsValid() || us == ip {
-		return nil
-	}
-	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	ifi, us, fd, err := asker(ifIndex, ip)
 	if err != nil {
 		return nil
 	}
 	defer unix.Close(fd)
 	ll := unix.SockaddrLinklayer{Protocol: htons(unix.ETH_P_ARP), Ifindex: ifIndex}
-	if err := unix.Bind(fd, &ll); err != nil {
-		return nil
-	}
-	tv := unix.NsecToTimeval((20 * time.Millisecond).Nanoseconds())
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv); err != nil {
-		return nil
-	}
 	// Ethernet and IPv4, request; sender, target.
 	req := append([]byte{0, 1, 8, 0, 6, 4, 0, 1}, ifi.HardwareAddr...)
 	req = append(append(req, us.AsSlice()...), 0, 0, 0, 0, 0, 0)
@@ -73,4 +51,52 @@ func Who(ctx context.Context, ifIndex int, ip netip.Addr) []string {
 		}
 	}
 	return out
+}
+
+// CanAsk reports whether Who can ask for an address: NET_RAW, the link is up,
+// and we have an address in that network. Without it, no answer means nothing.
+func CanAsk(ifIndex int, ip netip.Addr) bool {
+	ifi, _, fd, err := asker(ifIndex, ip)
+	if err != nil {
+		return false
+	}
+	unix.Close(fd)
+	return ifi.Flags&net.FlagUp != 0 && ifi.Flags&net.FlagRunning != 0
+}
+
+var errCannotAsk = errors.New("no Ethernet link or no address of ours in this network")
+
+// asker opens the socket that asks for an address, and finds the address to
+// ask from.
+func asker(ifIndex int, ip netip.Addr) (ifi *net.Interface, us netip.Addr, fd int, err error) {
+	if ifi, err = net.InterfaceByIndex(ifIndex); err != nil {
+		return nil, us, -1, err
+	}
+	if len(ifi.HardwareAddr) != 6 || !ip.Is4() {
+		return nil, us, -1, errCannotAsk
+	}
+	// Our own address as the sender: a request without one means that its
+	// sender wants to take the address (RFC 5227).
+	addrs, _ := ifi.Addrs()
+	for _, a := range addrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Contains(ip) {
+			us = p.Addr()
+		}
+	}
+	if !us.IsValid() || us == ip {
+		return nil, us, -1, errCannotAsk
+	}
+	if fd, err = unix.Socket(unix.AF_PACKET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0); err != nil {
+		return nil, us, -1, err
+	}
+	tv := unix.NsecToTimeval((20 * time.Millisecond).Nanoseconds())
+	err = unix.Bind(fd, &unix.SockaddrLinklayer{Protocol: htons(unix.ETH_P_ARP), Ifindex: ifIndex})
+	if err == nil {
+		err = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv)
+	}
+	if err != nil {
+		unix.Close(fd)
+		return nil, us, -1, err
+	}
+	return ifi, us, fd, nil
 }

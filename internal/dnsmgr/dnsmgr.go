@@ -45,7 +45,8 @@ type Manager struct {
 	// TSIG keys of the dynamic updates (optional).
 	TSIG *dnsupdate.Store
 
-	mu sync.Mutex // serializes reloads
+	mu       sync.Mutex // serializes reloads
+	reloaded func()     // see OnReload
 
 	nextMu     sync.Mutex
 	next       *reloadRun // asked for, not started yet
@@ -137,6 +138,13 @@ func New(store *dnsconf.Store, engine *dnssrv.Engine, ifaces Interfaces, log *sl
 	return m
 }
 
+// OnReload sets a function called after each reload, which must not block.
+func (m *Manager) OnReload(f func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloaded = f
+}
+
 // reloadRun is a reload that several changes may share.
 type reloadRun struct {
 	done chan struct{}
@@ -171,6 +179,9 @@ func (m *Manager) Reload(ctx context.Context) error {
 	// Shared: the end of the request that asked first does not stop it.
 	r.err = m.reload(context.WithoutCancel(ctx))
 	m.lastReload.end, m.lastReload.took = time.Now(), time.Since(start)
+	if r.err == nil && m.reloaded != nil {
+		m.reloaded()
+	}
 	return r.err
 }
 

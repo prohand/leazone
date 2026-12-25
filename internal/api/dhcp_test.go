@@ -358,6 +358,24 @@ func TestReservationImportAndNextFreeIP(t *testing.T) {
 		t.Fatalf("next free ip after import: %+v", next)
 	}
 	op.expect("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": "", "scopeId": sc.ID}, 422, TValidation)
+
+	// The virtual IP and the addresses of the nodes, as when one is typed in.
+	h.dhcp.Engine.SetHostAddresses([]netip.Addr{netip.MustParseAddr("10.20.0.10")})
+	for _, ip := range []string{"10.20.0.10", "10.20.0.2"} {
+		c.expect("POST", "/api/v1/dhcp/reservations", map[string]any{"scopeId": sc.ID, "mac": "02:00:00:00:00:03", "ip": ip}, 422, TValidation)
+		for _, dry := range []bool{true, false} {
+			if s := op.do("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv + "02:00:00:00:00:03;" + ip + ";\n",
+				"scopeId": sc.ID, "dryRun": dry}, &res); s != 200 || res.Applied || res.Errors != 1 || res.Lines[2].Line != 4 ||
+				!strings.Contains(res.Lines[2].Error, "adresse de Leazone") {
+				t.Fatalf("import of %s: %d %+v", ip, s, res)
+			}
+		}
+	}
+	// Reserved before it became one: the exported file can still be imported.
+	h.dhcp.Engine.SetHostAddresses([]netip.Addr{netip.MustParseAddr("10.20.0.3")})
+	if s := op.do("POST", "/api/v1/dhcp/reservations/import", map[string]any{"csv": csv, "scopeId": sc.ID}, &res); s != 200 || res.Errors != 0 {
+		t.Fatalf("import of what is there: %d %+v", s, res)
+	}
 }
 
 // The DNS log gives the host name of the client's active lease.

@@ -221,13 +221,18 @@ func humanError(err error) string {
 	return err.Error()
 }
 
+// HostAddressRefused says why an address is not reserved.
+const HostAddressRefused = "c'est une adresse de Leazone (ce serveur, l'autre nœud ou l'IP virtuelle)"
+
 // ImportReservations checks a CSV file of reservations and, unless dryRun
 // or a line is wrong, saves them all in one transaction. Columns: scope
 // (name or id) or network, mac, ip, hostname, description, clientId.
 // defaultScope is used for lines without scope nor network. A line equal
 // to an existing reservation is left as is, so an exported file can be
-// imported again. A column that the file does not have changes nothing.
-func (s *Store) ImportReservations(ctx context.Context, text, defaultScope string, dryRun bool) (*ImportResult, error) {
+// imported again. A column that the file does not have changes nothing. host
+// tells the addresses of this server and of the cluster, which are refused
+// (nil: none).
+func (s *Store) ImportReservations(ctx context.Context, text, defaultScope string, dryRun bool, host func(netip.Addr) bool) (*ImportResult, error) {
 	rows, err := parseCSV(text)
 	if err != nil {
 		return nil, Validation{"csv": err.Error()}
@@ -328,6 +333,10 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 		r, err := checkReservation(sc, byScope[sc.ID], in, exceptID)
 		if err != nil {
 			fail(humanError(err))
+			continue
+		}
+		if a, err := netip.ParseAddr(r.IP); err == nil && same == nil && host != nil && host(a) {
+			fail(humanError(Validation{"ip": HostAddressRefused}))
 			continue
 		}
 		ln.IP, ln.MAC, ln.ClientID, ln.Hostname = r.IP, r.MAC, r.ClientID, r.Hostname

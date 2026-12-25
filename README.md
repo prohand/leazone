@@ -527,7 +527,8 @@ seuil d'alerte de remplissage (80 % par défaut).
 - **Clients connus seulement** : seuls les appareils qui ont une réservation reçoivent une adresse.
 - **Réservations en CSV** : export, et import avec aperçu ligne par ligne (tout ou rien, 5000 lignes au plus). 5000 réservations
   au plus par étendue. Un fichier exporté peut être importé de nouveau sans rien changer. Une colonne absente du fichier
-  laisse la valeur enregistrée ; une case vide l'efface.
+  laisse la valeur enregistrée ; une case vide l'efface. Les adresses de Leazone (ce serveur, l'autre nœud, l'IP virtuelle)
+  sont refusées.
   Bouton **Prochaine IP libre** dans la fenêtre d'une réservation.
 
 ### DNS automatique
@@ -542,7 +543,13 @@ Quand un client obtient un bail avec un nom d'hôte, Leazone crée :
 Ils sont supprimés à la fin du bail. Un enregistrement **manuel** n'est jamais remplacé, et un nom déjà pris par
 un autre client actif n'est pas volé. Le nom d'une réservation passe avant celui envoyé par le client, et
 reste à elle : un autre client ne peut pas le prendre, même quand l'appareil réservé est éteint. Un enregistrement manuel
-créé après coup passe devant celui du DHCP du même nom.
+créé après coup passe devant celui du DHCP du même nom. Une zone supprimée puis recréée (ou rétablie par *Annuler* ou
+une restauration) retrouve les noms des baux en cours.
+
+**Appareil qui change de VLAN.** Son nom le suit sur sa nouvelle adresse (même MAC et même identifiant client), en
+quelques secondes, si l'ancienne ne répond plus en ARP (droit `NET_RAW`). Si elle répond, ou si Leazone ne peut pas
+vérifier (ancien réseau derrière un relais ou injoignable, IPv6), le nom reste à l'ancien bail jusqu'à sa fin. Limite : un
+appareil éteint passe pour parti, et la MAC se copie : donnez une **réservation** avec un nom aux appareils importants.
 
 **Noms à protéger.** Un appareil choisit son nom et peut prendre tout nom libre du domaine. Il ne peut pas prendre, sans
 réservation, un nom qui existe seulement dans une vue. Si la zone a un `*` manuel (A, AAAA ou CNAME), **aucun appareil sans
@@ -1010,6 +1017,7 @@ sur l'IP virtuelle 4,3 s après la panne.
 Avec un ping, un primaire qui ne voit plus ni l'autre nœud ni aucune IP rend son rôle et l'IP virtuelle au bout de 5 heartbeats
 environ (5 s par défaut), et revient de lui-même avec le réseau. Donnez donc plusieurs IP qui répondent toujours : si l'autre
 nœud est arrêté et que la seule IP indiquée l'est aussi, la configuration est en lecture seule et l'IP virtuelle absente.
+En DHCP actif-passif, seuls les baux en cours sont alors renouvelés.
 Tant que les deux nœuds se voient, l'état des IP ne change rien. *Promouvoir ce nœud* reste possible.
 
 Sans témoin, après une promotion à la main suivie d'une coupure de courant sur les deux nœuds, aucun ne devient primaire

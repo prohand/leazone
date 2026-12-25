@@ -193,6 +193,7 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 		t.Fatal(err)
 	}
 	h.dhcp.Conf6, h.dhcp.Engine6.Hooks = names.DHCP6, ddns.V6{Updater: names}
+	h.dns.OnReload((&ddns.Restorer{Updater: names, V4: eng, V6: h.dhcp.Engine6}).Check)
 	if err := h.dhcp.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}

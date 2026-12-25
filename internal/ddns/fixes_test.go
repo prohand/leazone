@@ -2,6 +2,7 @@ package ddns
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -160,5 +161,27 @@ func TestEngineHolders(t *testing.T) {
 	}
 	if want := []bool{true, true, false, false, true, true, false, false, false, false, false}; !slices.Equal(got, want) {
 		t.Fatalf("active: %v", got)
+	}
+}
+
+// A device seen in two networks: the registration says which lease has its
+// name, for the engine to check it.
+func TestFollowAsked(t *testing.T) {
+	ctx := context.Background()
+	u, sc, _ := setup(t)
+	sc2, err := u.DHCP.CreateScope(ctx, dhcpconf.ScopeInput{Name: "s20", Network: "10.0.20.0/24",
+		RangeStart: "10.0.20.100", RangeEnd: "10.0.20.149", DDNSDomain: "lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	u.Active = func(string) bool { return true }
+	u.Follow = func(other, owner string) { asked = append(asked, other, owner) }
+	a, b := lease("10.0.10.100", "02:00:00:00:00:01", "pc"), lease("10.0.20.100", "02:00:00:00:00:01", "pc")
+	if n := u.Bound(ctx, sc, a); n != "pc.lan." || len(asked) != 0 {
+		t.Fatalf("first: %q %v", n, asked)
+	}
+	if n := u.Bound(ctx, sc2, b); n != "" || fmt.Sprint(asked) != fmt.Sprint([]string{Owner(sc.ID, a), Owner(sc2.ID, b)}) {
+		t.Fatalf("second: %q %v", n, asked)
 	}
 }

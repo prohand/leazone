@@ -35,6 +35,10 @@ type Updater struct {
 	// Shares tells whether owner may take a name that other, a lease of the
 	// other address family, has: they are the same device (nil: never).
 	Shares func(other, owner string) bool
+	// Follow is called when owner is refused a name that other, another lease
+	// of the same address family, holds: they may be one device that changed
+	// network (nil: nothing is done). It must not block.
+	Follow func(other, owner string)
 }
 
 // V6 registers the DHCPv6 leases.
@@ -76,6 +80,18 @@ func EngineHolders(v4 *dhcpsrv.Engine, v6 *dhcp6.Engine) (active func(string) bo
 		scope, key, _ := strings.Cut(strings.TrimPrefix(owner, v6Prefix), "|")
 		return v6.Holder(scope, key)
 	})
+}
+
+// EngineFollow returns the Follow function of a node.
+func EngineFollow(v4 *dhcpsrv.Engine) func(other, owner string) {
+	return func(other, owner string) {
+		if isV6(other) || isV6(owner) {
+			return // no way to ask whether an IPv6 address is still used
+		}
+		fs, fk, _ := strings.Cut(other, "|")
+		ts, tk, _ := strings.Cut(owner, "|")
+		v4.NameFollows(fs, fk, ts, tk)
+	}
 }
 
 // Holders is EngineHolders for two lists of leases.
@@ -252,6 +268,9 @@ func (u *Updater) plan(ctx context.Context, l named) (string, []dnsconf.DHCPReco
 		}
 		if u.Active != nil && u.Active(o.Owner) {
 			u.Log.Info("DDNS: name already used by another client", "name", host+"."+zone.Name, "ip", l.ip)
+			if u.Follow != nil && isV6(o.Owner) == isV6(owner) {
+				u.Follow(o.Owner, owner)
+			}
 			return "", nil
 		}
 	}
@@ -356,32 +375,39 @@ func sameRecords(a, b []dnsconf.DHCPRecord) bool {
 
 // reverse finds the reverse zone holding ip and the relative PTR name.
 func (u *Updater) reverse(ctx context.Context, ip netip.Addr) (*dnsconf.Zone, string, bool) {
-	if ip.Is6() {
-		full, err := dnsconf.ReverseZone(netip.PrefixFrom(ip, 124)) // without the last digit
-		if err != nil {
-			return nil, "", false
-		}
-		labels := strings.Split(full, ".")
-		b := ip.As16()
-		rel := []string{fmt.Sprintf("%x", b[15]&0xf)}
-		// The longest zone first, down to a /16.
-		for len(labels) >= 6 {
-			if z, err := u.DNS.ZoneByName(ctx, strings.Join(labels, ".")); err == nil {
-				return z, strings.Join(rel, "."), true
-			}
-			rel, labels = append(rel, labels[0]), labels[1:]
-		}
-		return nil, "", false
-	}
-	b := ip.As4()
-	labels := []string{fmt.Sprint(b[3]), fmt.Sprint(b[2]), fmt.Sprint(b[1]), fmt.Sprint(b[0])}
-	for n := 3; n >= 1; n-- {
-		name := strings.Join(labels[4-n:], ".") + ".in-addr.arpa"
-		if z, err := u.DNS.ZoneByName(ctx, name); err == nil {
-			return z, strings.Join(labels[:4-n], "."), true
+	for _, c := range reverseNames(ip) {
+		if z, err := u.DNS.ZoneByName(ctx, c.zone); err == nil {
+			return z, c.name, true
 		}
 	}
 	return nil, "", false
+}
+
+// reverseName is a place where the PTR record of an address may be.
+type reverseName struct{ zone, name string }
+
+// reverseNames lists the reverse zones that may hold ip, the longest first,
+// down to a /8, or to a /16 for an IPv6 address.
+func reverseNames(ip netip.Addr) []reverseName {
+	var labels, rel []string
+	last := 3 // labels of the shortest zone
+	if ip.Is6() {
+		full, err := dnsconf.ReverseZone(netip.PrefixFrom(ip, 124)) // without the last digit
+		if err != nil {
+			return nil
+		}
+		b := ip.As16()
+		labels, rel, last = strings.Split(full, "."), []string{fmt.Sprintf("%x", b[15]&0xf)}, 6
+	} else {
+		b := ip.As4()
+		labels, rel = []string{fmt.Sprint(b[2]), fmt.Sprint(b[1]), fmt.Sprint(b[0]), "in-addr", "arpa"}, []string{fmt.Sprint(b[3])}
+	}
+	var out []reverseName
+	for ; len(labels) >= last; labels = labels[1:] {
+		out = append(out, reverseName{strings.Join(labels, "."), strings.Join(rel, ".")})
+		rel = append(rel, labels[0])
+	}
+	return out
 }
 
 // Ended removes the records of a lease that ended. Records the same client
