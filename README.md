@@ -556,7 +556,7 @@ Ils sont supprimés à la fin du bail. Un enregistrement **manuel** n'est jamais
 un autre client actif n'est pas volé. Le nom d'une réservation passe avant celui envoyé par le client, et
 reste à elle : un autre client ne peut pas le prendre, même quand l'appareil réservé est éteint. Un enregistrement manuel
 créé après coup passe devant celui du DHCP du même nom. Une zone supprimée puis recréée (ou rétablie par *Annuler* ou
-une restauration) retrouve les noms des baux en cours.
+une restauration) retrouve les noms des baux en cours, y compris ceux donnés pendant son absence.
 
 **Appareil qui change de VLAN.** Son nom le suit sur sa nouvelle adresse (même MAC et même identifiant client), en
 quelques secondes, si l'ancienne ne répond plus en ARP (droit `NET_RAW`). Si elle répond, ou si Leazone ne peut pas

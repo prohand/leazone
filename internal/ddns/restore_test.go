@@ -323,3 +323,50 @@ func TestSharedReservedNameStays(t *testing.T) {
 	}
 	t.Fatal("name not given to the other reservation")
 }
+
+// Leases taken while their zone was not there have no name. They get one with
+// the zone, after the leases that had theirs before.
+func TestNamesGivenWithNewZone(t *testing.T) {
+	ctx := context.Background()
+	n := newNode(t)
+	n.bind4("10.0.10.140", "02:00:00:00:00:01", "tv")
+	n.check()
+	n.deleteZone("lan")
+	n.check()
+	n.bind4("10.0.10.100", "02:00:00:00:00:02", "tv") // before the other one in every order
+	n.bind4("10.0.10.101", "02:00:00:00:00:03", "pc")
+	n.bind6("fd00:10::1001", "00:04:03", "02:00:00:00:00:04", "nas")
+	n.check()
+	if _, err := n.u.DNS.CreateZone(ctx, dnsconf.ZoneInput{Name: "lan"}); err != nil {
+		t.Fatal(err)
+	}
+	n.check()
+	if got := n.records("lan"); got != "map[A:2 AAAA:1]" {
+		t.Fatalf("records %s", got)
+	}
+	if got := n.at("tv"); got != "10.0.10.140" {
+		t.Fatalf("tv taken by %s", got)
+	}
+	reloads := n.u.Reload.(*countReload)
+	before := reloads.n.Load()
+	n.check()
+	if got := reloads.n.Load(); got != before {
+		t.Fatalf("nothing new: %d reloads", got-before)
+	}
+}
+
+// at returns the address of a name of "lan", "" if there is none. IPv4 first.
+func (n *node) at(name string) string {
+	n.t.Helper()
+	recs, err := n.u.DNS.AllDHCPNames(context.Background())
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	out := ""
+	for _, r := range recs {
+		if r.Name == name && (out == "" || netip.MustParseAddr(r.IP).Is4()) {
+			out = r.IP
+		}
+	}
+	return out
+}
