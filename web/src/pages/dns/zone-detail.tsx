@@ -75,7 +75,7 @@ export default function ZoneDetailPage() {
     setExporting(true)
     try {
       const text = await api.get("/dns/zones/{id}/export", { params: { id } })
-      downloadText(`${(zone.data?.name ?? "zone").replace(/\.$/, "")}.zone`, typeof text === "string" ? text : "")
+      downloadText(`${(zone.data?.name ?? "zone").replace(/\.$/, "").replaceAll("/", "-")}.zone`, typeof text === "string" ? text : "")
     } catch (e) {
       toastError(e, t("Export impossible"))
     } finally {

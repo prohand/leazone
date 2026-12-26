@@ -635,15 +635,19 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 			return finish(SourceError)
 		}
 		e.local.Add(1)
+		// The target may be in a sub-zone delegated by a local zone: the root
+		// servers do not know it (see upstreamFor).
+		last := res.cnameOut == "" || !recurse || res.ref != nil && !st.upstreamFor(res.cnameOut, true)
+		if last {
+			res.end()
+		}
 		m.Authoritative = res.msg.Authoritative
 		m.Rcode = res.msg.Rcode
 		m.Answer, m.Ns, m.Extra = res.msg.Answer, res.msg.Ns, res.msg.Extra
 		if do {
 			zones.addDNSSEC(m, q.Name, q.Qtype)
 		}
-		// The target may be in a sub-zone delegated by a local zone: the root
-		// servers do not know it (see upstreamFor).
-		if res.cnameOut == "" || !recurse || res.delegated && !st.upstreamFor(res.cnameOut, true) {
+		if last {
 			return finish(SourceLocal)
 		}
 		// A local CNAME points outside: resolve the target like a recursive
@@ -833,6 +837,7 @@ func (e *Engine) follow(ctx context.Context, st *state, m *dns.Msg, orig, q dns.
 	add := func(r *dns.Msg) {
 		up.Answer = append(up.Answer, r.Answer...)
 		up.Ns = append(up.Ns, r.Ns...)
+		up.Extra = append(up.Extra, r.Extra...)
 		up.Rcode = r.Rcode
 	}
 	zones := st.zonesFor(client)
@@ -840,14 +845,16 @@ func (e *Engine) follow(ctx context.Context, st *state, m *dns.Msg, orig, q dns.
 		if res.expired {
 			return nil, false, SourceError, &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNotReady, ExtraText: errExpiredZone.Error()}, errExpiredZone
 		}
-		if res.referral {
-			return up, false, src, ede, nil // nobody to ask, as for a local alias
+		// Nobody to ask in a delegated sub-zone, as for a local alias.
+		last := res.cnameOut == "" || res.ref != nil && !st.upstreamFor(res.cnameOut, true)
+		if last {
+			res.end()
 		}
 		if do {
 			zones.addDNSSEC(res.msg, name, q.Qtype)
 		}
 		add(res.msg)
-		if res.cnameOut == "" || res.delegated && !st.upstreamFor(res.cnameOut, true) {
+		if last {
 			return up, false, src, ede, nil
 		}
 		name = res.cnameOut

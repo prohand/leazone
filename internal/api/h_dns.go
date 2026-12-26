@@ -455,7 +455,7 @@ func (s *Server) exportZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+z.Name+`.zone"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+fileName(z.Name)+`.zone"`)
 	_, _ = w.Write([]byte(text))
 }
 
@@ -679,3 +679,6 @@ func fwdLabel(f *dnsconf.Forwarder) string {
 	}
 	return f.Protocol + "://" + f.Address
 }
+
+// fileName makes a file name of a zone name: a reverse zone may have a "/".
+func fileName(zone string) string { return strings.ReplaceAll(zone, "/", "-") }

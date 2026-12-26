@@ -135,9 +135,18 @@ type authResult struct {
 	msg        *dns.Msg
 	cnameOut   string // CNAME target outside local zones that still needs resolving
 	authorized bool
-	referral   bool // msg is a referral to a delegated sub-zone
-	delegated  bool // cnameOut is in a sub-zone delegated by a local zone
-	expired    bool // the name is in a secondary zone without usable content
+	referral   bool     // msg is a referral to a delegated sub-zone
+	ref        *dns.Msg // referral to the sub-zone of a local zone where cnameOut is, else nil
+	expired    bool     // the name is in a secondary zone without usable content
+}
+
+// end closes an answer whose alias leads to a delegated sub-zone that nobody
+// is asked about: like an answer without an alias, it says who to ask. Without
+// it, the client takes the target for a name without records.
+func (r *authResult) end() {
+	if r.ref != nil {
+		r.msg.Ns, r.msg.Extra = append(r.msg.Ns, r.ref.Ns...), append(r.msg.Extra, r.ref.Extra...)
+	}
 }
 
 // answer resolves qname/qtype inside the local zones. It follows CNAMEs
@@ -169,7 +178,7 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 				ref.Authoritative = false
 				return authResult{msg: ref, authorized: true, referral: true}
 			}
-			return authResult{msg: m, cnameOut: name, delegated: true, authorized: true}
+			return authResult{msg: m, cnameOut: name, ref: ref, authorized: true}
 		}
 		// A DNAME above the name (only in secondary zones) redirects it.
 		if d := z.dname(name); d != nil {

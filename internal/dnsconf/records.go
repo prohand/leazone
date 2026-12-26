@@ -118,9 +118,7 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 			out.Exchange = host("exchange", d.Exchange)
 		}
 	case "TXT":
-		if d.Text == "" {
-			errs["data.text"] = "texte obligatoire"
-		} else if len(d.Text) > 4000 {
+		if len(d.Text) > 4000 { // an empty text is valid
 			errs["data.text"] = "4000 caractères maximum"
 		}
 		out.Text = d.Text

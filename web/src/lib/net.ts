@@ -93,6 +93,19 @@ export function reverseName(ip: string): string | null {
   return nibbles.split("").reverse().join(".") + ".ip6.arpa"
 }
 
+/**
+ * Reverse zone the server creates for a network typed as a zone name (port of
+ * dnsconf.ReverseZone): /8, /16, /24 or an IPv6 multiple of 4. Null otherwise.
+ */
+export function reverseZoneOf(cidr: string): string | null {
+  if (!isCidr(cidr)) return null
+  const [ip, len] = cidr.split("/")
+  const [size, step, max] = isIPv4(ip) ? [32, 8, 24] : [128, 4, 124]
+  const bits = Number(len)
+  if (!bits || bits % step || bits > max) return null
+  return reverseName(ip)?.split(".").slice((size - bits) / step).join(".") ?? null
+}
+
 /** Host of a URL, without IPv6 brackets; null when it does not parse. */
 export function urlHost(url: string): string | null {
   try {

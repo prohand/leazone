@@ -133,6 +133,13 @@ func TestDNSSECProofs(t *testing.T) {
 			[]string{proofSOA, n3all("maison.lan.", 0, "SOA NS RRSIG"), n3("login.maison.lan.", "", 0, "A RRSIG")}, vBogus},
 		{"nsec3 of the name below which it is", "a.login.maison.lan.", dns.TypeA, nx, nil,
 			[]string{proofSOA, n3("maison.lan.", "", 0, "SOA NS RRSIG"), n3("login.maison.lan.", "", 0, "A RRSIG")}, vBogus},
+		// An alias is not followed for the NSEC type, only for the others.
+		{"nsec3 nodata of an alias, type nsec", "login.maison.lan.", dns.TypeNSEC, ok, nil,
+			[]string{proofSOA, n3("login.maison.lan.", "", 0, "CNAME RRSIG")}, vSecure},
+		{"nsec3 nodata of an alias", "login.maison.lan.", dns.TypeA, ok, nil,
+			[]string{proofSOA, n3("login.maison.lan.", "", 0, "CNAME RRSIG")}, vBogus},
+		{"nsec3 nodata of a wildcard alias, type nsec", "login.maison.lan.", dns.TypeNSEC, ok, nil,
+			[]string{proofSOA, n3all("maison.lan.", 0, "SOA NS RRSIG"), n3("*.maison.lan.", "", 0, "CNAME RRSIG")}, vSecure},
 		{"nsec3 nodata", "login.maison.lan.", dns.TypeTXT, ok, nil,
 			[]string{proofSOA, n3("login.maison.lan.", "", 0, "A RRSIG")}, vSecure},
 		{"nsec3 opt-out", "login.maison.lan.", dns.TypeA, nx, nil,

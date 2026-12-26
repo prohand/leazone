@@ -213,6 +213,42 @@ func TestIterativeResolve(t *testing.T) {
 	}
 }
 
+// The only server of a zone is older than EDNS: it is asked again without.
+func TestIterativeServerWithoutEDNS(t *testing.T) {
+	for _, rcode := range []int{dns.RcodeFormatError, dns.RcodeNotImplemented} {
+		it, n, _ := testInternet(t)
+		it.exchange = func(ctx context.Context, m *dns.Msg, to netip.AddrPort) (*dns.Msg, error) {
+			r, err := n.exchange(ctx, m, to)
+			if to.Addr() == netip.MustParseAddr("192.0.2.3") && m.IsEdns0() != nil {
+				r = new(dns.Msg)
+				r.SetRcode(m, rcode)
+			}
+			return r, err
+		}
+		if got := answers(iterAsk(t, it, "www.example.com.", dns.TypeA)); got != "www.example.com. A 198.51.100.1" {
+			t.Fatalf("%s: %q", dns.RcodeToString[rcode], got)
+		}
+	}
+	// A server that refuses both is not asked for ever.
+	it, n, _ := testInternet(t)
+	it.exchange = func(ctx context.Context, m *dns.Msg, to netip.AddrPort) (*dns.Msg, error) {
+		r, err := n.exchange(ctx, m, to)
+		if to.Addr() == netip.MustParseAddr("192.0.2.3") {
+			r = new(dns.Msg)
+			r.SetRcode(m, dns.RcodeFormatError)
+		}
+		return r, err
+	}
+	q := new(dns.Msg)
+	q.SetQuestion("www.example.com.", dns.TypeA)
+	if r, err := it.resolve(context.Background(), q); err == nil {
+		t.Fatalf("answer: %v", r)
+	}
+	if c := n.count("192.0.2.3"); c > 6 {
+		t.Fatalf("%d queries to a server that refuses everything", c)
+	}
+}
+
 func TestIterativeCNAMEAndNoGlue(t *testing.T) {
 	it, _, _ := testInternet(t)
 	// The CNAME leads to another zone whose server has no glue (resolved

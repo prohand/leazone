@@ -15,7 +15,7 @@ import (
 // trailing dot. A network such as 192.168.1.0/24 becomes its reverse zone.
 func NormalizeZoneName(in string) (name, kind string, err error) {
 	in = strings.ToLower(strings.TrimSpace(in))
-	if strings.Contains(in, "/") {
+	if strings.Contains(in, "/") && !IsReverseName(in) {
 		p, err := netip.ParsePrefix(in)
 		if err != nil {
 			return "", "", fmt.Errorf("réseau invalide")
@@ -27,7 +27,7 @@ func NormalizeZoneName(in string) (name, kind string, err error) {
 	if in == "" {
 		return "", "", fmt.Errorf("nom obligatoire")
 	}
-	if err := checkHostname(in, false); err != nil {
+	if err := checkZoneHost(in, false, in); err != nil {
 		return "", "", err
 	}
 	if IsReverseName(in) {
@@ -78,7 +78,17 @@ func ReverseZone(p netip.Prefix) (string, error) {
 
 // checkHostname validates a domain name (LDH labels, underscores allowed for
 // SRV/TXT owner names, optional "*" first label when wildcard is true).
-func checkHostname(n string, wildcard bool) error {
+func checkHostname(n string, wildcard bool) error { return checkLabels(n, wildcard, false) }
+
+// checkZoneHost is checkHostname for n, whole or relative to its zone, whose
+// whole name is fqdn. Below the reverse zones, a label may have a "/": the
+// name of a part of a /24 given to someone else (0/26.2.0.192.in-addr.arpa,
+// RFC 2317).
+func checkZoneHost(n string, wildcard bool, fqdn string) error {
+	return checkLabels(n, wildcard, IsReverseName(fqdn))
+}
+
+func checkLabels(n string, wildcard, slash bool) error {
 	if len(n) > maxName {
 		return fmt.Errorf("nom trop long (%d caractères max)", maxName)
 	}
@@ -94,7 +104,7 @@ func checkHostname(n string, wildcard bool) error {
 			continue
 		}
 		for j, r := range l {
-			ok := r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || (r == '-' && j > 0 && j < len(l)-1)
+			ok := r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || ((r == '-' || r == '/' && slash) && j > 0 && j < len(l)-1)
 			if !ok {
 				return fmt.Errorf("caractère non autorisé dans %q (lettres, chiffres, tiret, souligné)", l)
 			}
@@ -121,7 +131,7 @@ func RelativeName(in, zone string) (string, error) {
 	} else if abs {
 		return "", fmt.Errorf("le nom doit être dans la zone %s", zone)
 	}
-	if err := checkHostname(in, true); err != nil {
+	if err := checkZoneHost(in, true, in+"."+zone); err != nil {
 		return "", err
 	}
 	if strings.Contains(in, "*") && !strings.HasPrefix(in, "*") {
@@ -164,12 +174,12 @@ func HostTarget(in, zone string) (string, error) {
 		return dns.Fqdn(zone), nil
 	}
 	if strings.HasSuffix(in, ".") {
-		if err := checkHostname(strings.TrimSuffix(in, "."), false); err != nil {
+		if err := checkZoneHost(strings.TrimSuffix(in, "."), false, in); err != nil {
 			return "", err
 		}
 		return in, nil
 	}
-	if err := checkHostname(in, false); err != nil {
+	if err := checkZoneHost(in, false, in+"."+zone); err != nil {
 		return "", err
 	}
 	if in == zone || strings.HasSuffix(in, "."+zone) {
