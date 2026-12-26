@@ -737,13 +737,17 @@ func (n *Node) isolatedAfter() time.Duration { return n.deadAfter() + 2*n.interv
 // Nothing here waits for the database before the role and the virtual IP are
 // given up.
 func (n *Node) watch(ctx context.Context) {
+	last := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(n.interval() / 2):
 		}
-		if reason := n.overdue(); reason != "" {
+		now := time.Now()
+		paused := now.Sub(last)
+		last = now
+		if reason := n.overdue(paused); reason != "" {
 			n.drop(proto.RoleIsolated)
 			n.log().Warn("this node is no longer primary", "reason", reason)
 			if n.d.Audit != nil {
@@ -754,7 +758,9 @@ func (n *Node) watch(ctx context.Context) {
 }
 
 // overdue tells why this primary may no longer be the only one, "" if it is.
-func (n *Node) overdue() string {
+// paused is how long the whole process may have been stopped (virtual machine
+// paused, host suspended).
+func (n *Node) overdue(paused time.Duration) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.role != proto.RolePrimary {
@@ -768,6 +774,9 @@ func (n *Node) overdue() string {
 		}
 	case "ping":
 		// Only a node that was there before can have taken the role.
+		if paused > n.isolatedAfter() && n.peerSeenWithin(paused+n.deadAfter()) {
+			return "ce nœud était en pause : l'autre nœud a pu prendre le rôle"
+		}
 		if n.round.IsZero() {
 			return ""
 		}

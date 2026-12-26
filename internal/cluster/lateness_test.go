@@ -192,7 +192,7 @@ func TestRaisedLeaseCountsFromTheNextRenewal(t *testing.T) {
 	n.mu.Lock()
 	n.witness.lastOK = time.Now().Add(-granted)
 	n.mu.Unlock()
-	if n.overdue() == "" {
+	if n.overdue(0) == "" {
 		t.Error("not seen as late")
 	}
 	if n.asPrimary(ctx); n.IsPrimary() {
@@ -211,5 +211,32 @@ func TestHandoffDuringADecision(t *testing.T) {
 	}
 	if n.asFollower(ctx); !n.IsPrimary() {
 		t.Fatalf("role lost: %s", n.Health().Role)
+	}
+}
+
+// With a ping witness, a primary that wakes up after a long pause gives up the
+// role at once if the other node was there before: it may have taken it.
+func TestPausedPrimaryWithPingWitness(t *testing.T) {
+	n := idleNode(t, nil)
+	n.witnessM = "ping"
+	if err := n.becomePrimary(context.Background(), 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	pause := n.isolatedAfter() + time.Second
+	seen := func(ago time.Duration) {
+		n.mu.Lock()
+		n.peers[testPeer].lastOK = time.Now().Add(-ago)
+		n.mu.Unlock()
+	}
+	seen(pause)
+	if n.overdue(0) != "" || n.overdue(n.interval()) != "" {
+		t.Fatal("role given up without a pause")
+	}
+	if n.overdue(pause) == "" {
+		t.Fatal("role kept after a pause")
+	}
+	seen(pause + time.Hour) // the other node was already down
+	if n.overdue(pause) != "" {
+		t.Fatal("role given up although nobody can have taken it")
 	}
 }
