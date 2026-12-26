@@ -30,7 +30,7 @@ func follow(t *testing.T, a, b *Store) {
 	t.Helper()
 	ctx := context.Background()
 	_, seq, _ := b.Position(ctx)
-	ch, err := a.ChangesAfter(ctx, seq, 1000)
+	ch, err := a.ChangesAfter(ctx, seq)
 	if err == nil {
 		err = b.Apply(ctx, ch)
 	}

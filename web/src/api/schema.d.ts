@@ -9654,6 +9654,8 @@ export interface components {
                 mode?: "container" | "ping" | "none";
                 address?: string;
                 reachable?: boolean;
+                /** @description The witness answers, but no longer confirms the role of this primary (disk full...): error says why, and reachable is false */
+                refused?: boolean;
                 /** Format: date-time */
                 lastOk?: string | null;
                 error?: string;

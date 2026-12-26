@@ -410,9 +410,13 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
           <dl className="divide-y">
             <Row label={t("Adresse")}>{w?.address ? <span className="font-mono text-xs">{w.address}</span> : "—"}</Row>
             <Row label={t("Joignable")}>
-              <StatusDot tone={w?.reachable ? "ok" : "error"} label={w?.reachable ? t("oui") : t("non")} className="justify-end" />
+              <StatusDot
+                tone={w?.reachable ? "ok" : "error"}
+                label={w?.reachable ? t("oui") : w?.refused ? t("oui, mais en erreur") : t("non")}
+                className="justify-end"
+              />
             </Row>
-            <Row label={t("Dernière réponse")}>{formatAgo(w?.lastOk)}</Row>
+            <Row label={w?.refused ? t("Dernière réponse valable") : t("Dernière réponse")}>{formatAgo(w?.lastOk)}</Row>
             {mode === "container" && (w?.epoch ?? 0) > 0 && (
               <Row label={t("Connaît")}>
                 {t("mandat {n}", { n: w?.epoch ?? "" })}

@@ -78,7 +78,7 @@ func TestIncrementalReplication(t *testing.T) {
 		t.Fatal(err)
 	}
 	seed(t, adb)
-	ch, _ := a.ChangesAfter(ctx, 0, 1000)
+	ch, _ := a.ChangesAfter(ctx, 0)
 	for _, c := range ch {
 		if c.Table == "records" && c.PK == "r2" {
 			t.Fatal("DHCP record journaled as config")
@@ -102,7 +102,7 @@ func TestIncrementalReplication(t *testing.T) {
 	// Update + cascaded delete.
 	exec(t, adb, `UPDATE settings SET value = '{"cacheSize":200}' WHERE key = 'dns'`)
 	exec(t, adb, `DELETE FROM zones WHERE id = 'z1'`)
-	ch, _ = a.ChangesAfter(ctx, sb, 1000)
+	ch, _ = a.ChangesAfter(ctx, sb)
 	if err := b.Apply(ctx, ch); err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +117,40 @@ func TestIncrementalReplication(t *testing.T) {
 	_, saNow, _ := a.Position(ctx)
 	if _, sb2, _ := b.Position(ctx); sb2 != saNow {
 		t.Fatalf("follower journaled a local write: %d", sb2)
+	}
+}
+
+// A transaction is never sent in two parts: a follower would show a
+// configuration that never existed, and may lose rows for good.
+func TestChangesInWholeTransactions(t *testing.T) {
+	ctx := context.Background()
+	db, s := node(t)
+	if err := s.BeginEpoch(ctx, 1, "A", "node1", "bootstrap"); err != nil {
+		t.Fatal(err)
+	}
+	_, start, _ := s.Position(ctx)
+	const count = 1200
+	if err := db.Tx(ctx, func(tx *sql.Tx) error {
+		for i := range count {
+			if _, err := tx.Exec(`INSERT INTO settings(key, value, updated_at) VALUES (?, '"0123456789"', 1)`, fmt.Sprint("k", i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := s.ChangesAfter(ctx, start); err != nil || len(ch) != count {
+		t.Fatalf("%d changes, %v", len(ch), err)
+	}
+	if ch, err := s.changesAfter(ctx, start, count, 1<<20); err != nil || len(ch) != count {
+		t.Fatalf("at the limit: %d changes, %v", len(ch), err)
+	}
+	if _, err := s.changesAfter(ctx, start, count-1, 1<<20); !errors.Is(err, ErrTooManyChanges) {
+		t.Fatalf("over the number: %v", err)
+	}
+	if _, err := s.changesAfter(ctx, start, count, 10*count); !errors.Is(err, ErrTooManyChanges) {
+		t.Fatalf("over the size: %v", err)
 	}
 }
 
@@ -373,7 +407,7 @@ func TestRestoreUniqueMoved(t *testing.T) {
 	// A follower in sync before the restore, with the same leases.
 	fdb, f := node(t)
 	f.SetRecording(ctx, false, 0)
-	ch, _ := s.ChangesAfter(ctx, 0, 10000)
+	ch, _ := s.ChangesAfter(ctx, 0)
 	if err := f.Apply(ctx, ch); err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +435,7 @@ func TestRestoreUniqueMoved(t *testing.T) {
 	}
 	// The follower applying the journal ends with the same configuration,
 	// and keeps the leases too.
-	ch, _ = s.ChangesAfter(ctx, before, 10000)
+	ch, _ = s.ChangesAfter(ctx, before)
 	if err := f.Apply(ctx, ch); err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +607,7 @@ func TestTokenUseIsNotConfig(t *testing.T) {
 	seed(t, adb)
 	exec(t, adb, `INSERT INTO api_tokens(id, user_id, name, prefix, secret_hash, scope, created_at) VALUES ('t1', 'u1', 't', 'p', 'h', 'read', 1)`)
 	b.SetRecording(ctx, false, 0)
-	ch, _ := a.ChangesAfter(ctx, 0, 1000)
+	ch, _ := a.ChangesAfter(ctx, 0)
 	if err := b.Apply(ctx, ch); err != nil {
 		t.Fatal(err)
 	}
@@ -723,7 +757,7 @@ func TestDHCPClassesReplicate(t *testing.T) {
 	exec(t, adb, `INSERT INTO dhcp6_scopes(id, name, network, range_start, range_end, preferred, valid, created_at, updated_at)
 		VALUES ('v6', 'LAN6', 'fd00::/64', 'fd00::100', 'fd00::1ff', 100, 200, 1, 1)`)
 	exec(t, adb, `INSERT INTO dhcp6_reservations(id, scope_id, ip, duid, created_at, updated_at) VALUES ('r6', 'v6', 'fd00::10', '00:04:01', 1, 1)`)
-	ch, _ := a.ChangesAfter(ctx, 0, 1000)
+	ch, _ := a.ChangesAfter(ctx, 0)
 	if err := b.Apply(ctx, ch); err != nil {
 		t.Fatal(err)
 	}
@@ -860,7 +894,7 @@ func TestHashesNeverStale(t *testing.T) {
 	check("row back in the filter", true)
 	exec(t, db, `DELETE FROM zones WHERE id = 'z1'`)
 	check("delete, with cascade", true)
-	ch, _ := primary.ChangesAfter(ctx, 0, 100)
+	ch, _ := primary.ChangesAfter(ctx, 0)
 	if err := s.ApplySnapshot(ctx, &proto.Snapshot{}); err != nil {
 		t.Fatal(err)
 	}

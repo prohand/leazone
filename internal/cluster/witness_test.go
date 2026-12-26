@@ -97,7 +97,7 @@ func TestWitnessThatCannotWrite(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	v := n1.node.Status(context.Background()).Witness
-	if !refused || v.Reachable || !strings.Contains(v.Error, "écriture impossible") {
+	if !refused || v.Reachable || !v.Refused || !strings.Contains(v.Error, "écriture impossible") {
 		t.Fatalf("the reason is not shown: %+v", v)
 	}
 	h.waitSame(n1, n2, 10*time.Second)
@@ -111,7 +111,7 @@ func TestWitnessThatCannotWrite(t *testing.T) {
 	}
 	h.waitRole(n1, proto.RolePrimary, 15*time.Second)
 	v = n1.node.Status(context.Background()).Witness
-	if now := n1.node.Status(context.Background()).Epoch; now <= epoch || v.Error != "" {
+	if now := n1.node.Status(context.Background()).Epoch; now <= epoch || v.Error != "" || v.Refused {
 		t.Fatalf("epoch %d after %d, witness %+v", now, epoch, v)
 	}
 }

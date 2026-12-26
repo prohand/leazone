@@ -53,7 +53,7 @@ func TestReapplyGivesNoAccessBack(t *testing.T) {
 	exec(t, fdb, `INSERT INTO tsig_keys(id, name, algorithm, secret_enc, created_at, updated_at) VALUES ('k', 'k', 'hmac-sha256', 'x', 1, 1)`)
 	exec(t, fdb, `INSERT INTO zones(id, name, kind, ttl, soa_primary_ns, soa_admin_email, soa_refresh, soa_retry, soa_expire, soa_minimum, serial, created_at, updated_at, transfer)
 		VALUES ('z1', 'a.lan', 'primary', 77, 'ns', 'a', 1, 1, 1, 1, 1, 1, 1, '{"networks":["10.0.0.0/8"]}')`)
-	lost, err := former.ChangesAfter(ctx, 0, 1000)
+	lost, err := former.ChangesAfter(ctx, 0)
 	if err != nil || len(lost) == 0 {
 		t.Fatal(err)
 	}

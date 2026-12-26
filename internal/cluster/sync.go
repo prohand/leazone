@@ -20,6 +20,7 @@ import (
 
 	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/cluster/proto"
+	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/secrets"
 )
@@ -316,7 +317,11 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 	// Long poll: wait up to 1 s for something new.
 	deadline := time.Now().Add(time.Second)
 	for {
-		ch, err := n.d.Repl.ChangesAfter(ctx, after, 500)
+		ch, err := n.d.Repl.ChangesAfter(ctx, after)
+		if errors.Is(err, repl.ErrTooManyChanges) {
+			resp.Snapshot, resp.Reason = true, "trop de modifications à la fois"
+			return resp, http.StatusOK
+		}
 		if err != nil {
 			return map[string]string{"error": err.Error()}, http.StatusInternalServerError
 		}

@@ -112,6 +112,8 @@ export const clusterPages: Record<string, string> = {
   "Arbitre qui décide quel nœud est primaire.": "Referee that decides which node is primary.",
   "Adresse": "Address",
   "Joignable": "Reachable",
+  "Dernière réponse valable": "Last valid answer",
+  "oui, mais en erreur": "yes, but in error",
   "Dernière réponse": "Last answer",
   "Connaît": "Knows",
   " · primaire {name}": " · primary {name}",

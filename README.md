@@ -1043,7 +1043,9 @@ retour à cette version : remettez alors l'ancienne clé, la partie avant le poi
 
 **Nouveau cluster, même témoin** : refaites l'étape 3 avec la nouvelle clé. Le témoin voit que la clé est celle d'un autre
 cluster et repart de zéro. Avec la **même** clé mais des nœuds réinstallés sur une base vide ou plus ancienne, il refuse le rôle
-(« ce nœud n'a pas toutes les modifications validées ») : effacez alors sa mémoire, puis relancez-le.
+(« ce nœud n'a pas toutes les modifications validées ») : effacez alors sa mémoire, puis relancez-le. Faites de même si
+vous changez de cluster en même temps que vous mettez à jour un témoin en 1.9.0 ou avant : sa mémoire ne dit pas encore à quel
+cluster elle correspond.
 
 ```bash
 docker compose -f compose/witness.yml down -v

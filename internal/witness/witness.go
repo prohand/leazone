@@ -239,7 +239,13 @@ func (w *Witness) Acquire(r proto.LeaseRequest) proto.LeaseResponse {
 		return w.resp(false, implausible)
 	}
 	if w.st.behind(r.LastEpoch, r.Seq) || w.unsaved.behind(r.LastEpoch, r.Seq) {
-		return w.resp(false, "ce nœud n'a pas toutes les modifications validées : il ne peut pas devenir primaire")
+		reason := "ce nœud n'a pas toutes les modifications validées : il ne peut pas devenir primaire"
+		if w.st.Cluster == "" {
+			// The state of an older version: nothing tells whether it is about
+			// this cluster, or an old one whose witness was kept.
+			reason += ". Si ce témoin servait un autre cluster, effacez sa mémoire (README, « Clé du témoin »)"
+		}
+		return w.resp(false, reason)
 	}
 	next := w.st
 	next.Epoch = next.newEpoch(r)
