@@ -5,6 +5,7 @@ package technitium
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -759,6 +760,13 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 	for _, f := range existing {
 		taken[f.Domain] = true
 	}
+	// Domains whose own name has a server, see the wildcards below.
+	named := map[string]bool{}
+	for _, r := range recs.Records {
+		if r.Type == "FWD" && !r.Disabled {
+			named[fwdDomain(z, r)] = true
+		}
+	}
 	found := false
 	told := map[string]bool{}
 	var others []string // records served by the zone itself
@@ -779,7 +787,17 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 		found = true
 		// The record may be on a name under the zone: its server only knows
 		// that part.
-		domain := strings.ToLower(strings.TrimSuffix(name, "."))
+		domain := fwdDomain(z, r)
+		if parent, ok := strings.CutPrefix(domain, "*."); ok {
+			// A forwarder of Leazone is for a domain and all the names under
+			// it: the wildcard is its domain, unless that one has a server of
+			// its own, which would then share its queries with this one.
+			if named[parent] {
+				rep.add("forwarder", name, "skip", fmt.Sprintf("le domaine %s a déjà son propre redirecteur : dans Leazone, il sert aussi tous ses sous-domaines", parent))
+				continue
+			}
+			domain = parent
+		}
 		if taken[domain] {
 			if !told[domain] {
 				rep.add("forwarder", name, "skip", "des redirecteurs existent déjà pour ce domaine dans Leazone")
@@ -817,6 +835,11 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 		rep.add("forwarder", z.Name, "skip", fmt.Sprintf("autres enregistrements de cette zone non importés (%d), à recréer dans une zone DNS : ", n)+
 			strings.Join(others, ", ")+more)
 	}
+}
+
+// fwdDomain is the name of a record of a forwarder zone, "*." included.
+func fwdDomain(z tZone, r tRecord) string {
+	return strings.ToLower(strings.TrimSuffix(cmp.Or(r.Name, z.Name), "."))
 }
 
 func (im *Importer) createForwarder(ctx context.Context, rep *Report, label string, in dnsconf.ForwarderInput) {
