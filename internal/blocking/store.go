@@ -193,6 +193,20 @@ func (in *ListInput) validate() error {
 	return nil
 }
 
+// PublicURL is the address of a list as shown to those who do not manage the
+// lists, in the audit log and in the logs: what follows its path may be a key.
+func PublicURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "…"
+	}
+	pub := u.Scheme + "://" + u.Host + u.EscapedPath()
+	if u.RawQuery != "" || u.Fragment != "" {
+		pub += "?…"
+	}
+	return pub
+}
+
 const listCols = `l.id, l.name, l.url, l.format, l.enabled, s.fetched_at, COALESCE(s.entries, 0), COALESCE(s.error, '')`
 
 func scanList(sc interface{ Scan(...any) error }) (*List, error) {

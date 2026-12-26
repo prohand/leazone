@@ -3,6 +3,7 @@ package dhcp6
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"strings"
@@ -321,7 +322,7 @@ func (e *Engine) assign(s *scopeRT, who Lease, ias []*dhcpv6.OptIANA, commit boo
 		a.addr, a.left = ip, s.valid()
 		out = append(out, a)
 		if commit {
-			e.bind(s, c, ip, now, len(out)-1, ch)
+			e.bind(s, c, ip, now, len(out)-1, who.otherDevice, ch)
 		}
 	}
 	return out
@@ -329,8 +330,17 @@ func (e *Engine) assign(s *scopeRT, who Lease, ias []*dhcpv6.OptIANA, commit boo
 
 func (s *scopeRT) valid() time.Duration { return time.Duration(s.Valid) * time.Second }
 
+// otherDevice reports whether a message of c, with the MAC address found for it
+// ("" when none), comes from another device than the one that has the lease l,
+// as far as this node can see: anyone on the network can copy a DUID.
+func (c *Lease) otherDevice(l *Lease) bool {
+	return l.MAC != "" && l.MAC != c.MAC && (c.MAC != "" || c.Relay == "")
+}
+
 // bind gives ip to the client: new lease or longer one (e.mu held).
-func (e *Engine) bind(s *scopeRT, c Lease, ip netip.Addr, now time.Time, idx int, ch *change) {
+// other: the message does not come from the device that has the lease (see
+// otherDevice).
+func (e *Engine) bind(s *scopeRT, c Lease, ip netip.Addr, now time.Time, idx int, other func(cur *Lease) bool, ch *change) {
 	l := c
 	l.ScopeID, l.IP, l.State, l.Starts, l.Ends = s.ID, ip, StateBound, now, now.Add(s.valid())
 	cur := e.leases[s.ID][ip]
@@ -345,6 +355,9 @@ func (e *Engine) bind(s *scopeRT, c Lease, ip netip.Addr, now time.Time, idx int
 			}
 			if wasBound = cur.State == StateBound && cur.Active(now); wasBound {
 				l.DNSName = cur.DNSName
+				if other(cur) {
+					l.Hostname, l.MAC, l.Relay = cur.Hostname, cur.MAC, cur.Relay
+				}
 				if r := s.reserved[ip]; r == nil && !e.ownsAddr(s, ip) {
 					ch.weak = append(ch.weak, weakLease{idx, *cur})
 				}
@@ -398,7 +411,7 @@ func (e *Engine) extend(s *scopeRT, who Lease, ias []*dhcpv6.OptIANA, rebind boo
 					break
 				}
 			}
-			e.bind(s, c, ip, now, len(out), ch)
+			e.bind(s, c, ip, now, len(out), who.otherDevice, ch)
 		}
 		cur := e.lookup(s, &c)
 		if cur != nil && cur.State == StateReleased {
@@ -479,10 +492,8 @@ func (e *Engine) giveBack(s *scopeRT, who Lease, ias []*dhcpv6.OptIANA, decline 
 			if cur == nil || cur.State != StateBound || !cur.Active(now) || !cur.sameClient(&c) {
 				continue
 			}
-			// Anyone on the network can copy a DUID: the message must come from
-			// the device that has the lease, as far as this node can see.
-			if cur.MAC != "" && cur.MAC != c.MAC && (c.MAC != "" || c.Relay == "") {
-				e.log.Info("DHCPv6: lease given back by another device, ignored", "ip", ip, "duid", c.DUID, "mac", c.MAC, "leasedTo", cur.MAC)
+			if c.otherDevice(cur) {
+				e.logSome(slog.LevelInfo, "DHCPv6: lease given back by another device, ignored", "ip", ip, "duid", c.DUID, "mac", c.MAC, "leasedTo", cur.MAC)
 				continue
 			}
 			if decline && now.Sub(cur.Starts) > declineWindow {
@@ -500,7 +511,7 @@ func (e *Engine) giveBack(s *scopeRT, who Lease, ias []*dhcpv6.OptIANA, decline 
 					hold = reservedHold // it gets another address only until then
 				}
 				n = Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(hold)}
-				e.log.Warn("DHCPv6 DECLINE: address already used on the network", "ip", ip, "duid", c.DUID, "scope", s.Name)
+				e.logSome(slog.LevelWarn, "DHCPv6 DECLINE: address already used on the network", "ip", ip, "duid", c.DUID, "scope", s.Name)
 			}
 			e.store(&n)
 			ch.stored = true

@@ -1,5 +1,43 @@
 # Changements
 
+## 1.10.0
+
+Version de sécurité et d'améliorations. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Vérifiez le pare-feu : le port **TCP 7443** ne doit être ouvert qu'entre les nœuds et le témoin.
+- *Paramètres > Général* : si *Reverse proxies de confiance* contient tout un réseau, remplacez-le par l'adresse du proxy (la page
+  vous le signale).
+- Facultatif : activez *Paramètres > DNS > Refuser les adresses privées données par Internet*.
+
+### Ce qui change pour vous
+
+- **Mots de passe** : un mot courant, une suite de touches ou une répétition est refusé. Ceux déjà en place continuent de marcher.
+- **DNS** : nouveau réglage, désactivé au départ, qui retire les adresses privées des réponses venues d'Internet, avec des exceptions.
+- **Alertes** : connexion bloquée après trop d'échecs, nouvel administrateur, jeton d'API bientôt expiré, journal d'audit presque plein.
+- **DHCP** : une même machine ne prend pas plus de la moitié des adresses d'une étendue sous d'autres adresses MAC (16 sont toujours
+  permises, les réservations ne comptent pas). Un appareil qui change d'adresse garde l'ancienne quelques secondes, le temps de
+  vérifier qu'elle est libre.
+- **Page de connexion** : le numéro de version n'est affiché qu'une fois connecté.
+- **Audit** : enregistrer sans rien changer n'ajoute plus de ligne. Un compte fait au plus 50 000 modifications par jour.
+
+### Sécurité
+
+- **DHCP (IPv4 et IPv6)** : le bail et le nom DNS d'un appareil sont mieux protégés contre les demandes faites en son nom.
+- **Cluster et témoin** : le port 7443 a des limites de connexions, avec des places gardées pour les nœuds connus. Les nœuds ne
+  suivent plus de redirection.
+- **Interface web** : les connexions qui n'envoient rien laissent leur place aux autres, et les grandes listes sont préparées
+  quelques-unes à la fois.
+- **SSO** : une identité refusée le reste, même quand un changement perdu est repris après une bascule.
+- **Listes de blocage** : la partie de l'adresse qui peut contenir une clé n'est montrée qu'aux administrateurs, et n'est plus écrite
+  dans l'audit ni dans les journaux.
+- **Journaux du conteneur** : les messages causés par des demandes DHCP sont limités.
+
+### Corrections
+
+- `X-Forwarded-For` accepte une adresse suivie d'un port, comme l'écrivent certains proxies.
+
 ## 1.9.5
 
 Version de corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**

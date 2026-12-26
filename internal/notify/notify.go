@@ -55,6 +55,10 @@ const (
 	EvUpdate    = "system.update"
 	EvDevice    = "dhcp.device"
 	EvDisk      = "system.disk"
+	EvLocked    = "security.locked"
+	EvAdmin     = "security.admin"
+	EvToken     = "security.token"
+	EvAudit     = "system.audit"
 )
 
 // EventType describes an event offered in the UI.
@@ -78,6 +82,10 @@ var EventTypes = []EventType{
 	{EvBlocklist, "Liste de blocage pas à jour", "Le téléchargement d'une liste de blocage a échoué.", true},
 	{EvBackup, "Sauvegarde automatique en échec", "La sauvegarde quotidienne n'a pas pu être écrite.", true},
 	{EvDisk, "Disque presque plein", "Il reste trop peu de place sur le disque des données : les journaux DNS et DHCP sont suspendus.", true},
+	{EvLocked, "Connexion bloquée", "Trop de mots de passe ou de codes faux pour un compte ou depuis une adresse. Un message par heure au plus.", false},
+	{EvAdmin, "Nouvel administrateur", "Un compte vient de recevoir le rôle administrateur.", false},
+	{EvToken, "Jeton d'API bientôt expiré", "Un jeton d'API expire dans moins de 7 jours.", false},
+	{EvAudit, "Journal d'audit presque plein", "Le journal d'audit approche de sa taille maximale : les lignes les plus anciennes seront effacées.", true},
 	{EvDevice, "Nouvel appareil sur le réseau", "Un appareil jamais vu prend une adresse DHCP (pas ceux qui ont une réservation). Désactivé au départ : bavard sur un réseau invités.", false},
 	{EvUpdate, "Nouvelle version disponible", "Une nouvelle version de Leazone est publiée (vérification quotidienne).", false},
 }

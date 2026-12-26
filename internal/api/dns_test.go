@@ -114,7 +114,7 @@ func TestDNSLookupsPerUser(t *testing.T) {
 	var ro [n]*testClient
 	for i := range ro {
 		ro[i] = h.client()
-		ro[i].login("ro", "user password 123")
+		ro[i].login("ro", "amber window 47")
 	}
 	for i := range ro {
 		go func() {

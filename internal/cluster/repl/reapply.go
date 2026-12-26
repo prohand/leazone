@@ -31,6 +31,8 @@ func GivesAccess(c proto.Change) bool {
 		return true // a deletion too: it may leave the account without a factor
 	case "sso_links", "tsig_keys":
 		return c.Op != "delete"
+	case "sso_refusals":
+		return c.Op == "delete" // the identity could get an account again
 	case "api_tokens":
 		row, err := decodeRow(c.Row)
 		return c.Op != "delete" && (err != nil || row["revoked_at"] == nil)
@@ -45,6 +47,7 @@ func GivesAccess(c proto.Change) bool {
 //     disabled when it is, and keeps the lower role; deleted since, it comes
 //     back disabled. Its sessions end when it changes;
 //   - of an API token, only the revocation is applied;
+//   - a refused SSO identity stays refused;
 //   - a zone keeps its current transfer rule; deleted since, it has none.
 func (s *Store) applyLost(ctx context.Context, tx *sql.Tx, c proto.Change) error {
 	t := s.byName[c.Table]
@@ -71,6 +74,14 @@ func (s *Store) applyLost(ctx context.Context, tx *sql.Tx, c proto.Change) error
 		at, _ := intOf(row["revoked_at"])
 		_, err := tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, at, row["id"])
 		return err
+	case "sso_refusals":
+		// Both nodes may have refused the identity, each with its own row: the
+		// one of the primary does.
+		n := 0
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sso_refusals WHERE issuer = ? AND subject = ? AND id <> ?`,
+			row["issuer"], row["subject"], row["id"]).Scan(&n); err != nil || n > 0 {
+			return err
+		}
 	case "zones":
 		transfer := ""
 		if err := tx.QueryRowContext(ctx, `SELECT transfer FROM zones WHERE id = ?`, row["id"]).Scan(&transfer); err != nil && !errors.Is(err, sql.ErrNoRows) {

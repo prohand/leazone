@@ -20,6 +20,7 @@ import (
 	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/config"
+	"github.com/prohand/leazone/internal/connlimit"
 	"github.com/prohand/leazone/internal/devices"
 	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpmgr"
@@ -94,7 +95,7 @@ type Server struct {
 	dash    sharedDash
 	reports sharedReports // GET /stats
 	// perUser and selfUser bound the changes of one user (see tooFast).
-	perUser, selfUser *ratelimit.Limiter[string]
+	perUser, selfUser, dayUser *ratelimit.Limiter[string]
 }
 
 // Route documents a registered endpoint (used by the OpenAPI coverage test).
@@ -154,6 +155,7 @@ func New(d Deps) *Server {
 	s.stopping = make(chan struct{})
 	s.perUser = ratelimit.New[string](userRate, userBurst, 10000)
 	s.selfUser = ratelimit.New[string](selfRate, selfBurst, 10000)
+	s.dayUser = ratelimit.New[string](dayRate, dayBurst, 10000)
 	s.history = d.History
 	s.devices = d.Devices
 	s.dhcp6 = d.DHCP6
@@ -197,8 +199,10 @@ func (s *Server) ListenAndServe(ctx context.Context, ln net.Listener) error {
 		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: maxHTTPStreams, WriteByteTimeout: writeTimeout},
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
 	}
-	limited := limitConns(ln, func(ip netip.Addr) bool { return inPrefixes(ip, s.cfg.Proxies()) })
-	srv.ConnState = limited.connState
+	limited := connlimit.New(ln, connlimit.Limits{Max: maxConns, PerIP: maxConnsPerIP, PerIPLow: maxConnsPerIPLow,
+		// The reverse proxies carry the requests of everybody.
+		Exempt: func(ip netip.Addr) bool { return inPrefixes(ip, s.cfg.Proxies()) }})
+	srv.ConnState = limited.ConnState
 	srv.RegisterOnShutdown(func() { s.stopOnce.Do(func() { close(s.stopping) }) })
 	// ServeTLS returns as soon as Shutdown starts: wait for the end of the
 	// grace period (requests in progress) before returning.
@@ -336,16 +340,29 @@ func forwardedFor(values []string, proxies []netip.Prefix) (netip.Addr, bool) {
 		hops = append(hops, strings.Split(v, ",")...)
 	}
 	for i := len(hops) - 1; i >= 0; i-- {
-		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
-		if err != nil {
+		a, ok := hopAddr(strings.TrimSpace(hops[i]))
+		if !ok {
 			return netip.Addr{}, false
 		}
-		a = a.Unmap()
 		if !inPrefixes(a, proxies) {
 			return a, true
 		}
 	}
 	return netip.Addr{}, false
+}
+
+// hopAddr reads an address of X-Forwarded-For: some proxies write the port
+// too ("192.0.2.1:4711", "[2001:db8::1]:4711").
+func hopAddr(s string) (netip.Addr, bool) {
+	a, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(s, "["), "]"))
+	if err != nil {
+		ap, perr := netip.ParseAddrPort(s)
+		if perr != nil {
+			return netip.Addr{}, false
+		}
+		a = ap.Addr()
+	}
+	return a.Unmap().WithZone(""), true
 }
 
 func inPrefixes(a netip.Addr, ps []netip.Prefix) bool {

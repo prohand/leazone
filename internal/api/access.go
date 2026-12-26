@@ -251,6 +251,11 @@ func (s *Server) enrollStepUp(r *http.Request, p *principal) (string, error) {
 const (
 	userRate, userBurst = 10, 500
 	selfRate, selfBurst = 0.2, 100
+	// A day of changes of one user: far more than any import record by record,
+	// but at the rate above a script would push the older entries out of the
+	// audit log in a day.
+	dayBurst = 50_000
+	dayRate  = float64(dayBurst) / 86400
 )
 
 // tooFast refuses a change over the limits of its user.
@@ -259,7 +264,7 @@ func (s *Server) tooFast(w http.ResponseWriter, r *http.Request, a access, p *pr
 	if a.perm == auth.PermSelf {
 		l = s.selfUser
 	}
-	if strings.HasSuffix(r.URL.Path, "/auth/logout") || l.Allow(p.User.ID) {
+	if strings.HasSuffix(r.URL.Path, "/auth/logout") || l.Allow(p.User.ID) && s.dayUser.Allow(p.User.ID) {
 		return false
 	}
 	writeProblem(w, Problem{Type: TRateLimited, Status: http.StatusTooManyRequests,

@@ -8436,6 +8436,7 @@ export interface components {
         SystemInfo: {
             /** @example Leazone */
             product?: string;
+            /** @description Only when logged in */
             version?: string;
             /** @description WebAuthn RP ID; empty when passkeys are unavailable (IP access) */
             rpId?: string;
@@ -8881,7 +8882,7 @@ export interface components {
         };
         NotifyEventType: {
             /** @enum {string} */
-            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.disk" | "system.update" | "dhcp.device";
+            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.disk" | "security.locked" | "security.admin" | "security.token" | "system.audit" | "system.update" | "dhcp.device";
             title: string;
             help: string;
             /** @description A second message tells when the problem is over */
@@ -9067,6 +9068,10 @@ export interface components {
             serveStale?: boolean;
             /** @description Longest time (seconds) after its expiry that an entry may be served. Default 86400. Omitted: unchanged. */
             staleMaxAge?: number;
+            /** @description Take the private addresses out of the answers of the global forwarders and of the root servers (DNS rebinding). Default false. Omitted: unchanged. */
+            rebindProtection?: boolean;
+            /** @description Domains that may give private addresses with rebindProtection, sub-domains included. Omitted: unchanged. */
+            rebindExceptions?: string[];
         };
         DnsStatus: {
             port?: number;

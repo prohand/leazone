@@ -22,6 +22,7 @@ import (
 
 	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/cluster/proto"
+	"github.com/prohand/leazone/internal/connlimit"
 	"github.com/prohand/leazone/internal/version"
 )
 
@@ -421,8 +422,9 @@ func Run(ctx context.Context, listen, dataDir, witnessKey string, log *slog.Logg
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
+	limited := connlimit.Cluster(srv, ln)
 	log.Info("witness ready", "listen", listen, "epoch", w.State().Epoch, "primary", w.State().PrimaryName)
-	if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.ServeTLS(limited, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

@@ -237,3 +237,37 @@ func TestReleasedDuringCut(t *testing.T) {
 		t.Fatalf("release known by both: %q", got)
 	}
 }
+
+// A neighbor that copies the DUID of a device changes neither the name nor the
+// MAC address of its lease, whether its own MAC address is known or not; so it
+// cannot end the lease after. The device itself can be renamed.
+func TestLeaseRenamedByItsDeviceOnly(t *testing.T) {
+	const own, neighbor = "00:11:22:00:00:01", "02:00:00:00:00:66"
+	v := newEnv(t, ScopeInput{})
+	c := client(1)
+	c.name = "nas"
+	send := func(mt dhcpv6.MessageType, name, ip, mac string) {
+		c := c
+		c.name = name
+		r, _ := NewRequest(c.msg(mt, serverID, ip), 2, netip.MustParseAddr("fe80::1"))
+		r.MAC = mac
+		v.e.Handle(ctx, r, serverID, info)
+	}
+	send(dhcpv6.MessageTypeRequest, "nas", "", own)
+	ip := v.e.Leases()[0].IP.String()
+	for _, mac := range []string{neighbor, ""} {
+		for _, mt := range []dhcpv6.MessageType{dhcpv6.MessageTypeRenew, dhcpv6.MessageTypeRequest} {
+			v.now = v.now.Add(time.Minute)
+			send(mt, "other", ip, mac)
+			if l := v.lease(ip); l.Hostname != "nas" || l.MAC != own || v.hook.names[ip] != "nas" {
+				t.Fatalf("%s from %q: %+v, DNS %v", mt, mac, l, v.hook.names)
+			}
+		}
+		if send(dhcpv6.MessageTypeRelease, "", ip, mac); v.lease(ip).State != StateBound {
+			t.Fatalf("released from %q", mac)
+		}
+	}
+	if send(dhcpv6.MessageTypeRenew, "nas2", ip, own); v.lease(ip).Hostname != "nas2" || v.hook.names[ip] != "nas2" {
+		t.Fatalf("not renamed: %+v", v.lease(ip))
+	}
+}

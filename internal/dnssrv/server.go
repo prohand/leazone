@@ -72,6 +72,10 @@ type state struct {
 	fwd       *forwarders
 	recursion []netip.Prefix
 	recursive bool // resolve from the root servers instead of the global forwarders
+	// rebind: refuse the private addresses given by the Internet, except for
+	// the domains of rebindOK.
+	rebind   bool
+	rebindOK []string
 
 	transfers   map[string]transferRule // who may copy a zone, by zone name
 	published   []PublishedZone
@@ -140,7 +144,7 @@ type Engine struct {
 	probing atomic.Bool // a ProbeForwarders call is running
 
 	// Lines that any query can cause.
-	resolveLog, bogusLog, transferLog, notifyLog, tsigLog logGate
+	resolveLog, bogusLog, rebindLog, transferLog, notifyLog, tsigLog logGate
 
 	started  time.Time    // no update signed before is accepted (see checkTSIG)
 	writable atomic.Int64 // idem, unix time this server may write since
@@ -421,7 +425,7 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 		views = *v
 	}
 	e.st.Store(&state{zones: zs, views: buildViews(views, zones, recs, zs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets,
-		recursive: st.Recursive, secondaries: secondaries, transfers: transferRules(zones),
+		recursive: st.Recursive, rebind: st.RebindProtection, rebindOK: st.RebindExceptions, secondaries: secondaries, transfers: transferRules(zones),
 		published: publish(zones, zs, e.tsigKeys(), e.signedWin.Load())})
 	if old.recursive && !st.Recursive {
 		e.iter.flush()
@@ -788,6 +792,16 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 					e.blocked.Add(1)
 					return nil, false, SourceBlocked, blockedReply(m, orig, null), nil
 				}
+			}
+		}
+	}
+	if st.rebind && len(st.fwd.pickConditional(q.Name)) == 0 && !st.mayBePrivate(orig.Name) && !st.mayBePrivate(q.Name) {
+		if n := st.dropPrivate(up); n > 0 {
+			secure = false // no longer the signed answer
+			ede = &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeFiltered, ExtraText: "adresse privée donnée par un serveur d'Internet"}
+			if n, ok := e.rebindLog.pass(); ok {
+				e.log.Warn("DNS : adresse privée donnée par Internet, retirée de la réponse. Si ce nom est à vous, ajoutez son domaine aux exceptions",
+					"name", logName(q.Name), "client", client, "similar_not_logged", n)
 			}
 		}
 	}

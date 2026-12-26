@@ -14,7 +14,7 @@ import (
 func TestTOTPSetupRace(t *testing.T) {
 	ctx := context.Background()
 	s, now := newTestService(t)
-	u, err := s.CreateUser(ctx, "bob", RoleReadonly, "bob password 123")
+	u, err := s.CreateUser(ctx, "bob", RoleReadonly, "bob quiet river 47")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestSSOLinkOfUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, issuer := range map[string]string{"linked": "https://idp.example.org", "former": "https://old.example.org", "none": ""} {
-		u, err := s.CreateUser(ctx, name, RoleReadonly, "some password 123")
+		u, err := s.CreateUser(ctx, name, RoleReadonly, "lemon harbour 47")
 		if err != nil {
 			t.Fatal(err)
 		}

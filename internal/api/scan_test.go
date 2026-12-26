@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +25,7 @@ func TestPasswordDoesNotReplaceTrustedProvider(t *testing.T) {
 
 	// A setup opened before the account was linked.
 	early := h.client()
-	if st := early.login("marie", "user password 123"); st.State != "mfa_setup_required" {
+	if st := early.login("marie", "amber window 47"); st.State != "mfa_setup_required" {
 		t.Fatalf("not linked yet: %s", st.State)
 	}
 	if err := h.auth.LinkSSO(ctx, u.ID, &auth.SSOIdentity{Issuer: p.ts.URL, Subject: "sub-1"}); err != nil {
@@ -34,7 +33,7 @@ func TestPasswordDoesNotReplaceTrustedProvider(t *testing.T) {
 	}
 	early.expect("POST", "/api/v1/me/totp/setup", nil, 403, TForbidden)
 
-	in := map[string]string{"username": "marie", "password": "user password 123"}
+	in := map[string]string{"username": "marie", "password": "amber window 47"}
 	h.client().expect("POST", "/api/v1/auth/login", in, 403, TForbidden)
 	c := h.client()
 	h.expectPage(c.ssoLogin(p), "/")
@@ -45,7 +44,7 @@ func TestPasswordDoesNotReplaceTrustedProvider(t *testing.T) {
 	if err := h.auth.ResetMFA(ctx, u.ID); err != nil {
 		t.Fatal(err)
 	}
-	if st := h.client().login("marie", "user password 123"); st.State != "mfa_setup_required" {
+	if st := h.client().login("marie", "amber window 47"); st.State != "mfa_setup_required" {
 		t.Fatalf("after the reset: %s", st.State)
 	}
 }
@@ -55,8 +54,8 @@ func TestSecondForcedSetupRefused(t *testing.T) {
 	h := newHarness(t, nil)
 	h.user("marie", auth.RoleAdmin)
 	a, b := h.client(), h.client()
-	a.login("marie", "user password 123")
-	b.login("marie", "user password 123")
+	a.login("marie", "amber window 47")
+	b.login("marie", "amber window 47")
 	var setup auth.TOTPSetup
 	if s := a.do("POST", "/api/v1/me/totp/setup", nil, &setup); s != 200 {
 		t.Fatalf("setup: %d", s)
@@ -79,7 +78,7 @@ func TestProviderTokensEndWithIt(t *testing.T) {
 		var out struct {
 			Token string `json:"token"`
 		}
-		c.do("POST", "/api/v1/auth/step-up/password", map[string]string{"password": "user password 123"}, nil)
+		c.do("POST", "/api/v1/auth/step-up/password", map[string]string{"password": "amber window 47"}, nil)
 		if s := c.do("POST", "/api/v1/me/tokens", map[string]any{"name": "t", "scope": "read"}, &out); s != 201 {
 			t.Fatalf("token: %d", s)
 		}
@@ -167,58 +166,6 @@ func TestExpiredChallengeNotCounted(t *testing.T) {
 	}
 	if h.client().login("admin", adminPass).State == "" {
 		t.Fatal("client locked out")
-	}
-}
-
-func TestConnLimiter(t *testing.T) {
-	proxy := netip.MustParseAddr("10.0.0.254")
-	l := limitConns(nil, func(a netip.Addr) bool { return a == proxy })
-	take := func(ip netip.Addr) *limitedConn {
-		a, b := net.Pipe()
-		t.Cleanup(func() { a.Close(); b.Close() })
-		return l.take(a, ip)
-	}
-	host := netip.MustParseAddr("10.0.0.1")
-	var conns []*limitedConn
-	for c := take(host); c != nil; c = take(host) {
-		conns = append(conns, c)
-	}
-	if len(conns) != maxConnsPerIP {
-		t.Fatalf("%d connections for one client", len(conns))
-	}
-	// Two idle ones: the oldest makes room, then the other, then no more.
-	l.connState(conns[5], http.StateIdle)
-	time.Sleep(2 * time.Millisecond)
-	l.connState(conns[3], http.StateIdle)
-	for _, i := range []int{5, 3} {
-		if take(host) == nil {
-			t.Fatal("refused although a connection is idle")
-		}
-		if _, err := conns[i].Conn.Write([]byte("x")); err == nil {
-			t.Fatalf("idle connection %d still open", i)
-		}
-		conns[i].Close() // counted once
-	}
-	if take(host) != nil || len(l.all) != maxConnsPerIP || l.byIP[host] != maxConnsPerIP {
-		t.Fatalf("over the limit: %d", len(l.all))
-	}
-	for i := 0; i < maxConns/2; i++ {
-		if take(proxy) == nil {
-			t.Fatalf("proxy refused at %d", i)
-		}
-	}
-	other := netip.MustParseAddr("10.0.0.2")
-	n := 0
-	var last *limitedConn
-	for c := take(other); c != nil; c = take(other) {
-		n, last = n+1, c
-	}
-	if n != maxConnsPerIPLow {
-		t.Fatalf("%d connections for one client on a busy server", n)
-	}
-	last.Close()
-	if take(other) == nil {
-		t.Fatal("closed connection still counted")
 	}
 }
 
@@ -317,7 +264,7 @@ func TestChangesPerUserLimited(t *testing.T) {
 	adminClient(t, h) // only the admins need a second factor
 	h.user("ro", auth.RoleReadonly)
 	c := h.client()
-	c.login("ro", "user password 123")
+	c.login("ro", "amber window 47")
 	refused := false
 	for i := 0; i < 2*selfBurst && !refused; i++ {
 		refused = c.do("DELETE", "/api/v1/me/sessions/none", nil, nil) == http.StatusTooManyRequests

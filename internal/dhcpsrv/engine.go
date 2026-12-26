@@ -99,12 +99,14 @@ type Engine struct {
 	OnEvent func(Event)
 
 	version atomic.Uint64 // bumped on every lease change
-	ignored sync.Map      // MAC -> last "ignored" event time (rate limit)
+	logs    *LogLimit
+	ignored sync.Map // MAC -> last "ignored" event time (rate limit)
 
 	outbox map[outKey]Lease // last change of each address
 	hooks  HookQueue        // DNS registrations nobody waits for
 	checks checks           // addresses said to be free, checked before they are
 	moves  checks           // addresses left by a device, checked before its name follows it
+	olds   checks           // older leases of a client that takes another address of its network
 
 	mu      sync.Mutex
 	hlc     int64 // highest lease clock seen (local or from the peer)
@@ -156,7 +158,8 @@ func NewEngine(ctx context.Context, db *store.DB, log *slog.Logger) (*Engine, er
 	e := &Engine{log: log, db: leaseDB{db: db}, Now: time.Now, scopes: map[string]*scopeRT{},
 		ifaces: map[int]netif.Interface{}, dhcpOn: map[string]bool{}, pending: map[string]map[uint32]bool{},
 		gone: map[string]map[uint32]*Lease{}, index: map[string]*clientIndex{}, outbox: map[outKey]Lease{},
-		Owns: func(string, uint32) bool { return true }, Serves: func(byte) bool { return true }}
+		Owns: func(string, uint32) bool { return true }, Serves: func(byte) bool { return true },
+		logs: NewLogLimit(log)}
 	var err error
 	if e.leases, err = e.db.load(ctx); err != nil {
 		return nil, err
@@ -349,12 +352,34 @@ func (e *Engine) queueBound(l Lease) {
 		if !bound || sc == nil {
 			return // whoever ended it removes the records
 		}
+		e.mu.Lock()
+		wait := e.nameWaits(&cur)
+		e.mu.Unlock()
+		if wait {
+			return // see setLease
+		}
 		name := e.Hooks.Bound(ctx, sc, cur)
 		if _, _, bound = e.boundNow(cur); !bound {
 			e.Hooks.Ended(ctx, sc, cur) // ended meanwhile
 			return
 		}
 		e.setDNSName(ctx, cur, name)
+	})
+}
+
+// nameWaits reports whether the DNS name of the client stays with another
+// lease that it has in the scope: that one may be in use, and the request for
+// this one written by another machine. The name follows when it ends (e.mu held).
+func (e *Engine) nameWaits(l *Lease) bool {
+	return l.DNSName == "" && slices.ContainsFunc(e.otherLeases(l), func(o *Lease) bool { return o.DNSName != "" })
+}
+
+// otherLeases returns the other leases in use of the client of l in its scope
+// (e.mu held).
+func (e *Engine) otherLeases(l *Lease) []*Lease {
+	now := e.Now()
+	return slices.DeleteFunc(e.clientLeases(l.ScopeID, l.MAC, l.ClientID), func(o *Lease) bool {
+		return o.IP == l.IP || o.State != StateBound || !o.Active(now)
 	})
 }
 
@@ -768,7 +793,7 @@ func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now tim
 	if r := s.reservationFor(mac, cid); r != nil {
 		a, _ := netip.ParseAddr(r.IP)
 		if e.own[a] || e.fixed[a] {
-			e.log.Warn("DHCP: reserved address is one of this server or of the cluster, not offered", "ip", a, "reservedFor", mac, "scope", s.Name)
+			e.logSome(slog.LevelWarn, "DHCP: reserved address is one of this server or of the cluster, not offered", "ip", a, "reservedFor", mac, "scope", s.Name)
 			return netip.Addr{}, false
 		}
 		if l := e.leaseAt(s.ID, dhcpconf.U32(a)); l != nil && l.Active(now) && !l.sameClient(mac, cid) &&
@@ -776,10 +801,10 @@ func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now tim
 			// The client gets no other address: it would have to move to its
 			// reservation later, and the conflict must be fixed anyway.
 			if l.State == StateDeclined {
-				e.log.Warn("DHCP: reserved address in conflict (declined or answering ping), not offered until the quarantine ends",
+				e.logSome(slog.LevelWarn, "DHCP: reserved address in conflict (declined or answering ping), not offered until the quarantine ends",
 					"ip", a, "reservedFor", mac, "scope", s.Name, "until", l.Ends)
 			} else {
-				e.log.Warn("DHCP: reserved address in use by another client", "ip", a, "reservedFor", mac, "heldBy", l.MAC, "scope", s.Name)
+				e.logSome(slog.LevelWarn, "DHCP: reserved address in use by another client", "ip", a, "reservedFor", mac, "heldBy", l.MAC, "scope", s.Name)
 			}
 			return netip.Addr{}, false
 		}
@@ -913,14 +938,19 @@ func (e *Engine) Holder(scopeID, key string) *Lease {
 	if kind == "mac" {
 		ips = x.mac[id]
 	}
+	var best *Lease
 	for ip := range ips {
 		l := e.leaseAt(scopeID, ip)
-		if l.State == StateBound && (kind == "id" || kind == "mac" && l.ClientID == "") && l.Active(now) {
-			c := *l
-			return &c
+		if l.State == StateBound && (kind == "id" || kind == "mac" && l.ClientID == "") && l.Active(now) &&
+			(best == nil || best.DNSName == "" && l.DNSName != "") { // the one that has the name first
+			best = l
 		}
 	}
-	return nil
+	if best == nil {
+		return nil
+	}
+	c := *best
+	return &c
 }
 
 // Release frees a lease from the UI. The client gets a NAK at renewal.

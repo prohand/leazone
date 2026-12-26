@@ -232,6 +232,7 @@ func TestReservedAddressInConflictLog(t *testing.T) {
 	e, _, _ := newEngine(t)
 	var buf bytes.Buffer
 	e.log = slog.New(slog.NewTextHandler(&buf, nil))
+	e.logs = NewLogLimit(e.log)
 	id := firstScope(e, "eth0.10")
 	setConfig(e, scopesOf(e), &dhcpconf.Reservation{ID: "r1", ScopeID: id, MAC: mac(42).String(), IP: "10.0.10.100"})
 	ip, _ := dora(t, e, mac(42), 10)

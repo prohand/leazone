@@ -25,11 +25,11 @@ func (s *Server) registerDHCP6Routes() {
 	s.handle("GET /dhcp/v6/scopes/{id}", need(read), s.getScope6)
 	s.handle("PUT /dhcp/v6/scopes/{id}", need(cfg), s.updateScope6)
 	s.handle("DELETE /dhcp/v6/scopes/{id}", needStepUp(cfg), s.deleteScope6)
-	s.handle("GET /dhcp/v6/reservations", need(read), s.listReservations6)
+	s.handle("GET /dhcp/v6/reservations", need(read), s.wholeList(s.listReservations6))
 	s.handle("POST /dhcp/v6/reservations", need(lw), s.createReservation6)
 	s.handle("PUT /dhcp/v6/reservations/{id}", need(lw), s.updateReservation6)
 	s.handle("DELETE /dhcp/v6/reservations/{id}", need(lw), s.deleteReservation6)
-	s.handle("GET /dhcp/v6/leases", need(read), s.listLeases6)
+	s.handle("GET /dhcp/v6/leases", need(read), s.wholeList(s.listLeases6))
 	s.handle("DELETE /dhcp/v6/leases/{scope}/{ip}", need(lw), s.releaseLease6)
 	s.handle("POST /dhcp/v6/leases/{scope}/{ip}/reserve", need(lw), s.reserveLease6)
 }

@@ -322,7 +322,7 @@ func TestSavedSettingsAudited(t *testing.T) {
 	h := newHarness(t, nil)
 	c := adminClient(t, h)
 	ctx := context.Background()
-	u, err := h.auth.CreateUser(ctx, "bob", auth.RoleReadonly, "bob password 123")
+	u, err := h.auth.CreateUser(ctx, "bob", auth.RoleReadonly, "bob quiet river 47")
 	if err != nil {
 		t.Fatal(err)
 	}

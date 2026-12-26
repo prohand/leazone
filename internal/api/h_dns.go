@@ -42,9 +42,9 @@ func (s *Server) registerDNSRoutes() {
 	s.handle("DELETE /dns/zones/{id}", needStepUp(cfg), s.deleteZone)
 	// Gives the whole content of a zone to other machines.
 	s.handle("PUT /dns/zones/{id}/transfer", needStepUp(cfg), s.putZoneTransfer)
-	s.handle("GET /dns/zones/{id}/export", need(auth.PermRead).inZone(zoneParam), s.exportZone)
+	s.handle("GET /dns/zones/{id}/export", need(auth.PermRead).inZone(zoneParam), s.wholeList(s.exportZone))
 	s.handle("POST /dns/zones/{id}/import", need(rec).inZone(zoneParam), s.importZone)
-	s.handle("GET /dns/zones/{id}/records", need(auth.PermRead).inZone(zoneParam), s.listRecords)
+	s.handle("GET /dns/zones/{id}/records", need(auth.PermRead).inZone(zoneParam), s.wholeList(s.listRecords))
 	s.handle("POST /dns/zones/{id}/records", need(rec).inZone(zoneParam), s.createRecord)
 	s.handle("PUT /dns/zones/{id}/records/{rid}", need(rec).inZone(zoneParam), s.updateRecord)
 	s.handle("DELETE /dns/zones/{id}/records/{rid}", need(rec).inZone(zoneParam), s.deleteRecord)
@@ -55,7 +55,7 @@ func (s *Server) registerDNSRoutes() {
 	s.handle("PUT /dns/secondary-zones/{id}", need(cfg), s.updateSecondaryZone)
 	s.handle("DELETE /dns/secondary-zones/{id}", needStepUp(cfg), s.deleteSecondaryZone)
 	s.handle("POST /dns/secondary-zones/{id}/refresh", need(auth.PermRecordsWrite), s.refreshSecondaryZone)
-	s.handle("GET /dns/secondary-zones/{id}/records", need(auth.PermRead), s.listSecondaryRecords)
+	s.handle("GET /dns/secondary-zones/{id}/records", need(auth.PermRead), s.wholeList(s.listSecondaryRecords))
 
 	adm := auth.PermAdmin
 	s.handle("GET /dns/tsig-keys", need(adm), s.listTSIGKeys)
@@ -226,8 +226,9 @@ func (s *Server) putDNSSettings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// Fields added after 1.6: a client that does not know them keeps them.
-	in := dnsconf.Settings{ServeStale: before.ServeStale, StaleMaxAge: before.StaleMaxAge}
+	// Fields added later: a client that does not know them keeps them.
+	in := dnsconf.Settings{ServeStale: before.ServeStale, StaleMaxAge: before.StaleMaxAge,
+		RebindProtection: before.RebindProtection, RebindExceptions: before.RebindExceptions}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
@@ -550,6 +551,10 @@ func (s *Server) updateRecord(w http.ResponseWriter, r *http.Request) {
 	rec, err := s.dns.Store.UpdateRecord(r.Context(), r.PathValue("id"), r.PathValue("rid"), in)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if old != nil && old.FQDN == rec.FQDN && old.Type == rec.Type && old.ViewID == rec.ViewID && sameJSON(old.TTL, rec.TTL) && sameJSON(old.Data, rec.Data) {
+		writeJSON(w, http.StatusOK, rec) // nothing changed: nothing to load nor to note
 		return
 	}
 	s.reloadDNS(r)

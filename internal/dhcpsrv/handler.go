@@ -3,8 +3,10 @@ package dhcpsrv
 import (
 	"context"
 	"encoding/hex"
+	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -479,6 +481,9 @@ func (e *Engine) localAddr(p Packet, s *scopeRT) netip.Addr {
 	return netip.Addr{}
 }
 
+// logSome logs a message caused by a request (see LogLimit).
+func (e *Engine) logSome(level slog.Level, msg string, args ...any) { e.logs.Log(level, msg, args...) }
+
 // Handle processes one request and returns the reply (nil = no answer).
 func (e *Engine) Handle(ctx context.Context, p Packet) *Reply {
 	r, ignored := e.handle(ctx, p)
@@ -541,7 +546,7 @@ func (e *Engine) handle(ctx context.Context, p Packet) (_ *Reply, ignored string
 	}
 	if !src.IsValid() {
 		e.mu.Unlock()
-		e.log.Warn("DHCP: no local IPv4 address to answer from", "scope", s.Name)
+		e.logSome(slog.LevelWarn, "DHCP: no local IPv4 address to answer from", "scope", s.Name)
 		return nil, ""
 	}
 	e.mu.Unlock()
@@ -562,7 +567,7 @@ func (e *Engine) handle(ctx context.Context, p Packet) (_ *Reply, ignored string
 	}
 	switch mt {
 	case dhcpv4.MessageTypeDiscover:
-		return e.discover(ctx, p, s, src, mac, cid), ""
+		return e.discover(ctx, p, s, src, mac, cid)
 	case dhcpv4.MessageTypeRequest:
 		r, weak := e.request(ctx, p, s, src, mac, cid)
 		if r != nil && r.Msg.MessageType() == dhcpv4.MessageTypeAck && e.Sync != nil {
@@ -676,20 +681,25 @@ func (e *Engine) leaseFields(p Packet, l, cur *Lease) {
 	}
 }
 
-func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.Addr, mac, cid string) *Reply {
+func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.Addr, mac, cid string) (_ *Reply, ignored string) {
 	requested := ipOf(p.Msg.RequestedIPAddress())
 	skip := map[uint32]bool{}
 	for attempt := 0; attempt < 4; attempt++ {
 		e.mu.Lock()
 		now := e.Now()
+		if e.crowded(p, s, mac, cid, now) {
+			e.mu.Unlock()
+			e.logSome(slog.LevelWarn, "DHCP: too many addresses for one machine", "scope", s.Name, "mac", mac, "machine", p.FrameMAC)
+			return nil, tooManyAddrs + frameText(p)
+		}
 		ip, ok := e.pick(s, mac, cid, requested, now, skip)
 		if !ok {
 			reserved := s.reservationFor(mac, cid) != nil
 			e.mu.Unlock()
 			if !reserved { // else pick said why the reserved address is unavailable
-				e.log.Warn("DHCP pool exhausted", "scope", s.Name, "mac", mac)
+				e.logSome(slog.LevelWarn, "DHCP pool exhausted", "scope", s.Name, "mac", mac)
 			}
-			return nil
+			return nil, ""
 		}
 		u := dhcpconf.U32(ip)
 		cur := e.leaseAt(s.ID, u)
@@ -708,7 +718,7 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 			e.mu.Lock()
 			delete(e.pending[s.ID], u)
 			if inUse {
-				e.log.Warn("DHCP: address answers to ping, marked as in conflict", "ip", ip, "scope", s.Name)
+				e.logSome(slog.LevelWarn, "DHCP: address answers to ping, marked as in conflict", "ip", ip, "scope", s.Name)
 				prev := e.leaseAt(s.ID, u)
 				var was Lease
 				if prev != nil {
@@ -740,7 +750,7 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 			// REQUEST that follows changes it. Stored again here, it would look
 			// more recent than the one the other node may be giving now.
 			e.mu.Unlock()
-			return offer()
+			return offer(), ""
 		}
 		var was Lease
 		if cur != nil {
@@ -757,9 +767,9 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 		// A bound lease past its end, not swept yet (maybe another client's):
 		// its DNS records must not point to the new holder.
 		e.endReplaced(ctx, s, was)
-		return offer()
+		return offer(), ""
 	}
-	return nil
+	return nil, ""
 }
 
 // endReplaced ends the DNS records of a bound lease that was just replaced
@@ -805,7 +815,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 	}
 	// Isolation: an address outside this scope's network is always refused.
 	if !s.prefix.Contains(want) {
-		e.log.Info("DHCP NAK: requested address is not in the client's network", "mac", mac, "ip", want, "scope", s.Name)
+		e.logSome(slog.LevelInfo, "DHCP NAK: requested address is not in the client's network", "mac", mac, "ip", want, "scope", s.Name)
 		return e.nak(p, s, src), nil
 	}
 	e.mu.Lock()
@@ -820,7 +830,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		// forged: its identifier must be the one of the lease, not just its
 		// MAC address.
 		e.mu.Unlock()
-		e.log.Info("DHCP NAK: relayed renewal with another client identifier", "mac", mac, "ip", want, "scope", s.Name)
+		e.logSome(slog.LevelInfo, "DHCP NAK: relayed renewal with another client identifier", "mac", mac, "ip", want, "scope", s.Name)
 		return e.nak(p, s, src), nil
 	case res != nil && res.IP != want.String():
 		e.mu.Unlock()
@@ -828,18 +838,18 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 	case cur != nil && cur.State == StateReleased && cur.sameClient(mac, cid) && ciaddr.IsValid() && !ciaddr.IsUnspecified():
 		// Released from the UI: a renewal gets a NAK, the client starts over.
 		e.mu.Unlock()
-		e.log.Info("DHCP NAK: lease was released", "mac", mac, "ip", want, "scope", s.Name)
+		e.logSome(slog.LevelInfo, "DHCP NAK: lease was released", "mac", mac, "ip", want, "scope", s.Name)
 		return e.nak(p, s, src), nil
 	case res != nil && (e.own[want] || e.fixed[want]):
 		e.mu.Unlock()
-		e.log.Warn("DHCP NAK: reserved address is one of this server or of the cluster", "mac", mac, "ip", want, "scope", s.Name)
+		e.logSome(slog.LevelWarn, "DHCP NAK: reserved address is one of this server or of the cluster", "mac", mac, "ip", want, "scope", s.Name)
 		return e.nak(p, s, src), nil
 	case res != nil:
 		// Reserved for this client (maybe no lease yet, e.g. after a restart).
 		if cur != nil && cur.Active(now) && !cur.sameClient(mac, cid) && !reservationMatches(res, cur.MAC, cur.ClientID) {
 			st := cur.State
 			e.mu.Unlock()
-			e.log.Info("DHCP NAK: reserved address unavailable", "mac", mac, "ip", want, "scope", s.Name, "state", st)
+			e.logSome(slog.LevelInfo, "DHCP NAK: reserved address unavailable", "mac", mac, "ip", want, "scope", s.Name, "state", st)
 			return e.nak(p, s, src), nil
 		}
 	case mine && !cur.Active(now) && !e.Owns(s.ID, u):
@@ -847,7 +857,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		// (renew-only while cut from the peer, or the peer's half): the
 		// other node may have given it to someone else meanwhile.
 		e.mu.Unlock()
-		e.log.Info("DHCP NAK: expired lease on an address not owned by this node", "mac", mac, "ip", want, "scope", s.Name)
+		e.logSome(slog.LevelInfo, "DHCP NAK: expired lease on an address not owned by this node", "mac", mac, "ip", want, "scope", s.Name)
 		return e.nak(p, s, src), nil
 	case mine:
 		// The configuration may have changed since the lease was given
@@ -858,7 +868,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 			nl.State, nl.Ends, nl.DNSName = StateReleased, now, ""
 			e.store(ctx, &nl)
 			e.mu.Unlock()
-			e.log.Info("DHCP NAK: address no longer available", "mac", mac, "ip", want, "scope", s.Name)
+			e.logSome(slog.LevelInfo, "DHCP NAK: address no longer available", "mac", mac, "ip", want, "scope", s.Name)
 			if was.State == StateBound && e.Hooks != nil {
 				e.Hooks.Ended(ctx, s.Scope, was)
 			}
@@ -875,16 +885,44 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		// Scope chosen by ciaddr, outside the receiving network: only a
 		// lease the client already holds is renewed.
 		e.mu.Unlock()
-		e.log.Info("DHCP NAK: unknown lease renewed from a relayed network", "mac", mac, "ip", want, "scope", s.Name)
+		e.logSome(slog.LevelInfo, "DHCP NAK: unknown lease renewed from a relayed network", "mac", mac, "ip", want, "scope", s.Name)
 		return e.nak(p, s, src), nil
 	default:
 		// INIT-REBOOT or renewal of a lease we do not know (lost database,
 		// other node...): accept only if the address is free and allocatable.
-		if !e.usable(s, u, mac, cid, now) || ((cur == nil || !cur.Active(now)) && !e.Owns(s.ID, u)) {
+		if !e.usable(s, u, mac, cid, now) || e.crowded(p, s, mac, cid, now) || ((cur == nil || !cur.Active(now)) && !e.Owns(s.ID, u)) {
 			e.mu.Unlock()
-			e.log.Info("DHCP NAK: address not available", "mac", mac, "ip", want, "scope", s.Name)
+			e.logSome(slog.LevelInfo, "DHCP NAK: address not available", "mac", mac, "ip", want, "scope", s.Name)
 			return e.nak(p, s, src), nil
 		}
+	}
+	// Anyone on the network can write the MAC address of a device in use: a
+	// request for another address must not take it its lease and its name.
+	var olds []Lease
+	for _, o := range e.clientLeases(s.ID, mac, cid) {
+		if o.IP == want || o.State != StateBound || !o.Active(now) {
+			continue
+		}
+		if (direct(p) && !o.fromHolder(p) || otherPort(p, o)) && res == nil && e.allocatable(s, dhcpconf.U32(o.IP), mac, cid) {
+			// Not from the machine of the lease, and nothing makes that one move.
+			// If it is the device after all (it changed port), it starts over and is
+			// offered the address it has.
+			ip := o.IP
+			e.mu.Unlock()
+			e.log.Debug("DHCP NAK: the client has another lease, of another machine", "mac", mac, "ip", want, "lease", ip, "scope", s.Name)
+			r := e.nak(p, s, src)
+			if r != nil {
+				r.Msg.UpdateOption(dhcpv4.OptMessage("demande " + notHolder))
+			}
+			return r, nil
+		}
+		olds = append(olds, *o)
+	}
+	// Its frames can be forged too: the older lease only ends once nobody
+	// answers at its address. Until then the client has both.
+	check := direct(p) && e.Who != nil || !direct(p) && e.Pinger != nil
+	if !check && !p.renewing {
+		olds = nil // ended below
 	}
 	lt := time.Duration(s.LeaseTime) * time.Second
 	l := &Lease{ScopeID: s.ID, IP: want, MAC: mac, ClientID: cid, State: StateBound, Starts: now, Ends: now.Add(lt)}
@@ -917,7 +955,8 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 	var ended []Lease
 	moved := false
 	for _, o := range e.clientLeases(s.ID, mac, cid) {
-		if o.IP != want && (o.State == StateOffered || o.State == StateBound) {
+		if o.IP != want && (o.State == StateOffered || o.State == StateBound) &&
+			!slices.ContainsFunc(olds, func(x Lease) bool { return x.IP == o.IP }) {
 			ol := *o
 			ol.State, ol.Ends, ol.DNSName = StateReleased, now, ""
 			e.store(ctx, &ol)
@@ -935,12 +974,18 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		keyChanged = cur.sameClient(mac, cid) && cur.State == StateBound
 	}
 	e.store(ctx, l)
+	nameWaits := e.nameWaits(l)
 	e.mu.Unlock()
 
+	if check {
+		for _, o := range olds {
+			e.whenChecked(&e.olds, maxOld, p, o, "fin du bail "+o.IP.String()+" ", func(ctx context.Context) bool { return e.endOld(ctx, s, o) })
+		}
+	}
 	for _, o := range ended {
 		e.endReplaced(ctx, s, o)
 	}
-	if e.Hooks != nil && (!wasBound || nameChanged || moved || keyChanged || l.DNSName == "") {
+	if e.Hooks != nil && !nameWaits && (!wasBound || nameChanged || moved || keyChanged || l.DNSName == "") {
 		if name := e.Hooks.Bound(ctx, s.Scope, *l); name != l.DNSName {
 			e.mu.Lock()
 			if cur := e.leaseAt(s.ID, u); cur != nil && cur.sameClient(mac, cid) {
@@ -955,6 +1000,23 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		}
 	}
 	return e.reply(p, s, src, dhcpv4.MessageTypeAck, want, lt), weak
+}
+
+// endOld ends a lease of a client that took another address of the scope, as
+// the lease was then: not if it was renewed since. The name goes to the other
+// lease (see setLease).
+func (e *Engine) endOld(ctx context.Context, s *scopeRT, was Lease) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cur := e.leaseAt(was.ScopeID, dhcpconf.U32(was.IP))
+	if cur == nil || cur.State != StateBound || cur.HLC != was.HLC {
+		return false
+	}
+	e.queueEnded(s.Scope, *cur)
+	nl := *cur
+	nl.State, nl.Ends, nl.DNSName = StateReleased, e.Now(), ""
+	e.store(ctx, &nl)
+	return true
 }
 
 // shorten undoes the extension of a lease on an address of the other node's
@@ -1003,6 +1065,34 @@ func otherPort(p Packet, l *Lease) bool {
 }
 
 const (
+	// minCrowd: a machine may always have this many addresses in a scope.
+	minCrowd     = 16
+	tooManyAddrs = "la même machine a déjà la moitié des adresses de l'étendue"
+)
+
+// crowded reports whether the machine that sent the request has half of the
+// range already, under other MAC addresses, and asks for one more address. A
+// host of virtual machines or a Wi-Fi repeater has many, but one machine must
+// not take them all. A reserved client is always served (e.mu held).
+func (e *Engine) crowded(p Packet, s *scopeRT, mac, cid string, now time.Time) bool {
+	if !direct(p) || p.FrameMAC == "" || p.FrameMAC == mac || s.end < s.start || s.reservationFor(mac, cid) != nil {
+		return false
+	}
+	if l := e.clientLease(s.ID, mac, cid); l != nil && l.Active(now) {
+		return false
+	}
+	n, most := 0, max(minCrowd, int(s.end-s.start+1)/2)
+	for _, l := range e.leases[s.ID] {
+		if l.via == p.FrameMAC && l.MAC != p.FrameMAC && l.Active(now) {
+			if n++; n >= most {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+const (
 	notHolder = "ignorée : envoyée par une autre machine que celle du bail"
 	stillUsed = "ignorée : l'appareil du bail répond encore à cette adresse"
 	tooMany   = "ignorée : trop de vérifications en cours"
@@ -1037,7 +1127,7 @@ func (e *Engine) decline(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		}
 		hold := s.conflictHold(dhcpconf.U32(ip), mac, cid)
 		was := *cur
-		e.log.Warn("DHCP DECLINE: address already used on the network", "ip", ip, "mac", mac, "scope", s.Name)
+		e.logSome(slog.LevelWarn, "DHCP DECLINE: address already used on the network", "ip", ip, "mac", mac, "scope", s.Name)
 		e.store(ctx, &Lease{ScopeID: s.ID, IP: ip, State: StateDeclined, Starts: now, Ends: now.Add(hold)})
 		e.mu.Unlock()
 		if was.State == StateBound && e.Hooks != nil {
@@ -1062,7 +1152,7 @@ func (e *Engine) decline(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		end(ctx)
 		return ""
 	}
-	return e.whenChecked(p, was, "refus d'adresse (DECLINE) ", end)
+	return e.whenChecked(&e.checks, maxChecks, p, was, "refus d'adresse (DECLINE) ", end)
 }
 
 func (e *Engine) release(ctx context.Context, p Packet, s *scopeRT, mac, cid string) (ignored string) {
@@ -1107,7 +1197,7 @@ func (e *Engine) release(ctx context.Context, p Packet, s *scopeRT, mac, cid str
 		end(ctx)
 		return ""
 	}
-	return e.whenChecked(p, was, "libération ", end)
+	return e.whenChecked(&e.checks, maxChecks, p, was, "libération ", end)
 }
 
 // onItsWay reports whether a unicast release of a relayed client comes the way

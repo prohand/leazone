@@ -12,6 +12,8 @@ export const settingsPages: Record<string, string> = {
     "The address typed in the browser, with a domain name (e.g. https://leazone.mydomain.lan). Needed for passkeys, especially behind a reverse proxy. Empty: the address used by the browser.",
   "Une IP ou un réseau par ligne (ex : 127.0.0.1 si nginx tourne sur ce serveur). Seuls ces proxies peuvent donner l'IP du client (X-Forwarded-For). Vide : aucun.":
     "One IP or network per line (e.g. 127.0.0.1 if nginx runs on this server). Only these proxies can give the client's IP (X-Forwarded-For). Empty: none.",
+  "{list} : chaque appareil de ce réseau peut se faire passer pour une autre adresse. Indiquez seulement l'IP du proxy.":
+    "{list}: every device of this network can pass for another address. Enter only the IP of the proxy.",
   "« Débogage » est très bavard : seulement pour chercher un problème.": "\"Debug\" writes a lot: use it only to look for a problem.",
   "Erreurs seulement": "Errors only",
   "Avertissements": "Warnings",

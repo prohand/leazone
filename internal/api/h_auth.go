@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net"
@@ -71,10 +72,19 @@ func (s *Server) writeState(w http.ResponseWriter, r *http.Request, u *auth.User
 }
 
 func (s *Server) record(r *http.Request, action, target, result string, details map[string]any) {
+	if before, ok := details["before"]; ok && result == audit.Success && sameJSON(before, details["after"]) {
+		return // saved again as it was: nothing to tell
+	}
 	actor := current(r).actor()
 	s.audit.Record(r.Context(), audit.Entry{Actor: actor, IP: client(r).IP.String(), Action: action,
 		Target: target, Result: result, Details: details})
 	s.remember(r, action, target)
+}
+
+func sameJSON(a, b any) bool {
+	x, err1 := json.Marshal(a)
+	y, err2 := json.Marshal(b)
+	return err1 == nil && err2 == nil && bytes.Equal(x, y)
 }
 
 func (s *Server) recordAs(r *http.Request, actor, action, target, result string, details map[string]any) {
@@ -85,8 +95,9 @@ func (s *Server) recordAs(r *http.Request, actor, action, target, result string,
 // ---- system ----
 
 type systemInfo struct {
-	Product                   string `json:"product"`
-	Version                   string `json:"version"`
+	Product string `json:"product"`
+	// Version is only told once logged in: it says which known flaws to try.
+	Version                   string `json:"version,omitempty"`
 	RPID                      string `json:"rpId"`
 	PasskeysAvailable         bool   `json:"passkeysAvailable"`
 	PasskeysUnavailableReason string `json:"passkeysUnavailableReason,omitempty"`
@@ -110,8 +121,12 @@ func (s *Server) systemInfo(w http.ResponseWriter, r *http.Request) {
 		why := s.ssoReason(r)
 		sso = &ssoInfo{Name: st.Name, Available: why == "", UnavailableReason: why}
 	}
+	v := ""
+	if p := current(r); p != nil && p.User != nil && (p.Session == nil || p.Session.Level == auth.LevelFull) {
+		v = version.Version
+	}
 	writeJSON(w, http.StatusOK, systemInfo{
-		Product: "Leazone", Version: version.Version, RPID: rp.ID, PasskeysAvailable: reason == "",
+		Product: "Leazone", Version: v, RPID: rp.ID, PasskeysAvailable: reason == "",
 		PasskeysUnavailableReason: reason,
 		// Behind a trusted proxy the browser sees the proxy certificate.
 		SelfSignedCertificate: s.tls.SelfSigned() && !client(r).ViaProxy,

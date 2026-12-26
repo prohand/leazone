@@ -1084,6 +1084,13 @@ func (l *Log) logHeads(ctx context.Context) {
 
 // ---- retention ----
 
+// Size returns the number of entries and the most that are kept.
+func (l *Log) Size(ctx context.Context) (n, most int, err error) {
+	// The numbers follow each other: no need to count up to a million rows.
+	err = l.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq) - MIN(seq) + 1, 0) FROM audit_log`).Scan(&n)
+	return n, maxEntries, err
+}
+
 // Purge deletes the entries older than retention, in chain order. For each
 // node, the last purged entry becomes the anchor of the remaining chain.
 // Deletions are local: the other node purges its own copy (deletes of

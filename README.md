@@ -161,6 +161,9 @@ le certificat de votre PKI et renvoie vers Leazone.
    ```
 3. Rechargez nginx (`nginx -s reload`) et ouvrez `https://leazone.mondomaine.lan`.
 
+Indiquez l'**adresse** du proxy, pas tout un réseau : chaque machine de cette liste peut écrire l'adresse qu'elle veut dans les
+journaux et échapper aux limites par adresse.
+
 Pourquoi la liste des proxies de confiance : Leazone n'accepte `X-Forwarded-For` **que** de ces adresses. Il connaît ainsi la
 vraie IP du client (blocage après échecs, audit, liste d'IP autorisées) sans qu'un client puisse mentir sur son IP.
 Une liste qui vous fermerait l'interface (votre adresse ne serait plus dans les réseaux autorisés) est refusée.
@@ -399,6 +402,12 @@ les serveurs racine, puis ceux de chaque domaine, sans passer par un fournisseur
 - Un domaine public délégué à un serveur de noms à une **adresse privée** n'est pas résolu (n'importe quel domaine pourrait
   sinon faire interroger votre réseau) : ajoutez un redirecteur conditionnel vers ce serveur.
 
+**Refuser les adresses privées données par Internet** (*Paramètres > DNS*, désactivé par défaut). Une page web peut se servir
+d'un nom d'Internet qui mène à une adresse de votre réseau pour parler à vos appareils. Avec ce réglage, Leazone retire ces
+adresses (10.x, 172.16.x, 192.168.x, 127.x, 100.64.x, fd…, fe80…) des réponses des redirecteurs globaux et des serveurs racine.
+Vos zones et les redirecteurs conditionnels ne sont pas concernés. Ajoutez aux **exceptions** les domaines qui en ont besoin :
+`plex.direct`, ou votre domaine public s'il a des adresses internes. Un nom retiré est signalé dans les journaux du conteneur.
+
 ### 4. Cache
 
 **Panne d'Internet** : quand les redirecteurs ne répondent pas (panne, délai dépassé, SERVFAIL), Leazone donne la
@@ -463,6 +472,13 @@ En HA, mettez les **deux** nœuds en `helper-address`.
   si l'appareil répond encore à son adresse (ARP, ou ping derrière un relais) : une libération prend donc environ
   2 secondes. Un message refusé est signalé dans *Journaux > DHCP* (*ignoré*), le bail court alors jusqu'à sa fin.
   Un client relayé change de nom en redemandant son adresse par le relais, pas en renouvelant.
+- De même, une demande faite au nom d'un appareil par une autre machine ne lui prend ni son bail ni son nom DNS : l'ancien
+  bail ne se termine que quand plus personne ne répond à son adresse. Sans `NET_RAW`, Leazone ne sait pas quelle machine
+  envoie : gardez cette capacité (elle est dans les fichiers compose fournis).
+- Une même machine (MAC de la trame) ne prend pas plus de la **moitié des adresses** d'une étendue sous d'autres MAC (16 sont
+  toujours permises). Un hôte de machines virtuelles ou un répéteur Wi-Fi qui en a besoin de plus : agrandissez la plage, ou
+  réservez des adresses (elles ne comptent pas). Leazone ne voit pas un poste qui change aussi la MAC de ses trames : limitez
+  le nombre de MAC par port sur le commutateur (*port security*), surtout pour un réseau invités.
 - Protection contre les inondations : 64 requêtes traitées à la fois (32 par réseau, 48 par interface), 10 requêtes
   d'affilée puis 1/s par adresse MAC, 200/s par interface ou réseau relayé, 1000/s en tout par interface. Au-delà, les
   paquets sont ignorés (les clients réessaient).
@@ -655,6 +671,8 @@ Les traqueurs cachés derrière un CNAME (« CNAME cloaking ») sont bloqués au
 est bloqué et par quelle liste. Les statistiques (% bloqué, domaines les plus bloqués) sont celles du nœud affiché.
 En HA, chaque nœud télécharge les listes lui-même (seul l'abonnement est répliqué).
 
+> L'adresse d'une liste n'est montrée en entier qu'aux administrateurs : ce qui suit le `?` peut être une clé.
+>
 > Le conteneur télécharge les listes : il lui faut un accès HTTPS sortant (proxy : `HTTPS_PROXY` est respecté).
 > Une liste a au plus 100 Mo et 5 millions de domaines (12 millions pour toutes les listes). Elle peut venir d'un serveur
 > de votre réseau si son adresse le dit : une adresse IP, un nom local (`nas`, `.lan`, `.local`, `.internal`,
@@ -782,7 +800,8 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 Canaux : **webhook** (JSON, compatible Slack/Mattermost/Discord), **ntfy**, **e-mail** (SMTP) et **syslog**
 (RFC 5424, UDP ou TCP), plusieurs à la fois, avec un bouton **Tester**. Événements : bascule HA, changement de rôle,
 autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat bientôt expiré, liste de
-blocage pas à jour, sauvegarde en échec, disque presque plein, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
+blocage pas à jour, sauvegarde en échec, disque presque plein, connexion bloquée après trop d'échecs (un message par heure au plus),
+nouvel administrateur, jeton d'API qui expire dans moins de 7 jours, journal d'audit presque plein, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
 désactivé au départ). Un message « résolu » suit quand le problème disparaît ; la même alerte
 n'est pas renvoyée avant 30 min (réglable). Si le rôle d'un nœud change sans arrêt, les messages s'espacent, mais le
 dernier donne toujours son rôle réel. Au plus 10 messages par heure pour les nouveaux appareils : les suivants
@@ -1000,7 +1019,9 @@ Sur chaque nœud, *Cluster > Réglages de ce nœud* permet de revoir le code d'a
 témoin ou l'IP virtuelle (faites le même changement sur l'autre nœud), ou de **quitter le cluster** (le nœud redevient
 seul et garde sa configuration).
 
-Ports à ouvrir entre les hôtes : **TCP 7443** (nœuds ↔ nœuds, nœuds → témoin).
+Ports à ouvrir entre les hôtes : **TCP 7443** (nœuds ↔ nœuds, nœuds → témoin). N'ouvrez ce port **qu'entre ces hôtes** dans le
+pare-feu : personne d'autre n'en a besoin. Leazone y limite les connexions (256 en tout, 32 par adresse, avec des places gardées
+pour les nœuds connus), mais cela ne remplace pas le pare-feu.
 
 Les deux hôtes doivent avoir **les mêmes noms d'interfaces** pour les VLAN servis en direct (ex : `eno1.20` des deux
 côtés) : la configuration, répliquée, désigne les interfaces par leur nom. La page Cluster signale un VLAN présent sur
@@ -1146,6 +1167,8 @@ jusqu'à ce que les 3 hôtes soient à jour.
 
 ## Comptes et sécurité
 
+- **Mots de passe** : 12 caractères au moins. Un mot courant, une suite de touches ou une répétition, même avec quelques chiffres
+  autour, est refusé. Les mots de passe déjà en place continuent de marcher.
 - **Rôles** : `admin` (tout), `operator` (baux, réservations, enregistrements DNS ; pas le module de blocage),
   `readonly` (lecture seule).
 - **MFA** : passkeys (YubiKey, Windows Hello, Touch ID, Face ID, gestionnaires de mots de passe) ou TOTP
@@ -1168,7 +1191,8 @@ jusqu'à ce que les 3 hôtes soient à jour.
   désactivé, et refusé tant que le propriétaire n'a pas le second facteur exigé par la politique. 50 jetons par compte.
 - **Audit** : journal chaîné et signé (clé dérivée de la clé de données, partagée en HA). Conservation réglable dans
   *Paramètres > Sécurité* (365 jours par défaut, 1 million d'entrées au maximum). Les refus venant de clients non connectés
-  sont limités à 500 par heure, les suivants sont seulement comptés (`suppressed`). La tête de chaîne est écrite chaque heure dans les journaux du
+  sont limités à 500 par heure, les suivants sont seulement comptés (`suppressed`). Un compte fait au plus 50 000 modifications
+  d'affilée, puis autant par jour. Une alerte part quand le journal est rempli à 90 %. La tête de chaîne est écrite chaque heure dans les journaux du
   conteneur (`audit chain head`) : gardez ces journaux, ils révèlent une suppression des dernières lignes.
 - **API** : spec OpenAPI sur `/api/v1/openapi.json` (source : [api/openapi.yaml](api/openapi.yaml)).
 

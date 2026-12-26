@@ -60,6 +60,13 @@ export function isCidr(v: string): boolean {
 }
 
 /** A single address or a network, as the server's ParsePrefixOrAddr accepts. */
+/** A network with more than 16 addresses: too many machines to trust them all. */
+export function isWideNetwork(v: string): boolean {
+  if (!isCidr(v)) return false
+  const [ip, len] = v.split("/")
+  return Number(len) < (isIPv4(ip) ? 28 : 124)
+}
+
 export const isIPOrCidr = (v: string) => isIP(v) || isCidr(v)
 
 /** A domain name the server accepts (dnsconf.checkHostname), with or without the final dot. */

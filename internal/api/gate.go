@@ -66,4 +66,25 @@ var (
 	statsGate   = newGate(2) // statistics built for one user: up to 180 days of hours each
 	statsBuilds = newGate(2) // the same for all users together (one key)
 	logGate     = newGate(2) // log searches of one user: each may read the whole table
+	listGate    = newGate(2) // whole lists read by one user: a zone of 100,000 records takes tens of MB
+	listBuilds  = newGate(8) // the same for all users together (one key)
 )
+
+// wholeList runs a handler that answers with a whole list, few at once: it is
+// in memory until its client has read it.
+func (s *Server) wholeList(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		for _, g := range []struct {
+			gate *gate
+			key  string
+		}{{listGate, gateKey(r)}, {listBuilds, ""}} {
+			leave, err := g.gate.enter(r.Context(), g.key)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			defer leave()
+		}
+		h(w, r)
+	}
+}

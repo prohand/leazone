@@ -2,7 +2,9 @@ package dnsconf
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,7 +26,14 @@ type Settings struct {
 	// not answer (RFC 8767), at most StaleMaxAge seconds after it expired.
 	ServeStale  bool   `json:"serveStale"`
 	StaleMaxAge uint32 `json:"staleMaxAge"`
+	// RebindProtection: private addresses given by the servers of the Internet
+	// are taken out of the answers, except in the domains of RebindExceptions.
+	RebindProtection bool     `json:"rebindProtection"`
+	RebindExceptions []string `json:"rebindExceptions"`
 }
+
+// maxRebindExceptions bounds the exceptions: each answer is compared to them.
+const maxRebindExceptions = 200
 
 // SettingsKey is the settings table key.
 const SettingsKey = "dns"
@@ -37,8 +46,8 @@ func DefaultSettings() Settings {
 		CacheSize: 10000, CacheMinTTL: 0, CacheMaxTTL: 86400, CacheNegativeMaxTTL: 900,
 		RecursionNetworks: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
 			"127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10"},
-		ExtraListenAddresses: []string{},
-		ServeStale:           true, StaleMaxAge: 86400,
+		ExtraListenAddresses: []string{}, RebindExceptions: []string{},
+		ServeStale: true, StaleMaxAge: 86400,
 	}
 }
 
@@ -101,6 +110,22 @@ func (st *Settings) Validate() error {
 		ips = append(ips, ip.Unmap().String())
 	}
 	st.ExtraListenAddresses = ips
+	domains := []string{}
+	for _, d := range st.RebindExceptions {
+		d = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(d), "*."), "."))
+		if d == "" || slices.Contains(domains, d) {
+			continue
+		}
+		if err := checkHostname(d, false); err != nil {
+			errs["rebindExceptions"] = "domaine invalide : " + d
+			continue
+		}
+		domains = append(domains, d)
+	}
+	if len(domains) > maxRebindExceptions {
+		errs["rebindExceptions"] = fmt.Sprintf("%d domaines au plus", maxRebindExceptions)
+	}
+	st.RebindExceptions = domains
 	if len(errs) > 0 {
 		return errs
 	}

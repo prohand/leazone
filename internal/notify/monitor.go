@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/prohand/leazone/internal/auth"
 )
 
 // The monitor looks at the state of the node at a regular pace and turns
@@ -25,6 +27,11 @@ type Sources struct {
 	NewDevices func(ctx context.Context) ([]DeviceState, error)
 	// Disk tells whether the disk of the data is nearly full (see Watched).
 	Disk func() (low bool, free int64)
+	// Accounts (see security.go).
+	Locked    func(ctx context.Context) ([]auth.LockedLogin, error)
+	Admins    func(ctx context.Context) (map[string]string, error)
+	Tokens    func(ctx context.Context) ([]auth.ExpiringToken, error)
+	AuditSize func(ctx context.Context) (n, most int, err error)
 }
 
 // DeviceState is a device seen for the first time.
@@ -102,12 +109,15 @@ type Monitor struct {
 	Src   Sources
 	since map[string]time.Time
 
-	devices deviceQueue
+	devices  deviceQueue
+	lockSent map[string]time.Time // last messages about locked logins
+	admins   map[string]string    // the administrators at the last check
 }
 
 // Run checks every 30 seconds until ctx is done.
 func (s *Service) Run(ctx context.Context, src Sources) {
 	m := &Monitor{S: s, Src: src}
+	m.checkAdmins(ctx) // the reference, not after the grace time
 	select {
 	case <-ctx.Done():
 		return
@@ -169,6 +179,7 @@ func (m *Monitor) Check(ctx context.Context) {
 	if m.Src.Disk != nil {
 		m.checkDisk(ctx)
 	}
+	m.checkSecurity(ctx)
 	if m.Src.NewDevices != nil {
 		if list, err := m.Src.NewDevices(ctx); err == nil {
 			m.checkDevices(ctx, list)

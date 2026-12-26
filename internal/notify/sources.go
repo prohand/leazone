@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prohand/leazone/internal/audit"
+	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/cluster/proto"
@@ -34,12 +36,21 @@ type Watched struct {
 	Devices *devices.Store
 	// Disk tells whether the disk of the data is nearly full, and the space
 	// left on it.
-	Disk func() (low bool, free int64)
+	Disk  func() (low bool, free int64)
+	Auth  *auth.Service
+	Audit *audit.Log
 }
 
 // SourcesOf builds the sources of the monitor from the components.
 func SourcesOf(w Watched) Sources {
 	src := Sources{Disk: w.Disk}
+	if w.Auth != nil {
+		src.Locked, src.Admins = w.Auth.LockedLogins, w.Auth.AdminNames
+		src.Tokens = func(ctx context.Context) ([]auth.ExpiringToken, error) { return w.Auth.ExpiringTokens(ctx, TokenWarn) }
+	}
+	if w.Audit != nil {
+		src.AuditSize = w.Audit.Size
+	}
 	if w.Cluster != nil {
 		src.Cluster = func() ClusterState {
 			h := w.Cluster.Health()

@@ -3364,7 +3364,7 @@ components:
       type: object
       properties:
         product: { type: string, example: Leazone }
-        version: { type: string }
+        version: { type: string, description: "Only when logged in" }
         rpId: { type: string, description: "WebAuthn RP ID; empty when passkeys are unavailable (IP access)" }
         passkeysAvailable: { type: boolean }
         passkeysUnavailableReason: { type: string }
@@ -3804,7 +3804,7 @@ components:
       properties:
         type:
           type: string
-          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed, system.disk, system.update, dhcp.device]
+          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed, system.disk, security.locked, security.admin, security.token, system.audit, system.update, dhcp.device]
         title: { type: string }
         help: { type: string }
         resolves: { type: boolean, description: "A second message tells when the problem is over" }
@@ -3966,6 +3966,8 @@ components:
         recursive: { type: boolean, description: "Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false." }
         serveStale: { type: boolean, description: "Answer from an expired cache entry (TTL 30 s, RFC 8767) when the upstreams do not answer. Default true. Omitted: unchanged." }
         staleMaxAge: { type: integer, minimum: 60, maximum: 604800, description: "Longest time (seconds) after its expiry that an entry may be served. Default 86400. Omitted: unchanged." }
+        rebindProtection: { type: boolean, description: "Take the private addresses out of the answers of the global forwarders and of the root servers (DNS rebinding). Default false. Omitted: unchanged." }
+        rebindExceptions: { type: array, maxItems: 200, items: { type: string }, description: "Domains that may give private addresses with rebindProtection, sub-domains included. Omitted: unchanged." }
 
     DnsStatus:
       type: object
