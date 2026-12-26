@@ -500,7 +500,8 @@ func (s *Server) guardedAttempt(w http.ResponseWriter, r *http.Request, action s
 	}
 	defer release()
 	if err := check(); err != nil {
-		if errors.Is(err, auth.ErrPasskeyRefused) || errors.Is(err, auth.ErrCeremony) {
+		// An unknown or expired challenge guesses nothing: not counted.
+		if errors.Is(err, auth.ErrPasskeyRefused) {
 			if gerr := s.auth.GuardFail(r.Context(), keys...); gerr != nil {
 				s.fail(w, r, gerr)
 				return false

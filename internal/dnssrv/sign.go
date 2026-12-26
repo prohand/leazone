@@ -547,8 +547,8 @@ func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 	}
 	m.Answer = append(m.Answer, extra...)
 
-	// Referral: DS set, or proof that there is none.
-	if !m.Authoritative {
+	// Referral, maybe after aliases: DS set, or proof that there is none.
+	if slices.ContainsFunc(m.Ns, func(rr dns.RR) bool { return rr.Header().Rrtype == dns.TypeNS }) {
 		for _, rr := range m.Ns {
 			if rr.Header().Rrtype != dns.TypeNS {
 				continue

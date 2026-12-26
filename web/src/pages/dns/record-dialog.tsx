@@ -74,7 +74,7 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
     case "exchange":
       return { label: t("Serveur de messagerie"), placeholder: "mail", help: t("« . » avec la priorité 0 : ce nom ne reçoit pas de courrier.") }
     case "text":
-      return { label: t("Texte"), placeholder: "v=spf1 mx -all", help: t("Les textes longs sont découpés automatiquement.") }
+      return { label: t("Texte"), placeholder: "v=spf1 mx -all", help: t("Les textes longs sont découpés automatiquement. Il peut être vide.") }
     case "priority":
       if (type === "HTTPS" || type === "SVCB")
         return { label: t("Priorité"), placeholder: "1", help: t("0 = alias vers un autre nom. Sinon, le plus petit est essayé en premier.") }
@@ -201,6 +201,10 @@ export function RecordDialog({
     const errors: Record<string, string> = {}
     const data: RecordData = {}
     for (const k of fields) {
+      if (k === "text") {
+        data.text = form.text // may be empty
+        continue
+      }
       const raw = form[k].trim()
       if (!raw) {
         if (!optional.includes(k)) errors[`data.${k}`] = t("Obligatoire.")
@@ -212,7 +216,7 @@ export function RecordDialog({
         else if (k === "flags" && n !== 0 && n !== 128) errors[`data.${k}`] = t("0 ou 128.")
         else (data as Record<string, number>)[k] = n
       } else {
-        ;(data as Record<string, string>)[k] = k === "text" ? form[k] : raw
+        ;(data as Record<string, string>)[k] = raw
       }
     }
     if (form.type === "A" && data.ip && !isIPv4(data.ip)) errors["data.ip"] = t("Adresse IPv4 non valide (ex. : 192.168.1.10).")

@@ -281,6 +281,9 @@ func (s *Store) Zone(ctx context.Context, id string) (*ZoneInfo, error) {
 	return info, nil
 }
 
+// generatePair makes the key pair of k; the tests replace it.
+var generatePair = func(k *dns.DNSKEY) (crypto.PrivateKey, error) { return k.Generate(256) }
+
 // Generate creates a key pair for a zone (not stored).
 func Generate(zone, role string, alg uint8) (*Key, error) {
 	k := &dns.DNSKEY{Hdr: dns.RR_Header{Name: dns.Fqdn(strings.ToLower(zone)), Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: DNSKEYTTL},
@@ -288,9 +291,14 @@ func Generate(zone, role string, alg uint8) (*Key, error) {
 	if role == KSK {
 		k.Flags = 257
 	}
-	priv, err := k.Generate(256)
-	if err != nil {
-		return nil, err
+	var priv crypto.PrivateKey
+	// The library refuses to sign with a key whose tag is 0 (one in 65536):
+	// the zone would be served without its signatures.
+	for priv == nil || k.KeyTag() == 0 {
+		var err error
+		if priv, err = generatePair(k); err != nil {
+			return nil, err
+		}
 	}
 	signer, ok := priv.(crypto.Signer)
 	if !ok {

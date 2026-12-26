@@ -10,13 +10,14 @@ import { Label } from "@/components/ui/label"
 import { errorMessage } from "@/lib/errors"
 import { t } from "@/lib/i18n"
 import { defaultPasskeyName, register, webauthnSupported } from "@/lib/webauthn"
+import { serverText } from "@/lib/server-text"
 
 /** Explains why passkeys cannot be used here, or returns null when they can. */
 export function usePasskeyBlocker(): string | null {
   const { data } = useQuery(systemInfoQuery)
   if (!webauthnSupported()) return t("Ce navigateur ne gère pas les passkeys.")
   if (data && !data.passkeysAvailable)
-    return data.passkeysUnavailableReason || t("Les passkeys ne sont pas disponibles avec cette adresse.")
+    return serverText(data.passkeysUnavailableReason) || t("Les passkeys ne sont pas disponibles avec cette adresse.")
   return null
 }
 

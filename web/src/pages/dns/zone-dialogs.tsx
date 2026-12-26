@@ -26,9 +26,10 @@ import { countLabel } from "@/lib/dhcp"
 import { humanDuration, inDomain } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
-import { isCidr } from "@/lib/net"
+import { isCidr, reverseZoneOf } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import { LOCALE } from "@/lib/format"
+import { serverText } from "@/lib/server-text"
 import { DnsWarning } from "./local-zone-notice"
 
 // ---- SOA fields shared by "Nouvelle zone" and "Paramètres" ----
@@ -224,9 +225,10 @@ export function ZoneCreateDialog({
   }
 
   const reverse = isCidr(name.trim())
+  const zoneName = reverseZoneOf(name.trim()) ?? name
   // The zone will answer instead of these conditional forwarders.
   const forwarders = useQuery({ ...forwardersQuery, enabled: open }).data?.items ?? []
-  const hidden = [...new Set(forwarders.filter((f) => f.enabled !== false && inDomain(f.domain ?? "", name)).map((f) => f.domain ?? ""))]
+  const hidden = [...new Set(forwarders.filter((f) => f.enabled !== false && inDomain(f.domain ?? "", zoneName)).map((f) => f.domain ?? ""))]
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -503,7 +505,7 @@ export function ZoneImportDialog({
                 <p className="text-sm font-medium text-destructive">{t("Lignes en erreur")}</p>
                 <ul className="max-h-48 space-y-1 overflow-y-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
                   {(result.errors ?? []).map((e, i) => (
-                    <li key={i}>{e}</li>
+                    <li key={i}>{serverText(e)}</li>
                   ))}
                 </ul>
               </div>

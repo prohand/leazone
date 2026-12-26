@@ -37,6 +37,7 @@ import { useModules } from "@/lib/modules"
 import { useCustomTitle } from "@/lib/page-title"
 import { cn } from "@/lib/utils"
 import { t, tr } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 import { DeviceDialog, RandomMacBadge, TagList } from "@/pages/devices/device-dialog"
 import { WakeButton } from "./wake-button"
 
@@ -498,8 +499,8 @@ function DhcpMini({ items, loading }: { items: DhcpLogEntry[]; loading: boolean 
                 )}
               </TableCell>
               <TableCell className="font-mono text-xs">{e.ip}</TableCell>
-              <TableCell className="hidden max-w-40 truncate text-xs text-muted-foreground sm:table-cell" title={e.detail || e.scopeName}>
-                {e.detail || e.scopeName}
+              <TableCell className="hidden max-w-40 truncate text-xs text-muted-foreground sm:table-cell" title={serverText(e.detail) || e.scopeName}>
+                {serverText(e.detail) || e.scopeName}
               </TableCell>
             </TableRow>
           )

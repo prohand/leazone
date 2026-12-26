@@ -63,7 +63,7 @@ func ValidateForwarder(in ForwarderInput) (Forwarder, error) {
 		f.Enabled = *in.Enabled
 	}
 	if d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(in.Domain), ".")); d != "" {
-		if err := checkHostname(d, false); err != nil {
+		if err := checkZoneHost(d, false, d); err != nil {
 			errs["domain"] = err.Error()
 		}
 		f.Domain = d

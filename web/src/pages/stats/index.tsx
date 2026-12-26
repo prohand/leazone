@@ -13,6 +13,7 @@ import { downloadCsv, fileDate } from "@/lib/csv"
 import { countLabel } from "@/lib/dhcp"
 import { t, tr } from "@/lib/i18n"
 import { statsNode, statsNodes } from "@/lib/stats-nodes"
+import { serverText } from "@/lib/server-text"
 import { day } from "./common"
 import { DhcpStats } from "./dhcp-tab"
 import { DnsStats } from "./dns-tab"
@@ -121,7 +122,7 @@ export default function StatsPage() {
           <TriangleAlert className="text-warning" />
           <AlertTitle>{t("Statistiques incomplètes")}</AlertTitle>
           <AlertDescription>
-            {missing.map((n) => t("{a} : {e}", { a: n.name ?? "", e: n.error ?? "" })).join(" · ")}. {t("Les chiffres ci-dessous ne comptent pas ce nœud.")}
+            {missing.map((n) => t("{a} : {e}", { a: n.name ?? "", e: serverText(n.error ?? "") })).join(" · ")}. {t("Les chiffres ci-dessous ne comptent pas ce nœud.")}
           </AlertDescription>
         </Alert>
       )}

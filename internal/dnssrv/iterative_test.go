@@ -213,6 +213,42 @@ func TestIterativeResolve(t *testing.T) {
 	}
 }
 
+// The only server of a zone is older than EDNS: it is asked again without.
+func TestIterativeServerWithoutEDNS(t *testing.T) {
+	for _, rcode := range []int{dns.RcodeFormatError, dns.RcodeNotImplemented} {
+		it, n, _ := testInternet(t)
+		it.exchange = func(ctx context.Context, m *dns.Msg, to netip.AddrPort) (*dns.Msg, error) {
+			r, err := n.exchange(ctx, m, to)
+			if to.Addr() == netip.MustParseAddr("192.0.2.3") && m.IsEdns0() != nil {
+				r = new(dns.Msg)
+				r.SetRcode(m, rcode)
+			}
+			return r, err
+		}
+		if got := answers(iterAsk(t, it, "www.example.com.", dns.TypeA)); got != "www.example.com. A 198.51.100.1" {
+			t.Fatalf("%s: %q", dns.RcodeToString[rcode], got)
+		}
+	}
+	// A server that refuses both is not asked for ever.
+	it, n, _ := testInternet(t)
+	it.exchange = func(ctx context.Context, m *dns.Msg, to netip.AddrPort) (*dns.Msg, error) {
+		r, err := n.exchange(ctx, m, to)
+		if to.Addr() == netip.MustParseAddr("192.0.2.3") {
+			r = new(dns.Msg)
+			r.SetRcode(m, dns.RcodeFormatError)
+		}
+		return r, err
+	}
+	q := new(dns.Msg)
+	q.SetQuestion("www.example.com.", dns.TypeA)
+	if r, err := it.resolve(context.Background(), q); err == nil {
+		t.Fatalf("answer: %v", r)
+	}
+	if c := n.count("192.0.2.3"); c > 6 {
+		t.Fatalf("%d queries to a server that refuses everything", c)
+	}
+}
+
 func TestIterativeCNAMEAndNoGlue(t *testing.T) {
 	it, _, _ := testInternet(t)
 	// The CNAME leads to another zone whose server has no glue (resolved
@@ -426,6 +462,24 @@ func TestRecursiveAliasRouted(t *testing.T) {
 }
 
 // Such an alias goes through the blocking too, and an allowed name stays so.
+// The local zone delegates the target of a public alias to its public servers:
+// they are asked, as the local zone does not have the answer.
+func TestRecursiveAliasToPublicDelegation(t *testing.T) {
+	it, _, _ := testInternet(t)
+	e := New(quiet, 0)
+	e.iter = it
+	z, r := testZones()
+	z[0].Name = "other.com"
+	r["z1"] = []*dnsconf.Record{{Name: "www", Type: "NS", Data: dnsconf.RecordData{Host: "ns.provider.net."}},
+		{Name: "nas", Type: "A", Data: dnsconf.RecordData{IP: "192.168.1.9"}}}
+	st := dnsconf.DefaultSettings()
+	st.Recursive = true
+	e.Load(z, r, nil, st)
+	if m := ask(t, e, "alias.example.com", dns.TypeA, "192.168.1.2"); answers(m) != "alias.example.com. CNAME www.other.com. | www.other.com. A 198.51.100.7" {
+		t.Fatalf("%v", m)
+	}
+}
+
 func TestRecursiveAliasRoutedBlocked(t *testing.T) {
 	e, _, _ := routedEngine(t, "tolocal.example.com. 300 IN CNAME out.maison.lan.", "good.example.com. 300 IN CNAME out.maison.lan.")
 	b := blocking.NewEngine()

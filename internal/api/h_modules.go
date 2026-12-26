@@ -535,6 +535,6 @@ func (s *Server) exportDNSSEC(w http.ResponseWriter, r *http.Request) {
 	}
 	s.record(r, "dnssec.export", z.Name, audit.Success, nil)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+strings.TrimSuffix(z.Name, ".")+`.keys.txt"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+fileName(strings.TrimSuffix(z.Name, "."))+`.keys.txt"`)
 	_, _ = w.Write([]byte(text))
 }

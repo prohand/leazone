@@ -185,6 +185,12 @@ type LeaseUpdate6 struct {
 	HLC      int64     `json:"hlc"`
 }
 
+// WitnessCheck tells whether the witness answers a node.
+type WitnessCheck struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
 // Handoff asks a node to become primary (planned switchover).
 type Handoff struct {
 	FromID string `json:"fromId"`

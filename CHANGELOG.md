@@ -1,5 +1,50 @@
 # Changements
 
+## 1.9.2
+
+Version de corrections : les petits défauts connus de la 1.9.1, et ceux trouvés par une deuxième relecture du cluster. La base ne
+change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire.
+- **Aucun des deux nœuds ne devient primaire depuis une coupure de courant** : effacez la mémoire du témoin (README, « Clé du
+  témoin »). Avec cette version, cela n'arrive plus.
+
+### Ce qui change pour vous
+
+- **Cluster**
+  - Un primaire figé (disque ou base de données qui ne répond plus, machine en pause) rend son rôle et l'IP virtuelle.
+  - Le nœud préféré ne reprend son rôle que s'il joint le témoin.
+  - La page *Cluster* dit qu'un témoin en erreur répond, au lieu de le donner injoignable.
+- **DNS**
+  - Zones inverses : les noms avec « / » sont acceptés, pour une partie de réseau /24 (RFC 2317).
+  - Un enregistrement TXT peut être vide.
+- **Interface en anglais** : les messages d'erreur et les états envoyés par le serveur sont traduits.
+
+### Sécurité
+
+- « Passkey seulement » est refusé si aucune passkey d'administrateur ne marche à l'adresse actuelle de l'interface.
+
+### Corrections
+
+- **Cluster**
+  - Après une coupure de courant sur les deux nœuds, l'un d'eux redevient toujours primaire.
+  - Allonger le bail du témoin ne prolonge plus celui déjà accordé.
+  - Une rebascule n'est plus annulée par une décision prise au même moment.
+  - Des modifications faites ensemble arrivent ensemble sur l'autre nœud, quel que soit leur nombre.
+  - Une IP virtuelle que le système a refusé de retirer est retirée au tour suivant.
+- **DNS**
+  - Mode récursif : un serveur ancien, qui refuse EDNS, est interrogé de nouveau sans. Un alias public vers un sous-domaine
+    qu'une zone locale délègue à des serveurs publics a de nouveau une réponse.
+  - Un alias vers un sous-domaine délégué donne aussi les serveurs de ce sous-domaine.
+  - DNSSEC : la question NSEC sur un alias n'est plus refusée. Une nouvelle clé qui ne peut pas signer (cas très rare) n'est plus
+    donnée à une zone.
+  - L'avertissement « redirecteur non utilisé » s'affiche aussi quand vous tapez un réseau comme nom de zone.
+- **Sauvegardes** : une copie hors du serveur datée du futur ne fait plus effacer les vraies.
+- **Journaux** : une entrée d'audit datée du futur ne bloque plus le nettoyage de l'audit.
+- **Connexion** : une demande de passkey expirée ne compte plus comme un échec.
+
 ## 1.9.1
 
 Version de corrections : 45 points trouvés par une relecture de tout le code. La base ne change pas de version.

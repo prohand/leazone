@@ -755,6 +755,14 @@ func ownerHash(r *dns.NSEC3) string {
 	return strings.ToUpper(label)
 }
 
+// hasOrAlias tells from the types of a name whether a query for qtype has an
+// answer there: a record of this type, or an alias to follow. An alias is not
+// followed for NSEC, which may be next to it (RFC 4035 §2.5): the servers of a
+// zone with NSEC3 answer that there is none.
+func hasOrAlias(types []uint16, qtype uint16) bool {
+	return hasType(types, qtype) || qtype != dns.TypeNSEC && hasType(types, dns.TypeCNAME)
+}
+
 func (v *validator) nsec3Proof(ctx context.Context, name, zone string, qtype uint16, nx bool, rrs []*dns.NSEC3, res *negResult) bool {
 	state := fetchStateOf(ctx)
 	ns := newNSEC3Set(state, zone, rrs)
@@ -762,7 +770,7 @@ func (v *validator) nsec3Proof(ctx context.Context, name, zone string, qtype uin
 		if nx {
 			return false // the name exists
 		}
-		if hasType(m.TypeBitMap, qtype) || hasType(m.TypeBitMap, dns.TypeCNAME) {
+		if hasOrAlias(m.TypeBitMap, qtype) {
 			return false
 		}
 		cut := hasType(m.TypeBitMap, dns.TypeNS) && !hasType(m.TypeBitMap, dns.TypeSOA)
@@ -810,13 +818,13 @@ func (v *validator) nsec3Proof(ctx context.Context, name, zone string, qtype uin
 		// NODATA: of the wildcard, or of a name without records of its own
 		// above an unsigned delegation, which has no NSEC3 (RFC 5155 §7.1).
 		w := ns.match(wild)
-		return w == nil || !hasType(w.TypeBitMap, qtype) && !hasType(w.TypeBitMap, dns.TypeCNAME)
+		return w == nil || !hasOrAlias(w.TypeBitMap, qtype)
 	}
 	if nx {
 		return ns.cover(wild) != nil
 	}
 	if w := ns.match(wild); w != nil {
-		return !hasType(w.TypeBitMap, qtype) && !hasType(w.TypeBitMap, dns.TypeCNAME)
+		return !hasOrAlias(w.TypeBitMap, qtype)
 	}
 	return false
 }

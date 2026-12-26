@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"bytes"
 	"container/list"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/prohand/leazone/internal/ids"
@@ -81,11 +84,23 @@ func (s *Service) ListPasskeys(ctx context.Context, userID string) ([]*Passkey, 
 	return s.queryPasskeys(ctx, `WHERE c.user_id = ? ORDER BY c.created_at`, userID)
 }
 
-// AdminHasPasskey tells whether an active administrator has a passkey.
-func (s *Service) AdminHasPasskey(ctx context.Context) (ok bool, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webauthn_credentials c JOIN users u ON u.id = c.user_id
-		WHERE u.role = ? AND u.disabled = 0)`, RoleAdmin).Scan(&ok)
-	return ok, err
+// AdminPasskeys counts the passkeys of the active administrators, and those
+// that work with the domain rpID. When the domain of a passkey is not known,
+// same tells whether to count it.
+func (s *Service) AdminPasskeys(ctx context.Context, rpID string, same bool) (all, usable int, err error) {
+	list, err := s.queryPasskeys(ctx, `WHERE c.user_id IN (SELECT id FROM users WHERE role = ? AND disabled = 0)`, RoleAdmin)
+	want := sha256.Sum256([]byte(rpID))
+	for _, p := range list {
+		same := same
+		var o protocol.AttestationObject
+		if webauthncbor.Unmarshal(p.Credential.Attestation.Object, &o) == nil && len(o.RawAuthData) >= len(want) {
+			same = bytes.Equal(o.RawAuthData[:len(want)], want[:])
+		}
+		if same {
+			usable++
+		}
+	}
+	return len(list), usable, err
 }
 
 func (s *Service) queryPasskeys(ctx context.Context, where string, args ...any) ([]*Passkey, error) {

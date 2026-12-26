@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { dhcpEventClass, dhcpEventLabel, dhcpEventShort, dhcpEvents, periodRange } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { t, tr } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 import { LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
 
 const COLS = 8
@@ -164,8 +165,8 @@ function DhcpRow({ e }: { e: DhcpLogEntry }) {
         {e.interface || "—"}
         {e.relay && <span className="ml-1 font-mono text-muted-foreground">via {e.relay}</span>}
       </TableCell>
-      <TableCell label={t("Détail")} data-empty={e.detail ? undefined : ""} className="max-w-64 truncate text-xs text-muted-foreground" title={e.detail}>
-        {e.detail || "—"}
+      <TableCell label={t("Détail")} data-empty={e.detail ? undefined : ""} className="max-w-64 truncate text-xs text-muted-foreground" title={serverText(e.detail)}>
+        {serverText(e.detail) || "—"}
       </TableCell>
     </TableRow>
   )

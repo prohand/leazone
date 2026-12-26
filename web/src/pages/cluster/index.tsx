@@ -33,6 +33,7 @@ import { formatLatency } from "@/lib/dns"
 import { formatAgo, formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { serverText } from "@/lib/server-text"
 import { ConflictsCard } from "./conflicts-card"
 import { SettingsCard } from "./settings-card"
 import { TopologyCard } from "./topology"
@@ -309,7 +310,7 @@ function SummaryCard({ view }: { view: ClusterView }) {
           ) : (
             <span className="block text-sm font-medium text-warning">
               {t("lecture seule")}
-              {view.readOnlyReason && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{view.readOnlyReason}</span>}
+              {view.readOnlyReason && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{serverText(view.readOnlyReason)}</span>}
             </span>
           )}
         </Tile>
@@ -374,7 +375,7 @@ function NodeCard({ node: n, selfSeq }: { node: ClusterNode; selfSeq?: number })
         {n.error && (
           <p className="mt-3 flex items-start gap-1.5 text-sm text-destructive">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            <span className="min-w-0 break-words">{n.error}</span>
+            <span className="min-w-0 break-words">{serverText(n.error)}</span>
           </p>
         )}
       </CardContent>
@@ -410,9 +411,13 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
           <dl className="divide-y">
             <Row label={t("Adresse")}>{w?.address ? <span className="font-mono text-xs">{w.address}</span> : "—"}</Row>
             <Row label={t("Joignable")}>
-              <StatusDot tone={w?.reachable ? "ok" : "error"} label={w?.reachable ? t("oui") : t("non")} className="justify-end" />
+              <StatusDot
+                tone={w?.reachable ? "ok" : "error"}
+                label={w?.reachable ? t("oui") : w?.refused ? t("oui, mais en erreur") : t("non")}
+                className="justify-end"
+              />
             </Row>
-            <Row label={t("Dernière réponse")}>{formatAgo(w?.lastOk)}</Row>
+            <Row label={w?.refused ? t("Dernière réponse valable") : t("Dernière réponse")}>{formatAgo(w?.lastOk)}</Row>
             {mode === "container" && (w?.epoch ?? 0) > 0 && (
               <Row label={t("Connaît")}>
                 {t("mandat {n}", { n: w?.epoch ?? "" })}
@@ -424,7 +429,7 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
         {w?.error && (
           <p className="flex items-start gap-1.5 text-sm text-destructive">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            <span className="min-w-0 break-words">{w.error}</span>
+            <span className="min-w-0 break-words">{serverText(w.error)}</span>
           </p>
         )}
         {mode === "container" && w?.protected === false && (
@@ -476,7 +481,7 @@ function VipCard({ vip }: { vip: NonNullable<ClusterView["vip"]> }) {
         {vip.error && (
           <p className="flex items-start gap-1.5 text-sm text-destructive">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            <span className="min-w-0 break-words">{vip.error}</span>
+            <span className="min-w-0 break-words">{serverText(vip.error)}</span>
           </p>
         )}
       </CardContent>
@@ -514,7 +519,7 @@ function GapsCard({ gaps }: { gaps: ClusterGap[] }) {
                   <k.icon className={cn("mt-0.5 size-4 shrink-0", g.kind === "version" ? "text-destructive" : "text-warning")} aria-label={k.label} />
                   <span className="min-w-0">
                     <span className="font-medium">{t("{l} : ", { l: k.label })}</span>
-                    <span className="break-words">{g.detail}</span>
+                    <span className="break-words">{serverText(g.detail)}</span>
                   </span>
                 </li>
               )
@@ -567,7 +572,7 @@ function HistoryCard({ history, epoch }: { history: ClusterTerm[]; epoch?: numbe
                     {formatDateTime(h.at)}
                     {h.startSeq !== undefined && t(" · à partir de la version {n}", { n: h.startSeq })}
                   </div>
-                  {h.reason && <p className="mt-0.5 text-sm break-words">{h.reason}</p>}
+                  {h.reason && <p className="mt-0.5 text-sm break-words">{serverText(h.reason)}</p>}
                 </li>
               )
             })}

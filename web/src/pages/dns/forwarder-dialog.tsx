@@ -24,6 +24,7 @@ import { fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
 import { dohIP, isIP, urlHost } from "@/lib/net"
 import { cn } from "@/lib/utils"
+import { serverText } from "@/lib/server-text"
 import { LocalZoneNotice } from "./local-zone-notice"
 
 type Form = {
@@ -119,7 +120,7 @@ export function TestResult({ result }: { result: ForwarderTest }) {
       <p className={cn("font-medium", result.ok ? "text-success" : "text-destructive")}>
         {result.ok
           ? `${t("Réponse en {ms}", { ms: formatLatency(result.latencyMs) })}${result.rcode ? ` · ${result.rcode}` : ""}`
-          : t("Échec : {e}", { e: result.error || t("pas de réponse") })}
+          : t("Échec : {e}", { e: serverText(result.error) || t("pas de réponse") })}
       </p>
       {answers.length > 0 && (
         <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-muted-foreground">{answers.join("\n")}</pre>

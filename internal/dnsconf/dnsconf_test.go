@@ -71,6 +71,67 @@ func TestNames(t *testing.T) {
 	}
 }
 
+// Part of a /24 given to someone else (RFC 2317): "/" is allowed in the
+// reverse zones, and nowhere else.
+func TestClasslessReverseNames(t *testing.T) {
+	const parent, part = "2.0.192.in-addr.arpa", "0/26.2.0.192.in-addr.arpa"
+	if name, kind, err := NormalizeZoneName("0/26.2.0.192.IN-ADDR.arpa."); err != nil || name != part || kind != KindReverse {
+		t.Fatalf("zone: %q %q %v", name, kind, err)
+	}
+	for in, want := range map[string]string{"0/26": "0/26", part + ".": "0/26", "1.0/26": "1.0/26"} {
+		if got, err := RelativeName(in, parent); err != nil || got != want {
+			t.Errorf("RelativeName(%q) = %q %v", in, got, err)
+		}
+		if got, err := HostTarget(in, parent); err != nil || got != want+"."+parent+"." {
+			t.Errorf("HostTarget(%q) = %q %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"0/26.maison.lan", "/26." + parent, "0/." + parent} {
+		if _, _, err := NormalizeZoneName(bad); err == nil {
+			t.Errorf("zone %q accepted", bad)
+		}
+	}
+	if _, err := RelativeName("0/26", "maison.lan"); err == nil {
+		t.Error("name with a / accepted in a forward zone")
+	}
+	if _, err := HostTarget("a/b.maison.lan.", parent); err == nil {
+		t.Error("target with a / accepted outside of the reverse zones")
+	}
+
+	// Kept, served, exported and read back.
+	s, ctx := newStore(t), context.Background()
+	z, err := s.CreateZone(ctx, ZoneInput{Name: parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []RecordInput{
+		{Name: "0/26", Type: "NS", Data: RecordData{Host: "ns.client.example."}},
+		{Name: "1", Type: "CNAME", Data: RecordData{Target: "1.0/26"}},
+		{Name: "vide", Type: "TXT"},
+	} {
+		if _, err := s.CreateRecord(ctx, z.ID, in); err != nil {
+			t.Fatalf("%+v: %v", in, err)
+		}
+	}
+	text, err := s.Export(ctx, z.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Import(ctx, z.ID, text, true); err != nil {
+		t.Fatalf("%v in\n%s", err, text)
+	}
+	list, err := s.Records(ctx, z.ID)
+	got := map[string]string{}
+	for _, r := range list {
+		if r.Type != "NS" || r.Name != "@" {
+			got[r.Name] = r.Value
+		}
+	}
+	if err != nil || len(got) != 3 || got["0/26"] != "ns.client.example." || got["1"] != "1.0/26.2.0.192.in-addr.arpa." || got["vide"] != `""` {
+		t.Fatalf("%v %v", got, err)
+	}
+}
+
 func TestRecordsRules(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)

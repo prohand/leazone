@@ -405,6 +405,10 @@ type querier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+// aheadMargin is how far in the future an entry must be dated to be taken for
+// the work of a wrong clock, not of a small difference between the nodes.
+const aheadMargin = 24 * time.Hour
+
 // anchor is the start of a node chain after a purge: the last purged entry.
 type anchor struct {
 	ID    string `json:"id"`
@@ -1140,11 +1144,28 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 		}
 		na := a
 		var del []int64
-		done := false // an entry to keep was reached
+		// Entries dated in the future (the clock was wrong when they were
+		// written) are as old as the next one: else they would hold back all
+		// the chain until that date.
+		limit := l.Now().Add(aheadMargin).UnixMilli()
+		var ahead []row
+		var gone []string // ids of those deleted
+		done := false     // an entry to keep was reached
 		w := newWalker(a.Hash, func(r row) {
-			if done = done || r.ts >= cutoff; done {
+			if done {
 				return
 			}
+			if r.ts >= max(limit, cutoff) {
+				ahead = append(ahead, r)
+				return
+			}
+			if done = r.ts >= cutoff; done {
+				return
+			}
+			for _, f := range ahead {
+				del, gone = append(del, f.seq), append(gone, f.id)
+			}
+			ahead = nil
 			del = append(del, r.seq)
 			na.ID, na.Hash, na.TS = r.id, r.hash, r.ts
 			na.MaxTS = max(na.MaxTS, r.ts)
@@ -1162,6 +1183,14 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 		}
 		if len(del) == 0 {
 			return nil
+		}
+		// MaxTS cannot tell the copies of these from the new entries: they are
+		// refused by their id (see repl.ApplyState).
+		for _, id := range gone {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO state_tombstones(tbl, pk, at) VALUES ('audit_log', ?, ?)
+				ON CONFLICT(tbl, pk) DO NOTHING`, id, l.Now().UnixMilli()); err != nil {
+				return err
+			}
 		}
 		// Not replicated: the other node numbers its entries differently.
 		if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 1 WHERE id = 1`); err != nil {

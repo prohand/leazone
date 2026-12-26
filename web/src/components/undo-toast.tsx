@@ -4,6 +4,7 @@ import { api, isApiError } from "@/api/client"
 import { usePermissions } from "@/hooks/use-cluster"
 import { errorMessage } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 
 /** Undoes one entry of the configuration history, then refreshes the pages. */
 export function useUndoEntry() {
@@ -13,7 +14,7 @@ export function useUndoEntry() {
     meta: { silent: true },
     onSuccess: (r) => {
       void qc.invalidateQueries()
-      toast.success(t("Modification annulée."), { description: r.warnings.join(" ") || undefined })
+      toast.success(t("Modification annulée."), { description: r.warnings.map((w) => serverText(w)).join(" ") || undefined })
     },
     onError: async (e) => {
       // Already told by a global handler (read-only cluster node).

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/miekg/dns"
 
 	"github.com/prohand/leazone/internal/dnsconf"
+	"github.com/prohand/leazone/internal/dnssec"
 )
 
 // A referral with thousands of name servers and addresses: a few are kept.
@@ -147,13 +149,63 @@ func TestLocalCNAMEToDelegation(t *testing.T) {
 	z, recs := testZones() // sub.maison.lan is delegated
 	recs["z1"] = append(recs["z1"], &dnsconf.Record{Name: "app", Type: "CNAME", Data: dnsconf.RecordData{Target: "host.sub.maison.lan."}})
 	e, n := recursiveEngine(t, z, recs)
-	if m := ask(t, e, "app.maison.lan", dns.TypeA, "192.168.1.2"); m.Rcode != dns.RcodeSuccess || len(m.Answer) != 1 || n.total() != 0 {
-		t.Fatalf("%d queries sent, %v", n.total(), m)
+	// Nobody to ask: the client gets the servers of the sub-zone.
+	for _, client := range []string{"192.168.1.2", "203.0.113.1"} {
+		m := ask(t, e, "app.maison.lan", dns.TypeA, client)
+		if m.Rcode != dns.RcodeSuccess || !m.Authoritative || len(m.Answer) != 1 || n.total() != 0 {
+			t.Fatalf("%s: %d queries sent, %v", client, n.total(), m)
+		}
+		if len(m.Ns) != 1 || m.Ns[0].Header().Rrtype != dns.TypeNS || m.Ns[0].Header().Name != "sub.maison.lan." {
+			t.Fatalf("%s: no referral: %v", client, m)
+		}
 	}
 	// With a forwarder for the sub-zone, it is resolved.
 	e, _ = recursiveEngine(t, z, recs, fwd("c", "sub.maison.lan", "udp", "127.0.0.1", startUDPTCP(t, &upstreamHandler{ip: "10.0.0.9"})))
-	if m := ask(t, e, "app.maison.lan", dns.TypeA, "192.168.1.2"); len(m.Answer) != 2 {
+	if m := ask(t, e, "app.maison.lan", dns.TypeA, "192.168.1.2"); len(m.Answer) != 2 || len(m.Ns) != 0 {
 		t.Fatalf("with a forwarder: %v", m)
+	}
+}
+
+// In a signed zone, the referral after an alias comes with the proof that the
+// sub-zone is not signed. The answer also goes through the wire, with an empty
+// text and a name with a "/".
+func TestSignedCNAMEToDelegation(t *testing.T) {
+	for _, mode := range []string{"nsec", "nsec3"} {
+		zsk, err := dnssec.Generate("maison.lan", dnssec.ZSK, dns.ED25519)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zsk.State = dnssec.StateActive
+		z, recs := testZones()
+		recs["z1"] = append(recs["z1"], &dnsconf.Record{Name: "app", Type: "CNAME", Data: dnsconf.RecordData{Target: "host.sub.maison.lan."}},
+			&dnsconf.Record{Name: "vide", Type: "TXT"}, &dnsconf.Record{Name: "0/26", Type: "TXT", Data: dnsconf.RecordData{Text: "x"}})
+		e := New(quiet, 0)
+		e.SetDNSSEC(DNSSECConfig{Keys: map[string][]*dnssec.Key{"z1": {zsk}}, NSECMode: map[string]string{"z1": mode}})
+		e.Load(z, recs, nil, dnsconf.DefaultSettings())
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(startUDPTCP(t, e)))
+		get := func(name string, qtype uint16) *dns.Msg {
+			q := new(dns.Msg)
+			q.SetQuestion(name, qtype)
+			q.SetEdns0(4096, true)
+			m, _, err := (&dns.Client{}).Exchange(q, addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return m
+		}
+		m := get("app.maison.lan.", dns.TypeA)
+		proof := dns.TypeNSEC
+		if mode == "nsec3" {
+			proof = dns.TypeNSEC3
+		}
+		if len(m.Answer) != 2 || !hasRR(m.Ns, dns.TypeNS) || !hasRR(m.Ns, proof) || !hasRR(m.Ns, dns.TypeRRSIG) || hasRR(m.Ns, dns.TypeSOA) || !hasRR(m.Extra, dns.TypeA) {
+			t.Fatalf("%s: %v", mode, m)
+		}
+		for name, want := range map[string]string{"vide.maison.lan.": `""`, "0/26.maison.lan.": `"x"`} {
+			if m := get(name, dns.TypeTXT); len(m.Answer) != 2 || dnsconf.RRValue(m.Answer[0]) != want {
+				t.Fatalf("%s: %v", name, m)
+			}
+		}
 	}
 }
 

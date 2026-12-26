@@ -4469,6 +4469,7 @@ components:
             mode: { type: string, enum: [container, ping, none] }
             address: { type: string }
             reachable: { type: boolean }
+            refused: { type: boolean, description: "The witness answers, but no longer confirms the role of this primary (disk full...): error says why, and reachable is false" }
             lastOk: { type: [string, "null"], format: date-time }
             error: { type: string }
             epoch: { type: integer }

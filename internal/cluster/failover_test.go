@@ -174,6 +174,9 @@ func TestFailbackWithinLease(t *testing.T) {
 	n.wclient.Transport = rtFunc(func(*http.Request) (*http.Response, error) {
 		return jsonResp(proto.LeaseResponse{Granted: true, Epoch: 1, PrimaryID: "id-b"}), nil
 	})
+	n.client.Transport = rtFunc(func(*http.Request) (*http.Response, error) { // it reaches the witness
+		return jsonResp(proto.WitnessCheck{OK: true}), nil
+	})
 	if err := n.becomePrimary(ctx, 1, "test"); err != nil {
 		t.Fatal(err)
 	}

@@ -756,7 +756,7 @@ func ship(t *testing.T, a, b *env) {
 		_ = a.repl.AckOutbox(ctx, ids[len(ids)-1])
 	}
 	_, seq, _ := b.repl.Position(ctx)
-	ch, err := a.repl.ChangesAfter(ctx, seq, 1000)
+	ch, err := a.repl.ChangesAfter(ctx, seq)
 	if err != nil {
 		t.Fatal(err)
 	}

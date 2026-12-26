@@ -124,18 +124,18 @@ func TestRefusedRecordsNamed(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := lines(rep)
-		for _, want := range []string{"create zone example.org : 3 enregistrements", ", 1 non pris en charge (types SSHFP)",
-			"error zone e.example.org. TXT : enregistrement non importé : texte obligatoire", "error zone 1/25.example.org. PTR : "} {
+		for _, want := range []string{"create zone example.org : 4 enregistrements", ", 1 non pris en charge (types SSHFP)",
+			"error zone 1/25.example.org. PTR : "} {
 			if !strings.Contains(got, want) {
 				t.Errorf("dry=%v: no %q in\n%s", *dry, want, got)
 			}
 		}
-		if len(rep.Items) != 3 {
+		if len(rep.Items) != 2 {
 			t.Errorf("dry=%v:\n%s", *dry, got)
 		}
 	}
 	z, err := im.DNS.ZoneByName(context.Background(), "example.org")
-	if err != nil || z.RecordCount != 3 {
+	if err != nil || z.RecordCount != 4 {
 		t.Fatalf("zone: %+v %v", z, err)
 	}
 }

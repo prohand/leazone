@@ -262,6 +262,8 @@ Protections contre les abus (sans réglage) :
   (numéro de série mis à jour tout seul). Sans enregistrement NS au nom de la zone (`@`), Leazone donne le *Serveur principal*
   du SOA ; vos propres NS le remplacent. Un fichier exporté ne contient que vos enregistrements.
 - **Zone inverse** : tapez simplement le réseau, ex. `192.168.20.0/24` → `20.168.192.in-addr.arpa`.
+  Pour une partie de /24 (RFC 2317), tapez le nom entier, ex. `0/26.2.0.192.in-addr.arpa` ; dans la zone du /24, un NS sur
+  `0/26` et un CNAME par adresse (`1` → `1.0/26`).
 - Import / export au format BIND (fichier `.zone`), pratique pour migrer.
 - Les zones locales répondent à **tous** les clients ; la récursion (noms externes) est limitée aux
   *réseaux autorisés* (par défaut : réseaux privés RFC 1918, loopback, ULA IPv6, lien-local IPv6). Le CGNAT
@@ -604,7 +606,7 @@ appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais 
 
 | Importé | Détail |
 |---|---|
-| Zones primaires | Tous les enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Les types propres à Technitium (APP, FWD, ALIAS…) sont ignorés et signalés. Un enregistrement refusé (TXT vide, nom avec « / »…) est nommé avec la raison |
+| Zones primaires | Tous les enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Les types propres à Technitium (APP, FWD, ALIAS…) sont ignorés et signalés. Un enregistrement refusé (nom avec « / » hors d'une zone inverse…) est nommé avec la raison |
 | Zones « Forwarder » | Deviennent des redirecteurs conditionnels (UDP, TCP, DoT, DoH ; QUIC n'est pas géré), chacun pour le nom de son enregistrement FWD. Les autres enregistrements de ces zones ne sont pas importés, ils sont listés |
 | Redirecteurs globaux | Seulement si Leazone n'en a pas encore |
 | Étendues DHCP | Plage, masque, bail, passerelle, DNS, domaine, NTP, exclusions, options, ping, réservations. Mode direct si l'hôte a une interface dans le réseau, sinon relais. « Utiliser ce serveur DNS » : l'adresse de Leazone remplace celle de Technitium (aucune en mode relais : à indiquer dans l'étendue ; en cluster, mettez l'IP virtuelle) |
@@ -999,8 +1001,10 @@ un seul nœud.
 | Le primaire ne répond plus (3 heartbeats manqués, 3 s par défaut) | Le secondaire demande le rôle au témoin ; le témoin l'accorde quand le bail du primaire a expiré (6 s) et si le secondaire a **toutes** les modifications validées. Il prend l'IP virtuelle (ARP gratuit) et sert tous les clients DHCP |
 | Le lien entre les deux nœuds est coupé, les deux voient le témoin | Le primaire garde son bail, le secondaire ne peut pas le prendre : **jamais deux primaires** |
 | Le primaire perd tout le réseau | Il redevient secondaire de lui-même (plus de quorum) avant que le témoin ne donne le rôle à l'autre |
+| Le primaire est figé (disque ou base de données qui ne répond plus) | Il rend son rôle et l'IP virtuelle de lui-même avant que l'autre nœud ne le prenne, puis revient quand la base répond de nouveau |
+| Coupure de courant sur les deux nœuds | Les deux reviennent et l'un d'eux reprend le rôle : le témoin ne connaît que les modifications déjà écrites sur le disque |
 | Le témoin ne répond plus, ou ne peut plus écrire (disque plein ou en lecture seule) | Le primaire garde son rôle tant que l'autre nœud répond, avec une alerte et la raison sur la page Cluster. Réparez le témoin : d'ici là, si un nœud tombe, l'autre ne peut pas être primaire |
-| L'ancien primaire revient | Toujours **secondaire d'abord**, resynchronisation, puis retour à son rôle (auto après 5 min par défaut, ou bouton *Rebasculer*) |
+| L'ancien primaire revient | Toujours **secondaire d'abord**, resynchronisation, puis retour à son rôle (auto après 5 min par défaut, ou bouton *Rebasculer*). S'il ne joint pas le témoin, il reste secondaire : ouvrez le TCP 7443 vers le témoin |
 | Modification faite sur un primaire juste avant qu'il soit coupé, jamais transmise | Rien n'est perdu en silence : elle apparaît dans *Cluster > Conflits*, avec *Réappliquer* / *Ignorer* |
 
 Mesuré dans les tests Docker : promotion du secondaire **4 s** après l'arrêt du primaire, DNS de nouveau servi
@@ -1042,8 +1046,15 @@ Pas avant : un témoin en 1.8.0 refuse la nouvelle clé, et un témoin qui l'a r
 retour à cette version : remettez alors l'ancienne clé, la partie avant le point).
 
 **Nouveau cluster, même témoin** : refaites l'étape 3 avec la nouvelle clé. Le témoin voit que la clé est celle d'un autre
-cluster et repart de zéro. Avec la **même** clé mais des nœuds réinstallés sur une base vide ou plus ancienne, il refuse le rôle
-(« ce nœud n'a pas toutes les modifications validées ») : effacez alors sa mémoire, puis relancez-le.
+cluster et repart de zéro.
+
+**Si les deux nœuds affichent** « ce nœud n'a pas toutes les modifications validées », effacez la mémoire du témoin, puis
+relancez-le. Cela arrive :
+
+- avec la **même** clé, mais des nœuds réinstallés sur une base vide ou plus ancienne ;
+- après une coupure de courant sur les deux nœuds, en version 1.9.1 ou avant ;
+- avec un témoin en 1.9.0 ou avant, mis à jour et donné à un autre cluster en même temps : sa mémoire ne dit pas encore à quel
+  cluster elle correspond.
 
 ```bash
 docker compose -f compose/witness.yml down -v
@@ -1406,6 +1417,10 @@ cd web && npm ci && npm run build && cd ..
 Traduction anglaise : les textes sont écrits en français dans le code et passent par `t("…")`
 (`web/src/lib/i18n.ts`) ; leur version anglaise est dans `web/src/locales/en/` (un texte absent reste en
 français). Un test vérifie que chaque traduction garde les mêmes `{variables}`.
+
+Les messages du serveur (erreurs, états) sont toujours en français, dans l'API aussi. L'interface en anglais les traduit
+à l'affichage avec `serverText()` (`web/src/lib/server-text.ts`) et `web/src/locales/en/server.ts`. Un test lit le code Go
+et signale chaque message qui n'a pas encore son texte anglais.
 
 Tests de l'interface (fonctions utiles, sans navigateur) :
 

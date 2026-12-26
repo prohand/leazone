@@ -20,7 +20,7 @@ func signWith(t *testing.T, k *dnssec.Key, set ...dns.RR) dns.RR {
 	sig := &dns.RRSIG{Hdr: dns.RR_Header{Name: h.Name, Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: h.Ttl},
 		Algorithm: k.Algorithm, KeyTag: k.KeyTag, SignerName: "maison.lan.", Inception: inc, Expiration: exp}
 	if err := sig.Sign(k.Signer, set); err != nil {
-		t.Fatal(err)
+		t.Error(err) // not Fatal: called by handlers too, which must return
 	}
 	return sig
 }

@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Switch } from "@/components/ui/switch"
 import { formatRelative } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 
 /** New release check: installed and latest version, daily check on or off. */
 export function UpdateCard({ settings }: { settings: GeneralSettings }) {
@@ -59,7 +60,7 @@ export function UpdateCard({ settings }: { settings: GeneralSettings }) {
           <dt className="text-muted-foreground">{t("Dernière vérification")}</dt>
           <dd>
             {s?.checkedAt ? formatRelative(s.checkedAt) : t("jamais")}
-            {s?.error && <span className="block text-destructive">{s.error}</span>}
+            {s?.error && <span className="block text-destructive">{serverText(s.error)}</span>}
           </dd>
         </dl>
         <div className="flex flex-wrap items-center justify-between gap-3">
