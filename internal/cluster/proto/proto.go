@@ -167,6 +167,9 @@ type LeaseUpdate struct {
 	DNSName   string    `json:"dnsName"`
 	Owner     string    `json:"owner"`
 	HLC       int64     `json:"hlc"`
+	// NameFrom: see dhcpsrv.Lease. Unknown to the nodes before 1.9.4, which
+	// check by themselves.
+	NameFrom string `json:"nameFrom,omitempty"`
 }
 
 // LeaseUpdate6 is a replicated DHCPv6 lease.

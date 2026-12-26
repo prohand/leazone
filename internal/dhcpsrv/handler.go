@@ -718,7 +718,7 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 		l := &Lease{ScopeID: s.ID, IP: ip, MAC: mac, ClientID: cid, State: StateOffered, Starts: now, Ends: now.Add(offerHold)}
 		keep := false
 		if cur != nil && cur.sameClient(mac, cid) {
-			l.Hostname, l.DNSName = cur.Hostname, cur.DNSName
+			l.Hostname, l.DNSName, l.NameFrom = cur.Hostname, cur.DNSName, cur.NameFrom
 			if cur.State == StateBound && cur.Active(now) {
 				// A bound client re-discovering keeps its lease bound.
 				l.State, l.Starts, l.Ends = StateBound, cur.Starts, cur.Ends
@@ -867,7 +867,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		weak = &prev
 	}
 	if cur != nil && cur.sameClient(mac, cid) {
-		l.Hostname, l.DNSName = cur.Hostname, cur.DNSName
+		l.Hostname, l.DNSName, l.NameFrom = cur.Hostname, cur.DNSName, cur.NameFrom
 	}
 	e.leaseFields(p, l, sameHolder(cur, mac, cid))
 	if cur != nil && (p.renewing || direct(p) && cur.sameClient(mac, cid) && !cur.fromHolder(p)) {

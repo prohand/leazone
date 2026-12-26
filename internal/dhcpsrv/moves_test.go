@@ -195,3 +195,62 @@ func TestNameStaysBehindRelay(t *testing.T) {
 		t.Fatalf("name at %s, want %s", got, old)
 	}
 }
+
+// peerOf is the other node of e: same scopes, no lease yet.
+func peerOf(t *testing.T, e *Engine) (*Engine, *oneName) {
+	t.Helper()
+	p, _, _ := newEngine(t)
+	e.mu.Lock()
+	list := []*dhcpconf.Scope{}
+	for _, s := range e.ordered {
+		list = append(list, s.Scope)
+	}
+	e.mu.Unlock()
+	p.SetConfig(list, nil)
+	h := &oneName{e: p}
+	e.NodeID, p.NodeID, p.Hooks = "a", "b", h
+	return p, h
+}
+
+// Both nodes give the name to the same lease, even when only one of them can
+// check the old address.
+func TestNameFollowsOnBothNodes(t *testing.T) {
+	ctx := context.Background()
+	a, ha, _, old := newMoves(t)
+	b, hb := peerOf(t, a) // it cannot ask any network
+	send := func(from, to *Engine) { to.ApplyRemote(ctx, from.TakeOutbox()) }
+	send(a, b)
+	if got := hb.at(); got != old.String() {
+		t.Fatalf("peer: name at %s", got)
+	}
+	ip, _ := dora(t, a, mac(1), 20)
+	send(a, b) // before the DHCPACK: nothing is checked yet
+	if got := ha.at(); got != ip.String() {
+		t.Fatalf("name at %s", got)
+	}
+	a.WaitHooks(ctx)
+	send(a, b)
+	if got := hb.at(); got != ip.String() {
+		t.Fatalf("peer: name at %s, device at %s", got, ip)
+	}
+	if l, o := leaseOf(b, ip), leaseOf(b, old); l.DNSName != "pc.lan." || o.DNSName != "" || o.State != StateBound {
+		t.Fatalf("peer: %+v %+v", l, o)
+	}
+	// Back to the first network.
+	if r := a.Handle(ctx, Packet{Msg: renew(mac(1), old), IfIndex: 10, Src: old}); !isAck(r) {
+		t.Fatal(r)
+	}
+	ha.at()
+	a.WaitHooks(ctx)
+	send(a, b)
+	if x, y := ha.at(), hb.at(); x != old.String() || y != old.String() {
+		t.Fatalf("back: name at %s and %s", x, y)
+	}
+	// What was said before does not count any more.
+	stale := *leaseOf(b, ip)
+	stale.NameFrom = nameFrom(*leaseOf(b, old))
+	b.ApplyRemote(ctx, []Lease{stale})
+	if got := hb.at(); got != old.String() {
+		t.Fatalf("old message followed: name at %s", got)
+	}
+}

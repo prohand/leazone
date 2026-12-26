@@ -550,8 +550,9 @@ une restauration) retrouve les noms des baux en cours.
 
 **Appareil qui change de VLAN.** Son nom le suit sur sa nouvelle adresse (même MAC et même identifiant client), en
 quelques secondes, si l'ancienne ne répond plus en ARP (droit `NET_RAW`). Si elle répond, ou si Leazone ne peut pas
-vérifier (ancien réseau derrière un relais ou injoignable, IPv6), le nom reste à l'ancien bail jusqu'à sa fin. Limite : un
-appareil éteint passe pour parti, et la MAC se copie : donnez une **réservation** avec un nom aux appareils importants.
+vérifier (ancien réseau derrière un relais ou injoignable, IPv6), le nom reste à l'ancien bail jusqu'à sa fin. En HA, la
+vérification d'un seul nœud suffit : l'autre fait pareil. Limite : un appareil éteint passe pour parti, et la MAC se copie :
+donnez une **réservation** avec un nom aux appareils importants.
 
 **Noms à protéger.** Un appareil choisit son nom et peut prendre tout nom libre du domaine. Il ne peut pas prendre, sans
 réservation, un nom qui existe seulement dans une vue. Si la zone a un `*` manuel (A, AAAA ou CNAME), **aucun appareil sans
@@ -607,7 +608,7 @@ appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais 
 | Importé | Détail |
 |---|---|
 | Zones primaires | Tous les enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Les types propres à Technitium (APP, FWD, ALIAS…) sont ignorés et signalés. Un enregistrement refusé (nom avec « / » hors d'une zone inverse…) est nommé avec la raison |
-| Zones « Forwarder » | Deviennent des redirecteurs conditionnels (UDP, TCP, DoT, DoH ; QUIC n'est pas géré), chacun pour le nom de son enregistrement FWD. Les autres enregistrements de ces zones ne sont pas importés, ils sont listés |
+| Zones « Forwarder » | Deviennent des redirecteurs conditionnels (UDP, TCP, DoT, DoH ; QUIC n'est pas géré), chacun pour le nom de son enregistrement FWD (`*.domaine` devient `domaine`). Les autres enregistrements de ces zones ne sont pas importés, ils sont listés |
 | Redirecteurs globaux | Seulement si Leazone n'en a pas encore |
 | Étendues DHCP | Plage, masque, bail, passerelle, DNS, domaine, NTP, exclusions, options, ping, réservations. Mode direct si l'hôte a une interface dans le réseau, sinon relais. « Utiliser ce serveur DNS » : l'adresse de Leazone remplace celle de Technitium (aucune en mode relais : à indiquer dans l'étendue ; en cluster, mettez l'IP virtuelle) |
 

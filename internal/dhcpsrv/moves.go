@@ -3,7 +3,10 @@ package dhcpsrv
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"time"
+
+	"github.com/prohand/leazone/internal/dhcpconf"
 )
 
 // maxMoves bounds the devices whose old address is checked at once, apart from
@@ -45,15 +48,15 @@ func (e *Engine) NameFollows(fromScope, fromKey, toScope, toKey string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if silent(ctx) {
-			e.moveName(*from, *to)
+			e.moveName(*from, *to, true)
 		}
 	}()
 }
 
 // moveName takes the DNS name of a lease and registers another one instead.
 // The first lease goes on: its device gets its name back if it is still there
-// and the other one is not.
-func (e *Engine) moveName(from, to Lease) {
+// and the other one is not. tell: this node checked it, the peer does the same.
+func (e *Engine) moveName(from, to Lease, tell bool) {
 	e.hooks.Add(func(ctx context.Context) {
 		sc, cur, bound := e.boundNow(from)
 		if !bound || cur.HLC != from.HLC {
@@ -67,9 +70,48 @@ func (e *Engine) moveName(from, to Lease) {
 		e.Hooks.Ended(ctx, sc, cur)
 		e.setDNSName(ctx, cur, "")
 		e.mu.Lock()
+		if c := e.leaseAt(from.ScopeID, dhcpconf.U32(from.IP)); c != nil {
+			c.NameFrom = ""
+		}
 		e.queueBound(to)
 		e.mu.Unlock()
+		if tell {
+			e.hooks.Add(func(context.Context) { e.tellMove(from, to) })
+		}
 	})
+}
+
+// tellMove sends again the lease that got the name of another one, with where
+// the name was: the peer may not be able to check that network itself, and the
+// two nodes would answer differently for this name.
+func (e *Engine) tellMove(from, to Lease) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c := e.leaseAt(to.ScopeID, dhcpconf.U32(to.IP))
+	if c == nil || c.State != StateBound || c.Key() != to.Key() || c.DNSName == "" {
+		return
+	}
+	c.NameFrom = nameFrom(from)
+	e.outbox[outKey{c.ScopeID, c.IP}] = *c
+}
+
+// nameFrom is the value of Lease.NameFrom for a lease.
+func nameFrom(l Lease) string { return l.ScopeID + "|" + l.IP.String() }
+
+// followPeer moves a name that the peer moved, after its own check (e.mu held).
+// Not when the old lease changed after the new one: its device is back.
+func (e *Engine) followPeer(r Lease) {
+	scope, addr, _ := strings.Cut(r.NameFrom, "|")
+	ip, err := netip.ParseAddr(addr)
+	if err != nil || !ip.Is4() || scope == r.ScopeID || e.Hooks == nil {
+		return
+	}
+	to, from := e.leaseAt(r.ScopeID, dhcpconf.U32(r.IP)), e.leaseAt(scope, dhcpconf.U32(ip))
+	if to == nil || to.State != StateBound || to.Key() != r.Key() || from == nil || from.State != StateBound ||
+		from.DNSName == "" || from.MAC == "" || from.MAC != to.MAC || from.ClientID != to.ClientID || from.HLC > to.HLC {
+		return
+	}
+	e.moveName(*from, *to, false)
 }
 
 // silence returns the check that nobody uses the address of a lease, nil when

@@ -112,6 +112,49 @@ func TestForwarderZoneSubdomain(t *testing.T) {
 	}
 }
 
+// A FWD record on "*.x" is for x: Leazone forwards a domain with all the names
+// under it. Not when x has a server of its own, which would share its queries.
+func TestForwarderZoneWildcard(t *testing.T) {
+	im, url := newImporter(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/zones/list":
+			w.Write([]byte(`{"status":"ok","response":{"zones":[{"name":"corp.example","type":"Forwarder"}]}}`))
+		case "/api/zones/records/get":
+			w.Write([]byte(`{"status":"ok","response":{"records":[
+				{"name":"*.corp.example","type":"FWD","rData":{"protocol":"Udp","forwarder":"192.0.2.1"}},
+				{"name":"corp.example","type":"FWD","disabled":true,"rData":{"protocol":"Udp","forwarder":"192.0.2.4"}},
+				{"name":"*.paris.corp.example","type":"FWD","rData":{"protocol":"Udp","forwarder":"192.0.2.2"}},
+				{"name":"paris.corp.example","type":"FWD","rData":{"protocol":"Udp","forwarder":"192.0.2.3"}}]}}`))
+		default:
+			w.Write([]byte(`{"status":"ok","response":{}}`))
+		}
+	})
+	ctx := context.Background()
+	for _, dry := range []*bool{yes(), no()} {
+		rep, err := im.Run(ctx, Options{URL: url, Token: "t", DryRun: dry, DHCP: no()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := lines(rep); rep.Created != 3 || rep.Errors != 0 ||
+			!strings.Contains(got, "skip forwarder *.paris.corp.example : le domaine paris.corp.example a déjà son propre redirecteur") {
+			t.Fatalf("dry=%v:\n%s", *dry, got)
+		}
+	}
+	list, err := im.DNS.Forwarders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range list {
+		if f.Enabled {
+			got[f.Address] = f.Domain
+		}
+	}
+	if len(got) != 2 || got["192.0.2.1"] != "corp.example" || got["192.0.2.3"] != "paris.corp.example" {
+		t.Fatalf("forwarders: %v", got)
+	}
+}
+
 // The preview and the import give the same numbers, and name each record left
 // out with the reason.
 func TestRefusedRecordsNamed(t *testing.T) {

@@ -43,6 +43,11 @@ type Lease struct {
 	// via: MAC address of the frames of the client, when this node knows it.
 	// It is not always MAC: a Wi-Fi repeater sends with its own.
 	via string
+	// NameFrom: this node gave the DNS name of another lease of the device to
+	// this one, once nobody answered at the old address: "scope|address" of
+	// that lease. Sent to the peer, which does the same (see tellMove); not
+	// kept over a restart.
+	NameFrom string `json:"-"`
 }
 
 // fromHolder reports whether a packet of a directly served network comes from
