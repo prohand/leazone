@@ -1328,7 +1328,10 @@ func (n *Node) failback(ctx context.Context, wait time.Duration) error {
 	targetID, targetName := target.status.NodeID, target.status.Name
 	n.mu.Unlock()
 	if n.witnessM == "container" {
-		if err := n.reachesWitness(ctx, target.addr); err != nil {
+		cctx, cancel := context.WithDeadline(ctx, deadline) // this node does not renew its own lease meanwhile
+		err := n.reachesWitness(cctx, target.addr)
+		cancel()
+		if err != nil {
 			n.mu.Lock()
 			n.failbackAfter = time.Now().Add(failbackRetry)
 			n.mu.Unlock()
