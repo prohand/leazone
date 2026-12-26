@@ -339,6 +339,7 @@ func TestSignedZoneCopy(t *testing.T) {
 			a, b := newServer(t), newServer(t)
 			z := a.zone("maison.lan", local)
 			a.settled(z)
+			a.record(z, dnsconf.RecordInput{Name: "imp", Type: "TXT", Data: dnsconf.RecordData{Strings: `"txtvers=1" "" "\255\000"`}})
 			mods, err := modules.Get(ctx, a.db)
 			if err != nil {
 				t.Fatal(err)
@@ -357,13 +358,24 @@ func TestSignedZoneCopy(t *testing.T) {
 			if !b.SecondaryStatus(sec.ID).Signed {
 				t.Fatal("not signed")
 			}
-			for _, n := range []string{"", "www.", "no.", "deep.er.no.", "b.c.", "x.b.c.", "x.wild.", "wild.", "alias.", "host.sub.", "sub."} {
-				for _, q := range []uint16{dns.TypeA, dns.TypeAAAA, dns.TypeDS, dns.TypeSOA, dns.TypeDNSKEY, dns.TypeNSEC3PARAM} {
+			for _, n := range []string{"", "www.", "no.", "deep.er.no.", "b.c.", "x.b.c.", "x.wild.", "wild.", "alias.", "host.sub.", "sub.", "imp."} {
+				for _, q := range []uint16{dns.TypeA, dns.TypeTXT, dns.TypeAAAA, dns.TypeDS, dns.TypeSOA, dns.TypeDNSKEY, dns.TypeNSEC3PARAM} {
 					x, y := a.ask(n+"maison.lan.", q), b.ask(n+"maison.lan.", q)
 					if sections(x) != sections(y) {
 						t.Fatalf("%s %s:\n%s\nsecondary:\n%s", n, dns.TypeToString[q], sections(x), sections(y))
 					}
 				}
+			}
+			m := b.ask("imp.maison.lan.", dns.TypeTXT)
+			if len(m.Answer) != 2 || !slices.Equal(m.Answer[0].(*dns.TXT).Txt, []string{"txtvers=1", "", `\255\000`}) {
+				t.Fatalf("strings of the TXT: %v", m)
+			}
+			keys := a.ask("maison.lan.", dns.TypeDNSKEY)
+			if !slices.ContainsFunc(keys.Answer, func(rr dns.RR) bool {
+				k, ok := rr.(*dns.DNSKEY)
+				return ok && m.Answer[1].(*dns.RRSIG).Verify(k, m.Answer[:1]) == nil
+			}) {
+				t.Fatal("signature of the TXT refused")
 			}
 		})
 	}

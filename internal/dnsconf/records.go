@@ -28,6 +28,7 @@ type RecordData struct {
 	Preference uint16 `json:"preference,omitempty"`
 	Exchange   string `json:"exchange,omitempty"`
 	Text       string `json:"text,omitempty"`
+	Strings    string `json:"strings,omitempty"` // TXT, when Text is not enough (txt.go)
 	Priority   uint16 `json:"priority,omitempty"`
 	Weight     uint16 `json:"weight,omitempty"`
 	Port       uint16 `json:"port,omitempty"`
@@ -125,10 +126,7 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 			out.Exchange = host("exchange", d.Exchange)
 		}
 	case "TXT":
-		if len(d.Text) > 4000 { // an empty text is valid
-			errs["data.text"] = "4000 caractères maximum"
-		}
-		out.Text = d.Text
+		out = checkTXT(d, errs)
 	case "SRV":
 		out.Priority, out.Weight, out.Port = d.Priority, d.Weight, d.Port
 		if d.Target == "." {
@@ -183,7 +181,7 @@ func ToRR(name, zone, typ string, ttl uint32, d RecordData) (dns.RR, error) {
 		return &dns.MX{Hdr: hdr, Preference: d.Preference, Mx: d.Exchange}, nil
 	case "TXT":
 		hdr.Rrtype = dns.TypeTXT
-		return &dns.TXT{Hdr: hdr, Txt: splitTXT(d.Text)}, nil
+		return &dns.TXT{Hdr: hdr, Txt: wireTXT(txtParts(d))}, nil
 	case "SRV":
 		hdr.Rrtype = dns.TypeSRV
 		return &dns.SRV{Hdr: hdr, Priority: d.Priority, Weight: d.Weight, Port: d.Port, Target: d.Target}, nil
@@ -208,17 +206,14 @@ func ToRR(name, zone, typ string, ttl uint32, d RecordData) (dns.RR, error) {
 	return nil, fmt.Errorf("unsupported type %s", typ)
 }
 
-// splitTXT cuts a long text into 255-byte character-strings. The text is
-// stored as typed (raw bytes); dns.TXT holds the presentation form, where
-// backslash and quote are escaped: the cut is made on the raw bytes, then
-// each part is escaped.
-func splitTXT(s string) []string {
-	var out []string
-	for len(s) > 255 {
-		out = append(out, escapeTXT(s[:255]))
-		s = s[255:]
+// wireTXT gives strings (raw bytes) to dns.TXT, which holds the presentation
+// form, where backslash and quote are escaped.
+func wireTXT(parts []string) []string {
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		out[i] = escapeTXT(p)
 	}
-	return append(out, escapeTXT(s))
+	return out
 }
 
 // escapeTXT renders raw bytes as a TXT character-string in presentation
@@ -500,6 +495,9 @@ func (s *Store) UpdateRecord(ctx context.Context, zoneID, id string, in RecordIn
 		return nil, ErrReadOnly
 	}
 	z, _ := s.Zone(ctx, zoneID)
+	if old.Type == "TXT" && strings.EqualFold(strings.TrimSpace(in.Type), "TXT") {
+		in.Data = changeTXT(old.Data, in.Data)
+	}
 	name, data, errs := normalize(in, z.Name)
 	if len(errs) > 0 {
 		return nil, errs
@@ -1023,7 +1021,7 @@ func fromRR(rr dns.RR, z *Zone) (RecordInput, bool) {
 		for _, t := range v.Txt {
 			parts = append(parts, unescapeTXT(t)) // the stored text is raw
 		}
-		in.Type, in.Data.Text = "TXT", strings.Join(parts, "")
+		in.Type, in.Data = "TXT", txtData(parts)
 	case *dns.SRV:
 		in.Type = "SRV"
 		in.Data.Priority, in.Data.Weight, in.Data.Port, in.Data.Target = v.Priority, v.Weight, v.Port, v.Target

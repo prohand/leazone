@@ -9276,7 +9276,13 @@ export interface components {
          *       CNAME / PTR: { target }
          *       NS: { host }
          *       MX: { preference, exchange }
-         *       TXT: { text }  (long text is split in 255-byte strings automatically)
+         *       TXT: { text } or { strings }
+         *         text: all the strings joined; alone, it is split every 255 bytes.
+         *         strings: the strings one by one, as in a zone file: "a=1" "b=2" (\" \\ and \DDD inside).
+         *         Only given when they are not the automatic split of text. To change a record, send
+         *         one of the two. When both are sent, the one that changed is read; an update with
+         *         the same text and no strings keeps the strings. One string with the whole text
+         *         goes back to the automatic split.
          *       SRV: { priority, weight, port, target }
          *       CAA: { flags (0 or 128), tag (issue, issuewild, iodef), value }
          *       SVCB / HTTPS: { priority (0 = alias mode), target ("." = the owner name), params }
@@ -9292,6 +9298,8 @@ export interface components {
             preference?: number;
             exchange?: string;
             text?: string;
+            /** @example "txtvers=1" "rp=ipp/print" */
+            strings?: string;
             priority?: number;
             weight?: number;
             port?: number;

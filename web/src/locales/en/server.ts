@@ -842,6 +842,11 @@ export const server: Record<string, string> = {
   "0 obligatoire avec le serveur « . »": "must be 0 with the server \".\"",
   "texte obligatoire": "text required",
   "4000 caractères maximum": "4000 characters at most",
+  "les chaînes ne donnent pas le même texte que « text » : n'envoyez que l'un des deux":
+    "the strings do not give the same text as \"text\": send only one of the two",
+  "caractère attendu après « \\ »": "character expected after \"\\\"",
+  "guillemet fermant manquant": "closing quote missing",
+  "1000 chaînes au plus": "1000 strings at most",
   "port obligatoire": "port required",
   "type non supporté ({0})": "unsupported type ({0})",
   "un CNAME ne peut pas coexister avec un autre enregistrement du même nom": "a CNAME cannot exist with another record of the same name",

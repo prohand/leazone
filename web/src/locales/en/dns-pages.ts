@@ -79,6 +79,12 @@ export const dnsPages: Record<string, string> = {
   "Serveur DNS": "DNS server",
   "ns1.maison.lan.": "ns1.home.lan.",
   "Le plus petit nombre est essayé en premier.": "The lowest number is tried first.",
+  "Chaînes": "Strings",
+  "Une par ligne, dans l'ordre. Entre guillemets si elle est vide, ou commence ou finit par une espace : \"\".":
+    "One per line, in order. In quotes when it is empty, or starts or ends with a space: \"\".",
+  "Plusieurs chaînes séparées": "Several separate strings",
+  "Pour les services qui lisent chaque chaîne à part, comme l'annonce d'une imprimante.":
+    "For the services that read each string on its own, such as the announcement of a printer.",
   "Les textes longs sont découpés automatiquement. Il peut être vide.": "Long texts are split automatically. It may be empty.",
   "0 = alias vers un autre nom. Sinon, le plus petit est essayé en premier.": "0 = alias to another name. Otherwise, the lowest is tried first.",
   "Drapeau": "Flag",
