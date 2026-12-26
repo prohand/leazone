@@ -121,6 +121,22 @@ func TestListenerStopRightAfterStart(t *testing.T) {
 	}
 }
 
+// The interface of a link-local address is not in the certificate.
+func TestForwarderLinkLocalCertificateName(t *testing.T) {
+	for _, in := range []dnsconf.ForwarderInput{
+		{Protocol: "dot", Address: "fe80::1%eth0"},
+		{Protocol: "doh", DoHURL: "https://[fe80::1%25eth0]/dns-query"},
+	} {
+		f, err := dnsconf.ValidateForwarder(in)
+		if err != nil || f.Address != "fe80::1%eth0" {
+			t.Fatalf("%+v: %q %v", in, f.Address, err)
+		}
+		if got := newUpstream(f, nil).tlsConf.ServerName; got != "fe80::1" {
+			t.Errorf("%s: name checked %q", in.Protocol, got)
+		}
+	}
+}
+
 // A backup forwarder only gets traffic when the first one fails: a past
 // failure must not stay on screen. The probe and the "Tester" button of a
 // saved forwarder both refresh its health.

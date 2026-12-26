@@ -358,7 +358,9 @@ END
 - Bouton **Tester** : vraie requête, avec la latence ou l'erreur en clair (certificat invalide, délai dépassé…).
 - DoT/DoH : la vérification du certificat est active par défaut. Pour DoH, donnez l'**IP de démarrage**
   (Leazone ne peut pas résoudre le nom du serveur DoH avant d'avoir un redirecteur). Si l'URL contient déjà une IP,
-  c'est elle qui est utilisée.
+  c'est elle qui est utilisée. Le certificat doit porter le nom de l'URL : s'il en porte un autre, écrivez-le dans
+  *Nom TLS du serveur*.
+- Une adresse IPv6 `fe80::…` ne marche qu'avec le nom de l'interface de Leazone vers ce serveur : `fe80::1%eth0`.
 - Si l'URL DoH contient un compte ou un identifiant, seuls les comptes qui gèrent la configuration la voient en entier ;
   les autres comptes, les alertes et les journaux n'en montrent que le serveur.
 

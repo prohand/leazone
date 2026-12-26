@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -70,6 +71,11 @@ func newUpstream(f dnsconf.Forwarder, roots *x509.CertPool) *upstream {
 		name := f.TLSServerName
 		if name == "" {
 			name = f.Address
+		}
+		// The interface of a link-local address (fe80::1%eth0) says how to reach
+		// the server: no certificate has it.
+		if ip, err := netip.ParseAddr(name); err == nil {
+			name = ip.WithZone("").String()
 		}
 		u.tlsConf = &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12, RootCAs: roots,
 			InsecureSkipVerify: !f.TLSVerify} //nolint:gosec // only when the admin disables verification explicitly

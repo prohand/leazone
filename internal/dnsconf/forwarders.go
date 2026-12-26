@@ -122,6 +122,10 @@ func ValidateForwarder(in ForwarderInput) (Forwarder, error) {
 		}
 		if f.TLSServerName == "" {
 			f.TLSServerName = strings.ToLower(host)
+		} else if _, err := netip.ParseAddr(f.TLSServerName); err != nil && f.TLSServerName != strings.ToLower(host) {
+			if err := checkHostname(f.TLSServerName, false); err != nil {
+				errs["tlsServerName"] = err.Error()
+			}
 		}
 	default:
 		errs["protocol"] = "protocole attendu : udp, tcp, dot ou doh"

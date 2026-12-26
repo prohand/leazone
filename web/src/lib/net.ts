@@ -45,6 +45,9 @@ export const isIPv6 = (v: string): boolean => ipv6Groups(v) !== null
 
 export const isIP = (v: string) => isIPv4(v) || isIPv6(v)
 
+/** Address of a server to reach: an IPv6 one may name its interface (fe80::1%eth0), as the server accepts. */
+export const isServerIP = (v: string) => isIP(v) || isIPv6(/^([^%]+)%.+$/.exec(v)?.[1] ?? "")
+
 export function isCidr(v: string): boolean {
   const i = v.lastIndexOf("/")
   if (i < 0) return false
@@ -109,6 +112,9 @@ export function reverseZoneOf(cidr: string): string | null {
 /** Host of a URL, without IPv6 brackets; null when it does not parse. */
 export function urlHost(url: string): string | null {
   try {
+    // The browser refuses an IPv6 address with its interface: https://[fe80::1%25eth0]/
+    const zone = /^(\w+:\/\/\[[^\]%/]+)%25([^\]/]+)(\].*)$/.exec(url)
+    if (zone) return `${new URL(zone[1] + zone[3]).hostname.slice(1, -1)}%${decodeURIComponent(zone[2])}`
     return new URL(url).hostname.replace(/^\[|\]$/g, "")
   } catch {
     return null
@@ -118,7 +124,7 @@ export function urlHost(url: string): string | null {
 /** IP of a DoH address whose host is an IP: it is then the address of the server. Null for a name. */
 export function dohIP(url: string): string | null {
   const host = urlHost(url.trim())
-  return host && isIP(host) ? host : null
+  return host && isServerIP(host) ? host : null
 }
 
 /** "192.168.1.4:7443", "[fd00::5]:7443" */

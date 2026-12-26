@@ -167,6 +167,8 @@ export const dnsPages: Record<string, string> = {
   "IP de démarrage": "Bootstrap IP",
   "C'est l'IP de l'URL.": "This is the IP of the URL.",
   "IP du serveur de l'URL. Facultatif si l'URL contient déjà une IP.": "IP of the server in the URL. Optional if the URL already contains an IP.",
+  "Nom TLS du serveur (facultatif)": "TLS name of the server (optional)",
+  "Seulement si le certificat porte un autre nom que celui de l'URL.": "Only if the certificate has another name than the one in the URL.",
   "Nom attendu dans le certificat, ex. : dns.quad9.net.": "Name expected in the certificate, e.g. dns.quad9.net.",
   "Protège contre un faux serveur. Laissez activé.": "Protects against a fake server. Leave it on.",
   "Sans vérification, n'importe qui sur le chemin peut se faire passer pour ce serveur.":
