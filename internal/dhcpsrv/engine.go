@@ -543,6 +543,9 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 			u := dhcpconf.U32(r.IP)
 			cur := e.leaseAt(r.ScopeID, u)
 			if cur != nil && (cur.HLC > r.HLC || (cur.HLC == r.HLC && cur.Owner >= r.Owner)) {
+				if r.NameFrom != "" { // sent again only for this
+					e.followPeer(r)
+				}
 				continue
 			}
 			var old Lease
@@ -550,6 +553,7 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 				old = *cur
 			}
 			nl := r
+			nl.NameFrom = ""
 			if cur != nil && cur.sameClient(r.MAC, r.ClientID) && r.State == StateBound {
 				nl.DNSName, nl.via = cur.DNSName, cur.via // DNS names are derived locally
 			} else {
@@ -558,6 +562,9 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 			e.setLease(&nl)
 			e.w.put(&nl)
 			e.remoteHooks(sc.Scope, old, nl, now)
+			if r.NameFrom != "" {
+				e.followPeer(r)
+			}
 		}
 	}()
 	e.persisted(ctx)

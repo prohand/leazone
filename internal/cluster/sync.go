@@ -334,6 +334,9 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 		if len(ch) > 0 || time.Now().After(deadline) || ctx.Err() != nil {
 			resp.Changes = ch
 			resp.Epoch, resp.Seq = n.position(ctx)
+			// Read after the rows: a backup restored during the wait changes
+			// both, and rows of the new key must not come with the old one.
+			resp.DEK = dekFingerprint(n.d.Box.Key())
 			return resp, http.StatusOK
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -341,14 +344,38 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 }
 
 func (n *Node) hSnapshot(r *http.Request) (any, int) {
-	snap, err := n.d.Repl.Snapshot(r.Context())
+	var snap *proto.Snapshot
+	key, err := n.withKey(func() (err error) {
+		snap, err = n.d.Repl.Snapshot(r.Context())
+		return err
+	})
 	if err != nil {
 		return map[string]string{"error": err.Error()}, http.StatusInternalServerError
 	}
 	wrap, _ := secrets.NewBox(n.kek)
-	snap.DEK = wrap.Seal(n.d.Box.Key(), "cluster-dek")
+	snap.DEK = wrap.Seal(key, "cluster-dek")
 	snap.Epochs, _ = n.d.Repl.Epochs(r.Context())
 	return snap, http.StatusOK
+}
+
+// errKeyChanging: the data key kept changing while the rows were read.
+var errKeyChanging = errors.New("la clé de données vient de changer (restauration) : nouvel essai")
+
+// withKey runs read and returns the data key of the rows it read: again when a
+// backup restored meanwhile changed the key.
+func (n *Node) withKey(read func() error) ([]byte, error) {
+	key := n.d.Box.Key()
+	for range 3 {
+		if err := read(); err != nil {
+			return nil, err
+		}
+		now := n.d.Box.Key()
+		if bytes.Equal(now, key) {
+			return key, nil
+		}
+		key = now
+	}
+	return nil, errKeyChanging // the follower asks again
 }
 
 // ---- config replication (follower side) ----
@@ -596,7 +623,7 @@ func (n *Node) hFullState(r *http.Request) (any, int) {
 func toUpdate(l dhcpsrv.Lease) proto.LeaseUpdate {
 	return proto.LeaseUpdate{ScopeID: l.ScopeID, IP: l.IP.String(), MAC: l.MAC, ClientID: l.ClientID, Hostname: l.Hostname,
 		State: l.State, Starts: l.Starts, Ends: l.Ends, CircuitID: l.CircuitID, RemoteID: l.RemoteID, GIAddr: l.GIAddr,
-		Owner: l.Owner, HLC: l.HLC}
+		Owner: l.Owner, HLC: l.HLC, NameFrom: l.NameFrom}
 }
 
 func fromUpdate(u proto.LeaseUpdate) (dhcpsrv.Lease, bool) {
@@ -605,7 +632,8 @@ func fromUpdate(u proto.LeaseUpdate) (dhcpsrv.Lease, bool) {
 		return dhcpsrv.Lease{}, false // DHCPv4 leases only
 	}
 	return dhcpsrv.Lease{ScopeID: u.ScopeID, IP: ip, MAC: u.MAC, ClientID: u.ClientID, Hostname: u.Hostname, State: u.State,
-		Starts: u.Starts, Ends: u.Ends, CircuitID: u.CircuitID, RemoteID: u.RemoteID, GIAddr: u.GIAddr, Owner: u.Owner, HLC: u.HLC}, true
+		Starts: u.Starts, Ends: u.Ends, CircuitID: u.CircuitID, RemoteID: u.RemoteID, GIAddr: u.GIAddr, Owner: u.Owner, HLC: u.HLC,
+		NameFrom: u.NameFrom}, true
 }
 
 func (n *Node) hLeases(r *http.Request) (any, int) {
