@@ -3,14 +3,20 @@ package cluster
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/config"
@@ -514,4 +520,40 @@ func TestRejoinAfterStandalone(t *testing.T) {
 	}
 	h.stop(n1)
 	h.waitRole(n2, proto.RolePrimary, 5*time.Second)
+}
+
+// A heartbeat sent during a cut and delivered once the network is back does not
+// replace what the peer said since then, nor prove that it is there.
+func TestDelayedHeartbeatIgnored(t *testing.T) {
+	n := idleNode(t, nil)
+	started := time.Now().Add(-time.Hour)
+	beat := func(role proto.Role, epoch uint64, up time.Duration, started time.Time) {
+		t.Helper()
+		body, _ := json.Marshal(proto.NodeStatus{NodeID: "id-a", Addr: testPeer, Role: role, Epoch: epoch, StartedAt: started, UpNs: int64(up)})
+		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Subject: pkix.Name{CommonName: pki.NodePrefix + "id-a"}}}}
+		if _, code := n.hHeartbeat(r); code != http.StatusOK {
+			t.Fatalf("code %d", code)
+		}
+	}
+	p := n.peers[testPeer]
+	beat(proto.RolePrimary, 2, 20*time.Minute, started)
+	seen := time.Now().Add(-time.Minute)
+	p.lastIn = seen
+	beat(proto.RoleSecondary, 1, 19*time.Minute, started)
+	if p.status.Role != proto.RolePrimary || p.status.Epoch != 2 || !p.lastIn.Equal(seen) {
+		t.Fatalf("old message taken: %s, epoch %d", p.status.Role, p.status.Epoch)
+	}
+	beat(proto.RoleSecondary, 2, 21*time.Minute, started)
+	if p.status.Role != proto.RoleSecondary || p.lastIn.Equal(seen) {
+		t.Fatal("new message ignored")
+	}
+	beat(proto.RolePrimary, 3, time.Second, time.Now()) // restarted
+	if p.status.Epoch != 3 {
+		t.Fatal("message of a restarted node ignored")
+	}
+	beat(proto.RoleSecondary, 4, 0, p.status.StartedAt) // older version: no order given
+	if p.status.Epoch != 4 {
+		t.Fatal("message of an older version ignored")
+	}
 }

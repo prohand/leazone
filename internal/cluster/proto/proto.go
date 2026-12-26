@@ -36,6 +36,9 @@ type NodeStatus struct {
 	Time          time.Time `json:"time"`
 	StartedAt     time.Time `json:"startedAt"`
 	LastAppliedAt time.Time `json:"lastAppliedAt"`
+	// UpNs: time since StartedAt when this was written, from a clock that never
+	// goes back: the order of the messages of a node. 0 before 1.9.4.
+	UpNs int64 `json:"upNs,omitempty"`
 }
 
 // LeaseRequest asks the witness to renew or acquire the primary lease.
