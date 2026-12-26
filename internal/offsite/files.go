@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/prohand/leazone/internal/backup"
 )
 
 /*
@@ -73,13 +75,21 @@ func (s *Service) copies(list []entry) []File {
 	return out
 }
 
+// future reports whether the day of a copy has not come yet (see backup.Future).
+func (s *Service) future(f File) bool {
+	return backup.Future("leazone-"+strings.ReplaceAll(f.Date, "-", "")+".yaml", s.now())
+}
+
 // expired lists what to delete after a send: the copies of this node beyond
 // the keep newest (never the one just sent) and its unfinished files.
 // Anything else in the folder is left alone.
 func (s *Service) expired(list []entry, keep int, sent string) []string {
 	var out []string
 	n := 0
-	for _, f := range s.copies(list) {
+	files := s.copies(list)
+	// Those written with a clock ahead are not the newest: they go first.
+	sort.SliceStable(files, func(i, j int) bool { return !s.future(files[i]) && s.future(files[j]) })
+	for _, f := range files {
 		if !f.Mine {
 			continue
 		}
