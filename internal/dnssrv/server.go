@@ -428,17 +428,16 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 	if old.recursive == st.Recursive {
 		changed = changedDomains(old.fwd, e.st.Load().fwd)
 	}
-	for _, d := range changed {
-		e.cache.flush(d)
-	}
+	stale := slices.Clone(changed)
 	if st.Recursive {
 		// The aliases that lead to a new local zone are followed there now.
 		for name := range zs.zones {
 			if old.zones == nil || old.zones.zones[name] == nil {
-				e.cache.flush(name)
+				stale = append(stale, name)
 			}
 		}
 	}
+	e.cache.flushAll(stale)
 	if c == nil || !c.Validate {
 		e.validator.Store(nil)
 	} else if v := e.validator.Load(); v == nil || len(changed) > 0 || !slices.Equal(v.anchors, e.anchors) {

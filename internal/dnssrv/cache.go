@@ -411,24 +411,43 @@ func (c *cache) remove(el *list.Element) {
 
 // flush removes everything (name == "") or name and its sub-names, with the
 // answers whose aliases lead there.
-func (c *cache) flush(name string) int {
+func (c *cache) flush(name string) int { return c.flushAll([]string{name}) }
+
+// flushAll is flush for several names, in one pass over the cache: thousands of
+// zones may be loaded at once, and the queries wait meanwhile.
+func (c *cache) flushAll(names []string) int {
+	if len(names) == 0 {
+		return 0
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	if name == "" {
+	if slices.Contains(names, "") {
 		n := c.ll.Len()
 		c.ll.Init()
 		c.bytes = 0
 		c.items = map[string]*list.Element{}
 		return n
 	}
-	name = strings.ToLower(dns.Fqdn(name))
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[dns.CanonicalName(name)] = true
+	}
+	under := func(name string) bool {
+		name = dns.CanonicalName(name)
+		for off, end := 0, false; !end; off, end = dns.NextLabel(name, off) {
+			if set[name[off:]] {
+				return true
+			}
+		}
+		return set["."]
+	}
 	n := 0
 	for _, el := range c.items {
 		e := el.Value.(*cacheEntry)
-		if dns.IsSubDomain(name, e.qname) || slices.ContainsFunc(e.msg.m.Answer, func(rr dns.RR) bool {
+		if under(e.qname) || slices.ContainsFunc(e.msg.m.Answer, func(rr dns.RR) bool {
 			c, ok := rr.(*dns.CNAME)
-			return ok && dns.IsSubDomain(name, c.Target)
+			return ok && under(c.Target)
 		}) {
 			c.remove(el)
 			n++
