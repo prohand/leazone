@@ -1,5 +1,17 @@
 # Changements
 
+## 1.9.3
+
+Version technique : Leazone fonctionne exactement comme en 1.9.2. **Depuis la 1.9.2, la mise à jour n'est pas nécessaire.**
+
+### À faire après la mise à jour
+
+- Rien.
+
+### Corrections
+
+- Un test du cluster pouvait échouer par hasard et bloquer la publication d'une version.
+
 ## 1.9.2
 
 Version de corrections : les petits défauts connus de la 1.9.1, et ceux trouvés par une deuxième relecture du cluster. La base ne
