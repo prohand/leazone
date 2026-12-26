@@ -1,5 +1,6 @@
 
 import * as React from "react"
+import { onDialogClosed } from "@/lib/focus-return"
 import { cn } from "@/lib/utils"
 import { XIcon } from "lucide-react"
 import { Dialog as SheetPrimitive } from "radix-ui"
@@ -48,6 +49,7 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
@@ -70,6 +72,10 @@ function SheetContent({
             "inset-x-0 bottom-0 h-auto border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
           className
         )}
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e)
+          onDialogClosed(e)
+        }}
         {...props}
       >
         {children}
