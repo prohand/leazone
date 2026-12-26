@@ -38,7 +38,8 @@ change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du 
   - Mode récursif : un serveur ancien, qui refuse EDNS, est interrogé de nouveau sans. Un alias public vers un sous-domaine
     qu'une zone locale délègue à des serveurs publics a de nouveau une réponse.
   - Un alias vers un sous-domaine délégué donne aussi les serveurs de ce sous-domaine.
-  - DNSSEC : la question NSEC sur un alias n'est plus refusée.
+  - DNSSEC : la question NSEC sur un alias n'est plus refusée. Une nouvelle clé qui ne peut pas signer (cas très rare) n'est plus
+    donnée à une zone.
   - L'avertissement « redirecteur non utilisé » s'affiche aussi quand vous tapez un réseau comme nom de zone.
 - **Sauvegardes** : une copie hors du serveur datée du futur ne fait plus effacer les vraies.
 - **Journaux** : une entrée d'audit datée du futur ne bloque plus le nettoyage de l'audit.
