@@ -251,7 +251,7 @@ func (n *Node) hHeartbeat(r *http.Request) (any, int) {
 	if p == nil {
 		p = n.peerByID(st.NodeID)
 	}
-	if p != nil {
+	if p != nil && !p.outdated(st) { // an old one does not tell that the peer is there
 		p.lastIn = time.Now()
 		n.peerStatus(p, self, st)
 	}

@@ -313,3 +313,32 @@ func TestPreferredNodeWaitsWithPingWitness(t *testing.T) {
 		t.Fatalf("role not taken: %s", n.Health().Role)
 	}
 }
+
+// With a ping witness, a primary that gave up the role because it was late
+// listens to the other node before it takes it again: a ping that answers does
+// not tell that the other one is not primary.
+func TestLatePrimaryListensBeforeItTakesTheRoleAgain(t *testing.T) {
+	n := idleNode(t, nil)
+	n.witnessM = "ping"
+	n.d.Config.Witness = "ping:192.0.2.1"
+	var ping switchPing
+	ping.up.Store(true)
+	n.d.Pinger = &ping
+	ctx := context.Background()
+	if err := n.becomePrimary(ctx, 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	n.drop(proto.RoleIsolated) // as watch does
+	n.mu.Lock()
+	n.lastPrimary = time.Now().Add(-time.Hour)
+	n.mu.Unlock()
+	if n.asFollower(ctx); n.IsPrimary() {
+		t.Fatal("role taken at the first ping")
+	}
+	n.mu.Lock()
+	n.pingBack = time.Now().Add(-n.isolatedAfter())
+	n.mu.Unlock()
+	if n.asFollower(ctx); !n.IsPrimary() {
+		t.Fatalf("role not taken although nobody was heard: %s", n.Health().Role)
+	}
+}

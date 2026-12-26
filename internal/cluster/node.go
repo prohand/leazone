@@ -478,7 +478,8 @@ func (n *Node) selfStatus(ctx context.Context) proto.NodeStatus {
 	st := proto.NodeStatus{NodeID: n.d.NodeID, Name: n.d.Config.NodeName, Addr: n.d.Config.ClusterAddr,
 		PublicURL: n.d.Config.PublicURL, Role: n.role, Preferred: n.d.Config.PreferredRole, Epoch: n.epoch, Seq: seq,
 		ConfigHash: hash, Version: version.Version, Protocol: version.ClusterProtocol, Schema: store.LatestSchema(),
-		PrimaryID: n.primaryID, PartnerDown: n.partnerDown, Time: time.Now(), StartedAt: n.started, LastAppliedAt: n.lastApplied}
+		PrimaryID: n.primaryID, PartnerDown: n.partnerDown, Time: time.Now(), StartedAt: n.started, LastAppliedAt: n.lastApplied,
+		UpNs: int64(time.Since(n.started))}
 	if n.d.VLANs != nil {
 		st.VLANs = n.d.VLANs()
 	}
@@ -582,7 +583,9 @@ func (n *Node) heartbeats(ctx context.Context) {
 				return
 			}
 			p.lastOK, p.latency, p.lastErr = time.Now(), time.Since(start), ""
-			n.peerStatus(p, self, st)
+			if !p.outdated(st) {
+				n.peerStatus(p, self, st)
+			}
 		}(p)
 	}
 	wg.Wait()
@@ -590,6 +593,13 @@ func (n *Node) heartbeats(ctx context.Context) {
 	n.heardRound = true
 	n.mu.Unlock()
 	n.transitions(ctx)
+}
+
+// outdated reports whether st is older than the status already known. A
+// heartbeat sent during a cut may arrive once the network is back, many seconds
+// later: "secondary" from a node that is primary since then.
+func (p *peer) outdated(st proto.NodeStatus) bool {
+	return st.UpNs > 0 && st.UpNs < p.status.UpNs && st.NodeID == p.status.NodeID && st.StartedAt.Equal(p.status.StartedAt)
 }
 
 // peerStatus records a peer status (n.mu held).
@@ -796,6 +806,9 @@ func (n *Node) overdue(paused time.Duration) string {
 func (n *Node) drop(to proto.Role) {
 	n.mu.Lock()
 	n.role, n.partnerDown, n.lastPrimary, n.recordingOn = to, false, time.Now(), true
+	// The other node may be primary by now: with a ping witness, it is listened
+	// to before this node takes the role again (see asFollower).
+	n.pingLost, n.pingBack = true, time.Time{}
 	n.mu.Unlock()
 	// No new config write passes Writable from here on.
 	n.applyDHCPPolicy()
