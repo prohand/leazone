@@ -748,7 +748,7 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 		}
 		l := &Lease{ScopeID: s.ID, IP: ip, MAC: mac, ClientID: cid, State: StateOffered, Starts: now, Ends: now.Add(offerHold)}
 		if cur != nil && cur.sameClient(mac, cid) {
-			l.Hostname, l.DNSName, l.NameFrom = cur.Hostname, cur.DNSName, cur.NameFrom
+			l.Hostname, l.DNSName = cur.Hostname, cur.DNSName
 		}
 		e.leaseFields(p, l, sameHolder(cur, mac, cid))
 		l.seenFrom(p, sameHolder(cur, mac, cid))
@@ -894,7 +894,11 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		weak = &prev
 	}
 	if cur != nil && cur.sameClient(mac, cid) {
-		l.Hostname, l.DNSName, l.NameFrom = cur.Hostname, cur.DNSName, cur.NameFrom
+		l.Hostname, l.DNSName = cur.Hostname, cur.DNSName
+		if cur.State == StateBound && cur.DNSName != "" {
+			// Not that of an ended lease: the name may have moved again since.
+			l.NameFrom = cur.NameFrom
+		}
 	}
 	e.leaseFields(p, l, sameHolder(cur, mac, cid))
 	if cur != nil && (p.renewing || direct(p) && cur.sameClient(mac, cid) && !cur.fromHolder(p)) {
@@ -942,6 +946,9 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 			if cur := e.leaseAt(s.ID, u); cur != nil && cur.sameClient(mac, cid) {
 				c := *cur
 				c.DNSName = name
+				if name == "" {
+					c.NameFrom = ""
+				}
 				e.store(ctx, &c)
 			}
 			e.mu.Unlock()

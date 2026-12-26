@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -369,4 +370,157 @@ func (n *node) at(name string) string {
 		}
 	}
 	return out
+}
+
+// The reservation that had a name goes away. Among the devices that want the
+// name, both nodes choose the same one.
+func TestFreedNameSameDevice(t *testing.T) {
+	ctx := context.Background()
+	n := newNode(t)
+	r4, err := n.u.DHCP.CreateReservation(ctx, dhcpconf.ReservationInput{ScopeID: n.sc4.ID, MAC: "02:00:00:00:00:99", IP: "10.0.10.50", Hostname: "pc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r6, err := n.u.DHCP6.SaveReservation(ctx, "", dhcp6.ReservationInput{ScopeID: n.sc6.ID, DUID: "00:04:99", IP: "fd00:10::50", Hostname: "box"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.conf()
+	for i := 11; i >= 0; i-- {
+		n.bind4(fmt.Sprintf("10.0.10.%d", 110+i), fmt.Sprintf("02:00:00:00:00:%02x", i), "pc")
+		n.bind6(fmt.Sprintf("fd00:10::11%02x", i), fmt.Sprintf("00:04:%02x", i), fmt.Sprintf("02:00:00:00:01:%02x", i), "box")
+	}
+	if err := n.u.DHCP.DeleteReservation(ctx, r4.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.u.DHCP6.DeleteReservation(ctx, r6.ID); err != nil {
+		t.Fatal(err)
+	}
+	n.conf()
+	if x, y := n.at("pc"), n.at("box"); x != "10.0.10.110" || y != "fd00:10::1100" {
+		t.Fatalf("pc at %s, box at %s", x, y)
+	}
+}
+
+// haNodes is two nodes; exchange sends the changes both ways, as the cluster
+// does, until there are none.
+func haNodes(t *testing.T) (nodes [2]*node, exchange func()) {
+	t.Helper()
+	for i := range nodes {
+		n := newNode(t)
+		n.e4.NodeID, n.e6.NodeID = fmt.Sprint("n", i+1), fmt.Sprint("n", i+1)
+		n.u.Settle = EngineSettle(n.e4, n.e6)
+		nodes[i] = n
+	}
+	named := func(name string) *bool { b := name != ""; return &b }
+	return nodes, func() {
+		t.Helper()
+		ctx := context.Background()
+		for range 20 {
+			some := false
+			for i, n := range nodes {
+				n.wait()
+				n.wait() // what the first ones asked for
+				to := nodes[1-i]
+				l4, l6 := n.e4.TakeOutbox(), n.e6.TakeOutbox()
+				for i := range l4 {
+					l4[i].Named, l4[i].DNSName, l4[i].ScopeID = named(l4[i].DNSName), "", to.sc4.ID
+				}
+				for i := range l6 {
+					l6[i].Named, l6[i].DNSName, l6[i].ScopeID = named(l6[i].DNSName), "", to.sc6.ID
+				}
+				some = some || len(l4)+len(l6) > 0
+				to.e4.ApplyRemote(ctx, l4)
+				to.e6.ApplyRemote(ctx, l6)
+			}
+			if !some {
+				return
+			}
+		}
+		t.Fatal("the nodes send changes for ever")
+	}
+}
+
+// give is a new lease given by this node.
+func (n *node) give(ip, id, host string) {
+	n.t.Helper()
+	ctx, a, now := context.Background(), netip.MustParseAddr(ip), time.Now()
+	n.hlc++
+	if a.Is4() {
+		n.e4.ApplyRemote(ctx, []dhcpsrv.Lease{{ScopeID: n.sc4.ID, IP: a, MAC: "02:00:00:00:00:" + id, Hostname: host,
+			State: dhcpsrv.StateBound, Starts: now, Ends: now.Add(time.Hour), Owner: n.e4.NodeID, HLC: n.hlc}})
+		for _, l := range n.e4.Leases() {
+			if l.IP == a {
+				n.e4.Requeue([]dhcpsrv.Lease{l})
+			}
+		}
+		return
+	}
+	n.e6.ApplyRemote(ctx, []dhcp6.Lease{{ScopeID: n.sc6.ID, IP: a, DUID: "00:04:" + id, IAID: "00:00:00:01",
+		MAC: "02:00:00:00:01:" + id, Hostname: host, State: dhcp6.StateBound, Starts: now, Ends: now.Add(time.Hour), Owner: n.e6.NodeID, HLC: n.hlc}})
+	for _, l := range n.e6.Leases() {
+		if l.IP == a {
+			n.e6.Requeue([]dhcp6.Lease{l})
+		}
+	}
+}
+
+// Cut from each other, each node gave one name to another device. Back
+// together, they answer the same for it: IPv4 first, then either one.
+func TestContestedNameAfterCut(t *testing.T) {
+	for _, c := range []struct{ what, one, two, want string }{
+		{"IPv4", "10.0.10.120", "10.0.10.110", ""},
+		{"IPv6", "fd00:10::1120", "fd00:10::1110", ""},
+		{"IPv4 on n1", "10.0.10.120", "fd00:10::1110", "10.0.10.120"},
+		{"IPv4 on n2", "fd00:10::1120", "10.0.10.110", "10.0.10.110"},
+	} {
+		n, exchange := haNodes(t)
+		n[0].give(c.one, "01", "pc")
+		n[1].give(c.two, "02", "pc")
+		if x, y := n[0].at("pc"), n[1].at("pc"); x != c.one || y != c.two {
+			t.Fatalf("%s: before, %s and %s", c.what, x, y)
+		}
+		exchange()
+		x, y := n[0].at("pc"), n[1].at("pc")
+		if x == "" || x != y || c.want != "" && x != c.want {
+			t.Fatalf("%s: pc at %s on n1, %s on n2", c.what, x, y)
+		}
+		for i := range n {
+			if got := n[i].records("lan"); got != "map[A:1]" && got != "map[AAAA:1]" {
+				t.Fatalf("%s: n%d has %s", c.what, i+1, got)
+			}
+		}
+		// A newcomer does not take it, on either node, whatever its address.
+		for i := range n {
+			n[i].hlc += 10
+			n[i].give("10.0.10.10"+fmt.Sprint(i), "0"+fmt.Sprint(5+i), "pc")
+			exchange()
+		}
+		if a, b := n[0].at("pc"), n[1].at("pc"); netip.MustParseAddr(x).Is4() && (a != x || b != x) || a != b {
+			t.Fatalf("%s: pc was at %s, now %s on n1 and %s on n2", c.what, x, a, b)
+		}
+	}
+}
+
+// A node that was off reads the leases of the other one in any order: the name
+// stays with the device that had it first.
+func TestNameKeptAfterFullExchange(t *testing.T) {
+	n, exchange := haNodes(t)
+	n[0].give("10.0.10.120", "02", "pc")
+	n[0].give("10.0.10.110", "01", "pc")
+	list := n[0].e4.TakeOutbox()
+	slices.SortFunc(list, func(a, b dhcpsrv.Lease) int { return a.IP.Compare(b.IP) })
+	for _, l := range list {
+		yes := l.DNSName != ""
+		l.ScopeID, l.DNSName, l.Named = n[1].sc4.ID, "", &yes
+		n[1].e4.ApplyRemote(context.Background(), []dhcpsrv.Lease{l})
+	}
+	// Said by n2 before it knew the device of n1.
+	yes := true
+	list[0].ScopeID, list[0].DNSName, list[0].Named = n[0].sc4.ID, "", &yes
+	n[0].e4.ApplyRemote(context.Background(), list[:1])
+	exchange()
+	if x, y := n[0].at("pc"), n[1].at("pc"); x != "10.0.10.120" || y != x {
+		t.Fatalf("pc at %s on n1, %s on n2", x, y)
+	}
 }

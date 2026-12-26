@@ -70,9 +70,6 @@ func (e *Engine) moveName(from, to Lease, tell bool) {
 		e.Hooks.Ended(ctx, sc, cur)
 		e.setDNSName(ctx, cur, "")
 		e.mu.Lock()
-		if c := e.leaseAt(from.ScopeID, dhcpconf.U32(from.IP)); c != nil {
-			c.NameFrom = ""
-		}
 		e.queueBound(to)
 		e.mu.Unlock()
 		if tell {
@@ -95,11 +92,66 @@ func (e *Engine) tellMove(from, to Lease) {
 	e.outbox[outKey{c.ScopeID, c.IP}] = *c
 }
 
+// PassName takes the DNS name of a lease, then calls next. The lease is given
+// by its scope and Lease.Key.
+func (e *Engine) PassName(scope, key string, next func()) {
+	e.hooks.Add(func(ctx context.Context) {
+		l := e.Holder(scope, key)
+		if l == nil {
+			next()
+			return
+		}
+		if sc, cur, bound := e.boundNow(*l); bound && sc != nil && e.Hooks != nil {
+			e.Hooks.Ended(ctx, sc, cur)
+			e.setDNSName(ctx, cur, "")
+		}
+		next()
+	})
+}
+
+// NameAgain registers a lease again in DNS, in the background.
+func (e *Engine) NameAgain(scope, key string) {
+	if l := e.Holder(scope, key); l != nil {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.queueBound(*l)
+	}
+}
+
+// TellName sends a lease again, for the peer to know that it has its name.
+func (e *Engine) TellName(scope, key string) {
+	l := e.Holder(scope, key)
+	if l == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if c := e.leaseAt(l.ScopeID, dhcpconf.U32(l.IP)); c != nil && c.State == StateBound && c.Key() == key && c.DNSName != "" {
+		e.outbox[outKey{c.ScopeID, c.IP}] = *c
+	}
+}
+
+// nameMoved reports whether this node gave the name of a lease to a newer lease
+// of the device (e.mu held). The peer that says it has it here did not hear of
+// it yet: it will do the same.
+func (e *Engine) nameMoved(l Lease) bool {
+	for id := range e.leases {
+		for _, o := range e.clientLeases(id, l.MAC, l.ClientID) {
+			if o.State == StateBound && o.NameFrom == nameFrom(l) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // nameFrom is the value of Lease.NameFrom for a lease.
 func nameFrom(l Lease) string { return l.ScopeID + "|" + l.IP.String() }
 
 // followPeer moves a name that the peer moved, after its own check (e.mu held).
-// Not when the old lease changed after the new one: its device is back.
+// Not when the old lease changed after the new one: its device is back. Nor when
+// the new one has its name: the old one was given another since, in a domain
+// that changed.
 func (e *Engine) followPeer(r Lease) {
 	scope, addr, _ := strings.Cut(r.NameFrom, "|")
 	ip, err := netip.ParseAddr(addr)
@@ -107,7 +159,7 @@ func (e *Engine) followPeer(r Lease) {
 		return
 	}
 	to, from := e.leaseAt(r.ScopeID, dhcpconf.U32(r.IP)), e.leaseAt(scope, dhcpconf.U32(ip))
-	if to == nil || to.State != StateBound || to.Key() != r.Key() || from == nil || from.State != StateBound ||
+	if to == nil || to.State != StateBound || to.Key() != r.Key() || to.DNSName != "" || from == nil || from.State != StateBound ||
 		from.DNSName == "" || from.MAC == "" || from.MAC != to.MAC || from.ClientID != to.ClientID || from.HLC > to.HLC {
 		return
 	}

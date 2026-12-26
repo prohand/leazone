@@ -216,7 +216,7 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	freed := freedNames(e.scopes, rt)
-	var refused []*Lease // may have the name they were refused
+	var changed, refused []*Lease // refused: may have the name they were refused
 	for id, s := range rt {
 		old := e.scopes[id]
 		if old == nil {
@@ -229,15 +229,14 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 			switch {
 			case l.State != StateBound:
 			case dns || old.reservedName(ip) != s.reservedName(ip):
-				e.queueBound(*l)
+				changed = append(changed, l)
 			case l.DNSName == "" && freed[l.Hostname]:
 				refused = append(refused, l)
 			}
 		}
 	}
-	for _, l := range refused { // once the device of the reservation left it
-		e.queueBound(*l)
-	}
+	e.queueInOrder(changed)
+	e.queueInOrder(refused) // once the device of the reservation left it
 	for id := range e.leases {
 		if rt[id] == nil {
 			e.dropLeases(id, e.scopes[id])
@@ -297,11 +296,31 @@ func (e *Engine) restoreLeases(id string) {
 	e.leases[id] = m
 	e.reindex(id)
 	e.version.Add(1)
+	var bound []*Lease
 	for _, l := range m {
 		e.w.put(l)
 		if l.State == StateBound {
-			e.queueBound(*l)
+			bound = append(bound, l)
 		}
+	}
+	e.queueInOrder(bound)
+}
+
+// queueInOrder registers bound leases in DNS in an order that is the same on
+// both nodes: when two devices want one name, they must give it to the same
+// one. Those that have a name go first, they keep it (e.mu held).
+func (e *Engine) queueInOrder(list []*Lease) {
+	slices.SortFunc(list, func(a, b *Lease) int {
+		if x, y := a.DNSName == "", b.DNSName == ""; x != y {
+			if y {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(a.IP.Compare(b.IP), cmp.Compare(a.ScopeID, b.ScopeID))
+	})
+	for _, l := range list {
+		e.queueBound(*l)
 	}
 }
 
@@ -341,11 +360,12 @@ func (e *Engine) queueBound(l Lease) {
 
 // Register registers again in DNS, in the background, the bound leases for
 // which need is true: their records are gone although nothing changed for the
-// client. need is called with the engine locked.
+// client. need is called with the engine locked, in no particular order.
 func (e *Engine) Register(need func(sc *dhcpconf.Scope, l Lease) bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.Now()
+	var list []*Lease
 	for id, m := range e.leases {
 		s := e.scopes[id]
 		if s == nil {
@@ -353,10 +373,11 @@ func (e *Engine) Register(need func(sc *dhcpconf.Scope, l Lease) bool) {
 		}
 		for _, l := range m {
 			if l.State == StateBound && l.Active(now) && need(s.Scope, *l) {
-				e.queueBound(*l)
+				list = append(list, l)
 			}
 		}
 	}
+	e.queueInOrder(list)
 }
 
 // AfterHooks runs a job once the DNS registrations queued so far are done.
@@ -537,6 +558,8 @@ func (e *Engine) ApplyRemote(ctx context.Context, list []Lease) {
 // the same request, read by both nodes (their clocks may differ).
 const SameAnswer = 10 * time.Second
 
+func isTrue(b *bool) bool { return b != nil && *b }
+
 // laterChange reports whether a is a more recent change than b.
 func laterChange(a, b *Lease) bool {
 	return a.HLC > b.HLC || a.HLC == b.HLC && a.Owner > b.Owner
@@ -608,6 +631,11 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 				if r.NameFrom != "" { // sent again only for this
 					e.followPeer(r)
 				}
+				// Sent again only to say that it has its name.
+				if cur = e.leaseAt(r.ScopeID, u); isTrue(r.Named) && cur.HLC == r.HLC && cur.State == StateBound && cur.DNSName == "" && !e.nameMoved(*cur) {
+					cur.Named = r.Named
+					e.queueBound(*cur)
+				}
 				continue
 			}
 			again := cur != nil && !laterChange(&r, cur)
@@ -622,11 +650,17 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 			} else {
 				nl.DNSName = ""
 			}
+			if nl.DNSName != "" {
+				nl.Named = nil
+			}
 			if again {
 				e.store(ctx, &nl) // the peer may have taken ours meanwhile
 			} else {
 				e.setLease(&nl)
 				e.w.put(&nl)
+			}
+			if nl.DNSName != "" && r.Named != nil && !*r.Named {
+				e.outbox[outKey{nl.ScopeID, nl.IP}] = nl // the peer did not give it the name
 			}
 			e.remoteHooks(sc.Scope, old, nl, now)
 			if r.NameFrom != "" {
@@ -666,7 +700,14 @@ func (e *Engine) remoteHooks(sc *dhcpconf.Scope, was, l Lease, now time.Time) {
 func (e *Engine) setDNSName(ctx context.Context, l Lease, name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if cur := e.leaseAt(l.ScopeID, dhcpconf.U32(l.IP)); cur != nil && cur.sameClient(l.MAC, l.ClientID) && cur.DNSName != name {
+	if cur := e.leaseAt(l.ScopeID, dhcpconf.U32(l.IP)); cur != nil && cur.sameClient(l.MAC, l.ClientID) {
+		cur.Named = nil // only for the registration just done
+		if name == "" {
+			cur.NameFrom = ""
+		}
+		if cur.DNSName == name {
+			return
+		}
 		cur.DNSName = name
 		e.w.put(cur)
 	}

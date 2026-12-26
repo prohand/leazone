@@ -51,6 +51,10 @@ type Lease struct {
 	// that lease. Sent to the peer, which does the same (see tellMove); not
 	// kept over a restart.
 	NameFrom string `json:"-"`
+	// Named: whether the peer gave this lease its DNS name, nil when it did not
+	// tell. When this node gave the name to another one, both must keep the
+	// same (see ddns.EngineSettle).
+	Named *bool `json:"-"`
 }
 
 // fromHolder reports whether a packet of a directly served network comes from

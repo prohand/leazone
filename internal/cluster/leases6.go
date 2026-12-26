@@ -18,7 +18,8 @@ import (
 
 func toUpdate6(l dhcp6.Lease) proto.LeaseUpdate6 {
 	return proto.LeaseUpdate6{ScopeID: l.ScopeID, IP: l.IP.String(), DUID: l.DUID, IAID: l.IAID, MAC: l.MAC, Hostname: l.Hostname,
-		State: l.State, Starts: l.Starts, Ends: l.Ends, Relay: l.Relay, Owner: l.Owner, HLC: l.HLC}
+		State: l.State, Starts: l.Starts, Ends: l.Ends, Relay: l.Relay, Owner: l.Owner, HLC: l.HLC,
+		Named: named(l.DNSName)}
 }
 
 func fromUpdate6(u proto.LeaseUpdate6) (dhcp6.Lease, bool) {
@@ -27,7 +28,7 @@ func fromUpdate6(u proto.LeaseUpdate6) (dhcp6.Lease, bool) {
 		return dhcp6.Lease{}, false
 	}
 	return dhcp6.Lease{ScopeID: u.ScopeID, IP: ip, DUID: u.DUID, IAID: u.IAID, MAC: u.MAC, Hostname: u.Hostname, State: u.State,
-		Starts: u.Starts, Ends: u.Ends, Relay: u.Relay, Owner: u.Owner, HLC: u.HLC}, true
+		Starts: u.Starts, Ends: u.Ends, Relay: u.Relay, Owner: u.Owner, HLC: u.HLC, Named: u.Named}, true
 }
 
 // applyLeases6 merges leases of a peer and returns the scopes unknown here.

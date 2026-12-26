@@ -623,7 +623,12 @@ func (n *Node) hFullState(r *http.Request) (any, int) {
 func toUpdate(l dhcpsrv.Lease) proto.LeaseUpdate {
 	return proto.LeaseUpdate{ScopeID: l.ScopeID, IP: l.IP.String(), MAC: l.MAC, ClientID: l.ClientID, Hostname: l.Hostname,
 		State: l.State, Starts: l.Starts, Ends: l.Ends, CircuitID: l.CircuitID, RemoteID: l.RemoteID, GIAddr: l.GIAddr,
-		Owner: l.Owner, HLC: l.HLC, NameFrom: l.NameFrom}
+		Owner: l.Owner, HLC: l.HLC, NameFrom: l.NameFrom, Named: named(l.DNSName)}
+}
+
+func named(dnsName string) *bool {
+	b := dnsName != ""
+	return &b
 }
 
 func fromUpdate(u proto.LeaseUpdate) (dhcpsrv.Lease, bool) {
@@ -633,7 +638,7 @@ func fromUpdate(u proto.LeaseUpdate) (dhcpsrv.Lease, bool) {
 	}
 	return dhcpsrv.Lease{ScopeID: u.ScopeID, IP: ip, MAC: u.MAC, ClientID: u.ClientID, Hostname: u.Hostname, State: u.State,
 		Starts: u.Starts, Ends: u.Ends, CircuitID: u.CircuitID, RemoteID: u.RemoteID, GIAddr: u.GIAddr, Owner: u.Owner, HLC: u.HLC,
-		NameFrom: u.NameFrom}, true
+		NameFrom: u.NameFrom, Named: u.Named}, true
 }
 
 func (n *Node) hLeases(r *http.Request) (any, int) {
