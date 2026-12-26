@@ -220,6 +220,7 @@ type Node struct {
 	round time.Time
 	// failbackAfter: no automatic failback before (the last one could not work).
 	failbackAfter time.Time
+	failbackRetry time.Duration // the constant of that name, shorter in a test
 	// heardRound: a first heartbeat round has completed, so the node knows
 	// whether its peers are up (and which ones still need a full exchange).
 	heardRound bool
@@ -265,7 +266,7 @@ func New(d Deps) (*Node, error) {
 	}
 	wtls := wca.ClientConfig(cert, pki.OnlyWitness)
 	wtls.Certificates = append(wtls.Certificates, wcert)
-	n := &Node{d: d, ca: ca, cert: cert, kek: keys.KEK(), started: time.Now(), role: proto.RoleJoining, peers: map[string]*peer{},
+	n := &Node{d: d, ca: ca, cert: cert, kek: keys.KEK(), started: time.Now(), role: proto.RoleJoining, failbackRetry: failbackRetry, peers: map[string]*peer{},
 		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1), shipSem6: make(chan struct{}, 1)}
 	n.syncDB = d.DB.SyncWAL
 	if d.VIP != nil {
@@ -1368,7 +1369,7 @@ func (n *Node) Failback(ctx context.Context) error { return n.failback(ctx, 10*t
 
 // Pause before the next automatic failback: the target cannot take the role
 // now, or did not after it was given to it (some seconds without a primary).
-var (
+const (
 	failbackRetry     = time.Minute
 	failbackLostRetry = time.Hour
 )
@@ -1403,7 +1404,7 @@ func (n *Node) failback(ctx context.Context, wait time.Duration) error {
 		cancel()
 		if err != nil {
 			n.mu.Lock()
-			n.failbackAfter = time.Now().Add(failbackRetry)
+			n.failbackAfter = time.Now().Add(n.failbackRetry)
 			n.mu.Unlock()
 			return fmt.Errorf("%s ne peut pas prendre le rôle : %w", targetName, err)
 		}

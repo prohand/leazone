@@ -183,6 +183,14 @@ func (h *harness) startWith(tn *testNode, preferred string, mod func(*config.Con
 		Peers: peers, Witness: h.witness, PreferredRole: preferred}
 	ctx, cancel := context.WithCancel(context.Background())
 	tn.cancel = cancel
+	// A node left running would slow down the next tests, and use what they
+	// replace.
+	h.t.Cleanup(func() {
+		if ctx.Err() == nil {
+			cancel()
+			time.Sleep(150 * time.Millisecond)
+		}
+	})
 	rs, err := repl.Open(ctx, tn.db)
 	if err != nil {
 		h.t.Fatal(err)
