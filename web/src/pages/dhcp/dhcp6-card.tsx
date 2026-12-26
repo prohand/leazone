@@ -7,6 +7,7 @@ import type { Dhcp6Settings } from "@/api/types"
 import { Field, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { StatusDot } from "@/components/status-dot"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -52,6 +53,8 @@ export function Dhcp6Card() {
   const view = useQuery(dhcp6Query)
   const ifaces = useQuery(interfacesQuery)
   const [form, setForm] = useSyncedForm<Form>(view.data && toForm(view.data.settings))
+  const dirty = !!form && !!view.data && JSON.stringify(form) !== JSON.stringify(toForm(view.data.settings))
+  useUnsavedChanges(dirty)
 
   const save = useMutation({
     mutationFn: (f: Form) =>
@@ -85,7 +88,6 @@ export function Dhcp6Card() {
     )
   if (!form || !view.data) return null
   const st = view.data.status
-  const dirty = JSON.stringify(form) !== JSON.stringify(toForm(view.data.settings))
   const names = new Set([
     ...(ifaces.data?.items ?? []).filter((i) => i.type !== "loopback" && i.present !== false).map((i) => i.name ?? ""),
     ...form.interfaces,

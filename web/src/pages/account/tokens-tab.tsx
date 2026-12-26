@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/empty-state"
 import { LoadError } from "@/components/form-field"
 import { SecretOnceDialog } from "@/components/secret-once-dialog"
 import { BlockSpinner } from "@/components/spinner"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -218,8 +219,9 @@ function CreateTokenDialog({
   const now = new Date()
   const tomorrow = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [name, scope, expires, limited, zones] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="sm:max-w-md">
         <form
           className="space-y-4"
@@ -276,7 +278,7 @@ function CreateTokenDialog({
             <p className="text-sm text-destructive">{formError(create.error, ["name", "zones"])}</p>
           )}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={!name.trim() || (limited && zones.length === 0) || create.isPending}>

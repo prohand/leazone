@@ -8,6 +8,7 @@ import type { BackupDestination, BackupDestinationInput } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -339,8 +340,9 @@ function DestinationDialog({ item, onClose }: { item: BackupDestination | null; 
     />
   )
 
+  const requestOpenChange = useDiscardGuard({ open: true, onOpenChange: (o) => !o && onClose(), value: form })
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-xl">
         <form
           className="space-y-4"
@@ -536,7 +538,7 @@ function DestinationDialog({ item, onClose }: { item: BackupDestination | null; 
             <Button type="button" variant="outline" className="sm:mr-auto" disabled={test.isPending || save.isPending} onClick={() => test.mutate(form)}>
               {test.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />} {t("Tester")}
             </Button>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending || test.isPending}>

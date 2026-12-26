@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { WriteGuard } from "@/components/read-only"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
 import { activeLeasesLabel, countLabel, vlanLabel } from "@/lib/dhcp"
@@ -330,8 +331,9 @@ function VlanDialog({ editing, onOpenChange }: { editing: Editing | null; onOpen
     if (Object.keys(e2).length === 0) save.mutate({ vlanId: n, name: name.trim() })
   }
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [vlanId, name] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
@@ -364,7 +366,7 @@ function VlanDialog({ editing, onOpenChange }: { editing: Editing | null; onOpen
           </div>
           <FormError message={formError(save.error, ["vlanId", "name"])} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>

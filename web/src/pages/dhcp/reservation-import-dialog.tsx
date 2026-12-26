@@ -6,6 +6,7 @@ import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { ReservationImportResult, Scope } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -120,8 +121,9 @@ export function ReservationImportDialog({
   const changes = (preview?.created ?? 0) + (preview?.updated ?? 0)
   const csvError = fieldError(run.error, "csv")
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [text, scopeId] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[92svh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("Importer des réservations")}</DialogTitle>
@@ -252,7 +254,7 @@ export function ReservationImportDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
             {t("Annuler")}
           </Button>
           {preview && (preview.errors ?? 0) === 0 && changes > 0 ? (

@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { ReadOnlyNote, WriteGuard } from "@/components/read-only"
 import { BlockSpinner } from "@/components/spinner"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -417,8 +418,9 @@ function RuleDialog({
     })
   }
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
         <form onSubmit={submit} className="space-y-4" noValidate>
           <DialogHeader>
@@ -452,7 +454,7 @@ function RuleDialog({
             message={formError(save.error, ["target", "services", "safeSearch.youtube", "comment", "schedule.days", "schedule.from", "schedule.to"])}
           />
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>

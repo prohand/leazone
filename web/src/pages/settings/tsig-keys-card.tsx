@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/empty-state"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { SecretOnceDialog } from "@/components/secret-once-dialog"
 import { BlockSpinner } from "@/components/spinner"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { useZoneNames, ZonePicker } from "@/components/zone-picker"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -244,8 +245,9 @@ function KeyDialog({
   const toggleType = (type: RecordType, on: boolean) => setTypes((cur) => (on ? [...cur, type] : cur.filter((x) => x !== type)))
   const known = ["name", "algorithm", "usage", "secret", "zones", "names", "types"]
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [name, algorithm, zones, names, types, usage, secret] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form
           className="space-y-4"
@@ -367,7 +369,7 @@ function KeyDialog({
           )}
           <FormError message={formError(save.error, known)} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending || (!transfer && zones.length === 0) || (!tsigKey && !name.trim())}>

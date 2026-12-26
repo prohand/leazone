@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CopyButton } from "@/components/copy-button"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -615,6 +616,12 @@ function AutoBackupSettings() {
       toastError(e)
     },
   })
+  const saved = settings.data?.autoBackup ?? false
+  const on = enabled ?? saved
+  // The password fields are hidden when off: what they hold does not count.
+  const newPassword = on ? password : ""
+  const dirty = on !== saved || newPassword !== ""
+  useUnsavedChanges(dirty)
   if (!settings.data) return null
   const s = settings.data
   const fixed = s.fixed?.backupPassword
@@ -628,11 +635,7 @@ function AutoBackupSettings() {
       </p>
     )
   }
-  const on = enabled ?? s.autoBackup
   const needPassword = on && !s.backupPasswordSet
-  // The password fields are hidden when off: what they hold does not count.
-  const newPassword = on ? password : ""
-  const dirty = on !== s.autoBackup || newPassword !== ""
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
