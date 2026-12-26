@@ -174,6 +174,12 @@ func (s *Server) patchInterface(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	before, err := s.dns.Store.InterfaceSettings(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	_, saved := before[name]
 	if _, err := s.dns.Store.SetInterface(r.Context(), name, in.DNSEnabled, in.DHCPEnabled); err != nil {
 		s.fail(w, r, err)
 		return
@@ -191,6 +197,12 @@ func (s *Server) patchInterface(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, it)
 			return
 		}
+	}
+	if saved {
+		// It had left the host, and nothing is saved about it any more: gone
+		// from the list, but the change was made.
+		writeJSON(w, http.StatusOK, netInterface{Name: name, Type: netif.TypeOther, Addresses: []netAddress{}, DNSListeners: []dnssrv.ListenerStatus{}})
+		return
 	}
 	s.fail(w, r, errNotFoundIface)
 }

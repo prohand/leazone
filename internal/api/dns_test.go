@@ -133,6 +133,38 @@ func TestDNSLookupsPerUser(t *testing.T) {
 	}
 }
 
+// A saved interface that left the host (USB card, removed VLAN): turning its
+// services off removes the last trace of it, and is not an error.
+func TestTurnOffInterfaceGoneFromHost(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	type iface struct {
+		Name                             string
+		Present, DNSEnabled, DHCPEnabled bool
+		Addresses, DNSListeners          []any
+	}
+	var it iface
+	if s := c.do("PATCH", "/api/v1/interfaces/gone0", map[string]any{"dnsEnabled": true}, &it); s != 200 || it.Present || !it.DNSEnabled {
+		t.Fatalf("saved for later: %d %+v", s, it)
+	}
+	it = iface{DNSEnabled: true}
+	if s := c.do("PATCH", "/api/v1/interfaces/gone0", map[string]any{"dnsEnabled": false}, &it); s != 200 || it.Name != "gone0" || it.Present || it.DNSEnabled || it.DHCPEnabled ||
+		it.Addresses == nil || it.DNSListeners == nil {
+		t.Fatalf("turned off: %d %+v", s, it)
+	}
+	var list struct{ Items []iface }
+	c.do("GET", "/api/v1/interfaces", nil, &list)
+	for _, x := range list.Items {
+		if x.Name == "gone0" {
+			t.Errorf("still in the list: %+v", x)
+		}
+	}
+	// A name never seen stays an error.
+	if s := c.do("PATCH", "/api/v1/interfaces/gone0", map[string]any{"dnsEnabled": false}, nil); s != 404 {
+		t.Errorf("unknown interface: %d", s)
+	}
+}
+
 func TestDNSForwardersAndListeners(t *testing.T) {
 	h := newHarness(t, nil)
 	c := adminClient(t, h)
