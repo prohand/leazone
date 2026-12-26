@@ -462,6 +462,24 @@ func TestRecursiveAliasRouted(t *testing.T) {
 }
 
 // Such an alias goes through the blocking too, and an allowed name stays so.
+// The local zone delegates the target of a public alias to its public servers:
+// they are asked, as the local zone does not have the answer.
+func TestRecursiveAliasToPublicDelegation(t *testing.T) {
+	it, _, _ := testInternet(t)
+	e := New(quiet, 0)
+	e.iter = it
+	z, r := testZones()
+	z[0].Name = "other.com"
+	r["z1"] = []*dnsconf.Record{{Name: "www", Type: "NS", Data: dnsconf.RecordData{Host: "ns.provider.net."}},
+		{Name: "nas", Type: "A", Data: dnsconf.RecordData{IP: "192.168.1.9"}}}
+	st := dnsconf.DefaultSettings()
+	st.Recursive = true
+	e.Load(z, r, nil, st)
+	if m := ask(t, e, "alias.example.com", dns.TypeA, "192.168.1.2"); answers(m) != "alias.example.com. CNAME www.other.com. | www.other.com. A 198.51.100.7" {
+		t.Fatalf("%v", m)
+	}
+}
+
 func TestRecursiveAliasRoutedBlocked(t *testing.T) {
 	e, _, _ := routedEngine(t, "tolocal.example.com. 300 IN CNAME out.maison.lan.", "good.example.com. 300 IN CNAME out.maison.lan.")
 	b := blocking.NewEngine()

@@ -812,8 +812,14 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 // those of the local zones and of the conditional forwarders, and the private
 // ones.
 func (st *state) elsewhere(name string, qtype uint16) bool {
-	return st.zones.find(strings.ToLower(name)) != nil || len(st.fwd.pickConditional(name)) > 0 ||
-		localOnly(dns.Question{Name: name, Qtype: qtype}) != ""
+	if len(st.fwd.pickConditional(name)) > 0 || localOnly(dns.Question{Name: name, Qtype: qtype}) != "" {
+		return true
+	}
+	// A sub-zone delegated by a local zone is not answered here: when it is a
+	// public one, they are the only ones who know it.
+	name = strings.ToLower(name)
+	z := st.zones.find(name)
+	return z != nil && (z.expired() || z.referral(name, qtype) == nil)
 }
 
 // maxRouted is how many times the aliases of a query may leave the servers of
