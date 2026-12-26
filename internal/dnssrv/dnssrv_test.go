@@ -425,3 +425,28 @@ func TestZoneDefaultNS(t *testing.T) {
 		t.Fatalf("DS of a zone without delegation: %v", m)
 	}
 }
+
+// Records an earlier version accepted, a NS on a wildcard and an address with
+// an interface, do not stop the zone from being served.
+func TestOldRecordsStillServed(t *testing.T) {
+	z, r := testZones()
+	r["z1"] = append(r["z1"],
+		&dnsconf.Record{Name: "*.w", Type: "NS", Data: dnsconf.RecordData{Host: "ns.example."}},
+		&dnsconf.Record{Name: "a.w", Type: "A", Data: dnsconf.RecordData{IP: "192.168.1.60"}},
+		&dnsconf.Record{Name: "ll", Type: "AAAA", Data: dnsconf.RecordData{IP: "fe80::1%eth0"}})
+	e := New(quiet, 0)
+	e.Load(z, r, nil, dnsconf.DefaultSettings())
+	for _, q := range []struct {
+		name string
+		typ  uint16
+		want string
+	}{{"www", dns.TypeA, "192.168.1.10"}, {"a.w", dns.TypeA, "192.168.1.60"}, {"x.w", dns.TypeNS, "ns.example."}, {"ll", dns.TypeAAAA, "fe80::1"}} {
+		m := ask(t, e, q.name+".maison.lan", q.typ, "192.168.1.2")
+		if m.Rcode != dns.RcodeSuccess || len(m.Answer) != 1 || dnsconf.RRValue(m.Answer[0]) != q.want {
+			t.Errorf("%s: %v", q.name, m)
+		}
+	}
+	if m := ask(t, e, "x.w.maison.lan", dns.TypeA, "192.168.1.2"); m.Rcode != dns.RcodeSuccess || len(m.Answer) != 0 {
+		t.Errorf("no address under the wildcard: %v", m)
+	}
+}

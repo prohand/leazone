@@ -836,6 +836,8 @@ export const server: Record<string, string> = {
   "TTL trop grand": "TTL too large",
   "une adresse IPv4 est attendue": "an IPv4 address is expected",
   "une adresse IPv6 est attendue": "an IPv6 address is expected",
+  "adresse IPv6 sans « % » ni nom d'interface attendue": "IPv6 address expected, without \"%\" or an interface name",
+  "un NS est interdit sur un nom qui commence par *": "an NS is not allowed on a name that starts with *",
   "un CNAME est interdit à la racine de la zone": "a CNAME is not allowed at the root of the zone",
   "0 obligatoire avec le serveur « . »": "must be 0 with the server \".\"",
   "texte obligatoire": "text required",

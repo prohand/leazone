@@ -260,7 +260,8 @@ Protections contre les abus (sans réglage) :
 
 - **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Le SOA est géré par la zone
   (numéro de série mis à jour tout seul). Sans enregistrement NS au nom de la zone (`@`), Leazone donne le *Serveur principal*
-  du SOA ; vos propres NS le remplacent. Un fichier exporté ne contient que vos enregistrements.
+  du SOA ; vos propres NS le remplacent. Un NS est refusé sur un nom qui commence par `*`. Un fichier exporté ne contient que
+  vos enregistrements.
 - **Zone inverse** : tapez simplement le réseau, ex. `192.168.20.0/24` → `20.168.192.in-addr.arpa`.
   Pour une partie de /24 (RFC 2317), tapez le nom entier, ex. `0/26.2.0.192.in-addr.arpa` ; dans la zone du /24, un NS sur
   `0/26` et un CNAME par adresse (`1` → `1.0/26`).

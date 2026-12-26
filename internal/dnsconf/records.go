@@ -98,6 +98,8 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 			errs["data.ip"] = "une adresse IPv4 est attendue"
 		case in.Type == "AAAA" && (!ip.Is6() || ip.Is4In6()):
 			errs["data.ip"] = "une adresse IPv6 est attendue"
+		case ip.Zone() != "": // means something on one machine only, and cannot be sent
+			errs["data.ip"] = "adresse IPv6 sans « % » ni nom d'interface attendue"
 		}
 		out.IP = ip.String()
 	case "CNAME", "PTR":
@@ -107,6 +109,11 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 		}
 	case "NS":
 		out.Host = host("host", d.Host)
+		// RFC 4592 §4.2: a delegation of "any name" has no defined meaning,
+		// and BIND refuses to load the whole zone.
+		if strings.HasPrefix(name, "*") {
+			errs["name"] = "un NS est interdit sur un nom qui commence par *"
+		}
 	case "MX":
 		out.Preference = d.Preference
 		if strings.TrimSpace(d.Exchange) == "." { // RFC 7505: the domain gets no mail
