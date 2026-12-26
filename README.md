@@ -1003,6 +1003,7 @@ un seul nœud.
 | Le lien entre les deux nœuds est coupé, les deux voient le témoin | Le primaire garde son bail, le secondaire ne peut pas le prendre : **jamais deux primaires** |
 | Le primaire perd tout le réseau | Il redevient secondaire de lui-même (plus de quorum) avant que le témoin ne donne le rôle à l'autre |
 | Le primaire est figé (disque ou base de données qui ne répond plus) | Il rend son rôle et l'IP virtuelle de lui-même avant que l'autre nœud ne le prenne, puis revient quand la base répond de nouveau |
+| Leazone s'arrête brutalement ou se bloque entièrement sur le primaire, l'hôte tourne encore | L'hôte retire l'IP virtuelle tout seul après environ 4 secondes (5 au plus, réglages par défaut) : elle a une durée de vie courte, que Leazone prolonge sans arrêt. `ip addr` affiche donc un `valid_lft` de quelques secondes : c'est normal |
 | Coupure de courant sur les deux nœuds | Les deux reviennent et l'un d'eux reprend le rôle : le témoin ne connaît que les modifications déjà écrites sur le disque |
 | Le témoin ne répond plus, ou ne peut plus écrire (disque plein ou en lecture seule) | Le primaire garde son rôle tant que l'autre nœud répond, avec une alerte et la raison sur la page Cluster. Réparez le témoin : d'ici là, si un nœud tombe, l'autre ne peut pas être primaire |
 | L'ancien primaire revient | Toujours **secondaire d'abord**, resynchronisation, puis retour à son rôle (auto après 5 min par défaut, ou bouton *Rebasculer*). S'il ne joint pas le témoin, il reste secondaire : ouvrez le TCP 7443 vers le témoin |

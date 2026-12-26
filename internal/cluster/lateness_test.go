@@ -1,12 +1,19 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/cluster/proto"
 )
 
@@ -340,5 +347,83 @@ func TestLatePrimaryListensBeforeItTakesTheRoleAgain(t *testing.T) {
 	n.mu.Unlock()
 	if n.asFollower(ctx); !n.IsPrimary() {
 		t.Fatalf("role not taken although nobody was heard: %s", n.Health().Role)
+	}
+}
+
+// Without a container witness, a handoff that arrives after a cut is refused:
+// a node took the role since it was sent, or its sender was gone meanwhile.
+func TestLateHandoffIsRefused(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		epoch  uint64
+		sender time.Duration // since its last heartbeat
+		code   int
+	}{
+		{"in time", 6, 0, http.StatusOK},
+		{"role taken since", 5, 0, http.StatusConflict},
+		{"sender back from a cut", 6, time.Hour, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := idleNode(t, nil)
+			n.witnessM = "ping"
+			followerOf(n)
+			_, seq := n.position(ctx)
+			n.mu.Lock()
+			p := n.peers[testPeer]
+			n.epoch, p.status.Epoch = 5, 5
+			p.lastOK, p.lastIn = time.Now().Add(-tc.sender), time.Time{}
+			id := p.status.NodeID
+			n.mu.Unlock()
+			body, _ := json.Marshal(proto.Handoff{FromID: id, Epoch: tc.epoch, Seq: seq})
+			r := httptest.NewRequest(http.MethodPost, "/cluster/v1/handoff", bytes.NewReader(body))
+			r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Subject: pkix.Name{CommonName: pki.NodePrefix + id}}}}
+			if _, code := n.hHandoff(r); code != tc.code || n.IsPrimary() != (code == http.StatusOK) {
+				t.Fatalf("code %d, primary %v", code, n.IsPrimary())
+			}
+		})
+	}
+}
+
+// With a ping witness, two nodes that see each other without a primary do not
+// take the role together: the one that is not first in line waits, but not for
+// ever.
+func TestPingWitnessOnlyOneTakesTheRole(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, mine, other, otherID string
+		wait                       bool
+	}{
+		{"the other is preferred", "secondary", "primary", "zz", true},
+		{"this one is preferred", "primary", "secondary", "00", false},
+		{"both preferred, first ID", "primary", "primary", "zz", false},
+		{"both preferred, last ID", "primary", "primary", "00", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ping switchPing
+			ping.up.Store(true)
+			n := idleNode(t, nil)
+			n.witnessM, n.d.Pinger = "ping", &ping
+			n.d.Config.Witness, n.d.Config.PreferredRole = "ping:192.0.2.1", tc.mine
+			n.started = time.Now().Add(-time.Hour)
+			_, seq := n.position(ctx)
+			n.mu.Lock()
+			p := n.peers[testPeer]
+			p.lastOK, p.compat = time.Now().Add(time.Hour), compatibility{ok: true, config: true}
+			p.status = proto.NodeStatus{NodeID: tc.otherID, Role: proto.RoleIsolated, Preferred: tc.other, Epoch: n.epoch, Seq: seq}
+			n.mu.Unlock()
+			if n.asFollower(ctx); n.IsPrimary() == tc.wait {
+				t.Fatalf("primary: %v", n.IsPrimary())
+			}
+			if !tc.wait {
+				return
+			}
+			n.mu.Lock()
+			n.yieldSince = time.Now().Add(-time.Hour)
+			n.mu.Unlock()
+			if n.asFollower(ctx); !n.IsPrimary() {
+				t.Fatal("never primary although the other node does not take the role")
+			}
+		})
 	}
 }

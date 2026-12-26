@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"testing"
 	"time"
@@ -141,6 +142,36 @@ func TestListAddresses(t *testing.T) {
 		}
 		if len(want) != 0 {
 			t.Errorf("%s: missing %v", it.Name, want)
+		}
+	}
+}
+
+// The lifetime of the virtual IP is renewed all the time: an event about an
+// IPv4 address already known does not reload everything.
+func TestRenewedAddressIsNotAChange(t *testing.T) {
+	w := NewWatcher(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w.list = []Interface{{Name: "eno1", Index: 2, Addresses: []Address{
+		{Prefix: netip.MustParsePrefix("192.168.1.10/24")}, {Prefix: netip.MustParsePrefix("fd00::10/64")}}}}
+	up := func(cidr string, index int, added bool) netlink.AddrUpdate {
+		ip, n, err := net.ParseCIDR(cidr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return netlink.AddrUpdate{LinkAddress: net.IPNet{IP: ip, Mask: n.Mask}, LinkIndex: index, NewAddr: added}
+	}
+	if !w.knownIPv4(up("192.168.1.10/24", 2, true)) {
+		t.Error("renewed address taken for a change")
+	}
+	for name, u := range map[string]netlink.AddrUpdate{
+		"removed":         up("192.168.1.10/24", 2, false),
+		"new":             up("192.168.1.11/24", 2, true),
+		"other mask":      up("192.168.1.10/32", 2, true),
+		"other interface": up("192.168.1.10/24", 3, true),
+		"IPv6":            up("fd00::10/64", 2, true),
+		"empty":           {NewAddr: true},
+	} {
+		if w.knownIPv4(u) {
+			t.Errorf("%s: change ignored", name)
 		}
 	}
 }
