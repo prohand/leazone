@@ -48,6 +48,8 @@ const EXCEPTIONS: Record<string, string> = {
   ", {0} refusés": "piece",
   " (désactivé dans Technitium)": "piece",
   "autres enregistrements de cette zone non importés ({0}), à recréer dans une zone DNS : ": "piece",
+  // witness/witness.go: "ce nœud n'a pas toutes les modifications validées : …"
+  ". Si ce témoin servait un autre cluster, effacez sa mémoire (README, « Clé du témoin »)": "piece",
   // written in files
   "# Sauvegarde Leazone du {0} (nœud {1}).\n# Restauration : Paramètres > Sauvegarde, ou « leazone restore <fichier> ».\n# Le contenu est chiffré ; sans le mot de passe ce fichier ne peut pas être restauré.\n":
     "backup file",

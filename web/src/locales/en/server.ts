@@ -493,6 +493,17 @@ export const server: Record<string, string> = {
   "un autre nœud est primaire avec un mandat plus récent": "another node is primary with a more recent term",
   "le témoin a donné le rôle à un autre nœud": "the witness gave the role to another node",
   "le témoin ne reconnaît plus le mandat de ce nœud : {e0}": "the witness no longer recognizes the term of this node: {e0}",
+  "plus de quorum (ce nœud est trop lent pour renouveler son rôle à temps)": "no quorum (this node is too slow to renew its role in time)",
+  "ce nœud était en pause : l'autre nœud a pu prendre le rôle": "this node was paused: the other node may have taken the role",
+  "ce nœud est trop lent (base de données bloquée) : l'autre nœud a pu prendre le rôle": "this node is too slow (database stuck): the other node may have taken the role",
+  "{0} ne peut pas prendre le rôle : {e1}": "{0} cannot take the role: {e1}",
+  "il ne joint pas le témoin : {e0}": "it cannot reach the witness: {e0}",
+  "aucun témoin réglé": "no witness set",
+  "trop de modifications à la fois": "too many changes at once",
+  "ce nœud n'a pas toutes les modifications validées : il ne peut pas devenir primaire. Si ce témoin servait un autre cluster, effacez sa mémoire (README, « Clé du témoin »)":
+    "this node does not have all committed changes: it cannot become primary. If this witness served another cluster, erase its memory (README, \"Clé du témoin\")",
+  "les passkeys existantes ont été créées pour un autre nom de ce serveur et ne marchent pas avec {0} : recréez votre passkey à cette adresse, puis choisissez « passkey seulement »":
+    "the existing passkeys were created for another name of this server and do not work with {0}: create your passkey again at this address, then choose \"passkey only\"",
   "plus de quorum (ni l'autre nœud ni le témoin)": "no quorum (neither the other node nor the witness)",
   "plus de quorum (l'autre nœud ne répond pas, le témoin ne confirme plus le rôle : {e0})":
     "no quorum (the other node does not answer, the witness no longer confirms the role: {e0})",
