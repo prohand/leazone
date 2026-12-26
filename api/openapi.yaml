@@ -19,6 +19,7 @@ info:
       - `urn:leazone:mfa-required` (403) -> session is not fully authenticated
       - `urn:leazone:rate-limited` (429) -> `retryAfter` seconds (too many failures, or too many password checks running)
       - `urn:leazone:validation` (422) -> `errors` map field -> message
+      - `urn:leazone:bad-request` (400) -> body that is not valid JSON, or unknown field
       - `urn:leazone:not-found` (404), `urn:leazone:conflict` (409)
       - `urn:leazone:csrf` (403)
       - `urn:leazone:upstream` (502) -> a remote server (Technitium import) failed
@@ -99,6 +100,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
@@ -128,6 +130,7 @@ paths:
                 properties:
                   address: { type: string }
                   peer: { type: string }
+        "400": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
@@ -156,7 +159,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
 
   /auth/logout:
@@ -190,7 +195,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /auth/mfa/passkey/begin:
     post:
@@ -215,6 +222,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /auth/mfa/totp:
     post:
       summary: TOTP second factor
@@ -229,7 +238,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
   /auth/mfa/recovery:
     post:
@@ -245,6 +256,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /auth/step-up/passkey/begin:
     post:
@@ -269,6 +282,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /auth/step-up/totp:
     post:
       summary: TOTP step-up
@@ -286,6 +301,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /auth/step-up/password:
     post:
       summary: Password step-up, only for accounts without a usable passkey or TOTP
@@ -309,6 +326,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionState" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /auth/sso/begin:
     post:
@@ -332,7 +351,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SsoBegin" }
+        "400": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
   /auth/sso/callback:
     get:
@@ -371,8 +392,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SsoBegin" }
+        "400": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
 
   /me:
@@ -399,6 +422,9 @@ paths:
                 newPassword: { type: string, minLength: 12 }
       responses:
         "204": { description: Changed }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /me/sso:
     post:
@@ -446,6 +472,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WebAuthnBegin" }
         "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /me/passkeys/finish:
     post:
       summary: Finish passkey registration
@@ -466,6 +493,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MfaEnrollResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /me/passkeys/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -486,6 +516,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Passkey" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a passkey (step-up required)
       responses:
@@ -509,6 +542,7 @@ paths:
       summary: Disable TOTP (step-up required)
       responses:
         "204": { description: Disabled }
+        "409": { $ref: "#/components/responses/Problem" }
   /me/totp/setup:
     post:
       summary: Generate a new TOTP secret, not active until confirmed (step-up required as for POST /me/passkeys/begin)
@@ -524,6 +558,7 @@ paths:
                   otpauthUrl: { type: string }
                   qrPng: { type: string, description: "data:image/png;base64,..." }
         "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /me/totp/confirm:
     post:
       summary: Confirm the TOTP secret with a code
@@ -538,6 +573,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MfaEnrollResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /me/recovery-codes:
     get:
@@ -562,6 +600,7 @@ paths:
                 type: object
                 properties:
                   codes: { type: array, items: { type: string } }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /me/sessions:
     get:
@@ -626,7 +665,10 @@ paths:
                 properties:
                   token: { type: string }
                   item: { $ref: "#/components/schemas/ApiToken" }
+        "400": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /me/tokens/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -634,6 +676,7 @@ paths:
       summary: Revoke an API token
       responses:
         "204": { description: Revoked }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /users:
     get:
@@ -670,6 +713,9 @@ paths:
                 properties:
                   item: { $ref: "#/components/schemas/User" }
                   temporaryPassword: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /users/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -690,10 +736,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a user (admin, step-up required)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
   /users/{id}/reset-mfa:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -701,6 +751,7 @@ paths:
       summary: Remove all MFA methods of a user (admin, step-up required). Revokes the user's sessions and API tokens, and unlinks the identity provider (except for an account without a password); the user must set up MFA again.
       responses:
         "204": { description: Done }
+        "409": { $ref: "#/components/responses/Problem" }
   /users/{id}/sso:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -723,6 +774,7 @@ paths:
                 type: object
                 properties:
                   temporaryPassword: { type: string }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /settings/general:
     get:
@@ -754,6 +806,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/GeneralSettings" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
 
   /settings/node:
@@ -770,6 +824,7 @@ paths:
                 httpListen: { type: string, description: "8443, :8443 or 192.168.1.2:8443" }
       responses:
         "200": { $ref: "#/components/responses/Restarting" }
+        "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
 
   /system/restart:
@@ -820,6 +875,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SecuritySettings" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /settings/sso:
     get:
@@ -847,6 +905,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SsoSettings" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
   /settings/sso/refused/{id}:
     parameters:
@@ -856,6 +916,7 @@ paths:
       responses:
         "204": { description: Done }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /settings/sso/test:
     post:
       summary: Check the discovery document and the signing keys of a provider (admin, step-up required)
@@ -882,6 +943,7 @@ paths:
                   ok: { type: boolean }
                   error: { type: string }
                   warnings: { type: array, items: { type: string } }
+        "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
 
   /settings/tls:
@@ -911,6 +973,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TlsInfo" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /settings/tls/acme:
     get:
@@ -935,6 +1000,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AcmeView" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /settings/tls/acme/issue:
     post:
       summary: Request a Let's Encrypt certificate now, in the background (admin, step-up required)
@@ -945,6 +1013,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AcmeView" }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /settings/notifications:
     get:
@@ -973,6 +1042,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NotifyView" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
   /settings/notifications/test:
     post:
@@ -1000,6 +1071,7 @@ paths:
                 properties:
                   ok: { type: boolean }
                   error: { type: string, description: "Why the delivery failed (French), empty when ok" }
+        "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
 
   /audit:
@@ -1081,6 +1153,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/HistoryUndoResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /history/{id}/revert:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1098,6 +1173,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/HistoryUndoResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /interfaces:
     get:
@@ -1131,6 +1209,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NetInterface" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /dns/settings:
     get:
@@ -1154,6 +1236,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DnsSettings" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/status:
     get:
       summary: Listeners, cache and forwarder health
@@ -1182,6 +1267,8 @@ paths:
                 type: object
                 properties:
                   removed: { type: integer }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/lookup:
     post:
       summary: Resolve a name like a client would (test tool). At most 4 lookups at once for a user, all its tokens included (429 beyond).
@@ -1202,6 +1289,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LookupResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
   /dns/views:
     get:
@@ -1228,6 +1317,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DnsView" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/views/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1244,10 +1336,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DnsView" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a view (config.write). Refused (409) while records are limited to it.
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /dns/zones:
     get:
@@ -1274,6 +1370,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Zone" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/zones/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1302,10 +1401,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Zone" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a zone and its records (config.write, step-up required)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
   /dns/zones/{id}/export:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1343,6 +1446,9 @@ paths:
                   imported: { type: integer }
                   skipped: { type: integer }
                   errors: { type: array, items: { type: string } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/zones/{id}/records:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1370,6 +1476,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Record" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/zones/{id}/records/{rid}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1387,10 +1496,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Record" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a record (records.write)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /dns/zones/{id}/transfer:
     parameters:
@@ -1413,6 +1526,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Zone" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /dns/secondary-zones:
     get:
@@ -1439,6 +1555,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SecondaryZone" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/secondary-zones/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1463,10 +1582,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SecondaryZone" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a secondary zone and its copy (config.write, step-up required)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
   /dns/secondary-zones/{id}/refresh:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1533,7 +1656,10 @@ paths:
                 properties:
                   item: { $ref: "#/components/schemas/TsigKey" }
                   secret: { type: string, description: "Base64 secret, shown once; empty when it was given" }
+        "400": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/tsig-keys/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1550,10 +1676,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TsigKey" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a TSIG key (admin, step-up required)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /dns/forwarders:
     get:
@@ -1580,6 +1710,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Forwarder" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/forwarders/test:
     post:
       summary: Test a forwarder configuration without saving it
@@ -1594,6 +1727,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ForwarderTest" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dns/forwarders/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1610,10 +1745,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Forwarder" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a forwarder (config.write)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
   /dns/forwarders/{id}/test:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1652,6 +1791,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Vlan" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /vlans/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1668,10 +1810,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Vlan" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a VLAN label (config.write). Refused while scopes use it.
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /dhcp/status:
     get:
@@ -1707,6 +1853,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Scope" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dhcp/scopes/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1731,10 +1880,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Scope" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a scope, its reservations and leases (config.write, step-up required)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
   /dhcp/scopes/{id}/next-free-ip:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1777,6 +1930,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dhcp/reservations/import:
     post:
       summary: Import reservations from a CSV file (leases.write)
@@ -1798,6 +1954,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReservationImportResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dhcp/reservations/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -1815,10 +1974,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete a reservation (leases.write)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /dhcp/leases:
     get:
@@ -1859,6 +2022,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dhcp/v6:
     get:
       summary: DHCPv6 service (interfaces, DNS servers and search list), shared by the nodes, and state of the server on this node
@@ -1881,6 +2045,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DHCP6View" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
   /dhcp/v6/scopes:
     get:
@@ -1908,6 +2074,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Scope6" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
   /dhcp/v6/scopes/{id}:
     parameters:
@@ -1934,13 +2102,16 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Scope6" }
+        "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Delete an IPv6 scope, its reservations and leases (config.write, step-up required)
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dhcp/v6/reservations:
     get:
       summary: IPv6 reservations
@@ -1969,6 +2140,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation6" }
+        "400": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
   /dhcp/v6/reservations/{id}:
@@ -1987,6 +2159,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation6" }
+        "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
@@ -1995,6 +2168,7 @@ paths:
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dhcp/v6/leases:
     get:
       summary: DHCPv6 leases (bound and declined; ended ones of the last 30 days with all=true)
@@ -2107,6 +2281,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DeviceLabel" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Forget a device (leases.write)
@@ -2142,6 +2318,7 @@ paths:
                 type: object
                 properties:
                   sentTo: { type: string, description: "Broadcast address used" }
+        "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
@@ -2163,6 +2340,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ImportReport" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /cluster:
     get:
@@ -2195,6 +2375,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ClusterCredentials" }
+        "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
     put:
       summary: Change the high availability setup of this node (admin, step-up). The cluster key is kept. The node restarts.
@@ -2205,6 +2386,7 @@ paths:
             schema: { $ref: "#/components/schemas/ClusterSetupRequest" }
       responses:
         "200": { $ref: "#/components/responses/Restarting" }
+        "400": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Leave the cluster (admin, step-up). This node becomes a single node and keeps its configuration. It restarts.
@@ -2243,6 +2425,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ClusterSettings" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /cluster/resync:
     post:
       summary: Force a full resynchronization (on a secondary itself; from the primary, of its secondaries) (admin)
@@ -2352,6 +2537,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Modules" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /blocking/status:
     get:
@@ -2384,6 +2572,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BlockingSettings" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /blocking/pause:
     post:
       summary: Pause blocking for N minutes (0 = resume now) (config.write)
@@ -2402,6 +2593,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BlockingStatus" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /blocking/refresh:
     post:
       summary: Download all enabled lists now (on this node; the other node refreshes on its own schedule) (config.write)
@@ -2444,6 +2638,8 @@ paths:
                     type: array
                     items: { type: string }
                     description: "Service and safe search rules about this name that do not apply to this client now"
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /blocking/lists:
     get:
       summary: Subscribed lists
@@ -2469,6 +2665,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BlockList" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /blocking/lists/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2485,10 +2684,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BlockList" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Remove a list (config.write)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
   /blocking/rules:
     get:
       summary: Manual blacklist and whitelist
@@ -2522,6 +2725,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BlockRule" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /blocking/rules/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2529,6 +2735,7 @@ paths:
       summary: Remove a manual rule (config.write)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
   /blocking/policies:
     get:
       summary: Where blocking applies (interface, VLAN, client network)
@@ -2554,6 +2761,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BlockPolicy" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /blocking/services:
     get:
       summary: Catalogue of the services that can be blocked, what is blocked everywhere, and the rules by target and hour
@@ -2585,6 +2795,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ServiceSet" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /blocking/services/rules:
     post:
       summary: Block services or force safe search for a target, at some hours or always (config.write)
@@ -2601,6 +2814,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ServiceRule" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /blocking/services/rules/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2617,10 +2833,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ServiceRule" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Remove a service rule (config.write)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
   /blocking/policies/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2637,10 +2857,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BlockPolicy" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Remove a policy (config.write)
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /dnssec/zones:
     get:
@@ -2684,6 +2908,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DnssecZone" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dnssec/zones/{id}/disable:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2695,6 +2922,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DnssecZone" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dnssec/zones/{id}/rollover:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2715,6 +2943,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DnssecZone" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /dnssec/zones/{id}/ds-published:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2726,6 +2957,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DnssecZone" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dnssec/zones/{id}/export:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2850,6 +3082,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LogSettings" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /logs/status:
     get:
       summary: Size and content of the log database of this node
@@ -2887,6 +3122,8 @@ paths:
           content:
             application/yaml:
               schema: { type: string }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /restore:
     post:
       summary: >-
@@ -2919,6 +3156,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RestoreResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /backup/destinations:
     get:
       summary: Places outside the server where the daily encrypted backup is copied, with the last result on this node (admin)
@@ -2947,6 +3187,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BackupDestination" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /backup/destinations/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2966,10 +3209,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BackupDestination" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     delete:
       summary: Remove a destination (admin, step-up); the files already sent stay there
       responses:
         "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Problem" }
   /backup/destinations/test:
     post:
       summary: Test a destination, saved or not (admin, step-up, any node)
@@ -3000,6 +3247,8 @@ paths:
                   hostKey: { type: string, description: "SFTP: key to confirm, empty otherwise" }
                   fingerprint: { type: string, example: "SHA256:…" }
                   changed: { type: boolean, description: "Another key had been confirmed for this server" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /backup/destinations/{id}/send:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -3008,6 +3257,7 @@ paths:
       description: Replaces the copy of the day. Runs in the background, see sending and state of the destination.
       responses:
         "202": { description: Started }
+        "409": { $ref: "#/components/responses/Problem" }
   /backup/destinations/{id}/files:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -3968,9 +4218,9 @@ components:
       properties:
         domain: { type: string, description: "Empty = global forwarder; otherwise conditional for this domain and its sub-domains" }
         protocol: { $ref: "#/components/schemas/ForwarderProtocol" }
-        address: { type: string, description: "IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address)" }
-        port: { type: integer, description: "Default 53 (udp/tcp), 853 (dot), 443 (doh)" }
-        tlsServerName: { type: string, description: "Name checked in the certificate (dot), e.g. dns.quad9.net" }
+        address: { type: string, description: "IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address). A link-local address needs its interface: fe80::1%eth0" }
+        port: { type: integer, description: "Default 53 (udp/tcp), 853 (dot), the port of the URL or 443 (doh)" }
+        tlsServerName: { type: string, description: "Name checked in the certificate (dot, doh), e.g. dns.quad9.net. Default for doh: the host of the URL" }
         tlsVerify: { type: boolean, default: true }
         dohUrl:
           type: string

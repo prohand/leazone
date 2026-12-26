@@ -154,6 +154,7 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
@@ -205,6 +206,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
@@ -254,7 +256,9 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 401: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
             };
         };
@@ -366,7 +370,9 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 401: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -443,6 +449,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -483,7 +491,9 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 401: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
             };
         };
@@ -525,6 +535,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -601,6 +613,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -644,6 +658,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -689,6 +705,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -734,7 +752,9 @@ export interface paths {
                         "application/json": components["schemas"]["SsoBegin"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 502: components["responses"]["Problem"];
             };
         };
@@ -824,8 +844,10 @@ export interface paths {
                         "application/json": components["schemas"]["SsoBegin"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 403: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 502: components["responses"]["Problem"];
             };
         };
@@ -904,6 +926,9 @@ export interface paths {
                     };
                     content?: never;
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1042,6 +1067,7 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1084,6 +1110,9 @@ export interface paths {
                         "application/json": components["schemas"]["MfaEnrollResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1168,6 +1197,9 @@ export interface paths {
                         "application/json": components["schemas"]["Passkey"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         trace?: never;
@@ -1221,6 +1253,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -1262,6 +1295,7 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1302,6 +1336,9 @@ export interface paths {
                         "application/json": components["schemas"]["MfaEnrollResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1362,6 +1399,7 @@ export interface paths {
                         };
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1516,7 +1554,10 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1556,6 +1597,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -1624,6 +1666,9 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1663,6 +1708,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -1695,6 +1741,9 @@ export interface paths {
                         "application/json": components["schemas"]["User"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         trace?: never;
@@ -1729,6 +1778,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1810,6 +1860,7 @@ export interface paths {
                         };
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1879,6 +1930,8 @@ export interface paths {
                         "application/json": components["schemas"]["GeneralSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -1915,6 +1968,7 @@ export interface paths {
             };
             responses: {
                 200: components["responses"]["Restarting"];
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2076,6 +2130,9 @@ export interface paths {
                         "application/json": components["schemas"]["SecuritySettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -2139,6 +2196,8 @@ export interface paths {
                         "application/json": components["schemas"]["SsoSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2181,6 +2240,7 @@ export interface paths {
                     content?: never;
                 };
                 404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -2230,6 +2290,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2295,6 +2356,9 @@ export interface paths {
                         "application/json": components["schemas"]["TlsInfo"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2357,6 +2421,9 @@ export interface paths {
                         "application/json": components["schemas"]["AcmeView"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -2397,6 +2464,7 @@ export interface paths {
                         "application/json": components["schemas"]["AcmeView"];
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2459,6 +2527,8 @@ export interface paths {
                         "application/json": components["schemas"]["NotifyView"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2510,6 +2580,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2698,6 +2769,9 @@ export interface paths {
                         "application/json": components["schemas"]["HistoryUndoResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2745,6 +2819,9 @@ export interface paths {
                         "application/json": components["schemas"]["HistoryUndoResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2835,6 +2912,10 @@ export interface paths {
                         "application/json": components["schemas"]["NetInterface"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         trace?: never;
@@ -2890,6 +2971,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnsSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -2972,6 +3056,8 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3018,6 +3104,8 @@ export interface paths {
                         "application/json": components["schemas"]["LookupResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
             };
         };
@@ -3081,6 +3169,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnsView"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3124,6 +3215,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnsView"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3146,6 +3240,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -3207,6 +3302,9 @@ export interface paths {
                         "application/json": components["schemas"]["Zone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3268,6 +3366,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -3300,6 +3399,9 @@ export interface paths {
                         "application/json": components["schemas"]["Zone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         trace?: never;
@@ -3391,6 +3493,9 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3459,6 +3564,9 @@ export interface paths {
                         "application/json": components["schemas"]["Record"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3504,6 +3612,9 @@ export interface paths {
                         "application/json": components["schemas"]["Record"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3527,6 +3638,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -3575,6 +3687,9 @@ export interface paths {
                         "application/json": components["schemas"]["Zone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3638,6 +3753,9 @@ export interface paths {
                         "application/json": components["schemas"]["SecondaryZone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3703,6 +3821,9 @@ export interface paths {
                         "application/json": components["schemas"]["SecondaryZone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3725,6 +3846,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -3888,7 +4010,10 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3932,6 +4057,9 @@ export interface paths {
                         "application/json": components["schemas"]["TsigKey"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3954,6 +4082,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4015,6 +4144,9 @@ export interface paths {
                         "application/json": components["schemas"]["Forwarder"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4055,6 +4187,8 @@ export interface paths {
                         "application/json": components["schemas"]["ForwarderTest"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4098,6 +4232,9 @@ export interface paths {
                         "application/json": components["schemas"]["Forwarder"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -4120,6 +4257,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4223,6 +4361,9 @@ export interface paths {
                         "application/json": components["schemas"]["Vlan"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4266,6 +4407,9 @@ export interface paths {
                         "application/json": components["schemas"]["Vlan"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -4288,6 +4432,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4385,6 +4530,9 @@ export interface paths {
                         "application/json": components["schemas"]["Scope"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4450,6 +4598,9 @@ export interface paths {
                         "application/json": components["schemas"]["Scope"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -4472,6 +4623,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4579,6 +4731,9 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4627,6 +4782,9 @@ export interface paths {
                         "application/json": components["schemas"]["ReservationImportResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4673,6 +4831,9 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -4695,6 +4856,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4826,6 +4988,7 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation"];
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4885,6 +5048,8 @@ export interface paths {
                         "application/json": components["schemas"]["DHCP6View"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -4949,6 +5114,8 @@ export interface paths {
                         "application/json": components["schemas"]["Scope6"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5016,7 +5183,9 @@ export interface paths {
                         "application/json": components["schemas"]["Scope6"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5041,6 +5210,7 @@ export interface paths {
                     content?: never;
                 };
                 404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -5105,6 +5275,7 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation6"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
@@ -5150,6 +5321,7 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation6"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 404: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
@@ -5176,6 +5348,7 @@ export interface paths {
                     content?: never;
                 };
                 404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -5501,6 +5674,8 @@ export interface paths {
                         "application/json": components["schemas"]["DeviceLabel"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5580,6 +5755,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 404: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
                 502: components["responses"]["Problem"];
@@ -5627,6 +5803,9 @@ export interface paths {
                         "application/json": components["schemas"]["ImportReport"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -5714,6 +5893,7 @@ export interface paths {
             };
             responses: {
                 200: components["responses"]["Restarting"];
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5740,6 +5920,7 @@ export interface paths {
                         "application/json": components["schemas"]["ClusterCredentials"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5850,6 +6031,9 @@ export interface paths {
                         "application/json": components["schemas"]["ClusterSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6208,6 +6392,9 @@ export interface paths {
                         "application/json": components["schemas"]["Modules"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6304,6 +6491,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockingSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6347,6 +6537,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockingStatus"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6441,6 +6634,8 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6503,6 +6698,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockList"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6546,6 +6744,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockList"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6568,6 +6769,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -6637,6 +6839,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockRule"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6676,6 +6881,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -6737,6 +6943,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockPolicy"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6819,6 +7028,9 @@ export interface paths {
                         "application/json": components["schemas"]["ServiceSet"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6863,6 +7075,9 @@ export interface paths {
                         "application/json": components["schemas"]["ServiceRule"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6906,6 +7121,9 @@ export interface paths {
                         "application/json": components["schemas"]["ServiceRule"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6928,6 +7146,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -6970,6 +7189,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockPolicy"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6992,6 +7214,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -7125,6 +7348,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnssecZone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7165,6 +7391,7 @@ export interface paths {
                         "application/json": components["schemas"]["DnssecZone"];
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7212,6 +7439,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnssecZone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7252,6 +7482,7 @@ export interface paths {
                         "application/json": components["schemas"]["DnssecZone"];
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7581,6 +7812,9 @@ export interface paths {
                         "application/json": components["schemas"]["LogSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -7696,6 +7930,8 @@ export interface paths {
                         "application/yaml": string;
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7758,6 +7994,9 @@ export interface paths {
                         "application/json": components["schemas"]["RestoreResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7824,6 +8063,9 @@ export interface paths {
                         "application/json": components["schemas"]["BackupDestination"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7870,6 +8112,9 @@ export interface paths {
                         "application/json": components["schemas"]["BackupDestination"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -7892,6 +8137,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -7946,6 +8192,8 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7987,6 +8235,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -9114,11 +9363,11 @@ export interface components {
             /** @description Empty = global forwarder; otherwise conditional for this domain and its sub-domains */
             domain?: string;
             protocol: components["schemas"]["ForwarderProtocol"];
-            /** @description IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address) */
+            /** @description IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address). A link-local address needs its interface: fe80::1%eth0 */
             address?: string;
-            /** @description Default 53 (udp/tcp), 853 (dot), 443 (doh) */
+            /** @description Default 53 (udp/tcp), 853 (dot), the port of the URL or 443 (doh) */
             port?: number;
-            /** @description Name checked in the certificate (dot), e.g. dns.quad9.net */
+            /** @description Name checked in the certificate (dot, doh), e.g. dns.quad9.net. Default for doh: the host of the URL */
             tlsServerName?: string;
             /** @default true */
             tlsVerify?: boolean;
