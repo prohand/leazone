@@ -2,12 +2,16 @@ package dnssrv
 
 import (
 	"context"
+	"crypto/x509"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -263,5 +267,189 @@ func TestConditionalForwarderEscapedDot(t *testing.T) {
 	f := buildForwarders([]*dnsconf.Forwarder{fwd("c", "corp.lan", "udp", "127.0.0.1", 53)}, nil, nil)
 	if len(f.pickConditional("a.CORP.lan.")) != 1 || len(f.pickConditional(`a\.corp.lan.`)) != 0 {
 		t.Fatal("conditional forwarder chosen on a part of a label")
+	}
+}
+
+// relay passes TCP connections on to a server. After freeze, those open stay
+// open but nothing goes through them any more, as when a router forgets them;
+// new ones work.
+type relay struct {
+	port   int
+	conns  atomic.Int32
+	mu     sync.Mutex
+	frozen chan struct{}
+}
+
+func newRelay(t *testing.T, to string) *relay {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &relay{port: ln.Addr().(*net.TCPAddr).Port, frozen: make(chan struct{})}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			up, err := net.Dial("tcp", to)
+			if err != nil {
+				c.Close()
+				continue
+			}
+			r.conns.Add(1)
+			r.mu.Lock()
+			frozen := r.frozen
+			r.mu.Unlock()
+			pass := func(dst, src net.Conn) {
+				defer dst.Close()
+				b := make([]byte, 32<<10)
+				for {
+					n, err := src.Read(b)
+					if err != nil {
+						return
+					}
+					select {
+					case <-frozen:
+						continue // lost
+					default:
+					}
+					if _, err := dst.Write(b[:n]); err != nil {
+						return
+					}
+				}
+			}
+			go pass(up, c)
+			go pass(c, up)
+		}
+	}()
+	return r
+}
+
+func (r *relay) freeze() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	close(r.frozen)
+	r.frozen = make(chan struct{})
+}
+
+// dohServer answers every name after delay(name).
+func dohServer(t *testing.T, http2 bool, delay func(name string) time.Duration) (addr string, pool *x509.CertPool) {
+	t.Helper()
+	conf, pool := tlsPair(t)
+	doh := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := new(dns.Msg)
+		if q.Unpack(body) != nil {
+			http.Error(w, "bad", 400)
+			return
+		}
+		select {
+		case <-time.After(delay(q.Question[0].Name)):
+		case <-r.Context().Done():
+			return
+		}
+		m := new(dns.Msg).SetReply(q)
+		m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: net.ParseIP("10.0.0.9")}}
+		out, _ := m.Pack()
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(out)
+	}))
+	doh.TLS, doh.EnableHTTP2 = conf, http2
+	doh.StartTLS()
+	t.Cleanup(doh.Close)
+	return doh.Listener.Addr().String(), pool
+}
+
+func dohEngine(pool *x509.CertPool, port int) *Engine {
+	e := New(quiet, 0)
+	e.SetRootCAs(pool)
+	f := fwd("f1", "", "doh", "127.0.0.1", port)
+	f.DoHURL = "https://example.com:" + strconv.Itoa(port) + "/dns-query"
+	e.Load(nil, nil, []*dnsconf.Forwarder{f}, dnsconf.DefaultSettings())
+	return e
+}
+
+// A DoH connection that goes silent is given up in a few seconds, however many
+// queries keep it busy.
+func TestDoHSilentConnection(t *testing.T) {
+	for _, http2 := range []bool{true, false} {
+		t.Run(fmt.Sprintf("http2=%v", http2), func(t *testing.T) {
+			t.Parallel()
+			addr, pool := dohServer(t, http2, func(string) time.Duration { return 20 * time.Millisecond })
+			r := newRelay(t, addr)
+			e := dohEngine(pool, r.port)
+			round := func(name string) (failed int32) {
+				var n atomic.Int32
+				var wg sync.WaitGroup
+				for c := range 4 {
+					wg.Go(func() {
+						if ask(t, e, fmt.Sprintf("%s-%d.example", name, c), dns.TypeA, "192.168.1.2").Rcode != dns.RcodeSuccess {
+							n.Add(1)
+						}
+					})
+				}
+				wg.Wait()
+				return n.Load()
+			}
+			if n := round("before"); n != 0 {
+				t.Fatalf("%d queries failed", n)
+			}
+			r.freeze()
+			start := time.Now()
+			// Staggered, so that the connection is never idle.
+			var back atomic.Bool
+			var wg sync.WaitGroup
+			for c := range 5 {
+				wg.Go(func() {
+					time.Sleep(time.Duration(c) * tryTimeout / 5)
+					for i := 0; !back.Load() && time.Since(start) < 15*time.Second; i++ {
+						if ask(t, e, fmt.Sprintf("after-%d-%d.example", c, i), dns.TypeA, "192.168.1.2").Rcode == dns.RcodeSuccess {
+							back.Store(true)
+						}
+					}
+				})
+			}
+			wg.Wait()
+			if d := time.Since(start); !back.Load() || d > dohPingAfter+dohPingWait+2*tryTimeout {
+				t.Fatalf("answers again: %v, after %v", back.Load(), d)
+			}
+			if n := round("later"); n != 0 {
+				t.Fatalf("%d queries failed once back", n)
+			}
+		})
+	}
+}
+
+// A slow DoH server is not taken for a dead connection, and a name it never
+// answers does not disturb the others.
+func TestDoHSlowServerKept(t *testing.T) {
+	t.Parallel()
+	addr, pool := dohServer(t, true, func(name string) time.Duration {
+		if strings.HasPrefix(name, "never") {
+			return time.Hour
+		}
+		return tryTimeout * 3 / 5
+	})
+	r := newRelay(t, addr)
+	e := dohEngine(pool, r.port)
+	var wg sync.WaitGroup
+	start := time.Now()
+	for c := range 4 {
+		wg.Go(func() {
+			time.Sleep(time.Duration(c) * 300 * time.Millisecond)
+			for i := 0; time.Since(start) < dohPingAfter+dohPingWait; i++ {
+				m := ask(t, e, fmt.Sprintf("%s-%d-%d.example", []string{"slow", "slow", "slow", "never"}[c], c, i), dns.TypeA, "192.168.1.2")
+				if ok := m.Rcode == dns.RcodeSuccess; ok != (c < 3) {
+					t.Errorf("client %d, query %d: %s", c, i, dns.RcodeToString[m.Rcode])
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if n := r.conns.Load(); n != 1 {
+		t.Errorf("%d connections", n)
 	}
 }
