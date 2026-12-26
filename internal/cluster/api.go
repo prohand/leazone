@@ -102,6 +102,7 @@ func (n *Node) AfterWrite(ctx context.Context) {
 		}
 	}
 	if n.witnessM == "container" {
+		lastEpoch, seq = n.durable(ctx)
 		resp, err := n.witnessCall(ctx, "renew", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName, Epoch: epoch,
 			Seq: seq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
 		if err == nil && resp.Granted {

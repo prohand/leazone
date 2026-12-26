@@ -112,11 +112,15 @@ func (m *Manager) Up() error {
 
 // Ensure puts the VIP back when it is missing: removed from outside (network
 // service restarted, VLAN created again) or not added by Up (interface not
-// ready). It does nothing after Down, so it can be called at any time.
+// ready). After Down, it removes the VIP that could not be removed, so it can
+// be called at any time.
 func (m *Manager) Ensure() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.want {
+		if m.up {
+			return m.remove()
+		}
 		return nil
 	}
 	if m.up {
@@ -177,6 +181,11 @@ func (m *Manager) announce(send func() error, pause time.Duration) {
 func (m *Manager) Down() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.remove()
+}
+
+// remove is Down (m.mu held). When the kernel refuses, m.up stays true.
+func (m *Manager) remove() error {
 	was := m.up
 	m.want, m.up = false, false
 	link, err := netlink.LinkByName(m.Interface)

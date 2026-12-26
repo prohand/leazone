@@ -139,6 +139,17 @@ func TestEnsure(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("after Down", false)
+	// The kernel refused to remove it: tried again.
+	if err := m.Up(); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.want = false
+	m.mu.Unlock()
+	if err := m.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	check("not removed by Down", false)
 }
 
 // The gratuitous ARP stop as soon as the VIP is released: the next ones

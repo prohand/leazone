@@ -1001,8 +1001,10 @@ un seul nœud.
 | Le primaire ne répond plus (3 heartbeats manqués, 3 s par défaut) | Le secondaire demande le rôle au témoin ; le témoin l'accorde quand le bail du primaire a expiré (6 s) et si le secondaire a **toutes** les modifications validées. Il prend l'IP virtuelle (ARP gratuit) et sert tous les clients DHCP |
 | Le lien entre les deux nœuds est coupé, les deux voient le témoin | Le primaire garde son bail, le secondaire ne peut pas le prendre : **jamais deux primaires** |
 | Le primaire perd tout le réseau | Il redevient secondaire de lui-même (plus de quorum) avant que le témoin ne donne le rôle à l'autre |
+| Le primaire est figé (disque ou base de données qui ne répond plus) | Il rend son rôle et l'IP virtuelle de lui-même avant que l'autre nœud ne le prenne, puis revient quand la base répond de nouveau |
+| Coupure de courant sur les deux nœuds | Les deux reviennent et l'un d'eux reprend le rôle : le témoin ne connaît que les modifications déjà écrites sur le disque |
 | Le témoin ne répond plus, ou ne peut plus écrire (disque plein ou en lecture seule) | Le primaire garde son rôle tant que l'autre nœud répond, avec une alerte et la raison sur la page Cluster. Réparez le témoin : d'ici là, si un nœud tombe, l'autre ne peut pas être primaire |
-| L'ancien primaire revient | Toujours **secondaire d'abord**, resynchronisation, puis retour à son rôle (auto après 5 min par défaut, ou bouton *Rebasculer*) |
+| L'ancien primaire revient | Toujours **secondaire d'abord**, resynchronisation, puis retour à son rôle (auto après 5 min par défaut, ou bouton *Rebasculer*). S'il ne joint pas le témoin, il reste secondaire : ouvrez le TCP 7443 vers le témoin |
 | Modification faite sur un primaire juste avant qu'il soit coupé, jamais transmise | Rien n'est perdu en silence : elle apparaît dans *Cluster > Conflits*, avec *Réappliquer* / *Ignorer* |
 
 Mesuré dans les tests Docker : promotion du secondaire **4 s** après l'arrêt du primaire, DNS de nouveau servi
@@ -1044,10 +1046,15 @@ Pas avant : un témoin en 1.8.0 refuse la nouvelle clé, et un témoin qui l'a r
 retour à cette version : remettez alors l'ancienne clé, la partie avant le point).
 
 **Nouveau cluster, même témoin** : refaites l'étape 3 avec la nouvelle clé. Le témoin voit que la clé est celle d'un autre
-cluster et repart de zéro. Avec la **même** clé mais des nœuds réinstallés sur une base vide ou plus ancienne, il refuse le rôle
-(« ce nœud n'a pas toutes les modifications validées ») : effacez alors sa mémoire, puis relancez-le. Faites de même si
-vous changez de cluster en même temps que vous mettez à jour un témoin en 1.9.0 ou avant : sa mémoire ne dit pas encore à quel
-cluster elle correspond.
+cluster et repart de zéro.
+
+**Si les deux nœuds affichent** « ce nœud n'a pas toutes les modifications validées », effacez la mémoire du témoin, puis
+relancez-le. Cela arrive :
+
+- avec la **même** clé, mais des nœuds réinstallés sur une base vide ou plus ancienne ;
+- après une coupure de courant sur les deux nœuds, en version 1.9.1 ou avant ;
+- avec un témoin en 1.9.0 ou avant, mis à jour et donné à un autre cluster en même temps : sa mémoire ne dit pas encore à quel
+  cluster elle correspond.
 
 ```bash
 docker compose -f compose/witness.yml down -v

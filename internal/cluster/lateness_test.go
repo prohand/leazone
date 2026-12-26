@@ -1,0 +1,215 @@
+package cluster
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/prohand/leazone/internal/cluster/proto"
+)
+
+// The preferred node is back and sees the other node, but not the witness: it
+// could not confirm the role, so it does not get it until it can.
+func TestFailbackNeedsTheWitnessOfTheTarget(t *testing.T) {
+	defer func(d time.Duration) { failbackRetry = d }(failbackRetry)
+	failbackRetry = time.Second
+	h := newHarness(t)
+	n1, n2 := h.add("node1", "primary"), h.add("node2", "secondary")
+	h.start(n1, "primary")
+	h.start(n2, "secondary")
+	defer func() { h.stop(n1); h.stop(n2) }()
+	h.waitRole(n1, proto.RolePrimary, 10*time.Second)
+	h.waitRole(n2, proto.RoleSecondary, 10*time.Second)
+	h.waitSame(n1, n2, 10*time.Second)
+	h.stop(n1)
+	h.waitRole(n2, proto.RolePrimary, 15*time.Second)
+	h.start(n1, "primary")
+	cut(n1, h.witnessHost(), true)
+	h.waitRole(n1, proto.RoleSecondary, 10*time.Second)
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if !n2.node.IsPrimary() {
+			t.Fatal("role given to a node that cannot confirm it")
+		}
+	}
+	cut(n1, h.witnessHost(), false)
+	h.waitRole(n1, proto.RolePrimary, 15*time.Second)
+}
+
+// A target of an older version does not know the question: as before. When it
+// did not take the role, the next automatic try is much later.
+func TestFailbackToAnOlderNode(t *testing.T) {
+	n := idleNode(t, nil)
+	ctx := context.Background()
+	if err := n.becomePrimary(ctx, 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	_, seq := n.position(ctx)
+	n.mu.Lock()
+	p := n.peers[testPeer]
+	p.nodeID, p.lastIn, p.acked, p.compat = "id-a", time.Now(), seq, compatibility{ok: true, config: true}
+	p.status = proto.NodeStatus{NodeID: "id-a", Name: "node1", Role: proto.RoleSecondary, Preferred: "primary"}
+	n.mu.Unlock()
+	n.wclient.Transport = rtFunc(func(*http.Request) (*http.Response, error) {
+		return jsonResp(proto.LeaseResponse{Granted: true, Epoch: 2, PrimaryID: "id-a"}), nil
+	})
+	var asked []string
+	n.client.Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.Path)
+		resp := jsonResp(nil)
+		resp.StatusCode = http.StatusNotFound
+		if r.URL.Path == "/cluster/v1/handoff" {
+			resp.StatusCode = http.StatusServiceUnavailable
+		}
+		return resp, nil
+	})
+	if err := n.failback(ctx, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || n.IsPrimary() || time.Until(n.failbackAfter) < failbackLostRetry-time.Minute {
+		t.Fatalf("asked %v, primary %v, next try in %v", asked, n.IsPrimary(), time.Until(n.failbackAfter))
+	}
+}
+
+// The database of the primary answers no read for a while (one long write, the
+// other connections wait for it): the role is given up before the other node
+// takes it.
+func TestNoTwoPrimariesWhenTheDatabaseIsBusy(t *testing.T) {
+	for _, witness := range []string{"container", "ping"} {
+		t.Run(witness, func(t *testing.T) {
+			h := newHarness(t)
+			n1, n2 := h.add("node1", "primary"), h.add("node2", "secondary")
+			if witness == "ping" {
+				var p1, p2 switchPing
+				p1.up.Store(true)
+				p2.up.Store(true)
+				startPing(h, n1, n2, &p1, &p2)
+			} else {
+				h.start(n1, "primary")
+				h.start(n2, "secondary")
+			}
+			defer func() { h.stop(n1); h.stop(n2) }()
+			h.waitRole(n1, proto.RolePrimary, 10*time.Second)
+			h.waitRole(n2, proto.RoleSecondary, 10*time.Second)
+			h.waitSame(n1, n2, 10*time.Second)
+			tx, err := n1.db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{}, 3)
+			for range 3 {
+				go func() {
+					n1.db.Exec(`UPDATE meta SET value = value WHERE key = 'x'`)
+					done <- struct{}{}
+				}()
+			}
+			took := false
+			for end := time.Now().Add(8 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+				if primaries(n1, n2) == 2 {
+					tx.Rollback()
+					t.Fatal("two primaries")
+				}
+				took = took || n2.node.IsPrimary()
+			}
+			tx.Rollback()
+			for range 3 {
+				<-done
+			}
+			if !took {
+				t.Fatal("the other node did not take the role")
+			}
+			// The database answers again: one primary, and node1 journals only as one.
+			h.waitSame(n1, n2, 20*time.Second)
+			for end := time.Now().Add(15 * time.Second); primaries(n1, n2) != 1; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(end) { // none for a moment, when the role goes back to node1
+					t.Fatalf("%d primaries", primaries(n1, n2))
+				}
+			}
+		})
+	}
+}
+
+// The witness never forgets a position: it only gets those that are on the
+// disk of the node.
+func TestWitnessGetsOnlyWhatIsOnTheDisk(t *testing.T) {
+	n := idleNode(t, nil)
+	ctx := context.Background()
+	if err := n.becomePrimary(ctx, 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	syncs := 0
+	var fails error
+	real := n.syncDB
+	n.syncDB = func() error { syncs++; return errors.Join(fails, real()) }
+	epoch, seq := n.durable(ctx)
+	if e, s := n.position(ctx); epoch != e || seq != s || epoch != 1 || syncs != 1 {
+		t.Fatalf("%d/%d after %d syncs, want %d/%d", epoch, seq, syncs, e, s)
+	}
+	if n.durable(ctx); syncs != 1 {
+		t.Fatal("synced again without a change")
+	}
+	fails = errors.New("test: disk error")
+	if _, err := n.d.DB.Exec(`INSERT INTO vlans(id, vlan_id, name, created_at, updated_at) VALUES ('v', 7, 'v', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, s := n.durable(ctx); s != seq {
+		t.Fatalf("change %d given to the witness before it is on the disk", s)
+	}
+	fails = nil
+	if _, s := n.durable(ctx); s != seq+1 {
+		t.Fatalf("position %d, want %d", s, seq+1)
+	}
+}
+
+// The lease setting is raised just before a cut: the lease already granted does
+// not get longer.
+func TestRaisedLeaseCountsFromTheNextRenewal(t *testing.T) {
+	n := idleNode(t, nil)
+	ctx := context.Background()
+	away := false
+	n.wclient.Transport = rtFunc(func(*http.Request) (*http.Response, error) {
+		if away {
+			return nil, errors.New("test: no witness")
+		}
+		return jsonResp(proto.LeaseResponse{Granted: true, Epoch: 1, PrimaryID: "id-b"}), nil
+	})
+	if err := n.becomePrimary(ctx, 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	n.asPrimary(ctx)
+	granted := n.leaseDur()
+	st := n.Settings()
+	st.LeaseMs = 60000
+	if err := n.SetSettings(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	away = true
+	n.asPrimary(ctx)
+	if !n.IsPrimary() {
+		t.Fatal("role given up while the lease is valid")
+	}
+	n.mu.Lock()
+	n.witness.lastOK = time.Now().Add(-granted)
+	n.mu.Unlock()
+	if n.overdue() == "" {
+		t.Error("not seen as late")
+	}
+	if n.asPrimary(ctx); n.IsPrimary() {
+		t.Fatal("still primary after the end of the lease")
+	}
+}
+
+// A handoff made this node primary after the round of decisions read its role:
+// the round does not undo it.
+func TestHandoffDuringADecision(t *testing.T) {
+	n := idleNode(t, nil)
+	ctx := context.Background()
+	followerOf(n)
+	if err := n.becomePrimary(ctx, 2, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if n.asFollower(ctx); !n.IsPrimary() {
+		t.Fatalf("role lost: %s", n.Health().Role)
+	}
+}

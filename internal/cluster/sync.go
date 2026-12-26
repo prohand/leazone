@@ -181,6 +181,7 @@ func (n *Node) serve(ctx context.Context) error {
 	j("POST /cluster/v1/leases6", n.hLeases6)
 	j("GET /cluster/v1/leases6", n.hAllLeases6)
 	j("POST /cluster/v1/handoff", n.hHandoff)
+	j("GET /cluster/v1/witness", n.hWitness)
 	j("POST /cluster/v1/reapply", n.hReapply)
 	j("POST /cluster/v1/reapply-batch", n.hReapplyBatch)
 	j("GET /cluster/v1/stats", n.hStats)
@@ -240,6 +241,11 @@ func (n *Node) hHeartbeat(r *http.Request) (any, int) {
 		return errIdentity, http.StatusForbidden
 	}
 	self := n.selfStatus(r.Context())
+	if r.Context().Err() != nil {
+		// Too late (database that does not answer): for the peer, this node
+		// is down, so it must not count it for the quorum.
+		return self, http.StatusServiceUnavailable
+	}
 	n.mu.Lock()
 	p := n.peers[st.Addr]
 	if p == nil {
@@ -797,6 +803,20 @@ func (n *Node) stateExchange(ctx context.Context, p *peer) error {
 
 // ---- planned switchover ----
 
+// hWitness tells the primary whether the witness answers this node (see
+// reachesWitness).
+func (n *Node) hWitness(r *http.Request) (any, int) {
+	if n.witnessM != "container" {
+		return proto.WitnessCheck{Error: "aucun témoin réglé"}, http.StatusOK
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), n.interval())
+	defer cancel()
+	if _, err := n.doWith(ctx, n.wclient, maxWitness, http.MethodGet, n.d.Config.Witness+"/witness/v1/state", nil, nil); err != nil {
+		return proto.WitnessCheck{Error: err.Error()}, http.StatusOK
+	}
+	return proto.WitnessCheck{OK: true}, http.StatusOK
+}
+
 func (n *Node) hHandoff(r *http.Request) (any, int) {
 	var h proto.Handoff
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&h); err != nil {
@@ -805,7 +825,7 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 	if !callerIs(r, h.FromID) {
 		return errIdentity, http.StatusForbidden
 	}
-	lastEpoch, seq := n.position(r.Context())
+	lastEpoch, seq := n.durable(r.Context())
 	if seq != h.Seq {
 		return map[string]string{"error": "pas à jour"}, http.StatusConflict
 	}
@@ -821,9 +841,9 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 		// The witness must have given us the role (lease transferred by the
 		// old primary, epoch h.Epoch): renewing it proves it. Otherwise the
 		// message is refused and the normal election decides.
-		sent := time.Now()
+		sent, ms := time.Now(), int64(n.Settings().LeaseMs)
 		resp, err := n.witnessCall(r.Context(), "renew", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,
-			Epoch: h.Epoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
+			Epoch: h.Epoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: ms})
 		if err != nil {
 			return map[string]string{"error": "le témoin ne confirme pas le rôle : " + err.Error()}, http.StatusServiceUnavailable
 		}
@@ -831,7 +851,7 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 			return map[string]string{"error": "le témoin n'a pas donné le rôle à ce nœud : " + resp.Reason}, http.StatusConflict
 		}
 		n.mu.Lock()
-		n.witness.lastOK, n.witness.reachable, n.witness.lastErr = sent, true, ""
+		n.leaseGranted(sent, ms)
 		n.mu.Unlock()
 	}
 	if err := n.becomePrimary(context.WithoutCancel(r.Context()), h.Epoch, "retour du primaire d'origine"); err != nil {

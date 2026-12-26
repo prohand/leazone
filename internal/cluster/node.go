@@ -209,6 +209,14 @@ type Node struct {
 	// recordingOn: turning journaling off failed when the node lost the
 	// primary role (retried by asFollower).
 	recordingOn bool
+	// synced is the last position known to be on the disk (see durable), and
+	// syncDB what puts it there.
+	synced position
+	syncDB func() error
+	// round is when the current round of decide started, zero between two.
+	round time.Time
+	// failbackAfter: no automatic failback before (the last one could not work).
+	failbackAfter time.Time
 	// heardRound: a first heartbeat round has completed, so the node knows
 	// whether its peers are up (and which ones still need a full exchange).
 	heardRound bool
@@ -217,11 +225,15 @@ type Node struct {
 type witnessState struct {
 	reachable bool
 	lastOK    time.Time // last successful renew (we sent it at this time)
+	lease     int64     // duration asked for then, in ms: the setting may change since
 	lastErr   string
 	refusal   string // it answers, but does not extend our lease (see witnessCall)
 	state     proto.WitnessState
 	protected *bool // proto.LeaseResponse.Protected; nil: no answer yet
 }
+
+// position is a place in the history of the configuration.
+type position struct{ epoch, seq uint64 }
 
 // New prepares a node; Start runs it.
 func New(d Deps) (*Node, error) {
@@ -252,6 +264,7 @@ func New(d Deps) (*Node, error) {
 	wtls.Certificates = append(wtls.Certificates, wcert)
 	n := &Node{d: d, ca: ca, cert: cert, kek: keys.KEK(), started: time.Now(), role: proto.RoleJoining, peers: map[string]*peer{},
 		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1), shipSem6: make(chan struct{}, 1)}
+	n.syncDB = d.DB.SyncWAL
 	def := DefaultSettings()
 	n.settings.Store(&def)
 	n.client = &http.Client{Transport: &http.Transport{DialTLSContext: ca.Dialer(cert, pki.AnyNode), Proxy: nil,
@@ -369,6 +382,21 @@ func (n *Node) leaseDur() time.Duration {
 	return time.Duration(n.Settings().LeaseMs) * time.Millisecond
 }
 
+// leaseGranted notes the lease that the witness granted to a request sent at
+// sent (n.mu held).
+func (n *Node) leaseGranted(sent time.Time, ms int64) {
+	n.witness.lastOK, n.witness.lease, n.witness.reachable, n.witness.lastErr = sent, ms, true, ""
+}
+
+// leaseHeld is the duration of the lease this node holds: the one asked for,
+// a longer setting only counts from the next renewal (n.mu held).
+func (n *Node) leaseHeld() time.Duration {
+	if n.witness.lease == 0 {
+		return n.leaseDur()
+	}
+	return time.Duration(n.witness.lease) * time.Millisecond
+}
+
 // Start opens the cluster port and runs the loops until ctx is done.
 func (n *Node) Start(ctx context.Context) error {
 	// Until elected, a node never journals local config writes.
@@ -392,6 +420,7 @@ func (n *Node) Start(ctx context.Context) error {
 	n.applyDHCPPolicy()
 	go n.loop(ctx, n.heartbeats)
 	go n.loop(ctx, n.decide)
+	go n.watch(ctx)
 	go n.follow(ctx)
 	go n.shipLoop(ctx)
 	n.log().Info("cluster node started", "node", n.d.Config.NodeName, "addr", n.d.Config.ClusterAddr,
@@ -415,6 +444,28 @@ func (n *Node) loop(ctx context.Context, fn func(context.Context)) {
 func (n *Node) position(ctx context.Context) (uint64, uint64) {
 	e, s, _ := n.d.Repl.Position(ctx)
 	return e, s
+}
+
+// durable is position for the witness, which never forgets it: only what a
+// power cut cannot take back. Else, both nodes back without their last change
+// would be refused the primary role for ever.
+func (n *Node) durable(ctx context.Context) (epoch, seq uint64) {
+	var p position
+	p.epoch, p.seq = n.position(ctx)
+	n.mu.Lock()
+	known := n.synced
+	n.mu.Unlock()
+	if p == known {
+		return p.epoch, p.seq
+	}
+	if err := n.syncDB(); err != nil {
+		n.log().Error("last configuration changes not on the disk yet", "err", err)
+		return known.epoch, known.seq
+	}
+	n.mu.Lock()
+	n.synced = p
+	n.mu.Unlock()
+	return p.epoch, p.seq
 }
 
 func (n *Node) selfStatus(ctx context.Context) proto.NodeStatus {
@@ -680,17 +731,83 @@ func (n *Node) leaseMargin() time.Duration { return 3 * n.interval() }
 // it steps aside: before the other node takes the role (see asFollower).
 func (n *Node) isolatedAfter() time.Duration { return n.deadAfter() + 2*n.interval() }
 
+// watch takes the role away from this node in time when the rounds of decide
+// are late: they read the database, which may not answer for a while (long
+// write, disk that hangs), and the other node takes the role meanwhile.
+// Nothing here waits for the database before the role and the virtual IP are
+// given up.
+func (n *Node) watch(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(n.interval() / 2):
+		}
+		if reason := n.overdue(); reason != "" {
+			n.drop(proto.RoleIsolated)
+			n.log().Warn("this node is no longer primary", "reason", reason)
+			if n.d.Audit != nil {
+				n.d.Audit(ctx, "cluster.stepdown", n.d.Config.NodeName, map[string]any{"reason": reason})
+			}
+		}
+	}
+}
+
+// overdue tells why this primary may no longer be the only one, "" if it is.
+func (n *Node) overdue() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.role != proto.RolePrimary {
+		return ""
+	}
+	switch n.witnessM {
+	case "container":
+		// asPrimary gives up earlier (leaseMargin): it is late.
+		if n.anyCompatiblePeer() == nil && time.Since(n.witness.lastOK) > n.leaseHeld()-n.interval() {
+			return "plus de quorum (ce nœud est trop lent pour renouveler son rôle à temps)"
+		}
+	case "ping":
+		// Only a node that was there before can have taken the role.
+		if n.round.IsZero() {
+			return ""
+		}
+		if late := time.Since(n.round); late > n.isolatedAfter() && !n.peerSeenWithin(n.deadAfter()) && n.peerSeenWithin(late+n.deadAfter()) {
+			return "ce nœud est trop lent (base de données bloquée) : l'autre nœud a pu prendre le rôle"
+		}
+	}
+	return ""
+}
+
+// drop gives up the primary role and the virtual IP at once. The journaling is
+// stopped by the next round (see asFollower).
+func (n *Node) drop(to proto.Role) {
+	n.mu.Lock()
+	n.role, n.partnerDown, n.lastPrimary, n.recordingOn = to, false, time.Now(), true
+	n.mu.Unlock()
+	// No new config write passes Writable from here on.
+	n.applyDHCPPolicy()
+	if n.d.VIP != nil {
+		_ = n.d.VIP.Down()
+	}
+}
+
 func (n *Node) decide(ctx context.Context) {
 	n.mu.Lock()
 	role := n.role
+	n.round = time.Now()
 	n.mu.Unlock()
+	defer func() {
+		n.mu.Lock()
+		n.round = time.Time{}
+		n.mu.Unlock()
+	}()
 	if role == proto.RolePrimary {
 		n.asPrimary(ctx)
-		if n.d.VIP != nil {
-			_ = n.d.VIP.Ensure() // does nothing if asPrimary gave up the role
-		}
 	} else {
 		n.asFollower(ctx)
+	}
+	if n.d.VIP != nil {
+		_ = n.d.VIP.Ensure() // there or not there, as last asked
 	}
 	n.applyDHCPPolicy()
 }
@@ -709,10 +826,10 @@ func (n *Node) asFollower(ctx context.Context) {
 		}
 		n.writeMu.Unlock()
 	}
-	lastEpoch, mySeq := n.position(ctx)
+	lastEpoch, mySeq := n.durable(ctx)
 	known, _ := n.d.Repl.MaxEpoch(ctx)
 	n.mu.Lock()
-	if n.handingOff {
+	if n.handingOff || n.role == proto.RolePrimary { // given by a handoff since decide read it
 		n.mu.Unlock()
 		return
 	}
@@ -799,9 +916,9 @@ func (n *Node) asFollower(ctx context.Context) {
 	}
 	switch n.witnessM {
 	case "container":
-		sent := time.Now()
+		sent, ms := time.Now(), int64(n.Settings().LeaseMs)
 		resp, err := n.witnessCall(ctx, "acquire", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,
-			Epoch: myEpoch, Seq: mySeq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
+			Epoch: myEpoch, Seq: mySeq, LastEpoch: &lastEpoch, LeaseMs: ms})
 		if err != nil || !resp.Granted {
 			reason := "témoin injoignable"
 			if err == nil {
@@ -812,7 +929,7 @@ func (n *Node) asFollower(ctx context.Context) {
 			return
 		}
 		n.mu.Lock()
-		n.witness.lastOK, n.witness.reachable = sent, true
+		n.leaseGranted(sent, ms)
 		n.mu.Unlock()
 		_ = n.becomePrimary(ctx, resp.Epoch, n.promoteReason(peerUp))
 	case "ping":
@@ -972,6 +1089,9 @@ func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) e
 	n.log().Warn("this node is now PRIMARY", "epoch", epoch, "reason", reason)
 	if n.d.VIP != nil {
 		_ = n.d.VIP.Up()
+		if !n.IsPrimary() { // given up meanwhile (see watch)
+			_ = n.d.VIP.Down()
+		}
 	}
 	if n.d.Audit != nil {
 		n.d.Audit(ctx, "cluster.primary", n.d.Config.NodeName, map[string]any{"epoch": epoch, "reason": reason})
@@ -1020,8 +1140,12 @@ func (n *Node) stopRecording(ctx context.Context, epoch uint64) {
 }
 
 func (n *Node) asPrimary(ctx context.Context) {
-	lastEpoch, seq := n.position(ctx)
+	lastEpoch, seq := n.durable(ctx)
 	n.mu.Lock()
+	if n.role != proto.RolePrimary { // given up meanwhile (see watch)
+		n.mu.Unlock()
+		return
+	}
 	myEpoch := n.epoch
 	// A peer elected with a newer epoch wins (e.g. after a split).
 	for _, p := range n.peers {
@@ -1042,13 +1166,13 @@ func (n *Node) asPrimary(ctx context.Context) {
 	witnessOK := false
 	switch n.witnessM {
 	case "container":
-		sent := time.Now()
+		sent, ms := time.Now(), int64(n.Settings().LeaseMs)
 		resp, err := n.witnessCall(ctx, "renew", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,
-			Epoch: myEpoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
+			Epoch: myEpoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: ms})
 		n.mu.Lock()
 		switch {
 		case err == nil && resp.Granted:
-			n.witness.lastOK, n.witness.reachable, n.witness.lastErr = sent, true, ""
+			n.leaseGranted(sent, ms)
 			witnessOK = true
 		case err == nil:
 			n.witness.reachable, n.witness.lastErr = true, resp.Reason
@@ -1063,7 +1187,7 @@ func (n *Node) asPrimary(ctx context.Context) {
 			n.witness.reachable, n.witness.lastErr = false, err.Error()
 			// Keep the role while the lease we got is still valid, with a
 			// margin covering the time until the next check.
-			witnessOK = time.Since(n.witness.lastOK) < n.leaseDur()-n.leaseMargin()
+			witnessOK = time.Since(n.witness.lastOK) < n.leaseHeld()-n.leaseMargin()
 		}
 		refusal := n.witness.refusal
 		n.mu.Unlock()
@@ -1149,7 +1273,7 @@ func (n *Node) maybeFailback(ctx context.Context, mySeq uint64) {
 	s := n.Settings()
 	// The handoff refuses the config writes until the target has every
 	// change: start it only when it already does.
-	ready := s.FailbackMode == "auto" && !n.inSyncSince.IsZero() && (same || st.Seq != mySeq && target.acked >= mySeq) &&
+	ready := s.FailbackMode == "auto" && !now.Before(n.failbackAfter) && !n.inSyncSince.IsZero() && (same || st.Seq != mySeq && target.acked >= mySeq) &&
 		now.Sub(n.inSyncSince) >= time.Duration(s.FailbackDelaySec)*time.Second
 	n.mu.Unlock()
 	if ready {
@@ -1163,9 +1287,17 @@ func (n *Node) maybeFailback(ctx context.Context, mySeq uint64) {
 // Failback hands the primary role back to the preferred primary.
 func (n *Node) Failback(ctx context.Context) error { return n.failback(ctx, 10*time.Second) }
 
+// Pause before the next automatic failback: the target cannot take the role
+// now, or did not after it was given to it (some seconds without a primary).
+var (
+	failbackRetry     = time.Minute
+	failbackLostRetry = time.Hour
+)
+
 // failback waits up to wait for the writes in progress and for the target to
 // have every change.
 func (n *Node) failback(ctx context.Context, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
 	n.mu.Lock()
 	if n.role != proto.RolePrimary {
 		n.mu.Unlock()
@@ -1183,16 +1315,29 @@ func (n *Node) failback(ctx context.Context, wait time.Duration) error {
 		n.mu.Unlock()
 		return errors.New("aucun nœud secondaire à jour et joignable")
 	}
-	n.handingOff = true
 	epoch := n.epoch
 	targetID, targetName := target.status.NodeID, target.status.Name
+	n.mu.Unlock()
+	if n.witnessM == "container" {
+		if err := n.reachesWitness(ctx, target.addr); err != nil {
+			n.mu.Lock()
+			n.failbackAfter = time.Now().Add(failbackRetry)
+			n.mu.Unlock()
+			return fmt.Errorf("%s ne peut pas prendre le rôle : %w", targetName, err)
+		}
+	}
+	n.mu.Lock()
+	if n.role != proto.RolePrimary {
+		n.mu.Unlock()
+		return errors.New("ce nœud n'est pas primaire")
+	}
+	n.handingOff = true
 	n.mu.Unlock()
 	defer func() {
 		n.mu.Lock()
 		n.handingOff = false
 		n.mu.Unlock()
 	}()
-	deadline := time.Now().Add(wait)
 	// New writes are refused (handingOff); let those in progress commit.
 	for !n.writeMu.TryLock() {
 		if time.Now().After(deadline) {
@@ -1202,7 +1347,7 @@ func (n *Node) failback(ctx context.Context, wait time.Duration) error {
 	}
 	n.writeMu.Unlock() // nothing to do under it: it waited for the writers
 	// Wait for the target to have everything.
-	lastEpoch, seq := n.position(ctx)
+	lastEpoch, seq := n.durable(ctx)
 	for {
 		n.mu.Lock()
 		acked := target.acked
@@ -1230,6 +1375,29 @@ func (n *Node) failback(ctx context.Context, wait time.Duration) error {
 	n.becomeSecondary(ctx, "rebascule vers "+targetName)
 	if err := n.post(ctx, target.addr+"/cluster/v1/handoff", proto.Handoff{FromID: n.d.NodeID, Epoch: newEpoch, Seq: seq}, nil); err != nil {
 		n.log().Warn("handoff message failed: the target will take the role by itself", "err", err)
+		n.mu.Lock()
+		n.failbackAfter = time.Now().Add(failbackLostRetry)
+		n.mu.Unlock()
+	}
+	return nil
+}
+
+// reachesWitness asks the node at addr whether the witness answers it: a node
+// that cannot confirm its role would lose it at once. An older version does
+// not know the question: nil.
+func (n *Node) reachesWitness(ctx context.Context, addr string) error {
+	cctx, cancel := context.WithTimeout(ctx, 2*n.interval())
+	defer cancel()
+	var out proto.WitnessCheck
+	err := n.do(cctx, http.MethodGet, addr+"/cluster/v1/witness", nil, &out)
+	var st *statusError
+	switch {
+	case errors.As(err, &st) && st.code == http.StatusNotFound:
+		return nil
+	case err != nil:
+		return err
+	case !out.OK:
+		return errors.New("il ne joint pas le témoin : " + clip(out.Error))
 	}
 	return nil
 }
@@ -1262,11 +1430,11 @@ func (n *Node) Promote(ctx context.Context) error {
 	if known, err := n.d.Repl.MaxEpoch(ctx); err == nil {
 		epoch = max(epoch, known)
 	}
-	lastEpoch, seq := n.position(ctx)
+	lastEpoch, seq := n.durable(ctx)
 	if n.witnessM == "container" {
-		sent := time.Now()
+		sent, ms := time.Now(), int64(n.Settings().LeaseMs)
 		resp, err := n.witnessCall(ctx, "acquire", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,
-			Epoch: epoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
+			Epoch: epoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: ms})
 		if err != nil {
 			return fmt.Errorf("témoin injoignable : %w", err)
 		}
@@ -1274,7 +1442,7 @@ func (n *Node) Promote(ctx context.Context) error {
 			return errors.New("le témoin refuse : " + resp.Reason)
 		}
 		n.mu.Lock()
-		n.witness.lastOK, n.witness.reachable = sent, true
+		n.leaseGranted(sent, ms)
 		n.mu.Unlock()
 		return n.becomePrimary(ctx, resp.Epoch, "promotion manuelle")
 	}
