@@ -359,6 +359,11 @@ type sessionResp struct {
 	ExpiresAt  time.Time `json:"expiresAt"`
 }
 
+func toSession(se *auth.Session, p *principal) sessionResp {
+	cur := p.Session != nil && se.PublicID == p.Session.PublicID
+	return sessionResp{se.PublicID, cur, se.IP, se.UserAgent, se.CreatedAt, se.LastSeenAt, se.ExpiresAt}
+}
+
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	p := current(r)
 	list, err := s.auth.ListSessions(r.Context(), p.User.ID)
@@ -368,8 +373,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]sessionResp, 0, len(list))
 	for _, se := range list {
-		cur := p.Session != nil && se.PublicID == p.Session.PublicID
-		out = append(out, sessionResp{se.PublicID, cur, se.IP, se.UserAgent, se.CreatedAt, se.LastSeenAt, se.ExpiresAt})
+		out = append(out, toSession(se, p))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
@@ -384,6 +388,21 @@ func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// revokeOtherSessions ends the sessions of the caller except this one.
+func (s *Server) revokeOtherSessions(w http.ResponseWriter, r *http.Request) {
+	p := current(r)
+	if p.Session == nil {
+		s.fail(w, r, forbidden("Action impossible avec un jeton d'API."))
+		return
+	}
+	if err := s.auth.EndOtherSessions(r.Context(), p.User.ID, p.Session.PublicID); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.record(r, "session.revoke_others", p.User.Username, audit.Success, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ---- API tokens ----
 
 type tokenResp struct {
@@ -392,13 +411,27 @@ type tokenResp struct {
 	Prefix     string     `json:"prefix"`
 	Scope      string     `json:"scope"`
 	Zones      []string   `json:"zones"` // null = every zone
+	Networks   []string   `json:"networks"`
+	Names      []string   `json:"names"`
+	Types      []string   `json:"types"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	ExpiresAt  *time.Time `json:"expiresAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
 }
 
 func toToken(t *auth.APIToken) tokenResp {
-	return tokenResp{t.ID, t.Name, t.Prefix, t.Scope, t.Zones, t.CreatedAt, t.ExpiresAt, t.LastUsedAt}
+	l := auth.TokenLimits{}
+	if t.Limits != nil {
+		l = *t.Limits
+	}
+	return tokenResp{t.ID, t.Name, t.Prefix, t.Scope, t.Zones, nonNil(l.Networks), nonNil(l.Names), nonNil(l.Types), t.CreatedAt, t.ExpiresAt, t.LastUsedAt}
+}
+
+func nonNil(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
 }
 
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
@@ -420,6 +453,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		Scope     string     `json:"scope"`
 		ExpiresAt *time.Time `json:"expiresAt"`
 		Zones     []string   `json:"zones"` // null = every zone
+		auth.TokenLimits
 	}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
@@ -430,7 +464,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	plain, t, err := s.auth.CreateZoneToken(r.Context(), current(r).User.ID, in.Name, in.Scope, in.ExpiresAt, zones)
+	plain, t, err := s.auth.CreateLimitedToken(r.Context(), current(r).User.ID, in.Name, in.Scope, in.ExpiresAt, zones, &in.TokenLimits)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -438,6 +472,9 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 	details := map[string]any{"name": t.Name, "scope": t.Scope}
 	if zones != nil {
 		details["zones"] = zones
+	}
+	if t.Limits != nil {
+		details["limits"] = t.Limits
 	}
 	s.record(r, "token.create", current(r).User.Username, audit.Success, details)
 	writeJSON(w, http.StatusCreated, map[string]any{"token": plain, "item": toToken(t)})

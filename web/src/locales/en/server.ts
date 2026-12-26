@@ -197,6 +197,8 @@ export const server: Record<string, string> = {
   "compte désactivé": "disabled account",
   "le mot de passe doit contenir au moins {0} caractères": "the password must have at least {0} characters",
   "le mot de passe est trop long": "the password is too long",
+  "mot de passe trop facile à deviner (mot courant, suite de touches ou répétition) : utilisez plusieurs mots sans rapport entre eux":
+    "password too easy to guess (common word, keys in a row or repetition): use several unrelated words",
   "le mot de passe ne doit pas être le nom d'utilisateur": "the password must not be the user name",
   "ce nom d'utilisateur existe déjà": "this user name already exists",
   "impossible : c'est le dernier administrateur actif (les comptes sans mot de passe ne comptent pas)":
@@ -221,6 +223,15 @@ export const server: Record<string, string> = {
   "entre 1 et 720 heures": "between 1 and 720 hours",
   "entre 5 et 1440 minutes": "between 5 and 1440 minutes",
   "entre 30 et 3650 jours": "between 30 and 3650 days",
+  "date invalide (format attendu : 2026-01-31T00:00:00Z)": "invalid date (expected format: 2026-01-31T00:00:00Z)",
+  "valeur attendue : success ou failure": "expected value: success or failure",
+  "{0} entrées au plus": "{0} entries at most",
+  "nom invalide : {0}": "invalid name: {0}",
+  "une limite de noms ou de types demande de choisir les zones": "a limit of names or types requires choosing the zones",
+  "Ce jeton ne permet pas de modifier un enregistrement de ce nom ou de ce type.": "This token does not allow changing a record of this name or type.",
+  "Ce jeton est limité à certains enregistrements : il ne peut pas importer une zone.": "This token is limited to some records: it cannot import a zone.",
+  "adresse non autorisée pour ce jeton": "address not allowed for this token",
+  "domaine invalide : {0}": "invalid domain: {0}",
   "réseau invalide : {0}": "invalid network: {0}",
   "les passkeys exigent un nom de domaine, pas une adresse IP": "passkeys need a domain name, not an IP address",
   "les passkeys exigent un nom de domaine, pas une adresse IP : {0}": "passkeys need a domain name, not an IP address: {0}",
@@ -764,6 +775,9 @@ export const server: Record<string, string> = {
   "libération ignorée : envoyée par une autre machine que celle du bail{0}": "release ignored: sent by another machine than the one of the lease{0}",
   "libération ignorée : l'appareil du bail répond encore à cette adresse{0}": "release ignored: the device of the lease still answers at this address{0}",
   "libération ignorée : trop de vérifications en cours{0}": "release ignored: too many checks in progress{0}",
+  "fin du bail {0} ignorée : l'appareil du bail répond encore à cette adresse{1}": "end of the lease {0} ignored: the device of the lease still answers at this address{1}",
+  "fin du bail {0} ignorée : trop de vérifications en cours{1}": "end of the lease {0} ignored: too many checks in progress{1}",
+  "la même machine a déjà la moitié des adresses de l'étendue{0}": "the same machine already has half of the addresses of the scope{0}",
   "débit trop élevé": "rate too high",
   "trop de requêtes en cours": "too many requests in progress",
 
@@ -831,7 +845,6 @@ export const server: Record<string, string> = {
   "pour une zone inverse IPv6, utilisez un préfixe multiple de 4": "for an IPv6 reverse zone, use a prefix that is a multiple of 4",
   "nom trop long ({0} caractères max)": "name too long ({0} characters at most)",
   "nom invalide : label vide": "invalid name: empty label",
-  "nom invalide : {0}": "invalid name: {0}",
   "label trop long (63 caractères max) : {0}": "label too long (63 characters at most): {0}",
   "caractère non autorisé dans {0} (lettres, chiffres, tiret, souligné)": "character not allowed in {0} (letters, digits, hyphen, underscore)",
   "caractère non autorisé dans {0} (lettres, chiffres, tiret, souligné, point, *)": "character not allowed in {0} (letters, digits, hyphen, underscore, dot, *)",
@@ -1165,11 +1178,26 @@ export const server: Record<string, string> = {
   "Le certificat expire dans moins de 14 jours.": "The certificate expires in less than 14 days.",
   "Liste de blocage pas à jour": "Block list not up to date",
   "Le téléchargement d'une liste de blocage a échoué.": "The download of a block list failed.",
+  "le fichier a changé depuis son envoi": "the file has changed since it was sent",
+  "Autre serveur DHCP sur le réseau": "Another DHCP server on the network",
+  "Un appareil a choisi un serveur DHCP qui n'est pas Leazone : box, routeur ou machine mal réglée.":
+    "A device chose a DHCP server that is not Leazone: internet box, router or badly configured machine.",
   "Sauvegarde automatique en échec": "Automatic backup failed",
-  "La sauvegarde quotidienne n'a pas pu être écrite.": "The daily backup could not be written.",
+  "La sauvegarde quotidienne n'a pas pu être écrite ou envoyée, ou une copie relue ne peut pas être restaurée.":
+    "The daily backup could not be written or sent, or a copy read again cannot be restored.",
   "Disque presque plein": "Disk almost full",
   "Il reste trop peu de place sur le disque des données : les journaux DNS et DHCP sont suspendus.":
     "There is too little space left on the data disk: the DNS and DHCP logs are suspended.",
+  "Connexion bloquée": "Login locked",
+  "Trop de mots de passe ou de codes faux pour un compte ou depuis une adresse. Un message par heure au plus.":
+    "Too many wrong passwords or codes for an account or from an address. One message an hour at most.",
+  "Nouvel administrateur": "New administrator",
+  "Un compte vient de recevoir le rôle administrateur.": "An account has just been given the administrator role.",
+  "Jeton d'API bientôt expiré": "API token expires soon",
+  "Un jeton d'API expire dans moins de 7 jours.": "An API token expires in less than 7 days.",
+  "Journal d'audit presque plein": "Audit log almost full",
+  "Le journal d'audit approche de sa taille maximale : les lignes les plus anciennes seront effacées.":
+    "The audit log is close to its maximum size: the oldest lines will be deleted.",
   "Nouvel appareil sur le réseau": "New device on the network",
   "Un appareil jamais vu prend une adresse DHCP (pas ceux qui ont une réservation). Désactivé au départ : bavard sur un réseau invités.":
     "A device never seen before takes a DHCP address (not those with a reservation). Off at first: talkative on a guest network.",

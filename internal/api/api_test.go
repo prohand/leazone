@@ -55,7 +55,7 @@ import (
 
 const (
 	testHost  = "leazone.test"
-	adminPass = "admin password 123"
+	adminPass = "granite kettle 47"
 )
 
 type harness struct {

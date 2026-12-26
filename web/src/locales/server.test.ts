@@ -19,6 +19,8 @@ const NOT_SHOWN: { file: string; funcs?: string[]; why: string }[] = [
   { file: "blocking/safesearch.go", why: "names of domains" },
   { file: "dnssrv/validate.go", why: "answers to DNS clients and logs" },
   { file: "dnssrv/iterative.go", why: "answers to DNS clients and logs" },
+  { file: "notify/security.go", why: "alerts sent out (e-mail, webhook, ntfy, syslog)" },
+  { file: "auth/easypassword.go", why: "list of common passwords" },
   { file: "notify/monitor.go", why: "alerts sent out (e-mail, webhook, ntfy, syslog)" },
 ]
 
@@ -34,6 +36,8 @@ const EXCEPTIONS: Record<string, string> = {
   "refus d'adresse (DECLINE) ": "piece",
   "libération {0}{1}": "piece",
   "libération ": "piece",
+  "fin du bail {0} ": "piece",
+  "la même machine a déjà la moitié des adresses de l'étendue": "piece",
   // dnsconf/records.go: "ligne {0} ignorée (trop longue) : {1}"
   "ligne {0} ignorée{1} : {2}": "piece",
   " (trop longue)": "piece",
@@ -61,6 +65,7 @@ const EXCEPTIONS: Record<string, string> = {
   "recherche sécurisée forcée par Leazone": "DNS answer",
   "les redirecteurs ne répondent pas": "DNS answer",
   "bloqué par Leazone": "DNS answer",
+  "adresse privée donnée par un serveur d'Internet": "DNS answer",
   "DNS: aucun redirecteur n'a répondu": "log",
   "DNS: résolution récursive impossible": "log",
   // alerts sent out (e-mail, webhook, ntfy, syslog)

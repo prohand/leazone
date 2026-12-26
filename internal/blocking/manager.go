@@ -275,7 +275,7 @@ func (m *Manager) downloaded(ctx context.Context, l *List, tmp string, n int, er
 		}
 	}
 	if err != nil {
-		m.log.Warn("block list download failed", "list", l.Name, "url", l.URL, "err", err)
+		m.log.Warn("block list download failed", "list", l.Name, "url", PublicURL(l.URL), "err", err)
 		m.noteFailure(l.ID)
 		_ = m.Store.SetListState(ctx, l.ID, nil, l.Entries, err.Error())
 		return false

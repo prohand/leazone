@@ -685,6 +685,10 @@ type Query struct {
 	Cursor string // seq of the last item of the previous page
 	Q      string
 	Action string // prefix
+	Node   string // node_id
+	Result string // success or failure
+	From   time.Time
+	To     time.Time // not included
 }
 
 // ErrBadCursor means that a page cursor was not made by List.
@@ -709,6 +713,18 @@ func (l *Log) List(ctx context.Context, q Query) ([]Entry, string, error) {
 	if q.Action != "" {
 		where = append(where, "action LIKE ? ESCAPE '\\'")
 		args = append(args, escapeLike(q.Action)+"%")
+	}
+	if q.Node != "" {
+		where, args = append(where, "node_id = ?"), append(args, q.Node)
+	}
+	if q.Result != "" {
+		where, args = append(where, "result = ?"), append(args, q.Result)
+	}
+	if !q.From.IsZero() {
+		where, args = append(where, "ts >= ?"), append(args, q.From.UnixMilli())
+	}
+	if !q.To.IsZero() {
+		where, args = append(where, "ts < ?"), append(args, q.To.UnixMilli())
 	}
 	if q.Q != "" {
 		where = append(where, "(actor LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR target LIKE ? ESCAPE '\\' OR ip LIKE ? ESCAPE '\\')")
@@ -1083,6 +1099,13 @@ func (l *Log) logHeads(ctx context.Context) {
 }
 
 // ---- retention ----
+
+// Size returns the number of entries and the most that are kept.
+func (l *Log) Size(ctx context.Context) (n, most int, err error) {
+	// The numbers follow each other: no need to count up to a million rows.
+	err = l.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq) - MIN(seq) + 1, 0) FROM audit_log`).Scan(&n)
+	return n, maxEntries, err
+}
 
 // Purge deletes the entries older than retention, in chain order. For each
 // node, the last purged entry becomes the anchor of the remaining chain.

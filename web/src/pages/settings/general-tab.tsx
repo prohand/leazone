@@ -17,7 +17,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError, toastError } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
-import { isIPOrCidr } from "@/lib/net"
+import { isIPOrCidr, isWideNetwork, lines } from "@/lib/net"
 import { useSyncedForm } from "@/lib/synced-form"
 import { UpdateCard } from "./update-card"
 
@@ -98,6 +98,9 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
     })
   }
 
+  // Each machine of these networks may write the address it wants in the logs and escape the limits by address.
+  const wide = lines(form.trustedProxies.replaceAll(",", "\n")).filter(isWideNetwork)
+
   return (
     <form onSubmit={submit} noValidate>
       <Card data-testid="general-settings">
@@ -142,6 +145,11 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
               value={form.trustedProxies}
               onChange={(e) => setForm({ ...form, trustedProxies: e.target.value })}
             />
+            {wide.length > 0 && (
+              <p role="alert" className="text-sm text-warning" data-testid="wide-proxies">
+                {t("{list} : chaque appareil de ce réseau peut se faire passer pour une autre adresse. Indiquez seulement l'IP du proxy.", { list: wide.join(", ") })}
+              </p>
+            )}
           </Field>
           <Field label={t("Niveau des journaux")} help={fixedLog ?? t("« Débogage » est très bavard : seulement pour chercher un problème.")} error={errors.logLevel || undefined}>
             <Select value={form.logLevel} onValueChange={(v) => setForm({ ...form, logLevel: v })} disabled={!!fixedLog}>

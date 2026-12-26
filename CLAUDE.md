@@ -26,7 +26,7 @@ go test -race -count=1 ./...                     # long : internal/api et intern
   conclure, puis tout le paquet.
 - `npm run build` modifie `web/tsconfig.tsbuildinfo` : ne pas le commiter (`git checkout web/tsconfig.tsbuildinfo`).
 - Lancer le binaire hors Docker : `go build ./cmd/leazone`, avec `LEAZONE_DATA_DIR`, `LEAZONE_CONFIG_DIR`,
-  `LEAZONE_HTTP_LISTEN` et `LEAZONE_DNS_PORT` / `LEAZONE_DHCP_PORT` / `LEAZONE_DHCP6_PORT` sur des ports libres.
+  `LEAZONE_HTTP_LISTEN` et `LEAZONE_DNS_PORT` / `LEAZONE_DHCP_PORT` / `LEAZONE_DHCP6_PORT` / `LEAZONE_DOT_PORT` sur des ports libres.
 
 ## CI et publication
 

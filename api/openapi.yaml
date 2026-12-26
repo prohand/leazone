@@ -614,6 +614,11 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Session" } }
+    delete:
+      summary: Revoke every own session except this one (primary only)
+      responses:
+        "204": { description: Revoked }
+        "409": { $ref: "#/components/responses/Problem" }
   /me/sessions/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -639,7 +644,9 @@ paths:
       description: |
         With `zones`, the token is limited to those DNS zones: it can only list them
         (GET /dns/zones), read them and their records, export, import and change their
-        records. Every other route answers 403, whatever the owner's role.
+        records. Every other route answers 403, whatever the owner's role. `names` and `types`
+        also limit the records it may write, and forbid the import. With `networks`, the token is
+        refused (401) from any other address.
       requestBody:
         required: true
         content:
@@ -655,6 +662,9 @@ paths:
                   type: [array, "null"]
                   items: { type: string }
                   description: "Zone ids the token is limited to; null or absent = not limited. An empty list is refused."
+                networks: { type: array, maxItems: 50, items: { type: string }, description: "IP addresses or CIDR the token may be used from; empty = anywhere" }
+                names: { type: array, maxItems: 50, items: { type: string }, description: "With zones: names of the records it may write, relative to the zone, * for any characters (_acme-challenge*); empty = all" }
+                types: { type: array, maxItems: 50, items: { type: string }, description: "With zones: types of the records it may write (TXT); empty = all" }
       responses:
         "201":
           description: Created
@@ -676,6 +686,54 @@ paths:
       summary: Revoke an API token
       responses:
         "204": { description: Revoked }
+        "409": { $ref: "#/components/responses/Problem" }
+
+  /access:
+    get:
+      summary: Every open session and usable API token of all the accounts (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Session"
+                        - type: object
+                          properties:
+                            userId: { type: string }
+                            username: { type: string }
+                  tokens:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/ApiToken"
+                        - type: object
+                          properties:
+                            userId: { type: string }
+                            username: { type: string }
+  /access/sessions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Revoke a session of any account (admin)
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /access/tokens/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Revoke an API token of any account (admin, primary only)
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
 
   /users:
@@ -1082,6 +1140,10 @@ paths:
         - { name: cursor, in: query, schema: { type: string }, description: "nextCursor of the previous page (422 when malformed)" }
         - { name: q, in: query, schema: { type: string }, description: "Search in actor, action, target, IP" }
         - { name: action, in: query, schema: { type: string }, description: "Action prefix, e.g. auth." }
+        - { name: result, in: query, schema: { type: string, enum: [success, failure] } }
+        - { name: node, in: query, schema: { type: string }, description: "nodeId of the entries" }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: "First instant" }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: "End, not included" }
       responses:
         "200":
           description: OK
@@ -1454,6 +1516,10 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
       summary: Records of a zone
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Search in the name, the type and the value" }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 }, description: "Lines to skip" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 0 }, description: "Lines at most; 0 or absent: all" }
       responses:
         "200":
           description: OK
@@ -1463,6 +1529,7 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Record" } }
+                  total: { type: integer, description: "Lines that match, those not returned included" }
     post:
       summary: Add a record (records.write)
       requestBody:
@@ -1908,6 +1975,9 @@ paths:
       summary: Reservations, optionally of one scope
       parameters:
         - { name: scope, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: "Search in the IP, the MAC, the client id, the name and the description" }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 }, description: "Lines to skip" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 0 }, description: "Lines at most; 0 or absent: all" }
       responses:
         "200":
           description: OK
@@ -1917,6 +1987,7 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Reservation" } }
+                  total: { type: integer, description: "Lines that match, those not returned included" }
     post:
       summary: Create a reservation (leases.write; boot settings and options need config.write)
       requestBody:
@@ -1992,6 +2063,8 @@ paths:
         - { name: state, in: query, schema: { type: string, enum: [offered, bound, released, expired, declined] } }
         - { name: q, in: query, schema: { type: string }, description: "Search IP, MAC, hostname, circuit-id" }
         - { name: all, in: query, schema: { type: boolean }, description: "Include released/expired" }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 }, description: "Lines to skip" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 0 }, description: "Lines at most; 0 or absent: all" }
       responses:
         "200":
           description: OK
@@ -2001,6 +2074,7 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/Lease" } }
+                  total: { type: integer, description: "Lines that match, those not returned included" }
   /dhcp/leases/{scope}/{ip}:
     parameters:
       - { name: scope, in: path, required: true, schema: { type: string } }
@@ -3364,7 +3438,7 @@ components:
       type: object
       properties:
         product: { type: string, example: Leazone }
-        version: { type: string }
+        version: { type: string, description: "Only when logged in" }
         rpId: { type: string, description: "WebAuthn RP ID; empty when passkeys are unavailable (IP access)" }
         passkeysAvailable: { type: boolean }
         passkeysUnavailableReason: { type: string }
@@ -3574,6 +3648,9 @@ components:
         prefix: { type: string }
         scope: { type: string, enum: [read, write] }
         zones: { type: [array, "null"], items: { type: string }, description: "Zone ids the token is limited to (null = every zone)" }
+        networks: { type: array, items: { type: string }, description: "Networks it may be used from (empty: anywhere)" }
+        names: { type: array, items: { type: string }, description: "Names of the records it may write (empty: all)" }
+        types: { type: array, items: { type: string }, description: "Types of the records it may write (empty: all)" }
         createdAt: { type: string, format: date-time }
         expiresAt: { type: [string, "null"], format: date-time }
         lastUsedAt: { type: [string, "null"], format: date-time }
@@ -3804,7 +3881,7 @@ components:
       properties:
         type:
           type: string
-          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dns.forwarder, tls.expiry, blocking.update, backup.failed, system.disk, system.update, dhcp.device]
+          enum: [cluster.failover, cluster.role, cluster.peer, cluster.witness, dhcp.scope, dhcp.other, dns.forwarder, tls.expiry, blocking.update, backup.failed, system.disk, security.locked, security.admin, security.token, system.audit, system.update, dhcp.device]
         title: { type: string }
         help: { type: string }
         resolves: { type: boolean, description: "A second message tells when the problem is over" }
@@ -3932,7 +4009,7 @@ components:
       type: object
       properties:
         address: { type: string, example: "192.168.20.1:53" }
-        protocol: { type: string, enum: [udp, tcp] }
+        protocol: { type: string, enum: [udp, tcp, dot], description: "dot: DNS over TLS" }
         interface: { type: string }
         state: { type: string, enum: [listening, error] }
         error: { type: string, description: "Human readable (French), e.g. port already used" }
@@ -3966,6 +4043,10 @@ components:
         recursive: { type: boolean, description: "Resolve names from the root servers instead of the global forwarders (conditional forwarders still apply). Default false." }
         serveStale: { type: boolean, description: "Answer from an expired cache entry (TTL 30 s, RFC 8767) when the upstreams do not answer. Default true. Omitted: unchanged." }
         staleMaxAge: { type: integer, minimum: 60, maximum: 604800, description: "Longest time (seconds) after its expiry that an entry may be served. Default 86400. Omitted: unchanged." }
+        rebindProtection: { type: boolean, description: "Take the private addresses out of the answers of the global forwarders and of the root servers (DNS rebinding). Default false. Omitted: unchanged." }
+        dot: { type: boolean, description: "DNS over TLS on port 853, for the recursion networks. Default false. Omitted: unchanged." }
+        doh: { type: boolean, description: "DNS over HTTPS at /dns-query on the port of the interface, for the recursion networks. Default false. Omitted: unchanged." }
+        rebindExceptions: { type: array, maxItems: 200, items: { type: string }, description: "Domains that may give private addresses with rebindProtection, sub-domains included. Omitted: unchanged." }
 
     DnsStatus:
       type: object
@@ -5369,6 +5450,8 @@ components:
                 error: { type: string, description: "Of the last try" }
                 warning: { type: string, description: "Sent, but old copies could not be deleted" }
                 fails: { type: integer, description: "Failures in a row; tried again after 15 minutes, then up to 2 hours" }
+                checkedAt: { type: string, format: date-time, description: "Last time the last copy was read again and restored for a try (once a week)" }
+                checkError: { type: string, description: "Why that copy could not be restored" }
 
     BackupCopy:
       type: object

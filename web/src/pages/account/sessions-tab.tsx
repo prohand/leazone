@@ -7,6 +7,7 @@ import { qk } from "@/api/queries"
 import type { Session } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { LoadError } from "@/components/form-field"
+import { WriteGuard } from "@/components/read-only"
 import { BlockSpinner } from "@/components/spinner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -28,13 +29,31 @@ export function SessionsTab() {
     },
   })
 
+  const [closingOthers, setClosingOthers] = React.useState(false)
+  const revokeOthers = useMutation({
+    mutationFn: () => api.delete("/me/sessions"),
+    onSuccess: () => {
+      toast.success(t("Vos autres sessions sont fermées."))
+      void qc.invalidateQueries({ queryKey: qk.sessions })
+    },
+  })
+
   const items = [...(list.data?.items ?? [])].sort((a, b) => Number(!!b.current) - Number(!!a.current))
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>{t("Sessions ouvertes")}</CardTitle>
-        <CardDescription>{t("Fermez les sessions que vous ne reconnaissez pas.")}</CardDescription>
+      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1.5">
+          <CardTitle>{t("Sessions ouvertes")}</CardTitle>
+          <CardDescription>{t("Fermez les sessions que vous ne reconnaissez pas.")}</CardDescription>
+        </div>
+        {items.length > 1 && (
+          <WriteGuard>
+            <Button variant="outline" onClick={() => setClosingOthers(true)}>
+              {t("Fermer toutes mes autres sessions")}
+            </Button>
+          </WriteGuard>
+        )}
       </CardHeader>
       <CardContent>
         {list.isPending ? (
@@ -97,6 +116,15 @@ export function SessionsTab() {
         confirmLabel={t("Fermer la session")}
         destructive
         onConfirm={() => revoking?.id && revoke.mutateAsync(revoking.id)}
+      />
+      <ConfirmDialog
+        open={closingOthers}
+        onOpenChange={setClosingOthers}
+        title={t("Fermer toutes vos autres sessions ?")}
+        description={t("Tous vos autres appareils seront déconnectés. Vos jetons d'API continuent de marcher.")}
+        confirmLabel={t("Fermer les sessions")}
+        destructive
+        onConfirm={() => revokeOthers.mutateAsync()}
       />
     </Card>
   )

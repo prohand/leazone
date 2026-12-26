@@ -80,5 +80,8 @@ func CheckPasswordPolicy(pw, username string) error {
 	if strings.EqualFold(pw, username) {
 		return errors.New("le mot de passe ne doit pas être le nom d'utilisateur")
 	}
+	if easyPassword(pw, username) {
+		return errors.New("mot de passe trop facile à deviner (mot courant, suite de touches ou répétition) : utilisez plusieurs mots sans rapport entre eux")
+	}
 	return nil
 }

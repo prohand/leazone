@@ -243,7 +243,7 @@ func (h *harness) expectPage(got, want string) {
 
 func (h *harness) user(name string, role auth.Role) *auth.User {
 	h.t.Helper()
-	u, err := h.auth.CreateUser(context.Background(), name, role, "user password 123")
+	u, err := h.auth.CreateUser(context.Background(), name, role, "amber window 47")
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func (h *harness) user(name string, role auth.Role) *auth.User {
 func (h *harness) link(p *fakeIDP, name string) *testClient {
 	h.t.Helper()
 	c := h.client()
-	c.login(name, "user password 123")
+	c.login(name, "amber window 47")
 	h.expectPage(c.callback(p.authorize(c.begin("/me/sso", ""))), "/account?sso=ok")
 	return c
 }
@@ -329,7 +329,7 @@ func TestSSOSettings(t *testing.T) {
 	h.clock = 0
 	h.user("ops", auth.RoleOperator)
 	o := h.client()
-	o.login("ops", "user password 123")
+	o.login("ops", "amber window 47")
 	o.expect("GET", "/api/v1/settings/sso", nil, 403, TForbidden)
 }
 
@@ -383,7 +383,7 @@ func TestSSOLinkLoginUnlink(t *testing.T) {
 
 	// Linking needs a recent identity check.
 	c := h.client()
-	c.login("marie", "user password 123")
+	c.login("marie", "amber window 47")
 	h.clock = 10 * time.Minute
 	c.expect("POST", "/api/v1/me/sso", nil, 403, TStepUp)
 	h.clock = 0
@@ -403,7 +403,7 @@ func TestSSOLinkLoginUnlink(t *testing.T) {
 	// The same identity cannot be linked to a second account.
 	h.user("eve", auth.RoleOperator)
 	e := h.client()
-	e.login("eve", "user password 123")
+	e.login("eve", "amber window 47")
 	h.expectPage(e.callback(p.authorize(e.begin("/me/sso", ""))), "/account?sso=linked_elsewhere")
 
 	// An administrator unlinks: the session of the provider ends, not the others.
@@ -431,7 +431,7 @@ func TestSSOTokenAttacks(t *testing.T) {
 	admin.saveSSO(p.settings(nil))
 	h.user("marie", auth.RoleAdmin)
 	c := h.client()
-	c.login("marie", "user password 123")
+	c.login("marie", "amber window 47")
 	// marie must set up a second factor first: linked directly.
 	u, _ := h.auth.GetUserByName(context.Background(), "marie")
 	if err := h.auth.LinkSSO(context.Background(), u.ID, &auth.SSOIdentity{Issuer: p.ts.URL, Subject: "sub-1"}); err != nil {
@@ -604,7 +604,7 @@ func TestSSOAutoCreateAndRoles(t *testing.T) {
 	}
 	// No password: no login with an empty one, no password change.
 	h.client().expect("POST", "/api/v1/auth/login", map[string]string{"username": "marie", "password": ""}, 401, "")
-	c.expect("POST", "/api/v1/me/password", map[string]string{"currentPassword": "", "newPassword": "user password 123"}, 409, TConflict)
+	c.expect("POST", "/api/v1/me/password", map[string]string{"currentPassword": "", "newPassword": "amber window 47"}, 409, TConflict)
 	// It would lock the user out.
 	c.expect("DELETE", "/api/v1/me/sso", nil, 403, TStepUp)
 
@@ -699,7 +699,7 @@ func TestSSONameAskedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.auth.ResetPassword(ctx, u.ID, "user password 123", ""); err != nil {
+	if err := h.auth.ResetPassword(ctx, u.ID, "amber window 47", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.auth.UnlinkSSO(ctx, u.ID, false, ""); err != nil {
@@ -874,7 +874,7 @@ func TestSSOOffEndsSessions(t *testing.T) {
 		t.Fatal("sessions after the end of the SSO")
 	}
 	h.client().expect("POST", "/api/v1/auth/sso/begin", map[string]string{}, 409, TConflict)
-	if h.client().login("marie", "user password 123").State != "authenticated" {
+	if h.client().login("marie", "amber window 47").State != "authenticated" {
 		t.Fatal("password login")
 	}
 }
@@ -890,7 +890,7 @@ func TestSSOOnSecondary(t *testing.T) {
 	h.link(p, "marie")
 	h.user("paul", auth.RoleOperator)
 	paul := h.client()
-	paul.login("paul", "user password 123")
+	paul.login("paul", "amber window 47")
 	linking := paul.begin("/me/sso", "")
 	h.srv.cluster = &cluster.Node{} // never primary
 	defer func() { h.srv.cluster = nil }()

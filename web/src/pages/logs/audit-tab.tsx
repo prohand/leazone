@@ -13,6 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useClusterView } from "@/hooks/use-cluster"
 import { useDebounced } from "@/hooks/use-debounced"
 import { useCurrentUser } from "@/hooks/use-session"
 import { formatDateTime } from "@/lib/format"
@@ -66,6 +67,7 @@ export const actionLabel: Record<string, string> = {
   "auth.stepup.failure": "Échec de confirmation d'identité",
   "auth.recovery_code.used": "Code de secours utilisé",
   "session.revoke": "Session révoquée",
+  "session.revoke_others": t("Autres sessions fermées"),
   "user.create": "Utilisateur créé",
   "user.update": "Utilisateur modifié",
   "user.delete": "Utilisateur supprimé",
@@ -83,6 +85,7 @@ export const actionLabel: Record<string, string> = {
   "sso.allow": "Identité autorisée à demander un compte",
   "token.create": "Jeton d'API créé",
   "token.revoke": "Jeton d'API révoqué",
+  "token.refused": t("Jeton d'API refusé (adresse non autorisée)"),
   "settings.update": "Paramètres modifiés",
   "tls.import": "Certificat importé",
   "tls.acme.settings": "Réglages Let's Encrypt modifiés",
@@ -195,15 +198,41 @@ export function AuditTab() {
   const user = useCurrentUser()
   const [q, setQ] = React.useState("")
   const [action, setAction] = React.useState("all")
+  const [result, setResult] = React.useState("all")
+  const [node, setNode] = React.useState("all")
+  const [from, setFrom] = React.useState("")
+  const [to, setTo] = React.useState("")
+  const cluster = useClusterView().data
+  const nodes = cluster?.enabled ? (cluster.nodes ?? []).filter((n) => n.id) : []
   const search = useDebounced(q.trim(), 300)
   const prefix = action === "all" ? "" : action
   const isAdmin = can(user?.role, "admin")
 
+  // Whole days, local time.
+  const start = from ? new Date(`${from}T00:00:00`) : null
+  const end = to ? new Date(`${to}T00:00:00`) : null
+  end?.setDate(end.getDate() + 1)
+  const filters = {
+    result: result === "all" ? "" : result,
+    node: node === "all" ? "" : node,
+    from: start?.toISOString() ?? "",
+    to: end?.toISOString() ?? "",
+  }
+
   const audit = useInfiniteQuery({
-    queryKey: qk.audit(search, prefix),
+    queryKey: qk.audit({ q: search, action: prefix, ...filters }),
     queryFn: ({ pageParam, signal }) =>
       api.get("/audit", {
-        query: { limit: 50, cursor: pageParam || undefined, q: search || undefined, action: prefix || undefined },
+        query: {
+          limit: 50,
+          cursor: pageParam || undefined,
+          q: search || undefined,
+          action: prefix || undefined,
+          result: (filters.result || undefined) as "success" | "failure" | undefined,
+          node: filters.node || undefined,
+          from: filters.from || undefined,
+          to: filters.to || undefined,
+        },
         signal,
       }),
     initialPageParam: "",
@@ -219,7 +248,7 @@ export function AuditTab() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <div className="relative sm:max-w-xs sm:flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -243,6 +272,37 @@ export function AuditTab() {
             ))}
           </SelectContent>
         </Select>
+        <Select value={result} onValueChange={setResult}>
+          <SelectTrigger className="w-full sm:w-auto" aria-label={t("Filtrer par résultat")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("Tous les résultats")}</SelectItem>
+            <SelectItem value="success">{t("Succès")}</SelectItem>
+            <SelectItem value="failure">{t("Échec")}</SelectItem>
+          </SelectContent>
+        </Select>
+        {nodes.length > 1 && (
+          <Select value={node} onValueChange={setNode}>
+            <SelectTrigger className="w-full sm:w-auto" aria-label={t("Filtrer par nœud")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("Tous les nœuds")}</SelectItem>
+              {nodes.map((n) => (
+                <SelectItem key={n.id} value={n.id ?? ""}>
+                  {n.name || n.id}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <label htmlFor="audit-from">{t("Du")}</label>
+          <Input id="audit-from" type="date" className="w-auto" max={to || undefined} value={from} onChange={(e) => setFrom(e.target.value)} />
+          <label htmlFor="audit-to">{t("au")}</label>
+          <Input id="audit-to" type="date" className="w-auto" min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />
+        </div>
       </div>
 
       <div className="rounded-lg border">

@@ -122,6 +122,7 @@ export function TokensTab() {
                           {t("Zones :")} <span className="font-mono">{zoneNames(tok.zones).join(", ")}</span>
                         </div>
                       )}
+                      <TokenLimits token={tok} />
                     </TableCell>
                     <TableCell className="hidden lg:table-cell">{formatDate(tok.createdAt)}</TableCell>
                     <TableCell className="hidden md:table-cell">
@@ -173,6 +174,24 @@ export function TokensTab() {
   )
 }
 
+/** What a token is limited to, besides its zones. */
+export function TokenLimits({ token }: { token: ApiToken }) {
+  const parts = [
+    [t("Depuis :"), token.networks],
+    [t("Noms :"), token.names],
+    [t("Types :"), token.types],
+  ] as const
+  return parts.map(([label, list]) =>
+    list?.length ? (
+      <div key={label} className="mt-1 text-xs text-muted-foreground">
+        {label} <span className="font-mono">{list.join(", ")}</span>
+      </div>
+    ) : null,
+  )
+}
+
+const words = (v: string) => v.split(/[\s,;]+/).filter(Boolean)
+
 function CreateTokenDialog({
   open,
   onOpenChange,
@@ -187,6 +206,9 @@ function CreateTokenDialog({
   const [expires, setExpires] = React.useState("")
   const [limited, setLimited] = React.useState(false)
   const [zones, setZones] = React.useState<string[]>([])
+  const [networks, setNetworks] = React.useState("")
+  const [names, setNames] = React.useState("")
+  const [types, setTypes] = React.useState("")
 
   const create = useMutation({
     mutationFn: () =>
@@ -197,6 +219,9 @@ function CreateTokenDialog({
           // End of the chosen day, local time.
           expiresAt: expires ? new Date(`${expires}T23:59:59`).toISOString() : null,
           zones: limited ? zones : null,
+          networks: words(networks),
+          names: limited && scope === "write" ? words(names) : [],
+          types: limited && scope === "write" ? words(types) : [],
         },
       }),
     meta: { silent: true },
@@ -212,6 +237,9 @@ function CreateTokenDialog({
       setExpires("")
       setLimited(false)
       setZones([])
+      setNetworks("")
+      setNames("")
+      setTypes("")
       resetCreate()
     }
   }, [open, resetCreate])
@@ -219,7 +247,7 @@ function CreateTokenDialog({
   const now = new Date()
   const tomorrow = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
 
-  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [name, scope, expires, limited, zones] })
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [name, scope, expires, limited, zones, networks, names, types] })
   return (
     <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -264,6 +292,22 @@ function CreateTokenDialog({
             <p className="text-xs text-muted-foreground">{t("Laissez vide pour un jeton sans expiration.")}</p>
           </div>
           <div className="space-y-2">
+            <Label htmlFor="token-networks">{t("Adresses autorisées (facultatif)")}</Label>
+            <Input
+              id="token-networks"
+              className="font-mono text-sm"
+              spellCheck={false}
+              placeholder="192.168.1.20, 10.0.5.0/24"
+              value={networks}
+              onChange={(e) => setNetworks(e.target.value)}
+            />
+            {fieldError(create.error, "networks") ? (
+              <p className="text-sm text-destructive">{fieldError(create.error, "networks")}</p>
+            ) : (
+              <p className="text-xs text-muted-foreground">{t("IP ou réseaux d'où le jeton peut servir. Vide : partout.")}</p>
+            )}
+          </div>
+          <div className="space-y-2">
             <div className="flex items-center gap-2">
               <Switch id="token-limited" checked={limited} onCheckedChange={setLimited} />
               <Label htmlFor="token-limited">{t("Limiter à certaines zones DNS")}</Label>
@@ -274,8 +318,25 @@ function CreateTokenDialog({
             {limited && <ZonePicker id="token-zones" value={zones} onChange={setZones} invalid={!!fieldError(create.error, "zones")} />}
             {fieldError(create.error, "zones") && <p className="text-sm text-destructive">{fieldError(create.error, "zones")}</p>}
           </div>
-          {formError(create.error, ["name", "zones"]) && (
-            <p className="text-sm text-destructive">{formError(create.error, ["name", "zones"])}</p>
+          {limited && scope === "write" && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="token-names">{t("Noms modifiables")}</Label>
+                <Input id="token-names" className="font-mono text-sm" spellCheck={false} placeholder="_acme-challenge*" value={names} onChange={(e) => setNames(e.target.value)} />
+                {fieldError(create.error, "names") && <p className="text-sm text-destructive">{fieldError(create.error, "names")}</p>}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="token-types">{t("Types modifiables")}</Label>
+                <Input id="token-types" className="font-mono text-sm" spellCheck={false} placeholder="TXT" value={types} onChange={(e) => setTypes(e.target.value)} />
+                {fieldError(create.error, "types") && <p className="text-sm text-destructive">{fieldError(create.error, "types")}</p>}
+              </div>
+              <p className="text-xs text-muted-foreground sm:col-span-2">
+                {t("Séparés par des virgules, * remplace n'importe quels caractères. Vide : tous.")}
+              </p>
+            </div>
+          )}
+          {formError(create.error, ["name", "zones", "networks", "names", "types"]) && (
+            <p className="text-sm text-destructive">{formError(create.error, ["name", "zones", "networks", "names", "types"])}</p>
           )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>

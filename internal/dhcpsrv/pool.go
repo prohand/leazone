@@ -50,11 +50,18 @@ func (e *Engine) setLease(l *Lease) {
 	if x == nil {
 		x = e.reindex(l.ScopeID)
 	}
-	if cur := m[u]; cur != nil {
+	cur := m[u]
+	if cur != nil {
 		x.remove(cur)
 	}
 	m[u] = l
 	x.add(l)
+	if cur != nil && cur.State == StateBound && cur.DNSName != "" && (l.State != StateBound || l.Key() != cur.Key()) {
+		// Its name was kept from the other leases of the client (see nameWaits).
+		for _, o := range e.otherLeases(cur) {
+			e.queueBound(*o)
+		}
+	}
 	if s := e.scopes[l.ScopeID]; s != nil {
 		if l.Active(e.Now()) {
 			s.free.Take(u)

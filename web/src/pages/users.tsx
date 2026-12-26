@@ -45,6 +45,8 @@ import { formatDateTime, formatRelative } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { roleLabel } from "@/lib/permissions"
 
+import { OpenAccess } from "./users-access"
+
 const roles: Role[] = ["admin", "operator", "readonly"]
 
 type Pending =
@@ -342,6 +344,7 @@ export default function UsersPage() {
           </Select>
         }
       />
+      <OpenAccess />
       <CreateUserDialog
         open={creating}
         onOpenChange={setCreating}

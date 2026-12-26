@@ -40,6 +40,8 @@ type Config struct {
 	DNSPort int `yaml:"dns_port"`
 	// DHCPPort is the DHCP server port (67); clients are answered on DHCPPort+1.
 	DHCPPort int `yaml:"dhcp_port"`
+	// DoTPort is the port of DNS over TLS (853).
+	DoTPort int `yaml:"dot_port"`
 	// DHCP6Port is the DHCPv6 server port (547).
 	DHCP6Port int `yaml:"dhcp6_port"`
 
@@ -134,6 +136,7 @@ func Defaults() Config {
 		PreferredRole: "secondary",
 		DHCPPort:      67,
 		DHCP6Port:     547,
+		DoTPort:       853,
 		AdminUser:     "admin",
 	}
 }
@@ -207,6 +210,13 @@ func Load(getenv func(string) string) (*Config, error) {
 		}
 		c.DHCPPort = p
 	}
+	if v := getenv("LEAZONE_DOT_PORT"); v != "" {
+		p, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, fmt.Errorf("LEAZONE_DOT_PORT: port invalide %q", v)
+		}
+		c.DoTPort = p
+	}
 	if v := getenv("LEAZONE_DHCP6_PORT"); v != "" {
 		p, err := strconv.Atoi(v)
 		if err != nil || p < 1 || p > 65535 {
@@ -276,6 +286,9 @@ func (c *Config) validate() error {
 	}
 	if c.DHCPPort < 1 || c.DHCPPort > 65534 {
 		return fmt.Errorf("dhcp_port / LEAZONE_DHCP_PORT: invalid port %d (1 to 65534: clients are answered on the next port)", c.DHCPPort)
+	}
+	if c.DoTPort < 1 || c.DoTPort > 65535 {
+		return fmt.Errorf("dot_port / LEAZONE_DOT_PORT: invalid port %d (1 to 65535)", c.DoTPort)
 	}
 	if c.DHCP6Port < 1 || c.DHCP6Port > 65535 {
 		return fmt.Errorf("dhcp6_port / LEAZONE_DHCP6_PORT: invalid port %d (1 to 65535)", c.DHCP6Port)

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/prohand/leazone/internal/auth"
 )
 
 // The monitor looks at the state of the node at a regular pace and turns
@@ -18,6 +20,8 @@ type Sources struct {
 	Cluster    func() ClusterState
 	Forwarders func(ctx context.Context) ([]ForwarderState, error)
 	Scopes     func(ctx context.Context) ([]ScopeState, error)
+	// OtherDHCP gives each network, with the other DHCP server seen on it.
+	OtherDHCP  func(ctx context.Context) ([]OtherDHCPState, error)
 	TLS        func() CertState
 	BlockLists func(ctx context.Context) ([]ListState, error)
 	// NewDevices learns the devices with an active lease and returns those
@@ -25,11 +29,22 @@ type Sources struct {
 	NewDevices func(ctx context.Context) ([]DeviceState, error)
 	// Disk tells whether the disk of the data is nearly full (see Watched).
 	Disk func() (low bool, free int64)
+	// Accounts (see security.go).
+	Locked    func(ctx context.Context) ([]auth.LockedLogin, error)
+	Admins    func(ctx context.Context) (map[string]string, error)
+	Tokens    func(ctx context.Context) ([]auth.ExpiringToken, error)
+	AuditSize func(ctx context.Context) (n, most int, err error)
 }
 
 // DeviceState is a device seen for the first time.
 type DeviceState struct {
 	MAC, IP, Hostname, Scope string
+}
+
+// OtherDHCPState is a network and the other DHCP server seen on it ("" = none).
+type OtherDHCPState struct {
+	ScopeID, Scope     string
+	Server, MAC, Given string
 }
 
 // ClusterState is the cluster seen from this node.
@@ -102,12 +117,15 @@ type Monitor struct {
 	Src   Sources
 	since map[string]time.Time
 
-	devices deviceQueue
+	devices  deviceQueue
+	lockSent map[string]time.Time // last messages about locked logins
+	admins   map[string]string    // the administrators at the last check
 }
 
 // Run checks every 30 seconds until ctx is done.
 func (s *Service) Run(ctx context.Context, src Sources) {
 	m := &Monitor{S: s, Src: src}
+	m.checkAdmins(ctx) // the reference, not after the grace time
 	select {
 	case <-ctx.Done():
 		return
@@ -158,6 +176,11 @@ func (m *Monitor) Check(ctx context.Context) {
 			m.checkScopes(ctx, list)
 		}
 	}
+	if m.Src.OtherDHCP != nil {
+		if list, err := m.Src.OtherDHCP(ctx); err == nil {
+			m.checkOtherDHCP(ctx, list)
+		}
+	}
 	if m.Src.TLS != nil {
 		m.checkTLS(ctx, m.Src.TLS())
 	}
@@ -169,6 +192,7 @@ func (m *Monitor) Check(ctx context.Context) {
 	if m.Src.Disk != nil {
 		m.checkDisk(ctx)
 	}
+	m.checkSecurity(ctx)
 	if m.Src.NewDevices != nil {
 		if list, err := m.Src.NewDevices(ctx); err == nil {
 			m.checkDevices(ctx, list)
@@ -394,6 +418,22 @@ func (m *Monitor) checkScopes(ctx context.Context, list []ScopeState) {
 	m.S.Forget(EvScope, keep)
 }
 
+func (m *Monitor) checkOtherDHCP(ctx context.Context, list []OtherDHCPState) {
+	keep := map[string]bool{}
+	for _, o := range list {
+		keep[o.ScopeID] = true
+		if o.Server == "" {
+			m.S.Resolve(ctx, Event{Type: EvOtherDHCP, Key: o.ScopeID, Scope: ScopeCluster, Title: "Plus d'autre serveur DHCP sur " + o.Scope,
+				Text: fmt.Sprintf("Aucun appareil de l'étendue %s n'a choisi un autre serveur DHCP depuis 24 heures.", o.Scope)})
+			continue
+		}
+		m.S.Raise(ctx, Event{Type: EvOtherDHCP, Key: o.ScopeID, Scope: ScopeCluster, Severity: SevWarning, Title: "Autre serveur DHCP sur " + o.Scope,
+			Text: fmt.Sprintf("L'appareil %s a choisi le serveur DHCP %s, qui n'est pas Leazone, et lui a demandé l'adresse %s (étendue %s). "+
+				"Cherchez cette machine (box, routeur, machine virtuelle) et coupez son DHCP.", o.MAC, o.Server, o.Given, o.Scope)})
+	}
+	m.S.Forget(EvOtherDHCP, keep)
+}
+
 func (m *Monitor) checkTLS(ctx context.Context, c CertState) {
 	// A certificate given as a file is this node's own: local. The others
 	// are replicated: the primary reports them.
@@ -459,12 +499,27 @@ func (s *Service) BackupSent(ctx context.Context, id, name string, err error) {
 		Text: fmt.Sprintf("Le nœud %s a de nouveau envoyé sa sauvegarde vers « %s ».", s.Node, name)})
 }
 
+// BackupChecked reports whether the last copy of a destination can be restored.
+func (s *Service) BackupChecked(ctx context.Context, id, name string, err error) {
+	if err != nil {
+		s.Raise(ctx, Event{Type: EvBackup, Key: checkKey(id), Scope: ScopeLocal, Severity: SevCritical, Title: "Copie de sauvegarde inutilisable : " + name,
+			Text: fmt.Sprintf("Le nœud %s a relu la dernière copie de « %s », et elle ne pourrait pas être restaurée : %s. "+
+				"Vérifiez cette destination, puis envoyez une nouvelle copie.", s.Node, name, err)})
+		return
+	}
+	s.Resolve(ctx, Event{Type: EvBackup, Key: checkKey(id), Scope: ScopeLocal, Title: "Copie de sauvegarde de nouveau bonne : " + name,
+		Text: fmt.Sprintf("Le nœud %s a relu la dernière copie de « %s » : elle peut être restaurée.", s.Node, name)})
+}
+
 // BackupSendStopped forgets a destination that is no longer used.
 func (s *Service) BackupSendStopped(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.states, stateKey(EvBackup, destKey(id)))
+	delete(s.states, stateKey(EvBackup, checkKey(id)))
 }
+
+func checkKey(id string) string { return "check:" + id }
 
 func destKey(id string) string { return "dest:" + id }
 

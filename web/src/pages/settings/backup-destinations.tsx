@@ -238,6 +238,11 @@ function LastResult({ d }: { d: BackupDestination }) {
         </p>
       )}
       {s.warning && <p className="text-xs text-warning">{serverText(s.warning)}</p>}
+      {s.checkError ? (
+        <p className="text-xs break-words text-destructive">{t("Copie inutilisable : {error}", { error: serverText(s.checkError) })}</p>
+      ) : (
+        s.checkedAt && <p className="text-xs text-muted-foreground">{t("Relue et vérifiée le {date}", { date: formatDateTime(s.checkedAt) })}</p>
+      )}
     </div>
   )
 }

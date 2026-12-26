@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/store"
 )
@@ -111,7 +112,7 @@ func localRoute(method, path string) bool {
 		path == "/settings/notifications/test", path == "/settings/sso/test", path == "/backup/destinations/test",
 		path == "/dhcp/wake", path == "/system/update/check":
 		return true
-	case method == http.MethodDelete && (path == "/me/sessions/{id}" || path == "/dhcp/leases/{scope}/{ip}" ||
+	case method == http.MethodDelete && (path == "/me/sessions/{id}" || path == "/access/sessions/{id}" || path == "/dhcp/leases/{scope}/{ip}" ||
 		path == "/dhcp/v6/leases/{scope}/{ip}"):
 		return true
 	case strings.HasPrefix(path, "/cluster/") && path != "/cluster/settings":
@@ -251,6 +252,11 @@ func (s *Server) enrollStepUp(r *http.Request, p *principal) (string, error) {
 const (
 	userRate, userBurst = 10, 500
 	selfRate, selfBurst = 0.2, 100
+	// A day of changes of one user: far more than any import record by record,
+	// but at the rate above a script would push the older entries out of the
+	// audit log in a day.
+	dayBurst = 50_000
+	dayRate  = float64(dayBurst) / 86400
 )
 
 // tooFast refuses a change over the limits of its user.
@@ -259,7 +265,7 @@ func (s *Server) tooFast(w http.ResponseWriter, r *http.Request, a access, p *pr
 	if a.perm == auth.PermSelf {
 		l = s.selfUser
 	}
-	if strings.HasSuffix(r.URL.Path, "/auth/logout") || l.Allow(p.User.ID) {
+	if strings.HasSuffix(r.URL.Path, "/auth/logout") || l.Allow(p.User.ID) && s.dayUser.Allow(p.User.ID) {
 		return false
 	}
 	writeProblem(w, Problem{Type: TRateLimited, Status: http.StatusTooManyRequests,
@@ -314,6 +320,14 @@ func allowedZones(r *http.Request) (map[string]bool, bool) {
 	return m, true
 }
 
+// recordAllowed enforces the limit of an API token to some records.
+func recordAllowed(r *http.Request, name, typ string) error {
+	if p := current(r); p != nil && p.Token != nil && !p.Token.AllowsRecord(name, typ) {
+		return forbidden("Ce jeton ne permet pas de modifier un enregistrement de ce nom ou de ce type.")
+	}
+	return nil
+}
+
 func containsLevel(ls []auth.Level, l auth.Level) bool {
 	for _, x := range ls {
 		if x == l {
@@ -331,6 +345,12 @@ func (s *Server) authenticate(r *http.Request) (*principal, error) {
 		u, t, err := s.auth.AuthenticateToken(r.Context(), strings.TrimSpace(tok))
 		if err != nil {
 			return nil, err
+		}
+		if ip := client(r).IP; !t.AllowsIP(ip) {
+			// Said in the audit log only: whoever has it must not learn that it is a good one.
+			s.audit.RecordThrottled(r.Context(), "token.network:"+t.ID, rateLimitedAuditWindow, audit.Entry{Actor: u.Username, IP: ip.String(),
+				Action: "token.refused", Target: t.Name, Result: audit.Failure, Details: map[string]any{"reason": "adresse non autorisée pour ce jeton"}})
+			return nil, auth.ErrBadToken
 		}
 		return &principal{User: u, Token: t}, nil
 	}

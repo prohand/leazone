@@ -153,6 +153,7 @@ func (s *scopeRT) reservationFor(l *Lease) *Reservation {
 // of a cluster are those of DHCPv4 (see dhcpsrv.Engine).
 type Engine struct {
 	log    *slog.Logger
+	logs   *dhcpsrv.LogLimit
 	db     *store.DB
 	w      *dhcpsrv.Writer
 	Hooks  Hooks
@@ -196,9 +197,12 @@ type outKey struct {
 	ip    netip.Addr
 }
 
+// logSome logs a message caused by a request (see dhcpsrv.LogLimit).
+func (e *Engine) logSome(level slog.Level, msg string, args ...any) { e.logs.Log(level, msg, args...) }
+
 // NewEngine loads the leases from the database.
 func NewEngine(ctx context.Context, db *store.DB, log *slog.Logger) (*Engine, error) {
-	e := &Engine{log: log, db: db, Now: time.Now, scopes: map[string]*scopeRT{}, ifaces: map[int]netif.Interface{},
+	e := &Engine{log: log, logs: dhcpsrv.NewLogLimit(log), db: db, Now: time.Now, scopes: map[string]*scopeRT{}, ifaces: map[int]netif.Interface{},
 		leases: map[string]map[netip.Addr]*Lease{}, clients: map[string]map[string]map[netip.Addr]struct{}{},
 		outbox: map[outKey]Lease{}, noted: map[string]time.Time{},
 		owns: func(string, uint32) bool { return true }, serves: func(byte) bool { return true }}
@@ -589,7 +593,7 @@ func (e *Engine) pick(s *scopeRT, c *Lease, hint netip.Addr, now time.Time, take
 		default:
 			// An ordinary address meanwhile: the client moves to its reservation
 			// when it renews.
-			e.log.Warn("DHCPv6: reserved address in use or in conflict", "ip", ip, "reservedFor", r.label(), "heldBy", l.DUID, "scope", s.Name)
+			e.logSome(slog.LevelWarn, "DHCPv6: reserved address in use or in conflict", "ip", ip, "reservedFor", r.label(), "heldBy", l.DUID, "scope", s.Name)
 		}
 	}
 	ok := func(ip netip.Addr) bool { return !taken[ip] && e.allocatable(s, ip, c) && e.free(s, ip, c, now) }

@@ -2,6 +2,7 @@ package dnssrv
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -72,6 +73,11 @@ type state struct {
 	fwd       *forwarders
 	recursion []netip.Prefix
 	recursive bool // resolve from the root servers instead of the global forwarders
+	// rebind: refuse the private addresses given by the Internet, except for
+	// the domains of rebindOK.
+	doh      bool // answer DNS over HTTPS
+	rebind   bool
+	rebindOK []string
 
 	transfers   map[string]transferRule // who may copy a zone, by zone name
 	published   []PublishedZone
@@ -140,7 +146,14 @@ type Engine struct {
 	probing atomic.Bool // a ProbeForwarders call is running
 
 	// Lines that any query can cause.
-	resolveLog, bogusLog, transferLog, notifyLog, tsigLog logGate
+	// TLS is the configuration of DNS over TLS (nil: not offered), and DoTPort
+	// its port. Set them before the first SetListeners.
+	TLS      *tls.Config
+	DoTPort  int
+	dot      bool        // wanted (e.mu)
+	dotConns *connLimits // its connections: apart, a flood there leaves the others alone
+
+	resolveLog, bogusLog, rebindLog, transferLog, notifyLog, tsigLog logGate
 
 	started  time.Time    // no update signed before is accepted (see checkTSIG)
 	writable atomic.Int64 // idem, unix time this server may write since
@@ -355,6 +368,8 @@ func New(log *slog.Logger, port int) *Engine {
 		perCli: map[netip.Addr]int{}, perNet: map[netip.Addr]int{}, perUser: map[string]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
 	e.tcp.outside = newConnLimits(maxTCPConnsOutside, maxTCPConnsPerIP)
 	e.tcp.local = func(ip netip.Addr) bool { return e.mayRecurse(e.st.Load(), ip) }
+	e.DoTPort = 853
+	e.dotConns = newConnLimits(maxTCPConns, maxTCPConnsPerIP)
 	e.iter.own = e.listensOn
 	e.anchors, _ = ParseAnchors(RootAnchors)
 	e.st.Store(&state{zones: &zoneSet{zones: map[string]*zoneData{}}, fwd: &forwarders{}})
@@ -421,7 +436,7 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 		views = *v
 	}
 	e.st.Store(&state{zones: zs, views: buildViews(views, zones, recs, zs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets,
-		recursive: st.Recursive, secondaries: secondaries, transfers: transferRules(zones),
+		recursive: st.Recursive, doh: st.DoH, rebind: st.RebindProtection, rebindOK: st.RebindExceptions, secondaries: secondaries, transfers: transferRules(zones),
 		published: publish(zones, zs, e.tsigKeys(), e.signedWin.Load())})
 	if old.recursive && !st.Recursive {
 		e.iter.flush()
@@ -513,6 +528,23 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 			}
 		}
 	}
+	e.observe(r, resp, client, src, start)
+	if udp {
+		size := dns.MinMsgSize
+		if o := r.IsEdns0(); o != nil {
+			size = min(int(max(o.UDPSize(), dns.MinMsgSize)), maxUDPSize)
+		}
+		if key != nil {
+			size -= tsigSize(key)
+		}
+		resp.Truncate(size)
+	}
+	sign(resp)
+	_ = w.WriteMsg(resp)
+}
+
+// observe tells the logs and the statistics about a query and its answer.
+func (e *Engine) observe(r, resp *dns.Msg, client netip.Addr, src string, start time.Time) {
 	if e.observer != nil && len(r.Question) == 1 {
 		qi := &QueryInfo{Time: start, Client: client, Name: r.Question[0].Name, Type: r.Question[0].Qtype,
 			Rcode: resp.Rcode, Source: src, Latency: time.Since(start)}
@@ -531,18 +563,6 @@ func (e *Engine) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		}
 		e.observer(qi)
 	}
-	if udp {
-		size := dns.MinMsgSize
-		if o := r.IsEdns0(); o != nil {
-			size = min(int(max(o.UDPSize(), dns.MinMsgSize)), maxUDPSize)
-		}
-		if key != nil {
-			size -= tsigSize(key)
-		}
-		resp.Truncate(size)
-	}
-	sign(resp)
-	_ = w.WriteMsg(resp)
 }
 
 func addrOf(a net.Addr) netip.Addr {
@@ -788,6 +808,16 @@ func (e *Engine) recurse(ctx context.Context, st *state, m *dns.Msg, orig, q dns
 					e.blocked.Add(1)
 					return nil, false, SourceBlocked, blockedReply(m, orig, null), nil
 				}
+			}
+		}
+	}
+	if st.rebind && len(st.fwd.pickConditional(q.Name)) == 0 && !st.mayBePrivate(orig.Name) && !st.mayBePrivate(q.Name) {
+		if n := st.dropPrivate(up); n > 0 {
+			secure = false // no longer the signed answer
+			ede = &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeFiltered, ExtraText: "adresse privée donnée par un serveur d'Internet"}
+			if n, ok := e.rebindLog.pass(); ok {
+				e.log.Warn("DNS : adresse privée donnée par Internet, retirée de la réponse. Si ce nom est à vous, ajoutez son domaine aux exceptions",
+					"name", logName(q.Name), "client", client, "similar_not_logged", n)
 			}
 		}
 	}
@@ -1335,11 +1365,11 @@ type ListenAddr struct {
 type listener struct {
 	addr     ListenAddr
 	udp, tcp *dns.Server
-	// closed when the serving goroutine of udp / tcp has returned
-	udpDone, tcpDone chan struct{}
-	udpErr           string
-	tcpErr           string
-	lastTry          time.Time
+	dot      *dns.Server // DNS over TLS (nil when off)
+	// closed when the serving goroutine of udp / tcp / dot has returned
+	udpDone, tcpDone, dotDone chan struct{}
+	udpErr, tcpErr, dotErr    string
+	lastTry                   time.Time
 }
 
 // ListenerStatus is reported to the UI.
@@ -1378,6 +1408,11 @@ func (e *Engine) SetListeners(addrs []ListenAddr) {
 	for ip, a := range want {
 		if l, ok := e.listeners[ip]; ok {
 			l.addr = a
+			if !e.dot {
+				l.stopDoT()
+			} else if l.dot == nil {
+				e.start(l)
+			}
 			continue
 		}
 		l := &listener{addr: a}
@@ -1397,7 +1432,7 @@ func (e *Engine) Retry() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, l := range e.listeners {
-		if (l.udp == nil || l.tcp == nil) && time.Since(l.lastTry) > 20*time.Second {
+		if (l.udp == nil || l.tcp == nil || e.dot && l.dot == nil) && time.Since(l.lastTry) > 20*time.Second {
 			e.start(l)
 		}
 	}
@@ -1432,6 +1467,9 @@ func (e *Engine) start(l *listener) {
 			go serve(e.log, l.tcp, l.tcpDone)
 		}
 	}
+	if e.dot && l.dot == nil {
+		e.startDoT(l)
+	}
 	if l.udp != nil && l.tcp != nil {
 		e.log.Info("DNS listening", "addr", hostport, "interface", l.addr.Interface)
 	}
@@ -1463,6 +1501,7 @@ func (l *listener) stop() {
 		}
 		waitServe(l.tcpDone)
 	}
+	l.stopDoT()
 }
 
 // waitServe waits for a serving goroutine to return, at most a few seconds
@@ -1497,6 +1536,13 @@ func (e *Engine) Listeners() []ListenerStatus {
 			s := ListenerStatus{Address: hp, Protocol: p.proto, Interface: l.addr.Interface, State: "listening"}
 			if !p.ok {
 				s.State, s.Error = "error", p.err
+			}
+			out = append(out, s)
+		}
+		if e.dot {
+			s := ListenerStatus{Address: net.JoinHostPort(l.addr.IP.String(), strconv.Itoa(e.DoTPort)), Protocol: "dot", Interface: l.addr.Interface, State: "listening"}
+			if l.dot == nil {
+				s.State, s.Error = "error", l.dotErr
 			}
 			out = append(out, s)
 		}

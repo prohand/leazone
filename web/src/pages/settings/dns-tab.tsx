@@ -27,7 +27,7 @@ import { useSyncedForm } from "@/lib/synced-form"
 import { serverText } from "@/lib/server-text"
 
 type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl" | "staleMaxAge"
-type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean; serveStale: boolean }
+type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean; serveStale: boolean; rebindProtection: boolean; rebindExceptions: string; dot: boolean; doh: boolean }
 
 const limits: Record<NumKey, [number, number]> = {
   cacheSize: [0, 1_000_000],
@@ -48,6 +48,10 @@ function toForm(s: DnsSettings): Form {
     recursive: s.recursive ?? false,
     serveStale: s.serveStale ?? true,
     staleMaxAge: String(s.staleMaxAge ?? 86400),
+    rebindProtection: s.rebindProtection ?? false,
+    dot: s.dot ?? false,
+    doh: s.doh ?? false,
+    rebindExceptions: (s.rebindExceptions ?? []).join("\n"),
   }
 }
 
@@ -205,7 +209,7 @@ function DnsSettingsForm() {
     if (badIp.length) errs.extraListenAddresses = t("Adresse non valide : {list}.", { list: badIp.join(", ") })
     setErrors(errs)
     if (Object.keys(errs).length) return
-    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive, serveStale: form.serveStale })
+    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive, serveStale: form.serveStale, rebindProtection: form.rebindProtection, dot: form.dot, doh: form.doh, rebindExceptions: lines(form.rebindExceptions) })
   }
 
   const cacheOff = form.cacheSize.trim() === "0"
@@ -303,6 +307,64 @@ function DnsSettingsForm() {
                 )}
               </p>
             </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Switch id="dns-dot" checked={form.dot} onCheckedChange={(v) => set("dot", v)} className="mt-0.5" />
+            <div className="space-y-1">
+              <label htmlFor="dns-dot" className="text-sm font-medium">
+                {t("DNS chiffré par TLS (DoT, port 853)")}
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {t("Pour le « DNS privé » d'Android, par exemple. Réservé aux réseaux autorisés ci-dessous. Il faut un certificat HTTPS reconnu par les appareils.")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Switch id="dns-doh" checked={form.doh} onCheckedChange={(v) => set("doh", v)} className="mt-0.5" />
+            <div className="space-y-1">
+              <label htmlFor="dns-doh" className="text-sm font-medium">
+                {t("DNS chiffré par HTTPS (DoH)")}
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {t("Adresse à donner aux navigateurs : {url}. Mêmes réseaux et même certificat que ci-dessus.", { url: `${window.location.origin}/dns-query` })}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <Switch id="dns-rebind" checked={form.rebindProtection} onCheckedChange={(v) => set("rebindProtection", v)} className="mt-0.5" />
+              <div className="space-y-1">
+                <label htmlFor="dns-rebind" className="text-sm font-medium">
+                  {t("Refuser les adresses privées données par Internet")}
+                </label>
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    "Un nom d'Internet ne peut plus mener à un appareil du réseau local. Vos zones et les redirecteurs conditionnels ne sont pas concernés.",
+                  )}
+                </p>
+              </div>
+            </div>
+            {(form.rebindProtection || errors.rebindExceptions) && (
+              <Field
+                label={t("Domaines qui gardent leurs adresses privées")}
+                htmlFor="dns-rebind-ok"
+                help={t("Un domaine par ligne, sous-domaines compris. Ex. : plex.direct, ou votre domaine public s'il a des adresses internes.")}
+                error={errors.rebindExceptions}
+              >
+                <Textarea
+                  id="dns-rebind-ok"
+                  rows={3}
+                  className="font-mono text-sm"
+                  spellCheck={false}
+                  placeholder="plex.direct"
+                  value={form.rebindExceptions}
+                  onChange={(e) => set("rebindExceptions", e.target.value)}
+                />
+              </Field>
+            )}
           </div>
 
           <Field

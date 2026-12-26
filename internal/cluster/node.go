@@ -277,9 +277,9 @@ func New(d Deps) (*Node, error) {
 	def := DefaultSettings()
 	n.settings.Store(&def)
 	n.client = &http.Client{Transport: &http.Transport{DialTLSContext: ca.Dialer(cert, pki.AnyNode), Proxy: nil,
-		MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second}
+		MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second, CheckRedirect: noRedirect}
 	n.wclient = &http.Client{Transport: &http.Transport{TLSClientConfig: wtls, Proxy: nil, DisableCompression: true,
-		MaxIdleConnsPerHost: 2, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second}
+		MaxIdleConnsPerHost: 2, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second, CheckRedirect: noRedirect}
 	for _, a := range d.Config.Peers {
 		if a == d.Config.ClusterAddr {
 			n.dropSelf(a)

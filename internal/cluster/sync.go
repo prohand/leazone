@@ -21,6 +21,7 @@ import (
 	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/connlimit"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/secrets"
 )
@@ -48,8 +49,13 @@ const (
 // and the full exchange: ctx bounds them (60 s). It returns the header of
 // the answer (see page).
 func (n *Node) doLong(ctx context.Context, method, url string, in, out any) (http.Header, error) {
-	return n.doWith(ctx, &http.Client{Transport: n.client.Transport}, maxAnswer, method, url, in, out)
+	return n.doWith(ctx, &http.Client{Transport: n.client.Transport, CheckRedirect: noRedirect}, maxAnswer, method, url, in, out)
 }
+
+// noRedirect: neither a node nor the witness redirects. Following one would
+// send what the other nodes hold, or a request signed with the certificate of
+// this node, to the address given by the one that answers.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // doWith reads an answer of at most limit bytes: a longer one is an error.
 func (n *Node) doWith(ctx context.Context, c *http.Client, limit int64, method, url string, in, out any) (http.Header, error) {
@@ -205,8 +211,9 @@ func (n *Node) serve(ctx context.Context) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
+	limited := connlimit.Cluster(srv, ln)
 	go func() {
-		if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.ServeTLS(limited, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			n.log().Error("cluster server", "err", err)
 		}
 	}()

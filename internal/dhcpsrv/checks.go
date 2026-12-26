@@ -26,20 +26,24 @@ const (
 	// checkTimes: the client keeps its lease when it still answers then. Two
 	// questions without an answer in a row, and it is gone.
 	checkTimes = 5
+	// maxOld bounds the devices whose old lease is checked at once (see
+	// request), apart from maxChecks: the releases must not wait for them.
+	maxOld = 16
 )
 
 // whenChecked ends a lease, aside, once its client no longer answers at its
 // address: what ends a lease (what) is one packet, and anyone can write it in
 // the name of a device in use. end reports whether it ended it (nothing is
 // reported when the lease changed meanwhile). It returns what handle does.
-func (e *Engine) whenChecked(p Packet, l Lease, what string, end func(context.Context) bool) (ignored string) {
-	c, k := &e.checks, outKey{l.ScopeID, l.IP}
+// Up to limit checks of c run at once.
+func (e *Engine) whenChecked(c *checks, limit int, p Packet, l Lease, what string, end func(context.Context) bool) (ignored string) {
+	k := outKey{l.ScopeID, l.IP}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.busy[k] {
 		return later // sent again
 	}
-	if len(c.busy) >= maxChecks {
+	if len(c.busy) >= limit {
 		return what + tooMany
 	}
 	if c.busy == nil {
