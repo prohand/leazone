@@ -1,5 +1,22 @@
 # Changements
 
+## 1.9.4
+
+Version de corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien.
+
+### Corrections
+
+- **DNS** : en mode récursif, charger beaucoup de zones d'un coup (import, démarrage du cluster) ne ralentit plus les réponses.
+- **Cluster**
+  - Une sauvegarde restaurée pendant une synchronisation ne peut plus envoyer à l'autre nœud des données avec la mauvaise clé.
+  - Quand un appareil change de VLAN, les deux nœuds donnent son nom à la même adresse, même si un seul peut vérifier l'ancienne.
+- **Import depuis Technitium** : un redirecteur sur `*.domaine` est importé pour `domaine`, au lieu d'être refusé. Si `domaine` a déjà
+  son propre redirecteur, l'import le dit et garde celui-là.
+
 ## 1.9.3
 
 Version technique : Leazone fonctionne exactement comme en 1.9.2. **Depuis la 1.9.2, la mise à jour n'est pas nécessaire.**

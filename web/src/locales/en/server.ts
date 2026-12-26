@@ -1096,6 +1096,9 @@ export const server: Record<string, string> = {
   "« this-server » : rien à importer": "\"this-server\": nothing to import",
   "adresse {0} : Leazone a besoin de l'IP du serveur": "address {0}: Leazone needs the IP of the server",
   "des redirecteurs existent déjà pour ce domaine dans Leazone": "forwarders already exist for this domain in Leazone",
+  "le domaine {0} a déjà son propre redirecteur : dans Leazone, il sert aussi tous ses sous-domaines":
+    "the domain {0} already has its own forwarder: in Leazone, it also serves all its subdomains",
+  "la clé de données vient de changer (restauration) : nouvel essai": "the data key has just changed (restore): trying again",
   "aucun enregistrement FWD dans cette zone": "no FWD record in this zone",
   "autres enregistrements de cette zone non importés ({0}), à recréer dans une zone DNS : {1}":
     "other records of this zone not imported ({0}), to create again in a DNS zone: {1}",
