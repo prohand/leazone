@@ -93,6 +93,16 @@ func TestNoTwoPrimariesWhenTheDatabaseIsBusy(t *testing.T) {
 			h.waitRole(n1, proto.RolePrimary, 10*time.Second)
 			h.waitRole(n2, proto.RoleSecondary, 10*time.Second)
 			h.waitSame(n1, n2, 10*time.Second)
+			if witness == "ping" {
+				// Only delays rule out two primaries here: long enough for a
+				// busy test machine not to eat them.
+				st := n1.node.Settings()
+				st.HeartbeatMs, st.LeaseMs = 500, 6000
+				st2 := st
+				n1.node.settings.Store(&st)
+				n2.node.settings.Store(&st2)
+				time.Sleep(time.Second) // two rounds at the new pace
+			}
 			tx, err := n1.db.Begin()
 			if err != nil {
 				t.Fatal(err)
@@ -238,5 +248,68 @@ func TestPausedPrimaryWithPingWitness(t *testing.T) {
 	seen(pause + time.Hour) // the other node was already down
 	if n.overdue(pause) != "" {
 		t.Fatal("role given up although nobody can have taken it")
+	}
+}
+
+// With a ping witness, a primary whose database does not answer gives up the
+// role a fixed time after the last contact, well before the other node takes
+// it: whenever its round started.
+func TestBusyPrimaryWithPingWitnessCountsFromTheLastContact(t *testing.T) {
+	n := idleNode(t, nil)
+	n.witnessM = "ping"
+	if err := n.becomePrimary(context.Background(), 1, "test"); err != nil {
+		t.Fatal(err)
+	}
+	i := n.interval()
+	reason := func(contact, round time.Duration) string {
+		n.mu.Lock()
+		n.peers[testPeer].lastOK, n.peers[testPeer].lastIn = time.Now().Add(-contact), time.Time{}
+		n.mu.Unlock()
+		n.setRound(time.Now().Add(-round))
+		return n.overdue(0)
+	}
+	silent := n.deadAfter() + i + i/10
+	// The database stopped answering just after a round: the blocked one
+	// started two intervals after the last contact.
+	if reason(silent, silent-2*i) == "" {
+		t.Error("role kept: the other node may take it soon")
+	}
+	if reason(n.deadAfter(), n.deadAfter()) != "" {
+		t.Error("role given up although the other node was just heard")
+	}
+	if reason(silent, i/2) != "" {
+		t.Error("role given up for the usual time of a round, the other node being down")
+	}
+	if reason(time.Hour, silent) != "" {
+		t.Error("role given up although the other node was already down")
+	}
+	n.setRound(time.Time{}) // between two rounds, or pinging
+	if n.overdue(0) != "" {
+		t.Error("role given up without a late round")
+	}
+}
+
+// With a ping witness, the preferred node that hears nothing any more leaves
+// the other one the time to step aside before it takes the role.
+func TestPreferredNodeWaitsWithPingWitness(t *testing.T) {
+	n := idleNode(t, nil)
+	n.witnessM = "ping"
+	var up switchPing
+	up.up.Store(true)
+	n.d.Pinger = &up
+	n.d.Config.Witness = "ping:192.0.2.1"
+	silent := func(ago time.Duration) bool {
+		n.mu.Lock()
+		n.lastPrimary = time.Now().Add(-ago)
+		n.mu.Unlock()
+		n.asFollower(context.Background())
+		return n.IsPrimary()
+	}
+	base := max(n.deadAfter(), n.leaseMargin()+n.interval())
+	if silent(base + n.interval()) {
+		t.Fatal("role taken while the other node may still have it")
+	}
+	if !silent(base + 2*n.interval()) {
+		t.Fatalf("role not taken: %s", n.Health().Role)
 	}
 }

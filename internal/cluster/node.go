@@ -213,7 +213,9 @@ type Node struct {
 	// syncDB what puts it there.
 	synced position
 	syncDB func() error
-	// round is when the current round of decide started, zero between two.
+	// round is when the current round of decide started, zero between two and
+	// while it pings the witness (an address that does not answer takes time,
+	// and says nothing about the database).
 	round time.Time
 	// failbackAfter: no automatic failback before (the last one could not work).
 	failbackAfter time.Time
@@ -780,7 +782,9 @@ func (n *Node) overdue(paused time.Duration) string {
 		if n.round.IsZero() {
 			return ""
 		}
-		if late := time.Since(n.round); late > n.isolatedAfter() && !n.peerSeenWithin(n.deadAfter()) && n.peerSeenWithin(late+n.deadAfter()) {
+		// Counted from the last contact, as the other node does: it takes the
+		// role a fixed time after it, whenever the round started.
+		if late := time.Since(n.round); late > n.interval() && !n.peerSeenWithin(n.deadAfter()+n.interval()) && n.peerSeenWithin(late+n.deadAfter()) {
 			return "ce nœud est trop lent (base de données bloquée) : l'autre nœud a pu prendre le rôle"
 		}
 	}
@@ -800,16 +804,18 @@ func (n *Node) drop(to proto.Role) {
 	}
 }
 
+func (n *Node) setRound(t time.Time) {
+	n.mu.Lock()
+	n.round = t
+	n.mu.Unlock()
+}
+
 func (n *Node) decide(ctx context.Context) {
 	n.mu.Lock()
 	role := n.role
-	n.round = time.Now()
 	n.mu.Unlock()
-	defer func() {
-		n.mu.Lock()
-		n.round = time.Time{}
-		n.mu.Unlock()
-	}()
+	n.setRound(time.Now())
+	defer n.setRound(time.Time{})
 	if role == proto.RolePrimary {
 		n.asPrimary(ctx)
 	} else {
@@ -878,10 +884,13 @@ func (n *Node) asFollower(ctx context.Context) {
 	// one round of ours (an interval) before lastPrimary: waiting 4
 	// intervals from lastPrimary means it is gone before we promote.
 	wait := max(n.deadAfter(), n.leaseMargin()+n.interval())
-	if n.d.Config.PreferredRole != "primary" {
-		wait += 2 * n.interval() // let the preferred primary win when both start together
-	}
 	peerUp, alone := n.anyAlivePeer(), len(n.peers) == 0
+	// Let the preferred primary win when both start together. With a ping
+	// witness, nobody else rules out two primaries: a node that hears nothing
+	// always leaves the other one the time to step aside (see isolatedAfter).
+	if n.d.Config.PreferredRole != "primary" || n.witnessM == "ping" && peerUp == nil && !alone {
+		wait += 2 * n.interval()
+	}
 	var peerSeq uint64
 	var peerEpoch uint64
 	if peerUp != nil {
@@ -943,6 +952,7 @@ func (n *Node) asFollower(ctx context.Context) {
 		_ = n.becomePrimary(ctx, resp.Epoch, n.promoteReason(peerUp))
 	case "ping":
 		ok := n.pingWitness(ctx)
+		answered := ok
 		n.mu.Lock()
 		n.witness.reachable = ok
 		if ok {
@@ -977,7 +987,13 @@ func (n *Node) asFollower(ctx context.Context) {
 			n.noteBlocked("aucune IP témoin ne répond (" + strings.TrimPrefix(n.d.Config.Witness, "ping:") + ") : ce nœud est peut-être isolé")
 			return
 		}
-		_ = n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, n.promoteReason(peerUp))
+		if n.becomePrimary(ctx, max(myEpoch, peerEpoch)+1, n.promoteReason(peerUp)) == nil && answered {
+			// Counts for asPrimary: cut before its first ping, this node would
+			// never see itself isolated.
+			n.mu.Lock()
+			n.pingSeen = true
+			n.mu.Unlock()
+		}
 	default:
 		// No witness: only the preferred primary starts as primary, and only
 		// when it sees its peer (both agree) or has none (only its own
@@ -1210,7 +1226,9 @@ func (n *Node) asPrimary(ctx context.Context) {
 			return
 		}
 	case "ping":
+		n.setRound(time.Time{})
 		ok := n.pingWitness(ctx)
+		n.setRound(time.Now())
 		n.mu.Lock()
 		n.witness.reachable = ok
 		if ok {
