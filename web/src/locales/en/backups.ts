@@ -51,6 +51,8 @@ export const backups: Record<string, string> = {
   "Plus rien n'y sera envoyé. Les copies déjà présentes y restent.": "Nothing more will be sent there. The copies already there stay.",
   "Port": "Port",
   "Préfixe (facultatif)": "Prefix (optional)",
+  "Copie inutilisable : {error}": "Unusable copy: {error}",
+  "Relue et vérifiée le {date}": "Read again and checked on {date}",
   "Rien envoyé pour l'instant": "Nothing sent yet",
   "Rien n'a été envoyé. Vérifiez le serveur, puis ouvrez la destination pour confirmer sa nouvelle clé.": "Nothing was sent. Check the server, then open the destination to confirm its new key.",
   "Région": "Region",

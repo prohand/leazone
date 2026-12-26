@@ -184,6 +184,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	go watcher.Run(ctx)
 	n.sys.Ifaces = watcher.Interfaces
 	engine := dnssrv.New(log, cfg.DNSPort)
+	engine.TLS, engine.DoTPort = tm.TLSConfig(), cfg.DoTPort
 	var node *cluster.Node
 	// The statistics sampler (another goroutine) reads the node once set.
 	var clusterNode atomic.Pointer[cluster.Node]
@@ -440,7 +441,11 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	n.backup = &backup.Service{DB: n.db, Repl: n.repl, Box: n.box, Node: cfg.NodeName,
 		WrapDEK: n.wrapDEK, OnRestore: n.history.Barrier}
 	n.offsite = &offsite.Service{DB: n.db, Box: n.box, Log: log, Node: cfg.NodeName, NodeID: nodeID, DataDir: cfg.DataDir,
-		Password: n.sys.BackupPassword, Create: n.backup.Create, Alerts: n.notify}
+		Password: n.sys.BackupPassword, Create: n.backup.Create, Alerts: n.notify,
+		Check: func(ctx context.Context, data []byte, password string) error {
+			_, err := n.backup.Restore(ctx, data, password, true)
+			return err
+		}}
 	if node != nil {
 		n.offsite.Primary = node.IsPrimary
 	}

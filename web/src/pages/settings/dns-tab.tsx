@@ -27,7 +27,7 @@ import { useSyncedForm } from "@/lib/synced-form"
 import { serverText } from "@/lib/server-text"
 
 type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl" | "staleMaxAge"
-type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean; serveStale: boolean; rebindProtection: boolean; rebindExceptions: string }
+type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean; serveStale: boolean; rebindProtection: boolean; rebindExceptions: string; dot: boolean; doh: boolean }
 
 const limits: Record<NumKey, [number, number]> = {
   cacheSize: [0, 1_000_000],
@@ -49,6 +49,8 @@ function toForm(s: DnsSettings): Form {
     serveStale: s.serveStale ?? true,
     staleMaxAge: String(s.staleMaxAge ?? 86400),
     rebindProtection: s.rebindProtection ?? false,
+    dot: s.dot ?? false,
+    doh: s.doh ?? false,
     rebindExceptions: (s.rebindExceptions ?? []).join("\n"),
   }
 }
@@ -207,7 +209,7 @@ function DnsSettingsForm() {
     if (badIp.length) errs.extraListenAddresses = t("Adresse non valide : {list}.", { list: badIp.join(", ") })
     setErrors(errs)
     if (Object.keys(errs).length) return
-    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive, serveStale: form.serveStale, rebindProtection: form.rebindProtection, rebindExceptions: lines(form.rebindExceptions) })
+    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive, serveStale: form.serveStale, rebindProtection: form.rebindProtection, dot: form.dot, doh: form.doh, rebindExceptions: lines(form.rebindExceptions) })
   }
 
   const cacheOff = form.cacheSize.trim() === "0"
@@ -303,6 +305,30 @@ function DnsSettingsForm() {
                 {t(
                   "Leazone interroge lui-même les serveurs racine, puis les serveurs de chaque domaine, au lieu de passer par les redirecteurs globaux (qui sont alors ignorés). Les redirecteurs conditionnels restent utilisés. Il faut que le serveur puisse sortir en UDP et TCP 53 vers Internet.",
                 )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Switch id="dns-dot" checked={form.dot} onCheckedChange={(v) => set("dot", v)} className="mt-0.5" />
+            <div className="space-y-1">
+              <label htmlFor="dns-dot" className="text-sm font-medium">
+                {t("DNS chiffré par TLS (DoT, port 853)")}
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {t("Pour le « DNS privé » d'Android, par exemple. Réservé aux réseaux autorisés ci-dessous. Il faut un certificat HTTPS reconnu par les appareils.")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Switch id="dns-doh" checked={form.doh} onCheckedChange={(v) => set("doh", v)} className="mt-0.5" />
+            <div className="space-y-1">
+              <label htmlFor="dns-doh" className="text-sm font-medium">
+                {t("DNS chiffré par HTTPS (DoH)")}
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {t("Adresse à donner aux navigateurs : {url}. Mêmes réseaux et même certificat que ci-dessus.", { url: `${window.location.origin}/dns-query` })}
               </p>
             </div>
           </div>

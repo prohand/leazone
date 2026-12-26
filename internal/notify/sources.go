@@ -100,6 +100,35 @@ func SourcesOf(w Watched) Sources {
 			return out, nil
 		}
 	}
+	if w.DHCP != nil && w.DHCPConf != nil {
+		src.OtherDHCP = func(ctx context.Context) ([]OtherDHCPState, error) {
+			scopes, err := w.DHCPConf.Scopes(ctx)
+			if err != nil {
+				return nil, err
+			}
+			synced := true
+			if w.Cluster != nil {
+				for _, p := range w.Cluster.Health().Peers {
+					synced = synced && p.Online
+				}
+			}
+			seen := map[string]dhcpsrv.OtherServer{}
+			for _, o := range w.DHCP.OtherServers(synced) {
+				seen[o.ScopeID] = o
+			}
+			var out []OtherDHCPState
+			for _, sc := range scopes {
+				st := OtherDHCPState{ScopeID: sc.ID, Scope: sc.Name}
+				if o, ok := seen[sc.ID]; ok {
+					st.Server, st.MAC, st.Given = o.Server.String(), o.MAC, o.Given.String()
+				}
+				if sc.Enabled {
+					out = append(out, st)
+				}
+			}
+			return out, nil
+		}
+	}
 	if w.TLS != nil {
 		src.TLS = func() CertState {
 			i := w.TLS.Info()

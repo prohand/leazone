@@ -370,7 +370,25 @@ func (s *Server) issueACME(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	items, next, err := s.audit.List(r.Context(), audit.Query{Limit: limit, Cursor: q.Get("cursor"), Q: q.Get("q"), Action: q.Get("action")})
+	query := audit.Query{Limit: limit, Cursor: q.Get("cursor"), Q: q.Get("q"), Action: q.Get("action"), Node: q.Get("node"), Result: q.Get("result")}
+	errs := auth.ErrValidation{}
+	for name, at := range map[string]*time.Time{"from": &query.From, "to": &query.To} {
+		if v := q.Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				errs[name] = "date invalide (format attendu : 2026-01-31T00:00:00Z)"
+			}
+			*at = t
+		}
+	}
+	if v := query.Result; v != "" && v != audit.Success && v != audit.Failure {
+		errs["result"] = "valeur attendue : success ou failure"
+	}
+	if len(errs) > 0 {
+		s.fail(w, r, errs)
+		return
+	}
+	items, next, err := s.audit.List(r.Context(), query)
 	if errors.Is(err, audit.ErrBadCursor) {
 		err = auth.ErrValidation{"cursor": err.Error()}
 	}

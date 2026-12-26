@@ -134,6 +134,12 @@ export const logsPages: Record<string, string> = {
   "Résultat": "Result",
   "Aucune entrée.": "No entry.",
   "Échec": "Failure",
+  "Filtrer par résultat": "Filter by result",
+  "Tous les résultats": "All results",
+  "Filtrer par nœud": "Filter by node",
+  "Tous les nœuds": "All nodes",
+  "Autres sessions fermées": "Other sessions closed",
+  "Jeton d'API refusé (adresse non autorisée)": "API token refused (address not allowed)",
   "Succès": "Success",
   "Détails": "Details",
 

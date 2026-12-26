@@ -368,10 +368,9 @@ func (s *Server) listReservations(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if list == nil {
-		list = []*dhcpconf.Reservation{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": list})
+	writePage(s, w, r, list, func(x *dhcpconf.Reservation) string {
+		return x.IP + " " + x.MAC + " " + x.ClientID + " " + x.Hostname + " " + x.Description
+	})
 }
 
 func (s *Server) createReservation(w http.ResponseWriter, r *http.Request) {
@@ -655,7 +654,7 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, lr)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	writePage(s, w, r, out, nil) // searched above
 }
 
 func (s *Server) releaseLease(w http.ResponseWriter, r *http.Request) {

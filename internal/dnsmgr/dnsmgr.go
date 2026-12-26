@@ -292,6 +292,7 @@ func (m *Manager) applyListeners(ctx context.Context, st dnsconf.Settings) error
 		}
 		addrs = append(addrs, dnssrv.ListenAddr{IP: ip})
 	}
+	m.Engine.SetDoT(st.DoT)
 	m.Engine.SetListeners(addrs)
 	return nil
 }

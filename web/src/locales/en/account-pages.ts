@@ -66,7 +66,32 @@ export const accountPages: Record<string, string> = {
   "L'appareil « {name} » ({ip}) sera déconnecté.": "The device \"{name}\" ({ip}) will be signed out.",
   "Fermer la session": "Close the session",
 
+  "Fermer toutes mes autres sessions": "Close all my other sessions",
+  "Vos autres sessions sont fermées.": "Your other sessions are closed.",
+  "Fermer toutes vos autres sessions ?": "Close all your other sessions?",
+  "Tous vos autres appareils seront déconnectés. Vos jetons d'API continuent de marcher.": "All your other devices will be signed out. Your API tokens keep working.",
+  "Fermer les sessions": "Close the sessions",
+
+  // open access of every account (users page)
+  "Accès retiré.": "Access removed.",
+  "Compte": "Account",
+  "Jetons d'API de tous les comptes": "API tokens of every account",
+  "Sessions ouvertes de tous les comptes": "Open sessions of every account",
+  "Rechercher un jeton…": "Search for a token…",
+  "Rechercher une session…": "Search for a session…",
+  "Aucune session.": "No session.",
+  "{user} sera déconnecté de « {name} ». Pour empêcher une nouvelle connexion, désactivez le compte.":
+    "{user} will be signed out of \"{name}\". To prevent a new login, disable the account.",
+
   // API tokens
+  "Depuis :": "From:",
+  "Noms :": "Names:",
+  "Types :": "Types:",
+  "Adresses autorisées (facultatif)": "Allowed addresses (optional)",
+  "IP ou réseaux d'où le jeton peut servir. Vide : partout.": "IPs or networks the token may be used from. Empty: anywhere.",
+  "Noms modifiables": "Names it may change",
+  "Types modifiables": "Types it may change",
+  "Séparés par des virgules, * remplace n'importe quels caractères. Vide : tous.": "Separated by commas, * stands for any characters. Empty: all.",
   "Lecture": "Read",
   "Lecture et écriture": "Read and write",
   "Jeton révoqué.": "Token revoked.",

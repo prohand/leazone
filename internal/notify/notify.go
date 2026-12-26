@@ -59,6 +59,7 @@ const (
 	EvAdmin     = "security.admin"
 	EvToken     = "security.token"
 	EvAudit     = "system.audit"
+	EvOtherDHCP = "dhcp.other"
 )
 
 // EventType describes an event offered in the UI.
@@ -77,10 +78,11 @@ var EventTypes = []EventType{
 	{EvPeer, "Autre nœud injoignable", "Ce nœud ne reçoit plus de nouvelles de l'autre nœud du cluster.", true},
 	{EvWitness, "Témoin injoignable", "Le primaire n'arrive plus à joindre le témoin.", true},
 	{EvScope, "Étendue DHCP presque pleine", "Le remplissage d'une étendue dépasse son seuil d'alerte.", true},
+	{EvOtherDHCP, "Autre serveur DHCP sur le réseau", "Un appareil a choisi un serveur DHCP qui n'est pas Leazone : box, routeur ou machine mal réglée.", true},
 	{EvForwarder, "Redirecteur DNS en panne", "Un redirecteur ne répond plus depuis 2 minutes.", true},
 	{EvTLS, "Certificat HTTPS bientôt expiré", "Le certificat expire dans moins de 14 jours.", true},
 	{EvBlocklist, "Liste de blocage pas à jour", "Le téléchargement d'une liste de blocage a échoué.", true},
-	{EvBackup, "Sauvegarde automatique en échec", "La sauvegarde quotidienne n'a pas pu être écrite.", true},
+	{EvBackup, "Sauvegarde automatique en échec", "La sauvegarde quotidienne n'a pas pu être écrite ou envoyée, ou une copie relue ne peut pas être restaurée.", true},
 	{EvDisk, "Disque presque plein", "Il reste trop peu de place sur le disque des données : les journaux DNS et DHCP sont suspendus.", true},
 	{EvLocked, "Connexion bloquée", "Trop de mots de passe ou de codes faux pour un compte ou depuis une adresse. Un message par heure au plus.", false},
 	{EvAdmin, "Nouvel administrateur", "Un compte vient de recevoir le rôle administrateur.", false},

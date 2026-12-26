@@ -51,3 +51,18 @@ func TestSecurityAlerts(t *testing.T) {
 	*now = now.Add(20 * time.Minute)
 	check(append(all, EvLocked+":mfa", EvLocked+":login")...)
 }
+
+func TestOtherDHCPAlert(t *testing.T) {
+	s, h, _, m := monitored(t)
+	ctx := context.Background()
+	st := OtherDHCPState{ScopeID: "s1", Scope: "Maison"}
+	m.Src = Sources{OtherDHCP: func(context.Context) ([]OtherDHCPState, error) { return []OtherDHCPState{st}, nil }}
+	for _, server := range []string{"", "10.0.0.1", "10.0.0.1", ""} {
+		st.Server = server
+		m.Check(ctx)
+		s.Wait()
+	}
+	if got := events(h); !same(got, []string{EvOtherDHCP + ":s1", EvOtherDHCP + ":s1:resolved"}) {
+		t.Fatalf("events %v", got)
+	}
+}

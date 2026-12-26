@@ -1440,7 +1440,26 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
+        /** Revoke every own session except this one (primary only) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -1519,7 +1538,9 @@ export interface paths {
          * Create an API token, secret returned once (step-up required as for POST /me/passkeys/begin)
          * @description With `zones`, the token is limited to those DNS zones: it can only list them
          *     (GET /dns/zones), read them and their records, export, import and change their
-         *     records. Every other route answers 403, whatever the owner's role.
+         *     records. Every other route answers 403, whatever the owner's role. `names` and `types`
+         *     also limit the records it may write, and forbid the import. With `networks`, the token is
+         *     refused (401) from any other address.
          */
         post: {
             parameters: {
@@ -1538,6 +1559,12 @@ export interface paths {
                         expiresAt?: string | null;
                         /** @description Zone ids the token is limited to; null or absent = not limited. An empty list is refused. */
                         zones?: string[] | null;
+                        /** @description IP addresses or CIDR the token may be used from; empty = anywhere */
+                        networks?: string[];
+                        /** @description With zones: names of the records it may write, relative to the zone, * for any characters (_acme-challenge*); empty = all */
+                        names?: string[];
+                        /** @description With zones: types of the records it may write (TXT); empty = all */
+                        types?: string[];
                     };
                 };
             };
@@ -1597,6 +1624,131 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every open session and usable API token of all the accounts (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            sessions?: (components["schemas"]["Session"] & {
+                                userId?: string;
+                                username?: string;
+                            })[];
+                            tokens?: (components["schemas"]["ApiToken"] & {
+                                userId?: string;
+                                username?: string;
+                            })[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a session of any account (admin) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke an API token of any account (admin, primary only) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
             };
         };
@@ -2609,6 +2761,13 @@ export interface paths {
                     q?: string;
                     /** @description Action prefix, e.g. auth. */
                     action?: string;
+                    result?: "success" | "failure";
+                    /** @description nodeId of the entries */
+                    node?: string;
+                    /** @description First instant */
+                    from?: string;
+                    /** @description End, not included */
+                    to?: string;
                 };
                 header?: never;
                 path?: never;
@@ -3516,7 +3675,14 @@ export interface paths {
         /** Records of a zone */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Search in the name, the type and the value */
+                    q?: string;
+                    /** @description Lines to skip */
+                    offset?: number;
+                    /** @description Lines at most; 0 or absent: all */
+                    limit?: number;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -3533,6 +3699,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             items?: components["schemas"]["Record"][];
+                            /** @description Lines that match, those not returned included */
+                            total?: number;
                         };
                     };
                 };
@@ -4687,6 +4855,12 @@ export interface paths {
             parameters: {
                 query?: {
                     scope?: string;
+                    /** @description Search in the IP, the MAC, the client id, the name and the description */
+                    q?: string;
+                    /** @description Lines to skip */
+                    offset?: number;
+                    /** @description Lines at most; 0 or absent: all */
+                    limit?: number;
                 };
                 header?: never;
                 path?: never;
@@ -4702,6 +4876,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             items?: components["schemas"]["Reservation"][];
+                            /** @description Lines that match, those not returned included */
+                            total?: number;
                         };
                     };
                 };
@@ -4883,6 +5059,10 @@ export interface paths {
                     q?: string;
                     /** @description Include released/expired */
                     all?: boolean;
+                    /** @description Lines to skip */
+                    offset?: number;
+                    /** @description Lines at most; 0 or absent: all */
+                    limit?: number;
                 };
                 header?: never;
                 path?: never;
@@ -4898,6 +5078,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             items?: components["schemas"]["Lease"][];
+                            /** @description Lines that match, those not returned included */
+                            total?: number;
                         };
                     };
                 };
@@ -8627,6 +8809,12 @@ export interface components {
             scope?: "read" | "write";
             /** @description Zone ids the token is limited to (null = every zone) */
             zones?: string[] | null;
+            /** @description Networks it may be used from (empty: anywhere) */
+            networks?: string[];
+            /** @description Names of the records it may write (empty: all) */
+            names?: string[];
+            /** @description Types of the records it may write (empty: all) */
+            types?: string[];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -8882,7 +9070,7 @@ export interface components {
         };
         NotifyEventType: {
             /** @enum {string} */
-            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.disk" | "security.locked" | "security.admin" | "security.token" | "system.audit" | "system.update" | "dhcp.device";
+            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dhcp.other" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.disk" | "security.locked" | "security.admin" | "security.token" | "system.audit" | "system.update" | "dhcp.device";
             title: string;
             help: string;
             /** @description A second message tells when the problem is over */
@@ -9024,8 +9212,11 @@ export interface components {
         DnsListener: {
             /** @example 192.168.20.1:53 */
             address?: string;
-            /** @enum {string} */
-            protocol?: "udp" | "tcp";
+            /**
+             * @description dot: DNS over TLS
+             * @enum {string}
+             */
+            protocol?: "udp" | "tcp" | "dot";
             interface?: string;
             /** @enum {string} */
             state?: "listening" | "error";
@@ -9070,6 +9261,10 @@ export interface components {
             staleMaxAge?: number;
             /** @description Take the private addresses out of the answers of the global forwarders and of the root servers (DNS rebinding). Default false. Omitted: unchanged. */
             rebindProtection?: boolean;
+            /** @description DNS over TLS on port 853, for the recursion networks. Default false. Omitted: unchanged. */
+            dot?: boolean;
+            /** @description DNS over HTTPS at /dns-query on the port of the interface, for the recursion networks. Default false. Omitted: unchanged. */
+            doh?: boolean;
             /** @description Domains that may give private addresses with rebindProtection, sub-domains included. Omitted: unchanged. */
             rebindExceptions?: string[];
         };
@@ -10578,6 +10773,13 @@ export interface components {
                 warning?: string;
                 /** @description Failures in a row; tried again after 15 minutes, then up to 2 hours */
                 fails?: number;
+                /**
+                 * Format: date-time
+                 * @description Last time the last copy was read again and restored for a try (once a week)
+                 */
+                checkedAt?: string;
+                /** @description Why that copy could not be restored */
+                checkError?: string;
             };
         };
         BackupCopy: {

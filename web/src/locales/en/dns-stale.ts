@@ -18,4 +18,10 @@ export const dnsStale: Record<string, string> = {
   "Compté depuis la fin de sa durée de vie": "Counted from the end of its lifetime",
   "Les redirecteurs ne répondent pas : réponse gardée en cache, dont la durée de vie est dépassée.":
     "The forwarders do not answer: this answer was kept in the cache past its lifetime.",
+  "DNS chiffré par TLS (DoT, port 853)": "DNS encrypted with TLS (DoT, port 853)",
+  "Pour le « DNS privé » d'Android, par exemple. Réservé aux réseaux autorisés ci-dessous. Il faut un certificat HTTPS reconnu par les appareils.":
+    "For the \"Private DNS\" of Android, for example. Only for the networks allowed below. The devices must trust the HTTPS certificate.",
+  "DNS chiffré par HTTPS (DoH)": "DNS encrypted with HTTPS (DoH)",
+  "Adresse à donner aux navigateurs : {url}. Mêmes réseaux et même certificat que ci-dessus.":
+    "Address to give to the browsers: {url}. Same networks and same certificate as above.",
 }

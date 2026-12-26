@@ -30,6 +30,10 @@ type Settings struct {
 	// are taken out of the answers, except in the domains of RebindExceptions.
 	RebindProtection bool     `json:"rebindProtection"`
 	RebindExceptions []string `json:"rebindExceptions"`
+	// DoT and DoH: encrypted DNS for the recursion networks, with the
+	// certificate of the interface.
+	DoT bool `json:"dot"`
+	DoH bool `json:"doh"`
 }
 
 // maxRebindExceptions bounds the exceptions: each answer is compared to them.

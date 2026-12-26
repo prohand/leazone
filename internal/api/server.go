@@ -180,6 +180,7 @@ func (s *Server) Routes() []Route { return s.routes }
 func (s *Server) Handler() http.Handler {
 	var h http.Handler = s.mux
 	h = s.allowList(h)
+	h = s.doh(h) // before: the clients of the DNS server have no use for the interface
 	h = s.clientInfo(h)
 	h = securityHeaders(h)
 	h = s.recoverer(h)

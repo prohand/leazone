@@ -245,6 +245,17 @@ Pour écouter sur une IP hors interface (ex : `127.0.0.1`), utilisez *Paramètre
 depuis Internet si votre routeur ne filtre pas). Sur une interface qui a une IPv6 globale, filtrez le port 53 avec le
 pare-feu de l'hôte (ou du routeur) pour ne l'ouvrir qu'au réseau local.
 
+**DNS chiffré pour vos appareils** (*Paramètres > DNS*, désactivé au départ) :
+- **DoT** : port TCP **853**, sur les mêmes adresses que le DNS. Pour le « DNS privé » d'Android, indiquez le nom du serveur.
+- **DoH** : `https://<nom du serveur>/dns-query` (avec le port de l'interface, s'il n'est pas 443), pour les navigateurs. La liste
+  d'adresses autorisées de l'interface ne s'y applique pas.
+- Réservé aux *réseaux autorisés*. Le certificat est celui de l'interface : les appareils doivent le reconnaître (Let's Encrypt ou
+  votre propre autorité). Avec le certificat auto-signé, ils refusent la connexion.
+- Ouvrez le port 853 dans le pare-feu de l'hôte si besoin, seulement pour le réseau local. En HA, utilisez un nom qui mène à l'IP
+  virtuelle.
+- Derrière un reverse proxy, DoH voit la vraie adresse du client seulement si le proxy est déclaré dans *Reverse proxies de
+  confiance*.
+
 Protections contre les abus (sans réglage) :
 - réponses UDP limitées à 1232 octets (au-delà : réponse tronquée, le client repasse en TCP) ;
 - une requête `ANY` d'un client hors des *réseaux autorisés* ne reçoit qu'un seul type d'enregistrement (RFC 8482) ;
@@ -353,7 +364,8 @@ END
 - Un nom garde au plus 500 enregistrements, une zone 100 000 (aussi à la main, par l'API et à l'import).
 - En HA, seul le primaire accepte les mises à jour (le secondaire répond REFUSED).
 - Variante par l'API : un **jeton d'API limité à des zones** (*Mon compte > Jetons*) ne peut lire et modifier que
-  les enregistrements de ces zones.
+  les enregistrements de ces zones. Pour un certificat Let's Encrypt, ajoutez *Noms modifiables* `_acme-challenge*` et
+  *Types modifiables* `TXT` : il ne peut alors rien changer d'autre (ni importer une zone).
 
 ### 3. Redirecteurs
 
@@ -799,7 +811,7 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 
 Canaux : **webhook** (JSON, compatible Slack/Mattermost/Discord), **ntfy**, **e-mail** (SMTP) et **syslog**
 (RFC 5424, UDP ou TCP), plusieurs à la fois, avec un bouton **Tester**. Événements : bascule HA, changement de rôle,
-autre nœud ou témoin injoignable, étendue presque pleine, redirecteur en panne, certificat bientôt expiré, liste de
+autre nœud ou témoin injoignable, étendue presque pleine, autre serveur DHCP sur le réseau, redirecteur en panne, certificat bientôt expiré, liste de
 blocage pas à jour, sauvegarde en échec, disque presque plein, connexion bloquée après trop d'échecs (un message par heure au plus),
 nouvel administrateur, jeton d'API qui expire dans moins de 7 jours, journal d'audit presque plein, nouvelle version publiée, nouvel appareil sur le réseau (MAC jamais vue,
 désactivé au départ). Un message « résolu » suit quand le problème disparaît ; la même alerte
@@ -877,6 +889,10 @@ jour, **déjà chiffré**, y est envoyé tel quel.
   remplace celle du jour.
 - Après un échec : nouvel essai 15 min plus tard, puis de plus en plus espacé (2 h au plus), et alerte « Sauvegarde en
   échec » (*Notifications*). La sauvegarde locale n'attend jamais ces envois.
+- **Vérification** : une fois par semaine, Leazone relit la dernière copie de chaque destination et fait un essai de restauration,
+  sans rien écrire. La page montre la date, et une alerte critique part si la copie est abîmée ou absente. Si vous avez changé le
+  mot de passe des sauvegardes depuis cette copie, seul le contenu du fichier est comparé. Cela ne remplace pas un vrai essai de
+  restauration de temps en temps.
 - Les copies s'appellent `leazone-<nœud>-<identifiant>-AAAAMMJJ.yaml`. Leazone ne supprime que celles qui portent
   l'identifiant de **ce** nœud : plusieurs installations peuvent partager un dossier.
 - En HA, seul le primaire envoie ; chaque nœud a ses propres copies. Testez les destinations **depuis les deux nœuds**.
@@ -1189,12 +1205,19 @@ jusqu'à ce que les 3 hôtes soient à jour.
 - **Jetons d'API** (*Mon compte > Jetons*) : `Authorization: Bearer lz_…`. Un jeton « lecture » ne fait que des GET,
   et un jeton n'a jamais plus de droits que son propriétaire. Il est révoqué si le rôle change ou si le compte est
   désactivé, et refusé tant que le propriétaire n'a pas le second facteur exigé par la politique. 50 jetons par compte.
+  - *Adresses autorisées* : le jeton est refusé depuis une autre adresse (et le refus est écrit dans l'audit). À remplir dès que
+    le script tourne sur une machine à adresse fixe.
+  - Un nœud en version 1.9.5 ou avant refuse ces jetons limités : mettez les deux nœuds à jour avant d'en créer.
+- **Accès ouverts** : *Utilisateurs* montre aux administrateurs les jetons et les sessions de tous les comptes, avec un bouton pour les
+  retirer. *Mon compte > Sessions* permet de fermer toutes ses autres sessions d'un coup.
 - **Audit** : journal chaîné et signé (clé dérivée de la clé de données, partagée en HA). Conservation réglable dans
   *Paramètres > Sécurité* (365 jours par défaut, 1 million d'entrées au maximum). Les refus venant de clients non connectés
   sont limités à 500 par heure, les suivants sont seulement comptés (`suppressed`). Un compte fait au plus 50 000 modifications
   d'affilée, puis autant par jour. Une alerte part quand le journal est rempli à 90 %. La tête de chaîne est écrite chaque heure dans les journaux du
   conteneur (`audit chain head`) : gardez ces journaux, ils révèlent une suppression des dernières lignes.
+  Filtres : texte, type d'action, résultat, nœud et dates.
 - **API** : spec OpenAPI sur `/api/v1/openapi.json` (source : [api/openapi.yaml](api/openapi.yaml)).
+  Les listes d'enregistrements, de baux et de réservations acceptent `q` (recherche), `limit` et `offset`, et donnent `total`.
 
 ### Connexion unique (SSO, OpenID Connect)
 
@@ -1296,6 +1319,7 @@ lecture seule (« réglé par LEAZONE_… »).
 | `LEAZONE_CLUSTER_KEY_FILE`, `LEAZONE_CLUSTER_ADDR`, `LEAZONE_CLUSTER_PEERS`, `LEAZONE_CLUSTER_LISTEN`, `LEAZONE_WITNESS`, `LEAZONE_VIP`, `LEAZONE_VIP_INTERFACE`, `LEAZONE_NODE_NAME`, `LEAZONE_PREFERRED_ROLE` | HA sans l'interface (installation automatisée). Préférez la page *Cluster* : une seule de ces variables rend la HA non modifiable dans l'interface |
 | `LEAZONE_WITNESS_KEY_FILE` | Clé du témoin (conteneur `leazone witness` seulement) |
 | `LEAZONE_LOG_FORMAT` | Format de `docker logs` : `text` (défaut) ou `json` |
+| `LEAZONE_DOT_PORT` | Port du DNS chiffré par TLS (853) |
 | `LEAZONE_DNS_PORT` / `LEAZONE_DHCP_PORT` / `LEAZONE_DHCP6_PORT` | Ports DNS, DHCP et DHCPv6 (tests seulement) |
 | `LEAZONE_DATA_DIR` / `LEAZONE_LOG_DIR` / `LEAZONE_CONFIG_DIR` | Dossiers (`/data`, `/logs`, `/config`) |
 

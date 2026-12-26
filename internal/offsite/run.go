@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -42,6 +43,11 @@ const (
 	lastRetry   = 2 * time.Hour
 	// maxEntries: a destination is a folder of backups, not an archive.
 	maxEntries = 20000
+	// A copy is read again some time after it was sent, not at once: what
+	// matters is what the destination kept.
+	checkAfter = time.Hour
+	checkEvery = 7 * 24 * time.Hour
+	checkRetry = 6 * time.Hour // after a destination that did not answer
 )
 
 func (s *Service) open(ctx context.Context, f Fields, secret string) (target, error) {
@@ -162,7 +168,17 @@ func (s *Service) Tick(ctx context.Context) {
 	done := make(chan struct{}, len(items))
 	n := 0
 	for _, d := range items {
-		if !d.Enabled || !s.due(ctx, d, name) {
+		if !d.Enabled {
+			continue
+		}
+		if !s.due(ctx, d, name) {
+			if st, ok := s.checkDue(ctx, d); ok {
+				n++
+				go func() {
+					defer func() { done <- struct{}{} }()
+					s.check(ctx, d, st)
+				}()
+			}
 			continue
 		}
 		n++
@@ -277,6 +293,11 @@ func (s *Service) send(ctx context.Context, d stored, name string, data []byte) 
 		s.Log.Warn("backup not sent", "destination", d.Name, "err", err)
 	} else {
 		st.SentAt, st.Name, st.Size, st.Fails, st.Warning = s.now().UTC(), name, len(data), 0, warning
+		sum := sha256.Sum256(data)
+		st.SHA256 = hex.EncodeToString(sum[:])
+		if st.CheckError != "" {
+			st.CheckedAt, st.CheckTried = time.Time{}, time.Time{} // the bad copy is replaced: check this one soon
+		}
 		s.Log.Info("backup sent", "destination", d.Name, "file", name, "warning", warning)
 	}
 	s.setState(ctx, d.ID, st)
@@ -284,6 +305,61 @@ func (s *Service) send(ctx context.Context, d stored, name string, data []byte) 
 		s.Alerts.BackupSent(ctx, d.ID, d.Name, err)
 	}
 	return err
+}
+
+// checkDue reports whether the last copy sent to d must be read again.
+func (s *Service) checkDue(ctx context.Context, d stored) (State, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, now := s.states(ctx)[d.ID], s.now()
+	ok := !s.busy[d.ID] && st.Place == d.place() && st.Name != "" && st.SHA256 != "" && now.Sub(st.SentAt) >= checkAfter &&
+		now.Sub(st.CheckedAt) >= checkEvery && now.Sub(st.CheckTried) >= checkRetry
+	return st, ok
+}
+
+// check reads the last copy of d again and tries to restore it.
+func (s *Service) check(ctx context.Context, d stored, st State) {
+	data, err := s.Read(ctx, d.ID, st.Name)
+	if ctx.Err() != nil || errors.Is(err, ErrBusy) || errors.Is(err, ErrNotFound) {
+		return
+	}
+	st.CheckTried = s.now().UTC()
+	var remote RemoteError
+	if errors.As(err, &remote) {
+		// Not reached: a failed send tells it already.
+		s.Log.Warn("backup copy not checked", "destination", d.Name, "err", err)
+	} else {
+		if sum := sha256.Sum256(data); err == nil && hex.EncodeToString(sum[:]) != st.SHA256 {
+			err = errors.New("le fichier a changé depuis son envoi")
+		}
+		if err == nil && s.Check != nil {
+			err = s.Check(ctx, data, s.Password(ctx))
+			if errors.Is(err, backup.ErrPassword) {
+				// The file is the one sent, so its password was changed since:
+				// the next copy has the new one.
+				err = nil
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		st.CheckedAt, st.CheckError = st.CheckTried, ""
+		if err != nil {
+			st.CheckError = err.Error()
+			s.Log.Error("backup copy unusable", "destination", d.Name, "file", st.Name, "err", err)
+		} else {
+			s.Log.Info("backup copy checked", "destination", d.Name, "file", st.Name)
+		}
+		if s.Alerts != nil {
+			s.Alerts.BackupChecked(ctx, d.ID, d.Name, err)
+		}
+	}
+	s.mu.Lock()
+	now := s.states(ctx)[d.ID]
+	s.mu.Unlock()
+	if now.Name == st.Name && now.SentAt.Equal(st.SentAt) && now.Place == st.Place { // nothing sent meanwhile
+		s.setState(ctx, d.ID, st)
+	}
 }
 
 // SendNow makes a fresh backup and sends it in the background; it replaces

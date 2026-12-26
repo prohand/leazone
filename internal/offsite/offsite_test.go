@@ -30,6 +30,12 @@ func (a *alerts) BackupSent(_ context.Context, id, _ string, err error) {
 	a.last[id] = err
 }
 
+func (a *alerts) BackupChecked(_ context.Context, id, _ string, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.last["check:"+id] = err
+}
+
 func (a *alerts) BackupSendStopped(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

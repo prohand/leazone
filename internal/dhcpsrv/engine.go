@@ -120,6 +120,8 @@ type Engine struct {
 	index   map[string]*clientIndex // the clients of leases, by scope
 	gen     uint64                  // bumped when what may be handed out changes (see resetFree)
 	usage   usageCache
+	chosen  map[string][]chosen          // requests for another server, by scope (see others.go)
+	others  map[string]OtherServer       // other DHCP servers seen, by scope
 	gone    map[string]map[uint32]*Lease // leases of deleted scopes, until they end (the deletion may be undone)
 	pending map[string]map[uint32]bool   // addresses being ping-checked
 }

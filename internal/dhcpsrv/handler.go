@@ -807,6 +807,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 			nl.State, nl.Ends = StateReleased, e.Now()
 			e.store(ctx, &nl)
 		}
+		e.chose(p, s, sid, want, mac, cid)
 		e.mu.Unlock()
 		return nil, nil
 	}

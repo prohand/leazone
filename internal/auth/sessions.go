@@ -346,13 +346,28 @@ func (s *Service) RevokeUserSessions(ctx context.Context, userID, exceptPublicID
 
 // ListSessions returns the live sessions of a user, newest first.
 func (s *Service) ListSessions(ctx context.Context, userID string) ([]*Session, error) {
+	return s.sessions(ctx, `user_id = ?`, userID)
+}
+
+// AllSessions lists the live sessions of every account, the last used first.
+func (s *Service) AllSessions(ctx context.Context) ([]*Session, error) {
+	return s.sessions(ctx, `1 = 1`)
+}
+
+// EndOtherSessions ends the sessions of an account except one, those of a node
+// cut off included.
+func (s *Service) EndOtherSessions(ctx context.Context, userID, keepPublicID string) error {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error { return s.endSessions(ctx, tx, userID, keepPublicID) })
+}
+
+func (s *Service) sessions(ctx context.Context, where string, args ...any) ([]*Session, error) {
 	now := s.Now()
 	sec := s.Security()
 	idle := time.Duration(sec.SessionIdleMinutes) * time.Minute
 	maxAge := time.Duration(sec.SessionMaxHours) * time.Hour
-	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE user_id = ? AND `+liveSession+`
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE `+where+` AND `+liveSession+`
 		AND expires_at > ? AND last_seen_at > ? AND created_at > ? ORDER BY last_seen_at DESC`,
-		userID, now.UnixMilli(), now.Add(-idle).UnixMilli(), now.Add(-maxAge).UnixMilli())
+		append(args, now.UnixMilli(), now.Add(-idle).UnixMilli(), now.Add(-maxAge).UnixMilli())...)
 	if err != nil {
 		return nil, err
 	}

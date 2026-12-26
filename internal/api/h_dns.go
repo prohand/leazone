@@ -481,6 +481,10 @@ func (s *Server) importZone(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if p := current(r); p != nil && p.Token != nil && p.Token.LimitsRecords() {
+		s.fail(w, r, forbidden("Ce jeton est limité à certains enregistrements : il ne peut pas importer une zone."))
+		return
+	}
 	leave, err := importGate.enter(r.Context(), "")
 	if err != nil {
 		s.fail(w, r, err)
@@ -507,15 +511,16 @@ func (s *Server) listRecords(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if recs == nil {
-		recs = []*dnsconf.Record{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": recs})
+	writePage(s, w, r, recs, func(x *dnsconf.Record) string { return x.FQDN + " " + x.Type + " " + x.Value })
 }
 
 func (s *Server) createRecord(w http.ResponseWriter, r *http.Request) {
 	var in dnsconf.RecordInput
 	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.recordInputAllowed(r, in); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -527,6 +532,22 @@ func (s *Server) createRecord(w http.ResponseWriter, r *http.Request) {
 	s.reloadDNS(r)
 	s.record(r, "dns.record.create", rec.FQDN, audit.Success, s.recordDetails(r, rec))
 	writeJSON(w, http.StatusCreated, rec)
+}
+
+// recordInputAllowed is recordAllowed for a record to write.
+func (s *Server) recordInputAllowed(r *http.Request, in dnsconf.RecordInput) error {
+	if p := current(r); p == nil || p.Token == nil || !p.Token.LimitsRecords() {
+		return nil
+	}
+	z, err := s.dns.Store.Zone(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	name, err := dnsconf.RelativeName(in.Name, z.Name)
+	if err != nil {
+		return auth.ErrValidation{"name": err.Error()}
+	}
+	return recordAllowed(r, name, strings.TrimSpace(in.Type))
 }
 
 // recordDetails are the audit details of a record change.
@@ -547,7 +568,15 @@ func (s *Server) updateRecord(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	old, _ := s.dns.Store.Record(r.Context(), r.PathValue("id"), r.PathValue("rid"))
+	old, oldErr := s.dns.Store.Record(r.Context(), r.PathValue("id"), r.PathValue("rid"))
+	err := s.recordInputAllowed(r, in)
+	if err == nil && oldErr == nil {
+		err = recordAllowed(r, old.Name, old.Type)
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	rec, err := s.dns.Store.UpdateRecord(r.Context(), r.PathValue("id"), r.PathValue("rid"), in)
 	if err != nil {
 		s.fail(w, r, err)
@@ -569,6 +598,10 @@ func (s *Server) updateRecord(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request) {
 	old, err := s.dns.Store.Record(r.Context(), r.PathValue("id"), r.PathValue("rid"))
 	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := recordAllowed(r, old.Name, old.Type); err != nil {
 		s.fail(w, r, err)
 		return
 	}
