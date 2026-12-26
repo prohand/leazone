@@ -428,3 +428,28 @@ func TestReservedAddressPingedHold(t *testing.T) {
 		t.Fatalf("after %v: %v", reservedHold, ip)
 	}
 }
+
+// Some clients do not write the option that ends the others.
+func TestPacketWithoutEnd(t *testing.T) {
+	whole := discover(mac(1), dhcpv4.WithOption(dhcpv4.OptHostName("nas"))).ToBytes()
+	end := bytes.LastIndexByte(whole, dhcpv4.OptionEnd.Code())
+	if _, err := dhcpv4.FromBytes(whole[:end]); err == nil {
+		t.Fatal("already accepted by the library")
+	}
+	m, err := parse(whole[:end])
+	if err != nil || m.HostName() != "nas" || m.MessageType() != dhcpv4.MessageTypeDiscover {
+		t.Fatalf("%v %v", m, err)
+	}
+	// An option cut in the middle is still refused.
+	for n := end - 1; n > 240; n-- {
+		if m, err := parse(whole[:n]); err == nil && m.HostName() != "" && m.HostName() != "nas" {
+			t.Fatalf("cut at %d: name %q", n, m.HostName())
+		}
+	}
+	if _, err := parse(whole[:241]); err == nil {
+		t.Fatal("option without its length accepted")
+	}
+	if _, err := parse(whole[:100]); err == nil {
+		t.Fatal("cut header accepted")
+	}
+}

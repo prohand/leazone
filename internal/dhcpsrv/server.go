@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -196,6 +197,18 @@ func (s *Server) open(ctx context.Context) error {
 	return nil
 }
 
+// parse reads a packet. Some clients forget the option that ends the others:
+// the end of the packet does as well, if the last option is whole.
+func parse(b []byte) (*dhcpv4.DHCPv4, error) {
+	m, err := dhcpv4.FromBytes(slices.Clone(b))
+	if err != nil {
+		if x, e := dhcpv4.FromBytes(append(slices.Clone(b), dhcpv4.OptionEnd.Code())); e == nil {
+			return x, nil
+		}
+	}
+	return m, err
+}
+
 func (s *Server) loop(pc *ipv4.PacketConn, frames *ethsrc.Reader) {
 	buf := make([]byte, 4096)
 	for {
@@ -207,7 +220,7 @@ func (s *Server) loop(pc *ipv4.PacketConn, frames *ethsrc.Reader) {
 			s.log.Warn("DHCP read", "err", err)
 			continue
 		}
-		msg, badMsg := dhcpv4.FromBytes(append([]byte(nil), buf[:n]...))
+		msg, badMsg := parse(buf[:n])
 		p := Packet{Msg: msg}
 		if u, ok := from.(*net.UDPAddr); ok {
 			if a, ok := netip.AddrFromSlice(u.IP.To4()); ok {
