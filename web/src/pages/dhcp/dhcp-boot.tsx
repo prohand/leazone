@@ -24,8 +24,9 @@ export const toOptionRows = (list?: DhcpOption[] | null): OptionRow[] =>
 /** Drops empty rows (before validation, so error indexes match what is sent). */
 export const cleanOptionRows = (rows: OptionRow[]) => rows.filter((o) => o.code.trim() || o.value.trim())
 
+/** The value goes as it is: the server ignores the spaces around it, and saving a scope must not change its options. */
 export const toOptions = (rows: OptionRow[]): DhcpOption[] =>
-  rows.map((o) => ({ code: Number(o.code), type: o.type, value: o.value.trim() }))
+  rows.map((o) => ({ code: Number(o.code), type: o.type, value: o.value }))
 
 /** Client-side mirror of the option checks (dhcpconf.validateOptions); keys like "options[0].code". */
 export function checkOptionRows(prefix: string, rows: OptionRow[], e: Record<string, string>) {
