@@ -1171,8 +1171,13 @@ var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true, "t
 var rowTime = map[string]string{"login_guard": "updated_at", "webauthn_usage": "last_used_at",
 	"user_activity": "last_login_at"}
 
-// tombstoneKeep is how long deletions are remembered for a full exchange.
-const tombstoneKeep = 30 * 24 * time.Hour
+// tombstoneKeep is how long deletions are remembered for a full exchange;
+// auditTombstoneKeep, those of the audit log (see audit.purgeNode): one that
+// comes back breaks a chain for good.
+const (
+	tombstoneKeep      = 30 * 24 * time.Hour
+	auditTombstoneKeep = 400 * 24 * time.Hour
+)
 
 // StatePage returns state rows for a full exchange (after a (re)join), of
 // about size bytes at most once encoded (at least one row), from the cursor of
@@ -1193,7 +1198,9 @@ func (s *Store) StatePage(ctx context.Context, cursor string, size int) (out []p
 	order = append(order, tombstones, "audit_log", "history")
 	from, at := 0, int64(0)
 	if cursor == "" {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < ?`, time.Now().Add(-tombstoneKeep).UnixMilli()); err != nil {
+		now := time.Now()
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < CASE tbl WHEN 'audit_log' THEN ? ELSE ? END`,
+			now.Add(-auditTombstoneKeep).UnixMilli(), now.Add(-tombstoneKeep).UnixMilli()); err != nil {
 			return nil, "", err
 		}
 	} else {
@@ -1499,11 +1506,15 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				}
 			}
 			if t.name == "audit_log" {
-				// Append-only: keep the local numbering, ignore known entries.
+				// Append-only: keep the local numbering, ignore known entries
+				// and those purged by their id.
 				delete(row, "seq")
-				var n int
-				_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE id = ?`, row["id"]).Scan(&n)
-				if n > 0 {
+				var known bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log WHERE id = ?1)
+					OR EXISTS (SELECT 1 FROM state_tombstones WHERE tbl = 'audit_log' AND pk = ?1)`, row["id"]).Scan(&known); err != nil {
+					return err
+				}
+				if known {
 					continue
 				}
 				if err := s.insertNoPK(ctx, tx, t, row); err != nil {

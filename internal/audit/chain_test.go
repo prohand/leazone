@@ -254,6 +254,47 @@ func TestPurgeKeepsChainVerifiable(t *testing.T) {
 	mustBreak(t, l)
 }
 
+// Entries written while the clock was ahead are purged with the next ones:
+// they do not hold back the chain until their date. Sent back by the other
+// node, they do not break it either.
+func TestPurgeEntriesFromTheFuture(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	rs, err := repl.Open(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, _ := secrets.NewBox(secrets.NewDEK())
+	l, _ := keyedLog(t, db, "n1", box)
+	now := time.Now()
+	const day = 24 * time.Hour
+	for _, d := range []time.Duration{-402 * day, 9000 * day, 9001 * day, -400 * day, -2 * time.Hour, 9002 * day} {
+		l.Record(ctx, Entry{Action: "x", TS: now.Add(d)})
+	}
+	state, err := rs.FullState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := l.Purge(ctx, 365*day); err != nil || n != 4 {
+		t.Fatalf("purged %d (%v), want 4", n, err)
+	}
+	if rep := mustVerify(t, l); rep.Checked != 2 { // the last one: nothing dates it yet
+		t.Fatalf("%d entries left", rep.Checked)
+	}
+	// The other node, which did not purge them yet, sends everything.
+	if err := rs.ApplyFullState(ctx, state); err != nil {
+		t.Fatal(err)
+	}
+	l.Record(ctx, Entry{Action: "after"})
+	mustVerify(t, l)
+	if n, err := l.Purge(ctx, 365*day); err != nil || n != 2 { // the copies of the two others
+		t.Fatalf("copies: purged %d (%v), want 2", n, err)
+	}
+	if rep := mustVerify(t, l); rep.Checked != 3 {
+		t.Fatalf("%d entries left", rep.Checked)
+	}
+}
+
 func scanAll(dst *[]any, n int) []any {
 	*dst = make([]any, n)
 	ptrs := make([]any, n)
