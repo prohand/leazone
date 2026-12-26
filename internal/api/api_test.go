@@ -656,6 +656,43 @@ func TestOpenAPICoverage(t *testing.T) {
 	}
 }
 
+// The specification gives the errors that every route of a kind has: a JSON
+// body is checked, and a change of the configuration is refused on a secondary.
+func TestOpenAPIErrors(t *testing.T) {
+	var spec struct {
+		Paths map[string]map[string]yaml.Node `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(apispec.YAML, &spec); err != nil {
+		t.Fatal(err)
+	}
+	for p, ops := range spec.Paths {
+		for m, node := range ops {
+			if m == "parameters" {
+				continue
+			}
+			var op struct {
+				RequestBody any            `yaml:"requestBody"`
+				Responses   map[string]any `yaml:"responses"`
+			}
+			if err := node.Decode(&op); err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if op.RequestBody != nil {
+				want = append(want, "400", "422")
+			}
+			if !localRoute(strings.ToUpper(m), p) {
+				want = append(want, "409")
+			}
+			for _, code := range want {
+				if op.Responses[code] == nil {
+					t.Errorf("%s %s: answer %s not documented", m, p, code)
+				}
+			}
+		}
+	}
+}
+
 func contains(list []string, v string) bool {
 	for _, x := range list {
 		if x == v {

@@ -24,10 +24,15 @@ import (
 type Manager struct {
 	Prefix    netip.Prefix
 	Interface string
-	log       *slog.Logger
+	// Life is how long the kernel keeps the VIP when nobody calls Ensure any
+	// more: a crashed or frozen process cannot remove it, and the other node
+	// takes it meanwhile. nil or 0: until Down. Called without m.mu.
+	Life func() time.Duration
+	log  *slog.Logger
 
 	mu      sync.Mutex
-	want    bool // this node must hold the VIP (Up called, not Down since)
+	renewed time.Time // last time the kernel was told Life
+	want    bool      // this node must hold the VIP (Up called, not Down since)
 	up      bool
 	lastErr string
 }
@@ -74,6 +79,19 @@ func (m *Manager) addr() *netlink.Addr {
 		Label: m.label()}
 }
 
+// minLife: the kernel counts in seconds and may be one second late.
+const minLife = 2 * time.Second
+
+func (m *Manager) life() time.Duration {
+	if m.Life == nil {
+		return 0
+	}
+	if d := m.Life(); d > 0 {
+		return max(d, minLife)
+	}
+	return 0
+}
+
 // existing returns the VIP address if it is already on the link.
 func (m *Manager) existing(link netlink.Link) (*netlink.Addr, error) {
 	addrs, err := netlink.AddrList(link, netlink.FAMILY_V4)
@@ -104,17 +122,19 @@ var ErrHostAddress = errors.New("l'IP virtuelle est déjà une adresse de l'hôt
 
 // Up adds the VIP and sends 3 gratuitous ARP.
 func (m *Manager) Up() error {
+	life := m.life()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.want, m.lastErr = true, ""
-	return m.add()
+	return m.add(life)
 }
 
 // Ensure puts the VIP back when it is missing: removed from outside (network
 // service restarted, VLAN created again) or not added by Up (interface not
-// ready). After Down, it removes the VIP that could not be removed, so it can
+// ready), and renews its lifetime (see Life). After Down, it removes the VIP that could not be removed, so it can
 // be called at any time.
 func (m *Manager) Ensure() error {
+	life := m.life()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.want {
@@ -125,18 +145,43 @@ func (m *Manager) Ensure() error {
 	}
 	if m.up {
 		if link, err := netlink.LinkByName(m.Interface); err == nil {
-			if cur, err := m.existing(link); err != nil || cur != nil {
-				return nil // there, or unknown: checked again next time
+			cur, err := m.existing(link)
+			switch {
+			case err != nil:
+				return nil // unknown: checked again next time
+			case cur != nil:
+				return m.renew(link, cur, life)
 			}
 		}
 		m.log.Warn("virtual IP missing from the interface, adding it again", "vip", m.Prefix, "interface", m.Interface)
 		m.up = false
 	}
-	return m.add()
+	return m.add(life)
+}
+
+// renew restarts the lifetime of the VIP cur, well before its end but not at
+// each call: the kernel tells every listener of the host (m.mu held).
+func (m *Manager) renew(link netlink.Link, cur *netlink.Addr, life time.Duration) error {
+	if life == 0 && cur.ValidLft == 0 || time.Since(m.renewed) < life/4 {
+		return nil
+	}
+	if err := netlink.AddrReplace(link, m.addrFor(life)); err != nil {
+		return m.fail(fmt.Errorf("IP virtuelle non prolongée : %w", err))
+	}
+	m.renewed, m.lastErr = time.Now(), ""
+	return nil
+}
+
+// addrFor is addr with a lifetime (0: none).
+func (m *Manager) addrFor(life time.Duration) *netlink.Addr {
+	a := m.addr()
+	a.ValidLft = int((life + time.Second - 1) / time.Second)
+	a.PreferedLft = a.ValidLft
+	return a
 }
 
 // add adds the VIP and announces it (m.mu held).
-func (m *Manager) add() error {
+func (m *Manager) add(life time.Duration) error {
 	link, err := netlink.LinkByName(m.Interface)
 	if err != nil {
 		return m.fail(fmt.Errorf("interface %s introuvable pour l'IP virtuelle", m.Interface))
@@ -144,13 +189,14 @@ func (m *Manager) add() error {
 	if cur, err := m.existing(link); err == nil && cur != nil && !m.up && !m.leazoneAddr(cur) {
 		return m.fail(ErrHostAddress)
 	}
-	if err := netlink.AddrAdd(link, m.addr()); err != nil && !errors.Is(err, syscall.EEXIST) {
+	// Replace: one left by a previous run gets the lifetime too.
+	if err := netlink.AddrReplace(link, m.addrFor(life)); err != nil {
 		if errors.Is(err, syscall.EPERM) {
 			return m.fail(errors.New("impossible d'ajouter l'IP virtuelle : capability NET_ADMIN manquante"))
 		}
 		return m.fail(err)
 	}
-	m.up, m.lastErr = true, ""
+	m.up, m.lastErr, m.renewed = true, "", time.Now()
 	m.log.Info("virtual IP added", "vip", m.Prefix, "interface", m.Interface)
 	go m.announce(func() error { return gratuitousARP(link, m.Prefix.Addr()) }, 500*time.Millisecond)
 	return nil

@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { BlockSpinner } from "@/components/spinner"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -257,8 +258,9 @@ function PolicyDialog({
     })
   }
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
@@ -294,7 +296,7 @@ function PolicyDialog({
           </Field>
           <FormError message={formError(save.error, ["targetKind", "target", "enabled", "comment", "schedule.days", "schedule.from", "schedule.to"])} />
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>

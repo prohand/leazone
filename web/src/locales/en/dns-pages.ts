@@ -79,6 +79,12 @@ export const dnsPages: Record<string, string> = {
   "Serveur DNS": "DNS server",
   "ns1.maison.lan.": "ns1.home.lan.",
   "Le plus petit nombre est essayé en premier.": "The lowest number is tried first.",
+  "Chaînes": "Strings",
+  "Une par ligne, dans l'ordre. Entre guillemets si elle est vide, ou commence ou finit par une espace : \"\".":
+    "One per line, in order. In quotes when it is empty, or starts or ends with a space: \"\".",
+  "Plusieurs chaînes séparées": "Several separate strings",
+  "Pour les services qui lisent chaque chaîne à part, comme l'annonce d'une imprimante.":
+    "For the services that read each string on its own, such as the announcement of a printer.",
   "Les textes longs sont découpés automatiquement. Il peut être vide.": "Long texts are split automatically. It may be empty.",
   "0 = alias vers un autre nom. Sinon, le plus petit est essayé en premier.": "0 = alias to another name. Otherwise, the lowest is tried first.",
   "Drapeau": "Flag",
@@ -167,6 +173,8 @@ export const dnsPages: Record<string, string> = {
   "IP de démarrage": "Bootstrap IP",
   "C'est l'IP de l'URL.": "This is the IP of the URL.",
   "IP du serveur de l'URL. Facultatif si l'URL contient déjà une IP.": "IP of the server in the URL. Optional if the URL already contains an IP.",
+  "Nom TLS du serveur (facultatif)": "TLS name of the server (optional)",
+  "Seulement si le certificat porte un autre nom que celui de l'URL.": "Only if the certificate has another name than the one in the URL.",
   "Nom attendu dans le certificat, ex. : dns.quad9.net.": "Name expected in the certificate, e.g. dns.quad9.net.",
   "Protège contre un faux serveur. Laissez activé.": "Protects against a fake server. Leave it on.",
   "Sans vérification, n'importe qui sur le chemin peut se faire passer pour ce serveur.":

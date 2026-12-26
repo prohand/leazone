@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useUndoToast } from "@/components/undo-toast"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { usePermissions } from "@/hooks/use-cluster"
 import { cleanDomain, useAddRule } from "@/lib/blocking"
 import { errorMessage, fieldError } from "@/lib/errors"
@@ -44,6 +45,7 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
   const [comment, setComment] = React.useState("")
   const [error, setError] = React.useState<string>()
   const [deleting, setDeleting] = React.useState<BlockRule | null>(null)
+  useUnsavedChanges(domain.trim() !== "" || comment.trim() !== "")
   const texts = text[kind]
   const items = React.useMemo(() => (rules.data?.items ?? []).filter((r) => r.kind === kind), [rules.data, kind])
 

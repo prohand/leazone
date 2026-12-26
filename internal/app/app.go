@@ -316,6 +316,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	names := &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, DHCP6: dhcpConf6, Reload: dm, Log: log}
 	names.Active, names.Shares = ddns.EngineHolders(dhcpEngine, dhcpEngine6)
 	names.Follow = ddns.EngineFollow(dhcpEngine)
+	names.Settle = ddns.EngineSettle(dhcpEngine, dhcpEngine6)
 	dhcpEngine.Hooks, dhcpEngine6.Hooks = names, ddns.V6{Updater: names}
 	restorer := &ddns.Restorer{Updater: names, V4: dhcpEngine, V6: dhcpEngine6}
 	dm.OnReload(restorer.Check)

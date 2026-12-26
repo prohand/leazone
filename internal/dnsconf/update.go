@@ -197,7 +197,11 @@ func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) (*upSet, error) 
 			return nil, err
 		}
 		// Re-encode: the comparison key must not depend on how the row
-		// was written (an older version, a restore).
+		// was written (an older version, a restore), nor hold what the wire
+		// does not: an IPv6 address stored with an interface.
+		if r.typ == "AAAA" {
+			r.data.IP, _, _ = strings.Cut(r.data.IP, "%")
+		}
 		b, _ := json.Marshal(r.data)
 		r.key = string(b)
 		out.add(r)
@@ -240,6 +244,9 @@ func readRR(rr dns.RR, z *Zone) (RecordInput, RecordData, string, bool) {
 		return in, RecordData{}, "", false
 	}
 	_, data, errs := normalize(in, z.Name)
+	// The name was read by the caller. The rest is about the names a type may
+	// have: a record stored before the rule can still be named and deleted.
+	delete(errs, "name")
 	if len(errs) > 0 {
 		return in, RecordData{}, "", false
 	}

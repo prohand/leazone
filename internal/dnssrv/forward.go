@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -29,6 +30,12 @@ const (
 	udpResend    = time.Second // without answer, a UDP query is sent once more
 	totalTimeout = 5 * time.Second
 	ednsSize     = 1232
+
+	// A DoH connection silent for dohPingAfter is checked, and closed without
+	// answer after dohPingWait: longer than a query waits, so that a slow link
+	// is not taken for a dead one.
+	dohPingAfter = 3 * time.Second
+	dohPingWait  = 3 * time.Second
 )
 
 // upstream is a live forwarder. Its configuration never changes once
@@ -71,6 +78,11 @@ func newUpstream(f dnsconf.Forwarder, roots *x509.CertPool) *upstream {
 		if name == "" {
 			name = f.Address
 		}
+		// The interface of a link-local address (fe80::1%eth0) says how to reach
+		// the server: no certificate has it.
+		if ip, err := netip.ParseAddr(name); err == nil {
+			name = ip.WithZone("").String()
+		}
 		u.tlsConf = &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12, RootCAs: roots,
 			InsecureSkipVerify: !f.TLSVerify} //nolint:gosec // only when the admin disables verification explicitly
 	}
@@ -91,6 +103,11 @@ func newUpstream(f dnsconf.Forwarder, roots *x509.CertPool) *upstream {
 			MaxIdleConns:        8,
 			IdleConnTimeout:     90 * time.Second,
 			TLSHandshakeTimeout: tryTimeout,
+			// Without it, a connection that goes silent (a router that forgot
+			// it, a new WAN address) keeps every query for a quarter of an
+			// hour: a query given up does not close it, unlike in HTTP/1.1. A
+			// slow server still answers a ping.
+			HTTP2: &http.HTTP2Config{SendPingTimeout: dohPingAfter, PingTimeout: dohPingWait},
 		}
 		u.doh = &http.Client{Transport: tr, Timeout: tryTimeout + time.Second}
 	}
@@ -375,7 +392,8 @@ func (u *upstream) exchangeDoH(ctx context.Context, q *dns.Msg) (*dns.Msg, error
 // just as the query goes out on it (idle timeout, request limit, restart),
 // and Go does not replay a POST by itself: a query lost on a reused
 // connection is sent once more, on a new connection. A failure on a new
-// connection is the server's: it is not retried.
+// connection is the server's: it is not retried. The other connections open are
+// as old: they are closed, not tried, also when there was no answer in time.
 func (u *upstream) postDoH(ctx context.Context, wire []byte) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.cfg.DoHURL, bytes.NewReader(wire))
@@ -389,6 +407,9 @@ func (u *upstream) postDoH(ctx context.Context, wire []byte) (*http.Response, er
 			GotConn: func(i httptrace.GotConnInfo) { reused.Store(i.Reused) },
 		}))
 		resp, err := u.doh.Do(req)
+		if err != nil && reused.Load() && !errors.Is(ctx.Err(), context.Canceled) {
+			u.doh.CloseIdleConnections() // those in use stay
+		}
 		if err == nil || attempt > 0 || !reused.Load() || ctx.Err() != nil {
 			return resp, err
 		}

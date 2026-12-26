@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
 	"path/filepath"
 	"slices"
@@ -277,6 +278,58 @@ func TestPublishOnlyOnPrimary(t *testing.T) {
 	}
 }
 
+// The changes of a burst are announced together, the last one included: a
+// secondary copies the whole zone at each NOTIFY.
+func TestNotifyGrouped(t *testing.T) {
+	ctx := context.Background()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := make(chan struct{}, 100)
+	srv := &dns.Server{PacketConn: pc, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		_ = w.WriteMsg(new(dns.Msg).SetReply(r))
+		told <- struct{}{}
+	})}
+	go func() { _ = srv.ActivateAndServe() }()
+	t.Cleanup(func() { _ = srv.Shutdown() })
+	a := newServer(t)
+	a.stop() // publishZones is called here
+	tr := local
+	tr.Notify = []string{pc.LocalAddr().String()}
+	z := a.zone("maison.lan", tr)
+	a.publishZones(ctx) // raises the serial
+	if next := a.publishZones(ctx); next != 0 {
+		t.Fatalf("first change delayed by %v", next)
+	}
+	<-told
+	var next time.Duration
+	for i := range 5 {
+		a.record(z, dnsconf.RecordInput{Name: fmt.Sprint("n", i), Type: "A", Data: dnsconf.RecordData{IP: "192.0.2.99"}})
+		a.reload()
+		next = a.publishZones(ctx)
+		if next <= 0 || next > announceGap {
+			t.Fatalf("change %d: next NOTIFY in %v", i, next)
+		}
+	}
+	// A record of the DHCP, which waits longer for its serial, does not hold
+	// back the others.
+	if err := a.Store.PutDHCPRecord(ctx, z.ID, "pc", "A", 300, dnsconf.RecordData{IP: "192.0.2.50"}, "lease"); err != nil {
+		t.Fatal(err)
+	}
+	a.reload()
+	p := a.published[z.ID]
+	p.spoke = p.spoke.Add(-announceGap)
+	if next = a.publishZones(ctx); next != 0 || p.told[netip.MustParseAddrPort(tr.Notify[0])] != a.Engine.Published()[0].Serial {
+		t.Fatalf("last change not announced: %+v, next in %v", p, next)
+	}
+	<-told
+	a.publishZones(ctx)
+	if len(told) != 0 {
+		t.Fatalf("%d more NOTIFY", len(told))
+	}
+}
+
 // A signed zone is copied with its signatures and its denial chain: the
 // secondary gives the very same answers, without any key.
 func TestSignedZoneCopy(t *testing.T) {
@@ -286,6 +339,7 @@ func TestSignedZoneCopy(t *testing.T) {
 			a, b := newServer(t), newServer(t)
 			z := a.zone("maison.lan", local)
 			a.settled(z)
+			a.record(z, dnsconf.RecordInput{Name: "imp", Type: "TXT", Data: dnsconf.RecordData{Strings: `"txtvers=1" "" "\255\000"`}})
 			mods, err := modules.Get(ctx, a.db)
 			if err != nil {
 				t.Fatal(err)
@@ -304,13 +358,24 @@ func TestSignedZoneCopy(t *testing.T) {
 			if !b.SecondaryStatus(sec.ID).Signed {
 				t.Fatal("not signed")
 			}
-			for _, n := range []string{"", "www.", "no.", "deep.er.no.", "b.c.", "x.b.c.", "x.wild.", "wild.", "alias.", "host.sub.", "sub."} {
-				for _, q := range []uint16{dns.TypeA, dns.TypeAAAA, dns.TypeDS, dns.TypeSOA, dns.TypeDNSKEY, dns.TypeNSEC3PARAM} {
+			for _, n := range []string{"", "www.", "no.", "deep.er.no.", "b.c.", "x.b.c.", "x.wild.", "wild.", "alias.", "host.sub.", "sub.", "imp."} {
+				for _, q := range []uint16{dns.TypeA, dns.TypeTXT, dns.TypeAAAA, dns.TypeDS, dns.TypeSOA, dns.TypeDNSKEY, dns.TypeNSEC3PARAM} {
 					x, y := a.ask(n+"maison.lan.", q), b.ask(n+"maison.lan.", q)
 					if sections(x) != sections(y) {
 						t.Fatalf("%s %s:\n%s\nsecondary:\n%s", n, dns.TypeToString[q], sections(x), sections(y))
 					}
 				}
+			}
+			m := b.ask("imp.maison.lan.", dns.TypeTXT)
+			if len(m.Answer) != 2 || !slices.Equal(m.Answer[0].(*dns.TXT).Txt, []string{"txtvers=1", "", `\255\000`}) {
+				t.Fatalf("strings of the TXT: %v", m)
+			}
+			keys := a.ask("maison.lan.", dns.TypeDNSKEY)
+			if !slices.ContainsFunc(keys.Answer, func(rr dns.RR) bool {
+				k, ok := rr.(*dns.DNSKEY)
+				return ok && m.Answer[1].(*dns.RRSIG).Verify(k, m.Answer[:1]) == nil
+			}) {
+				t.Fatal("signature of the TXT refused")
 			}
 		})
 	}

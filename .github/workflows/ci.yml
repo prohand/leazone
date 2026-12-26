@@ -88,10 +88,10 @@ jobs:
       - name: Phase 1 integration test (image, non-root, read-only, capabilities)
         run: test/integration/phase1.sh
       # Needs root (network namespaces); a skipped test counts as a failure.
-      - name: DHCP on a real link
+      - name: DHCP and virtual IP on a real link
         run: |
-          sudo -E env "PATH=$PATH" go test -count=1 -v -run '^(TestRealLink|TestSendersOnLink|TestServerOnLink)$' ./internal/dhcp6 ./internal/ethsrc ./internal/dhcpsrv | tee /tmp/link.log
-          test "$(grep -c '^--- PASS' /tmp/link.log)" = 3
+          sudo -E env "PATH=$PATH" go test -count=1 -v -run '^(TestRealLink|TestSendersOnLink|TestServerOnLink|TestExpiresWithoutEnsure)$' ./internal/dhcp6 ./internal/ethsrc ./internal/dhcpsrv ./internal/vip | tee /tmp/link.log
+          test "$(grep -c '^--- PASS' /tmp/link.log)" = 4
       # The Internet may fail: reported, not blocking.
       - name: Recursive resolution from the real root servers
         continue-on-error: true

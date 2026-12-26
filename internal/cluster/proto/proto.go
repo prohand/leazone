@@ -173,6 +173,9 @@ type LeaseUpdate struct {
 	// NameFrom: see dhcpsrv.Lease. Unknown to the nodes before 1.9.4, which
 	// check by themselves.
 	NameFrom string `json:"nameFrom,omitempty"`
+	// Named: whether this node gave the lease its DNS name. Unknown to the
+	// nodes before 1.9.5, which send none.
+	Named *bool `json:"named,omitempty"`
 }
 
 // LeaseUpdate6 is a replicated DHCPv6 lease.
@@ -189,6 +192,7 @@ type LeaseUpdate6 struct {
 	Relay    string    `json:"relay"`
 	Owner    string    `json:"owner"`
 	HLC      int64     `json:"hlc"`
+	Named    *bool     `json:"named,omitempty"` // as in LeaseUpdate
 }
 
 // WitnessCheck tells whether the witness answers a node.

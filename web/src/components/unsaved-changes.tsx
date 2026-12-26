@@ -91,6 +91,7 @@ export function useDiscardGuard({
   const baseline = React.useRef<string | undefined>(undefined)
   const touched = React.useRef(false)
   const wasOpen = React.useRef(false)
+  const asking = React.useRef(false)
   const latest = React.useRef({ value, dirty, onOpenChange })
   React.useLayoutEffect(() => {
     latest.current = { value, dirty, onOpenChange }
@@ -106,14 +107,22 @@ export function useDiscardGuard({
     // Typing, pasting, autofill, clicks (selects, switches...).
     const events = ["keydown", "pointerdown", "input"] as const
     events.forEach((t) => document.addEventListener(t, touch, true))
-    return () => events.forEach((t) => document.removeEventListener(t, touch, true))
+    return () => {
+      events.forEach((t) => document.removeEventListener(t, touch, true))
+      // Closed meanwhile (a save in progress has succeeded): nothing left to discard.
+      if (asking.current) question?.answer(false)
+    }
   }, [open])
 
   return React.useCallback((next: boolean) => {
     const { value, dirty, onOpenChange } = latest.current
     const modified = dirty ?? (baseline.current !== undefined && JSON.stringify(value) !== baseline.current)
     if (next || !modified) return onOpenChange(next)
-    void confirmDiscard().then((discard) => discard && latest.current.onOpenChange(false))
+    asking.current = true
+    void confirmDiscard().then((discard) => {
+      asking.current = false
+      if (discard) latest.current.onOpenChange(false)
+    })
   }, [])
 }
 

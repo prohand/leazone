@@ -260,7 +260,10 @@ Protections contre les abus (sans réglage) :
 
 - **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Le SOA est géré par la zone
   (numéro de série mis à jour tout seul). Sans enregistrement NS au nom de la zone (`@`), Leazone donne le *Serveur principal*
-  du SOA ; vos propres NS le remplacent. Un fichier exporté ne contient que vos enregistrements.
+  du SOA ; vos propres NS le remplacent. Un TXT garde ses chaînes telles quelles (*Plusieurs chaînes séparées* dans le
+  formulaire, `"a=1" "b=2"` dans un fichier) ; un texte simple est découpé tous les 255 octets. Pendant une mise à jour en HA,
+  le nœud encore en 1.9.4 ou avant donne ces chaînes réunies en une seule. Un NS est refusé sur un
+  nom qui commence par `*`. Un fichier exporté ne contient que vos enregistrements.
 - **Zone inverse** : tapez simplement le réseau, ex. `192.168.20.0/24` → `20.168.192.in-addr.arpa`.
   Pour une partie de /24 (RFC 2317), tapez le nom entier, ex. `0/26.2.0.192.in-addr.arpa` ; dans la zone du /24, un NS sur
   `0/26` et un CNAME par adresse (`1` → `1.0/26`).
@@ -305,12 +308,16 @@ primaire (5 au plus, essayés dans l'ordre). Leazone répond alors pour cette zo
 le faire (REFUSED).
 
 - On autorise des adresses ou réseaux, des clés TSIG, ou les deux ; dans ce dernier cas, les deux sont exigés.
-- *Serveurs à prévenir* : ils reçoivent un NOTIFY quand la zone change. En HA, seul le nœud primaire l'envoie.
+- *Serveurs à prévenir* : ils reçoivent un NOTIFY quand la zone change, au plus un toutes les 5 secondes par zone : les
+  changements rapprochés sont annoncés ensemble. En HA, seul le nœud primaire l'envoie.
 - Ce qui est copié : les enregistrements normaux, **y compris ceux du DHCP**. Ceux réservés à une vue ne le sont jamais.
   Une zone signée est copiée avec ses signatures (DNSSEC en ligne, clés publiques comprises, jamais les clés privées).
 - Une demande IXFR reçoit la zone entière. Une zone secondaire ne peut pas être recopiée à partir de Leazone.
 - Le numéro de série change au plus une fois par minute pour les changements du DHCP.
-- 8 copies en même temps au plus, 2 par client.
+- 8 copies en même temps au plus, 2 par client ; les suivantes attendent leur tour (10 secondes et 16 par client au plus).
+  Un client peut copier 10 fois de suite la même zone, puis une fois toutes les 2 secondes, et environ un million
+  d'enregistrements de suite, toutes zones comprises, puis 20 000 par seconde. Au-delà : REFUSED, et une ligne
+  `DNS transfer refused: too many transfers` dans le journal de Leazone.
 
 **Clés TSIG** : dans *Paramètres > DNS > Clés TSIG*, choisir l'usage **Transferts de zone**. Une telle clé ne peut rien modifier,
 et une clé de mises à jour dynamiques ne permet jamais de copier une zone. Si la clé existe déjà sur l'autre serveur, collez
@@ -358,7 +365,9 @@ END
 - Bouton **Tester** : vraie requête, avec la latence ou l'erreur en clair (certificat invalide, délai dépassé…).
 - DoT/DoH : la vérification du certificat est active par défaut. Pour DoH, donnez l'**IP de démarrage**
   (Leazone ne peut pas résoudre le nom du serveur DoH avant d'avoir un redirecteur). Si l'URL contient déjà une IP,
-  c'est elle qui est utilisée.
+  c'est elle qui est utilisée. Le certificat doit porter le nom de l'URL : s'il en porte un autre, écrivez-le dans
+  *Nom TLS du serveur*.
+- Une adresse IPv6 `fe80::…` ne marche qu'avec le nom de l'interface de Leazone vers ce serveur : `fe80::1%eth0`.
 - Si l'URL DoH contient un compte ou un identifiant, seuls les comptes qui gèrent la configuration la voient en entier ;
   les autres comptes, les alertes et les journaux n'en montrent que le serveur.
 
@@ -515,7 +524,8 @@ une adresse dans ce réseau, ou recevoir les demandes d'un relais.
 actif/passif, seul le primaire donne des adresses) ; un client qui attend depuis 5 s est servi par les deux. Les baux
 sont copiés à l'autre nœud avant la réponse. Quand l'autre nœud ne confirme pas, un bail sur **une de ses** adresses
 n'est pas prolongé : le client garde sa fin actuelle, puis reçoit une autre adresse. Deux clients n'ont donc jamais la
-même adresse. Pendant une mise à jour, un nœud d'une version plus ancienne ignore les étendues IPv6.
+même adresse. Un bail libéré pendant une coupure entre les nœuds suit la même règle qu'en IPv4. Pendant une mise à jour,
+un nœud d'une version plus ancienne ignore les étendues IPv6.
 
 ### Pour chaque étendue
 
@@ -546,7 +556,8 @@ Ils sont supprimés à la fin du bail. Un enregistrement **manuel** n'est jamais
 un autre client actif n'est pas volé. Le nom d'une réservation passe avant celui envoyé par le client, et
 reste à elle : un autre client ne peut pas le prendre, même quand l'appareil réservé est éteint. Un enregistrement manuel
 créé après coup passe devant celui du DHCP du même nom. Une zone supprimée puis recréée (ou rétablie par *Annuler* ou
-une restauration) retrouve les noms des baux en cours.
+une restauration) retrouve les noms des baux en cours, y compris ceux donnés pendant son absence. En HA, si chaque nœud a
+donné le même nom à un appareil différent pendant une coupure, les deux gardent ensuite le même appareil (l'IPv4 d'abord).
 
 **Appareil qui change de VLAN.** Son nom le suit sur sa nouvelle adresse (même MAC et même identifiant client), en
 quelques secondes, si l'ancienne ne répond plus en ARP (droit `NET_RAW`). Si elle répond, ou si Leazone ne peut pas
@@ -1003,6 +1014,7 @@ un seul nœud.
 | Le lien entre les deux nœuds est coupé, les deux voient le témoin | Le primaire garde son bail, le secondaire ne peut pas le prendre : **jamais deux primaires** |
 | Le primaire perd tout le réseau | Il redevient secondaire de lui-même (plus de quorum) avant que le témoin ne donne le rôle à l'autre |
 | Le primaire est figé (disque ou base de données qui ne répond plus) | Il rend son rôle et l'IP virtuelle de lui-même avant que l'autre nœud ne le prenne, puis revient quand la base répond de nouveau |
+| Leazone s'arrête brutalement ou se bloque entièrement sur le primaire, l'hôte tourne encore | L'hôte retire l'IP virtuelle tout seul après environ 4 secondes (5 au plus, réglages par défaut) : elle a une durée de vie courte, que Leazone prolonge sans arrêt. `ip addr` affiche donc un `valid_lft` de quelques secondes : c'est normal |
 | Coupure de courant sur les deux nœuds | Les deux reviennent et l'un d'eux reprend le rôle : le témoin ne connaît que les modifications déjà écrites sur le disque |
 | Le témoin ne répond plus, ou ne peut plus écrire (disque plein ou en lecture seule) | Le primaire garde son rôle tant que l'autre nœud répond, avec une alerte et la raison sur la page Cluster. Réparez le témoin : d'ici là, si un nœud tombe, l'autre ne peut pas être primaire |
 | L'ancien primaire revient | Toujours **secondaire d'abord**, resynchronisation, puis retour à son rôle (auto après 5 min par défaut, ou bouton *Rebasculer*). S'il ne joint pas le témoin, il reste secondaire : ouvrez le TCP 7443 vers le témoin |
@@ -1077,6 +1089,10 @@ d'adhésion la contient : ne le partagez pas.
 - Quand l'autre nœud ne confirme pas, un bail sur une adresse de **sa** moitié n'est pas prolongé : le client garde sa fin
   actuelle, puis reçoit une autre adresse. Sans témoin en conteneur, un nœud resté seul longtemps ne dispose donc que de
   sa moitié de la plage : prévoyez-la assez grande.
+- Un bail libéré pendant que les nœuds sont coupés l'un de l'autre reste réservé à son appareil jusqu'à sa fin prévue, ou
+  jusqu'à ce que l'autre nœud le sache : l'autre peut encore l'accepter. Un nœud qui sert toute la plage le redonne aussitôt.
+- Deux réponses différentes des nœuds au même client : le bail le plus long est gardé. Mettez les nœuds à l'heure (NTP) :
+  avec plus de 10 s d'écart, le plus court peut l'emporter.
 - Quand le témoin confirme que l'autre nœud est en panne, le survivant sert tous les clients et toute la plage.
 - Un client qui attend depuis 5 s ou plus (l'autre nœud redémarre, par exemple) est servi par n'importe quel nœud,
   toujours dans la moitié de plage de ce nœud.

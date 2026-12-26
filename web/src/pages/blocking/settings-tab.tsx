@@ -8,6 +8,7 @@ import type { BlockingSettings } from "@/api/types"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { BlockSpinner } from "@/components/spinner"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -43,6 +44,7 @@ function SettingsForm({ canEdit }: { canEdit: boolean }) {
   const qc = useQueryClient()
   const settings = useQuery(blockingSettingsQuery)
   const [form, setForm] = useSyncedForm<Form>(settings.data && toForm(settings.data))
+  useUnsavedChanges(!!form && !!settings.data && JSON.stringify(form) !== JSON.stringify(toForm(settings.data)))
   const [local, setLocal] = React.useState<Record<string, string>>({})
 
   const save = useMutation({

@@ -187,6 +187,7 @@ type Node struct {
 	// a ping answered again since then.
 	pingLost    bool
 	pingBack    time.Time
+	yieldSince  time.Time // since when the other node is left the role (see yielding)
 	forceResync bool
 	blocked     string // last reason the node could not promote
 	lastApplied time.Time
@@ -267,6 +268,11 @@ func New(d Deps) (*Node, error) {
 	n := &Node{d: d, ca: ca, cert: cert, kek: keys.KEK(), started: time.Now(), role: proto.RoleJoining, peers: map[string]*peer{},
 		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1), shipSem6: make(chan struct{}, 1)}
 	n.syncDB = d.DB.SyncWAL
+	if d.VIP != nil {
+		// Gone before the other node takes it, one second of delay of the
+		// kernel included.
+		d.VIP.Life = func() time.Duration { return n.isolatedAfter() - n.interval() }
+	}
 	def := DefaultSettings()
 	n.settings.Store(&def)
 	n.client = &http.Client{Transport: &http.Transport{DialTLSContext: ca.Dialer(cert, pki.AnyNode), Proxy: nil,
@@ -766,6 +772,9 @@ func (n *Node) watch(ctx context.Context) {
 				n.d.Audit(ctx, "cluster.stepdown", n.d.Config.NodeName, map[string]any{"reason": reason})
 			}
 		}
+		if n.d.VIP != nil {
+			_ = n.d.VIP.Ensure() // renewed here too: a round of decide may wait for the database
+		}
 	}
 }
 
@@ -878,7 +887,7 @@ func (n *Node) asFollower(ctx context.Context) {
 			n.epoch = p.status.Epoch
 		}
 		n.lastPrimary = time.Now()
-		n.pingLost = false
+		n.pingLost, n.yieldSince = false, time.Time{}
 		// A secondary does not ask the witness anything: what it answered
 		// during the last election is over.
 		n.witness.lastErr, n.witness.refusal = "", ""
@@ -898,6 +907,9 @@ func (n *Node) asFollower(ctx context.Context) {
 	// intervals from lastPrimary means it is gone before we promote.
 	wait := max(n.deadAfter(), n.leaseMargin()+n.interval())
 	peerUp, alone := n.anyAlivePeer(), len(n.peers) == 0
+	if peerUp == nil {
+		n.yieldSince = time.Time{}
+	}
 	// Let the preferred primary win when both start together. With a ping
 	// witness, nobody else rules out two primaries: a node that hears nothing
 	// always leaves the other one the time to step aside (see isolatedAfter).
@@ -988,8 +1000,12 @@ func (n *Node) asFollower(ctx context.Context) {
 		// The other node is there and does not claim the role: neither is cut
 		// from the network, whatever happens to the pinged addresses. One of
 		// them only takes it: the one ahead (checked above), else the preferred.
-		if peerUp != nil && (n.d.Config.PreferredRole == "primary" || myEpoch > peerEpoch || mySeq > peerSeq) {
-			ok, settling = true, false
+		if peerUp != nil {
+			if myEpoch > peerEpoch || mySeq > peerSeq || n.preferredTo(peerUp) {
+				ok, settling = true, false
+			} else if n.yielding() {
+				settling = true
+			}
 		}
 		if settling {
 			n.setRole(proto.RoleIsolated)
@@ -1017,6 +1033,29 @@ func (n *Node) asFollower(ctx context.Context) {
 		}
 		n.setRole(proto.RoleIsolated)
 	}
+}
+
+// preferredTo reports whether this node takes the role before p when both have
+// the same configuration. Both nodes must come to the opposite answer.
+func (n *Node) preferredTo(p *peer) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if mine := n.d.Config.PreferredRole; mine != p.status.Preferred {
+		return mine == "primary"
+	}
+	return n.d.NodeID < p.status.NodeID
+}
+
+// yielding leaves the other node, first in line, the time to take the role:
+// with a ping witness, nothing else prevents both from taking it together. Not
+// for ever: it may be unable to (another witness in its settings).
+func (n *Node) yielding() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.yieldSince.IsZero() {
+		n.yieldSince = time.Now()
+	}
+	return time.Since(n.yieldSince) < 2*n.isolatedAfter()
 }
 
 // WitnessPingAddrs returns the addresses of a ping witness
@@ -1118,7 +1157,7 @@ func (n *Node) becomePrimary(ctx context.Context, epoch uint64, reason string) e
 	n.mu.Lock()
 	n.role, n.epoch, n.primaryID, n.primaryURL = proto.RolePrimary, epoch, n.d.NodeID, n.d.Config.PublicURL
 	n.inSyncSince, n.blocked = time.Time{}, ""
-	n.pingSeen, n.pingMiss, n.pingLost = false, 0, false
+	n.pingSeen, n.pingMiss, n.pingLost, n.yieldSince = false, 0, false, time.Time{}
 	n.forceResync = false // asked as a secondary: must not fire at a later step-down
 	// The witness just confirmed the peer is gone: serve all DHCP clients.
 	n.partnerDown = n.witnessM == "container" && n.anyAlivePeer() == nil
@@ -1452,18 +1491,19 @@ func (n *Node) Promote(ctx context.Context) error {
 	// or a second BeginEpoch on a node already primary).
 	n.promoteMu.Lock()
 	defer n.promoteMu.Unlock()
+	hasConfig := n.hasConfig(ctx) // not under n.mu: the database may not answer
 	n.mu.Lock()
 	if n.role == proto.RolePrimary || n.handingOff {
 		n.mu.Unlock()
 		return errors.New("ce nœud est déjà primaire")
 	}
-	if !n.hasConfig(ctx) {
-		n.mu.Unlock()
-		return errNoConfig
-	}
 	if p := n.livePrimary(); p != nil {
 		n.mu.Unlock()
 		return fmt.Errorf("%s est primaire et joignable : utilisez « Rebasculer » depuis ce nœud", p.status.Name)
+	}
+	if !hasConfig {
+		n.mu.Unlock()
+		return errNoConfig
 	}
 	epoch := n.epoch
 	for _, p := range n.peers {

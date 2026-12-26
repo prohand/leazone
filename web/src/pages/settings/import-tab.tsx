@@ -8,6 +8,7 @@ import type { ImportItem, ImportReport, TechnitiumImportInput } from "@/api/type
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { SwitchRow } from "@/components/dhcp"
 import { Field, FormError } from "@/components/form-field"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -90,6 +91,8 @@ export function ImportTab() {
   // Inputs the last preview was made with: "Importer" needs a fresh preview.
   const [previewOf, setPreviewOf] = React.useState<string | null>(null)
   const [confirming, setConfirming] = React.useState(false)
+  // After the import, what is left in the form has served.
+  useUnsavedChanges(!(report && !report.dryRun) && !!(form.url || form.token || form.password))
 
   const run = useMutation({
     mutationFn: (body: TechnitiumImportInput) => api.post("/import/technitium", { body }),

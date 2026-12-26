@@ -254,3 +254,89 @@ func TestNameFollowsOnBothNodes(t *testing.T) {
 		t.Fatalf("old message followed: name at %s", got)
 	}
 }
+
+// The name came back from the second network. The device asks for its address
+// there again while the first one still answers: the name stays here, and the
+// peer must not be told that it moved.
+func TestOldMoveNotToldAgain(t *testing.T) {
+	ctx := context.Background()
+	for _, how := range []string{"left bound", "released, then a DISCOVER", "released, then a REQUEST"} {
+		e, h, link, old := newMoves(t)
+		ip, _ := dora(t, e, mac(1), 20)
+		if got := h.at(); got != ip.String() {
+			t.Fatalf("name at %s", got)
+		}
+		if how != "left bound" {
+			if _, err := e.Release(ctx, leaseOf(e, ip).ScopeID, ip); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if r := e.Handle(ctx, Packet{Msg: renew(mac(1), old), IfIndex: 10, Src: old}); !isAck(r) {
+			t.Fatal(r)
+		}
+		if got := h.at(); got != old.String() {
+			t.Fatalf("name at %s", got)
+		}
+		if l := leaseOf(e, ip); how == "left bound" && l.NameFrom != "" { // sent by a full exchange
+			t.Fatalf("%s: %+v", how, l)
+		}
+		e.TakeOutbox()
+		link.set(old, mac(1).String())
+		if how == "released, then a REQUEST" {
+			if r := e.Handle(ctx, Packet{Msg: request(mac(1), ip, netip.Addr{}), IfIndex: 20}); !isAck(r) {
+				t.Fatal(r)
+			}
+		} else {
+			dora(t, e, mac(1), 20)
+		}
+		if got := h.at(); got != old.String() {
+			t.Fatalf("%s: name at %s", how, got)
+		}
+		for _, l := range e.TakeOutbox() {
+			if l.NameFrom != "" {
+				t.Fatalf("%s: the peer is told that %s has the name of %s", how, l.IP, l.NameFrom)
+			}
+		}
+	}
+}
+
+// The DNS domain of a network changed since the move: the device has a name in
+// each. An exchange that tells of the move again takes none away.
+func TestOldMoveLeavesOtherName(t *testing.T) {
+	ctx := context.Background()
+	e, _, _ := newEngine(t)
+	name := dhcpv4.WithOption(dhcpv4.OptHostName("pc"))
+	from, _ := dora(t, e, mac(1), 10, name)
+	to, _ := dora(t, e, mac(1), 20, name)
+	l := *leaseOf(e, to)
+	l.HLC++
+	l.Owner, l.NameFrom = "b", nameFrom(*leaseOf(e, from))
+	e.ApplyRemote(ctx, []Lease{l})
+	e.WaitHooks(ctx)
+	if x, y := leaseOf(e, from).DNSName, leaseOf(e, to).DNSName; x == "" || y == "" {
+		t.Fatalf("names %q and %q", x, y)
+	}
+}
+
+// The peer says that it gave a name to a lease, this node gave it to none: it
+// does the same, unless it moved that name to a newer lease of the device.
+func TestPeerNamesLease(t *testing.T) {
+	ctx := context.Background()
+	for _, moved := range []bool{false, true} {
+		e, _, _ := newEngine(t)
+		name := dhcpv4.WithOption(dhcpv4.OptHostName("pc"))
+		from, _ := dora(t, e, mac(1), 10, name)
+		to, _ := dora(t, e, mac(1), 20, name)
+		old := *leaseOf(e, from)
+		e.setDNSName(ctx, old, "")
+		if moved {
+			e.tellMove(old, *leaseOf(e, to))
+		}
+		yes := true
+		old.DNSName, old.Named = "", &yes
+		e.ApplyRemote(ctx, []Lease{old})
+		if got := leaseOf(e, from).DNSName; (got == "") != moved {
+			t.Fatalf("moved %v: name %q", moved, got)
+		}
+	}
+}

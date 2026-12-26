@@ -288,3 +288,147 @@ func TestHugeAnswerOverTCP(t *testing.T) {
 		}
 	}
 }
+
+// heldWriter is a slow client of a transfer: it takes nothing until hold is
+// closed.
+type heldWriter struct {
+	nullWriter
+	hold <-chan struct{}
+}
+
+func (w *heldWriter) WriteMsg(m *dns.Msg) error {
+	<-w.hold
+	return w.nullWriter.WriteMsg(m)
+}
+
+// A secondary may copy many zones at once: those beyond the transfers running
+// wait for their turn. The same zone in a loop is refused, as is more than the
+// queue.
+func TestTransferLimits(t *testing.T) {
+	const zones = 100
+	var list []*dnsconf.Zone
+	for i := range zones {
+		z, _ := testZones()
+		z[0].ID, z[0].Name = fmt.Sprint(i), fmt.Sprintf("z%d.lan", i)
+		z[0].Transfer.Networks = []string{"192.168.1.0/24"}
+		list = append(list, z[0])
+	}
+	e := New(quiet, 0)
+	e.Load(list, nil, nil, dnsconf.DefaultSettings())
+	axfr := func(w dns.ResponseWriter, i int) {
+		q := new(dns.Msg)
+		q.SetAxfr(fmt.Sprintf("z%d.lan.", i))
+		e.ServeDNS(w, q)
+	}
+	hold := make(chan struct{})
+	got := make(chan int, zones)
+	for i := range maxTransfersClient + maxTransfersQueued + 5 {
+		go func() {
+			w := &heldWriter{hold: hold}
+			if i >= maxTransfersClient+maxTransfersQueued { // refused at once: not held
+				for e.xfrSlots.waiting() < maxTransfersQueued {
+					time.Sleep(time.Millisecond)
+				}
+				n := &nullWriter{}
+				axfr(n, i)
+				got <- n.last.Rcode
+				return
+			}
+			axfr(w, i)
+			got <- w.last.Rcode
+		}()
+	}
+	for range 5 {
+		if rc := <-got; rc != dns.RcodeRefused {
+			t.Fatalf("over the queue: %s", dns.RcodeToString[rc])
+		}
+	}
+	close(hold)
+	for range maxTransfersClient + maxTransfersQueued {
+		if rc := <-got; rc != dns.RcodeSuccess {
+			t.Fatalf("a zone that waited its turn: %s", dns.RcodeToString[rc])
+		}
+	}
+	for i := range zones {
+		w := &nullWriter{}
+		if axfr(w, i); w.last.Rcode != dns.RcodeSuccess {
+			t.Fatalf("zone %d: %s", i, dns.RcodeToString[w.last.Rcode])
+		}
+	}
+	refused := 0
+	for range 2 * zoneTransferBurst {
+		w := &nullWriter{}
+		if axfr(w, 0); w.last.Rcode == dns.RcodeRefused {
+			refused++
+		}
+	}
+	if refused < zoneTransferBurst-1 {
+		t.Fatalf("the same zone in a loop: %d refused", refused)
+	}
+	if e.xfrSlots.total != 0 || len(e.xfrSlots.byIP) != 0 || len(e.xfrSlots.queued) != 0 {
+		t.Fatalf("slots not given back: %+v", e.xfrSlots.byIP)
+	}
+	if e.xfrRecords.AllowN(clientKey(netip.MustParseAddr("192.168.1.2")), transferRecordsBurst) {
+		t.Fatal("the records sent are not counted")
+	}
+	// Nobody gives a slot back in time.
+	var s transferSlots
+	ip := netip.MustParseAddr("192.0.2.1")
+	for range maxTransfersClient {
+		s.take(ip, 0)
+	}
+	if s.take(ip, time.Millisecond) || s.waiting() != 0 {
+		t.Fatal("more transfers than allowed")
+	}
+}
+
+// A transfer that waited for its turn gives the zone, and follows the rights,
+// of the moment it starts.
+func TestTransferAfterWait(t *testing.T) {
+	client := clientKey(netip.MustParseAddr("192.168.1.2")) // of nullWriter
+	for _, allowed := range []bool{true, false} {
+		z, _ := testZones()
+		z[0].Transfer.Networks = []string{"192.168.1.0/24"}
+		e := New(quiet, 0)
+		e.Load(z, nil, nil, dnsconf.DefaultSettings())
+		for range maxTransfersClient {
+			e.xfrSlots.take(client, 0)
+		}
+		w, done := &nullWriter{}, make(chan struct{})
+		go func() {
+			defer close(done)
+			q := new(dns.Msg)
+			q.SetAxfr("maison.lan.")
+			e.ServeDNS(w, q)
+		}()
+		for e.xfrSlots.waiting() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		next := *z[0]
+		next.Serial++
+		if !allowed {
+			next.Transfer.Networks = []string{"192.0.2.0/24"}
+		}
+		e.Load([]*dnsconf.Zone{&next}, nil, nil, dnsconf.DefaultSettings())
+		e.xfrSlots.give(client)
+		<-done
+		if !allowed {
+			if w.last.Rcode != dns.RcodeRefused || len(w.last.Answer) != 0 {
+				t.Errorf("copied after the right was removed: %v", w.last)
+			}
+			continue
+		}
+		if len(w.last.Answer) == 0 || w.last.Answer[0].(*dns.SOA).Serial != next.Serial {
+			t.Errorf("old zone given: %v", w.last)
+		}
+	}
+}
+
+func (s *transferSlots) waiting() (n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, q := range s.queued {
+		n += q
+	}
+	return n
+}

@@ -2,6 +2,7 @@ package dnsconf
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"reflect"
@@ -252,5 +253,75 @@ func TestManualRecordHidesDHCP(t *testing.T) {
 	}
 	if got := served(); got != "dhcp A, dhcp AAAA" {
 		t.Errorf("manual records deleted: %q", got)
+	}
+}
+
+// Records that no server can use, a NS on a wildcard and an IPv6 address with
+// an interface, are refused wherever they come from. Those stored by an
+// earlier version are still read, and can be deleted.
+func TestUnusableRecordsRefused(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	z, err := s.CreateZone(ctx, ZoneInput{Name: "maison.lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := s.CreateRecord(ctx, z.ID, RecordInput{Name: "sub", Type: "NS", Data: RecordData{Host: "ns.exemple.com."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := map[string]string{"NS": "name", "AAAA": "data.ip"}
+	for _, in := range []RecordInput{
+		{Name: "*", Type: "NS", Data: RecordData{Host: "ns.exemple.com."}},
+		{Name: "*.sub", Type: "ns", Data: RecordData{Host: "ns.exemple.com."}},
+		{Name: "pc", Type: "AAAA", Data: RecordData{IP: "fe80::1%eth0"}},
+	} {
+		var bad Validation
+		if _, err := s.CreateRecord(ctx, z.ID, in); !errors.As(err, &bad) || bad[field[strings.ToUpper(in.Type)]] == "" {
+			t.Errorf("%s %s created: %v", in.Name, in.Type, err)
+		}
+		if _, err := s.UpdateRecord(ctx, z.ID, ok.ID, in); !errors.As(err, &bad) {
+			t.Errorf("%s %s put in place of another: %v", in.Name, in.Type, err)
+		}
+	}
+	res, err := s.Import(ctx, z.ID, "*.a 300 IN NS ns.exemple.com.\nwww 300 IN A 192.0.2.1\n", false)
+	if err != nil || res.Imported != 1 || res.Skipped != 1 || len(res.Errors) != 1 {
+		t.Fatalf("import: %+v %v", res, err)
+	}
+	rr := func(s string) dns.RR {
+		r, err := dns.NewRR(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	all := func(string, string) bool { return true }
+	up, err := s.ApplyUpdate(ctx, z.ID, nil, []dns.RR{rr("*.maison.lan. 300 IN NS ns.exemple.com.")}, all)
+	if err != nil || up.Rcode == dns.RcodeSuccess || !strings.Contains(up.Reason, "NS") {
+		t.Fatalf("update: %+v %v", up, err)
+	}
+
+	for i, old := range [][3]string{{"*", "NS", `{"host":"ns.exemple.com."}`}, {"pc", "AAAA", `{"ip":"fe80::1%eth0"}`}} {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO records(id, zone_id, name, type, data, source, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, 'manual', 0, 0)`, fmt.Sprint("old", i), z.ID, old[0], old[1], old[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recs, err := s.AllRecords(ctx)
+	if err != nil || len(recs[z.ID]) != 4 {
+		t.Fatalf("%d records: %v", len(recs[z.ID]), err)
+	}
+	for _, r := range recs[z.ID] {
+		if rr, err := ToRR(r.Name, z.Name, r.Type, 300, r.Data); err != nil || strings.Contains(rr.String(), "%") {
+			t.Errorf("%s %s not served: %v %v", r.Name, r.Type, rr, err)
+		}
+	}
+	var gone []dns.RR
+	for _, l := range []string{"*.maison.lan. 0 IN NS ns.exemple.com.", "pc.maison.lan. 0 IN AAAA fe80::1"} {
+		r := rr(l)
+		r.Header().Class = dns.ClassNONE
+		gone = append(gone, r)
+	}
+	if up, err = s.ApplyUpdate(ctx, z.ID, nil, gone, all); err != nil || len(up.Changes) != 2 {
+		t.Fatalf("old records not deleted: %+v %v", up, err)
 	}
 }

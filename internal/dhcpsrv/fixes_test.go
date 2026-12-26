@@ -428,3 +428,340 @@ func TestReservedAddressPingedHold(t *testing.T) {
 		t.Fatalf("after %v: %v", reservedHold, ip)
 	}
 }
+
+// haPair is two nodes, a (10.0.10.2) and b (10.0.10.3), which share the
+// range. The clock of b is ahead of the one of a.
+type haPair struct {
+	t   *testing.T
+	a   *Engine
+	b   *Engine
+	now time.Time
+}
+
+func newPair(t *testing.T, ahead time.Duration, res ...*dhcpconf.Reservation) *haPair {
+	t.Helper()
+	a, _, _ := newEngine(t)
+	b, _, _ := newEngine(t)
+	p := &haPair{t: t, a: a, b: b, now: time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)}
+	a.Now, b.Now = func() time.Time { return p.now }, func() time.Time { return p.now.Add(ahead) }
+	scopes := scopesOf(a)
+	for _, r := range res {
+		r.ScopeID = firstScope(a, "eth0.10")
+	}
+	setConfig(a, scopes, res...)
+	setConfig(b, scopes, res...)
+	b.SetInterfaces([]netif.Interface{iface(10, "eth0.10", "10.0.10.3/24"), iface(20, "eth0.20", "10.0.20.3/24")},
+		map[string]bool{"eth0.10": true, "eth0.20": true})
+	nodes := []string{"a", "b"}
+	for i, e := range []*Engine{a, b} {
+		e.NodeID = nodes[i]
+		e.SetPolicy(AddressOwner(nodes, nodes[i]), Buckets(nodes, nodes[i]))
+	}
+	return p
+}
+
+// waited: a client that no node answered at first asks both.
+func waited(m *dhcpv4.DHCPv4) { m.NumSeconds = 10 }
+
+func (p *haPair) send(e *Engine, m *dhcpv4.DHCPv4) *Reply {
+	return e.Handle(context.Background(), Packet{Msg: m, IfIndex: 10, Src: ipOf(m.ClientIPAddr)})
+}
+
+// exchange sends the changes both ways until there are none.
+func (p *haPair) exchange() {
+	p.t.Helper()
+	ctx := context.Background()
+	for range 10 {
+		x, y := p.a.TakeOutbox(), p.b.TakeOutbox()
+		if len(x)+len(y) == 0 {
+			return
+		}
+		p.b.ApplyRemote(ctx, x)
+		p.a.ApplyRemote(ctx, y)
+	}
+	p.t.Fatal("the nodes send changes for ever")
+}
+
+// same checks that both nodes have the same lease, in this state.
+func (p *haPair) same(ip netip.Addr, state string) *Lease {
+	p.t.Helper()
+	x, y := leaseOf(p.a, ip), leaseOf(p.b, ip)
+	if x == nil || y == nil || x.State != state || y.State != state || x.HLC != y.HLC || !x.Ends.Equal(y.Ends) {
+		p.t.Fatalf("want %s, a: %+v, b: %+v", state, x, y)
+	}
+	return x
+}
+
+// Both nodes offer a device its reserved address, it takes the offer of one:
+// its lease stays, whatever the clocks and the order of the messages.
+func TestBothNodesOfferSameAddress(t *testing.T) {
+	want := netip.MustParseAddr("10.0.10.50")
+	for _, ahead := range []time.Duration{0, time.Second, -time.Second} {
+		for _, late := range []bool{false, true} { // the other node reads the REQUEST after the exchange
+			p := newPair(t, ahead, &dhcpconf.Reservation{ID: "r", IP: want.String(), MAC: mac(1).String()})
+			for _, e := range []*Engine{p.a, p.b} {
+				if r := p.send(e, discover(mac(1), waited)); r == nil || ipOf(r.Msg.YourIPAddr) != want {
+					t.Fatalf("offer: %v", r)
+				}
+			}
+			p.now = p.now.Add(5 * time.Millisecond)
+			req := func(e *Engine) *Reply { return p.send(e, request(mac(1), want, addr("10.0.10.2"), waited)) }
+			if !late && req(p.b) != nil {
+				t.Fatal("answered a request for the other server")
+			}
+			if !isAck(req(p.a)) {
+				t.Fatal("no lease")
+			}
+			if late {
+				p.b.ApplyRemote(context.Background(), p.a.TakeOutbox())
+				req(p.b)
+			}
+			for _, l := range p.b.TakeOutbox() {
+				if l.State == StateReleased {
+					t.Fatalf("ahead %v: release sent for the address the other node gave", ahead)
+				}
+				p.a.ApplyRemote(context.Background(), []Lease{l})
+			}
+			p.exchange()
+			p.same(want, StateBound)
+			m := renew(mac(1), want)
+			waited(m)
+			if !isAck(p.send(p.a, m)) {
+				t.Fatalf("ahead %v: renewal refused", ahead)
+			}
+		}
+	}
+}
+
+// A device with a lease that looks for a server again: what it was offered
+// changes nothing, this node does not send it as something new.
+func TestDiscoverLeavesLeaseAlone(t *testing.T) {
+	p := newPair(t, 0, &dhcpconf.Reservation{ID: "r", IP: "10.0.10.50", MAC: mac(1).String()})
+	ip, _ := dora(t, p.a, mac(1), 10, waited)
+	p.exchange()
+	was := *leaseOf(p.b, ip)
+	p.now = p.now.Add(time.Minute)
+	if r := p.send(p.b, discover(mac(1), waited)); r == nil || ipOf(r.Msg.YourIPAddr) != ip {
+		t.Fatalf("offer: %v", r)
+	}
+	if out := p.b.TakeOutbox(); len(out) != 0 {
+		t.Fatalf("sent to the other node: %+v", out)
+	}
+	if l := leaseOf(p.b, ip); l.HLC != was.HLC || l.Ends != was.Ends || l.State != StateBound {
+		t.Fatalf("was %+v, now %+v", was, *l)
+	}
+}
+
+// A node of a version before 1.9.5 releases its offer when the client took
+// the one of the other node, for the same address: the lease stays, and that
+// node gets it back. A real end always counts.
+func TestOfferReleasedByOldPeer(t *testing.T) {
+	ctx := context.Background()
+	res := func() *dhcpconf.Reservation {
+		return &dhcpconf.Reservation{ID: "r", IP: "10.0.10.50", MAC: mac(1).String()}
+	}
+	p := newPair(t, time.Second, res())
+	ip, _ := dora(t, p.a, mac(1), 10, waited)
+	p.a.TakeOutbox()
+	old := *leaseOf(p.a, ip)
+	old.State, old.Owner, old.HLC = StateReleased, "b", old.HLC+1000
+	old.Starts, old.Ends = p.now.Add(990*time.Millisecond), p.now.Add(time.Second)
+	p.a.ApplyRemote(ctx, []Lease{old})
+	if l := leaseOf(p.a, ip); l.State != StateBound {
+		t.Fatalf("lease lost: %+v", l)
+	}
+	if out := p.a.TakeOutbox(); len(out) != 1 || out[0].State != StateBound || out[0].HLC <= old.HLC {
+		t.Fatalf("the other node keeps the release: %+v", out)
+	}
+
+	// Ends on b, whose clock is late: they win on both nodes.
+	for what, end := range map[string]func(p *haPair, ip netip.Addr) string{
+		"released by the device": func(p *haPair, ip netip.Addr) string {
+			m := renew(mac(1), ip)
+			m.UpdateOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeRelease))
+			m.UpdateOption(dhcpv4.OptServerIdentifier(net.IP(addr("10.0.10.3").AsSlice())))
+			p.send(p.b, m)
+			return StateReleased
+		},
+		"declined": func(p *haPair, ip netip.Addr) string {
+			m := request(mac(1), ip, addr("10.0.10.3"))
+			m.UpdateOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeDecline))
+			p.send(p.b, m)
+			return StateDeclined
+		},
+		"released by the administrator": func(p *haPair, ip netip.Addr) string {
+			if _, err := p.b.Release(ctx, firstScope(p.b, "eth0.10"), ip); err != nil {
+				t.Fatal(err)
+			}
+			return StateReleased
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			p := newPair(t, -5*time.Second, res())
+			ip, _ := dora(t, p.a, mac(1), 10, waited)
+			p.exchange()
+			p.now = p.now.Add(time.Second)
+			state := end(p, ip)
+			p.exchange()
+			p.same(ip, state)
+		})
+	}
+}
+
+// Both nodes answer a client that looks for any server; the one that does not
+// own its address gives only the time left. The client may have the longer
+// lease: both nodes keep that one, even once the other is over.
+func TestLongerAnswerWins(t *testing.T) {
+	ctx := context.Background()
+	for _, ahead := range []time.Duration{0, 2 * time.Second, -2 * time.Second} {
+		for _, over := range []bool{false, true} {
+			p := newPair(t, ahead)
+			n := 1
+			for !Buckets([]string{"a", "b"}, "a")(ClientHash(discover(mac(n)))) {
+				n++
+			}
+			ip, _ := dora(t, p.a, mac(n), 10)
+			p.exchange()
+			first := leaseOf(p.b, ip).Ends
+			p.now = p.now.Add(50 * time.Minute)
+			cut := func(context.Context) bool { return false }
+			p.a.Sync, p.b.Sync = cut, cut
+			var got [2]time.Duration
+			for i, e := range []*Engine{p.a, p.b} {
+				m := renew(mac(n), ip)
+				waited(m)
+				r := p.send(e, m)
+				if !isAck(r) {
+					t.Fatalf("rebinding: %v", r)
+				}
+				got[i] = r.Msg.IPAddressLeaseTime(0)
+				p.now = p.now.Add(2 * time.Millisecond)
+			}
+			if got[0] != time.Hour || got[1] > 11*time.Minute || !leaseOf(p.b, ip).Ends.Equal(first) {
+				t.Fatalf("given %v", got)
+			}
+			if over {
+				p.now = p.now.Add(15 * time.Minute)
+				p.b.Sweep(ctx)
+				if l := leaseOf(p.b, ip); l.State != StateExpired {
+					t.Fatalf("on b: %+v", l)
+				}
+				p.b.ApplyRemote(ctx, p.a.TakeOutbox())
+				p.a.ApplyRemote(ctx, p.b.Leases()) // as the full exchange does
+			}
+			p.exchange()
+			if l := p.same(ip, StateBound); l.Ends.Sub(p.now) < 40*time.Minute {
+				t.Fatalf("ahead %v: ends %v", ahead, l.Ends)
+			}
+
+			// A renewal once the administrator made leases shorter: it counts.
+			p.now = p.now.Add(time.Minute)
+			scopes := scopesOf(p.a)
+			scopes[firstScope(p.a, "eth0.10")].LeaseTime = 300
+			setConfig(p.a, scopes)
+			if !isAck(p.send(p.a, renew(mac(n), ip))) {
+				t.Fatal("renewal refused")
+			}
+			p.exchange()
+			if l := p.same(ip, StateBound); l.Ends.After(p.now.Add(5 * time.Minute)) {
+				t.Fatalf("shorter lease lost: ends %v", l.Ends)
+			}
+		}
+	}
+}
+
+// A device releases its address while the nodes are cut from each other: the
+// other one may let it use the address again until the end it knows. It goes
+// to nobody else until then, or until the other node has the release.
+func TestReleasedDuringCut(t *testing.T) {
+	ctx := context.Background()
+	p := newPair(t, 0)
+	id := firstScope(p.a, "eth0.10")
+	scopes := scopesOf(p.a)
+	scopes[id].RangeEnd = "10.0.10.101" // one address each
+	setConfig(p.a, scopes)
+	setConfig(p.b, scopes)
+	ip, _ := dora(t, p.a, mac(1), 10, waited)
+	p.exchange()
+	linked := false
+	p.a.Sync = func(context.Context) bool {
+		if linked {
+			p.b.ApplyRemote(ctx, p.a.TakeOutbox())
+		}
+		return linked
+	}
+	if _, err := p.a.Release(ctx, id, ip); err != nil {
+		t.Fatal(err)
+	}
+	p.now = p.now.Add(time.Minute)
+	if r := p.send(p.a, discover(mac(2), waited)); r != nil {
+		t.Fatalf("%v offered to another device", r.Msg.YourIPAddr)
+	}
+	if r := p.send(p.a, discover(mac(1), waited)); r == nil || ipOf(r.Msg.YourIPAddr) != ip {
+		t.Fatal("not offered to the device that had it")
+	}
+	p.now = p.now.Add(2 * time.Minute) // the device did not take it
+	if r := p.send(p.a, discover(mac(2), waited)); r != nil {
+		t.Fatalf("%v offered to another device", r.Msg.YourIPAddr)
+	}
+	// This node is alone: it serves the whole range at once.
+	p.a.SetPolicy(func(string, uint32) bool { return true }, func(byte) bool { return true })
+	for i := 4; i < 6; i++ { // both addresses
+		if r := p.send(p.a, discover(mac(i))); r == nil {
+			t.Fatal("address kept by a node that is alone")
+		}
+	}
+	p.a.SetPolicy(AddressOwner([]string{"a", "b"}, "a"), Buckets([]string{"a", "b"}, "a"))
+	linked = true
+	p.now = p.now.Add(2 * time.Minute)
+	p.a.Sync(ctx)
+	if r := p.send(p.a, discover(mac(3), waited)); r == nil || ipOf(r.Msg.YourIPAddr) != ip {
+		t.Fatalf("release known by both: %v", r)
+	}
+}
+
+// A node that gives no new address (cut from the other one) says nothing of a
+// lease it does not know: the other node may have given it. It still refuses
+// an address that the client cannot have.
+func TestUnknownLeaseWhileCut(t *testing.T) {
+	p := newPair(t, 0)
+	p.b.SetPolicy(func(string, uint32) bool { return false }, Buckets([]string{"a", "b"}, "b"))
+	ask := func(ip string) *Reply { return p.send(p.b, request(mac(7), addr(ip), netip.Addr{}, waited)) }
+	if r := ask("10.0.10.120"); r != nil {
+		t.Fatalf("answered %v", r.Msg.MessageType())
+	}
+	for _, ip := range []string{"10.0.20.120", "10.0.10.20"} { // another network, outside the range
+		if r := ask(ip); r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeNak {
+			t.Fatalf("%s: %v", ip, r)
+		}
+	}
+	p.b.SetPolicy(AddressOwner([]string{"a", "b"}, "b"), Buckets([]string{"a", "b"}, "b"))
+	if r := ask("10.0.10.120"); r == nil {
+		t.Fatal("no answer once the nodes see each other")
+	}
+}
+
+// Some clients do not write the option that ends the others.
+func TestPacketWithoutEnd(t *testing.T) {
+	whole := discover(mac(1), dhcpv4.WithOption(dhcpv4.OptHostName("nas"))).ToBytes()
+	end := bytes.LastIndexByte(whole, dhcpv4.OptionEnd.Code())
+	if _, err := dhcpv4.FromBytes(whole[:end]); err == nil {
+		t.Fatal("already accepted by the library")
+	}
+	m, err := parse(whole[:end])
+	if err != nil || m.HostName() != "nas" || m.MessageType() != dhcpv4.MessageTypeDiscover {
+		t.Fatalf("%v %v", m, err)
+	}
+	// An option cut in the middle is still refused.
+	for n := end - 1; n > 240; n-- {
+		if m, err := parse(whole[:n]); err == nil && m.HostName() != "" && m.HostName() != "nas" {
+			t.Fatalf("cut at %d: name %q", n, m.HostName())
+		}
+	}
+	if _, err := parse(whole[:241]); err == nil {
+		t.Fatal("option without its length accepted")
+	}
+	if _, err := parse(whole[:100]); err == nil {
+		t.Fatal("cut header accepted")
+	}
+}

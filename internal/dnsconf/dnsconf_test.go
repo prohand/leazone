@@ -234,6 +234,27 @@ func TestForwarderValidationAndOrder(t *testing.T) {
 	}
 }
 
+// The certificate of a DoH server may have another name than the URL. By
+// default it is the one of the URL.
+func TestForwarderDoHServerName(t *testing.T) {
+	for _, x := range []struct{ url, name, want, field string }{
+		{"https://10.0.0.5/dns-query", "", "10.0.0.5", ""},
+		{"https://10.0.0.5/dns-query", "DNS.corp.lan", "dns.corp.lan", ""},
+		{"https://dns.corp.lan/dns-query", "10.0.0.5", "10.0.0.5", ""},
+		{"https://10.0.0.5/dns-query", "dns corp", "", "tlsServerName"},
+	} {
+		f, err := ValidateForwarder(ForwarderInput{Protocol: "doh", DoHURL: x.url, Address: "10.0.0.5", TLSServerName: x.name})
+		var v Validation
+		if errors.As(err, &v); x.field != "" {
+			if v[x.field] == "" {
+				t.Errorf("%+v: %v, want an error for %s", x, err, x.field)
+			}
+		} else if err != nil || f.TLSServerName != x.want {
+			t.Errorf("%+v: %q %v", x, f.TLSServerName, err)
+		}
+	}
+}
+
 // A lease that ends must not remove the records the same client registered
 // since for a newer address.
 func TestDeleteDHCPOwnerAtKeepsNewerLease(t *testing.T) {

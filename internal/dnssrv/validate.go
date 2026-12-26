@@ -684,12 +684,10 @@ func (v *validator) nsecProof(name string, qtype uint16, nx bool, nsecs []*dns.N
 			return !nx && !hasType(n.TypeBitMap, qtype) && !hasType(n.TypeBitMap, dns.TypeCNAME)
 		}
 	}
-	if !nx {
-		return false
-	}
 	for _, n := range nsecs {
-		// With a next name below the wildcard, the wildcard exists.
-		if nsecCovers(n, wild) && !dns.IsSubDomain(wild, strings.ToLower(n.NextDomain)) {
+		// With a next name below the wildcard, the wildcard exists, without
+		// any record: no data, whatever the type.
+		if nsecCovers(n, wild) && nx != dns.IsSubDomain(wild, strings.ToLower(n.NextDomain)) {
 			return true
 		}
 	}

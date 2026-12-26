@@ -6,6 +6,7 @@ import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { Forwarder, ForwarderInput, ForwarderProtocol, ForwarderTest } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -22,7 +23,7 @@ import { Switch } from "@/components/ui/switch"
 import { defaultPort, formatLatency, protocolLongLabel } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
-import { dohIP, isIP, urlHost } from "@/lib/net"
+import { dohIP, isServerIP, urlHost } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import { serverText } from "@/lib/server-text"
 import { LocalZoneNotice } from "./local-zone-notice"
@@ -55,17 +56,29 @@ const emptyForm = (domain = ""): Form => ({
   dohUrl: "",
 })
 
+/** Port of the URL, when nothing else is typed. */
+function dohPort(url: string): string {
+  return /^https:\/\/(?:\[[^\]/]*\]|[^/:]*):(\d+)(?:[/?#]|$)/i.exec(url.trim())?.[1] ?? "443"
+}
+
+/** The name is the one the server takes from the URL by itself: not a value to keep when the URL changes. */
+function isURLName(name: string, url: string): boolean {
+  return urlHost(`https://${name.includes(":") ? `[${name.replace("%", "%25")}]` : name}`) === urlHost(url)
+}
+
 export function toForm(f: Forwarder): Form {
   const protocol = f.protocol ?? "udp"
+  const url = f.dohUrl ?? ""
+  const doh = protocol === "doh"
   return {
     domain: f.domain ?? "",
     protocol,
     // The IP of the URL, when it has one: not a value to keep when the URL changes.
-    address: protocol === "doh" && dohIP(f.dohUrl ?? "") ? "" : (f.address ?? ""),
-    port: f.port ? String(f.port) : protocol === "doh" ? "" : String(defaultPort[protocol]),
-    tlsServerName: f.tlsServerName ?? "",
+    address: doh && dohIP(url) ? "" : (f.address ?? ""),
+    port: doh ? (f.port && String(f.port) !== dohPort(url) ? String(f.port) : "") : String(f.port || defaultPort[protocol]),
+    tlsServerName: doh && isURLName(f.tlsServerName ?? "", url) ? "" : (f.tlsServerName ?? ""),
     tlsVerify: f.tlsVerify !== false,
-    dohUrl: f.dohUrl ?? "",
+    dohUrl: url,
   }
 }
 
@@ -75,8 +88,8 @@ export function toInput(f: Form, base?: Forwarder): ForwarderInput {
   const input: ForwarderInput = { domain: f.domain.trim().replace(/\.$/, ""), protocol: p }
   const address = (p === "doh" && dohIP(f.dohUrl)) || f.address.trim()
   if (address) input.address = address
-  if (p !== "doh" && f.port.trim()) input.port = Number(f.port)
-  if (p === "dot") input.tlsServerName = f.tlsServerName.trim()
+  if (f.port.trim()) input.port = Number(f.port)
+  if (p === "dot" || p === "doh") input.tlsServerName = f.tlsServerName.trim()
   if (p === "doh") input.dohUrl = f.dohUrl.trim()
   if (p === "dot" || p === "doh") input.tlsVerify = f.tlsVerify
   if (base) {
@@ -87,7 +100,7 @@ export function toInput(f: Form, base?: Forwarder): ForwarderInput {
   return input
 }
 
-function validate(f: Form): Record<string, string> {
+export function validate(f: Form): Record<string, string> {
   const e: Record<string, string> = {}
   const address = f.address.trim()
   if (f.domain.trim() && !/^[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?(\.[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?)*\.?$/.test(f.domain.trim()))
@@ -96,14 +109,14 @@ function validate(f: Form): Record<string, string> {
     const url = f.dohUrl.trim()
     const host = urlHost(url)
     if (!/^https:\/\//i.test(url) || !host) e.dohUrl = t("Adresse https:// complète (ex. : https://dns.quad9.net/dns-query).")
-    else if (!address && !isIP(host)) e.address = t("Indiquez l'IP du serveur : le nom dans l'URL ne peut pas être résolu sans elle.")
-    if (address && !dohIP(url) && !isIP(address)) e.address = t("Adresse IP non valide.")
+    else if (!address && !isServerIP(host)) e.address = t("Indiquez l'IP du serveur : le nom dans l'URL ne peut pas être résolu sans elle.")
+    if (address && !dohIP(url) && !isServerIP(address)) e.address = t("Adresse IP non valide.")
   } else {
     if (!address) e.address = t("Obligatoire.")
-    else if (!isIP(address)) e.address = t("Adresse IP non valide (ex. : 9.9.9.9).")
-    const port = Number(f.port)
-    if (f.port.trim() && (!Number.isInteger(port) || port < 1 || port > 65535)) e.port = t("Port entre 1 et 65535.")
+    else if (!isServerIP(address)) e.address = t("Adresse IP non valide (ex. : 9.9.9.9).")
   }
+  const port = Number(f.port)
+  if (f.port.trim() && (!Number.isInteger(port) || port < 1 || port > 65535)) e.port = t("Port entre 1 et 65535.")
   return e
 }
 
@@ -193,7 +206,9 @@ export function ForwarderDialog({
       // Follow the protocol's default port unless the user typed another one.
       const wasDefault = !f.port || Number(f.port) === defaultPort[f.protocol]
       const address = (f.protocol === "doh" && dohIP(f.dohUrl)) || f.address
-      return { ...f, protocol: p, address, port: wasDefault ? (p === "doh" ? "" : String(defaultPort[p])) : f.port }
+      // The URL names the server in DoH: a name typed for DoT would hide it.
+      const tlsServerName = p === "doh" && f.protocol !== "doh" ? "" : f.tlsServerName
+      return { ...f, protocol: p, address, tlsServerName, port: wasDefault ? (p === "doh" ? "" : String(defaultPort[p])) : f.port }
     })
     // Other fields, other checks: the previous test and errors no longer apply.
     setLocal({})
@@ -224,8 +239,9 @@ export function ForwarderDialog({
   // The URL already gives the IP: shown, but not typed twice.
   const urlIP = p === "doh" ? dohIP(form.dohUrl) : null
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
@@ -301,7 +317,7 @@ export function ForwarderDialog({
             </Field>
           )}
 
-          <div className={p === "doh" ? undefined : "grid gap-4 sm:grid-cols-[1fr_7rem]"}>
+          <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
             <Field
               label={p === "doh" ? t("IP de démarrage") : t("Adresse IP")}
               htmlFor="fw-address"
@@ -319,24 +335,22 @@ export function ForwarderDialog({
                 placeholder="9.9.9.9"
               />
             </Field>
-            {p !== "doh" && (
-              <Field label={t("Port")} htmlFor="fw-port" error={err("port")}>
-                <Input
-                  id="fw-port"
-                  inputMode="numeric"
-                  value={form.port}
-                  onChange={(e) => set({ port: e.target.value })}
-                  placeholder={String(defaultPort[p])}
-                />
-              </Field>
-            )}
+            <Field label={t("Port")} htmlFor="fw-port" error={err("port")}>
+              <Input
+                id="fw-port"
+                inputMode="numeric"
+                value={form.port}
+                onChange={(e) => set({ port: e.target.value })}
+                placeholder={p === "doh" ? dohPort(form.dohUrl) : String(defaultPort[p])}
+              />
+            </Field>
           </div>
 
-          {p === "dot" && (
+          {tls && (
             <Field
-              label={t("Nom TLS du serveur")}
+              label={p === "doh" ? t("Nom TLS du serveur (facultatif)") : t("Nom TLS du serveur")}
               htmlFor="fw-tlsname"
-              help={t("Nom attendu dans le certificat, ex. : dns.quad9.net.")}
+              help={p === "doh" ? t("Seulement si le certificat porte un autre nom que celui de l'URL.") : t("Nom attendu dans le certificat, ex. : dns.quad9.net.")}
               error={err("tlsServerName")}
             >
               <Input
@@ -346,7 +360,7 @@ export function ForwarderDialog({
                 className="font-mono"
                 value={form.tlsServerName}
                 onChange={(e) => set({ tlsServerName: e.target.value })}
-                placeholder="dns.quad9.net"
+                placeholder={p === "doh" ? (urlHost(form.dohUrl.trim()) ?? "dns.quad9.net") : "dns.quad9.net"}
               />
             </Field>
           )}
@@ -378,7 +392,7 @@ export function ForwarderDialog({
               {t("Tester")}
             </Button>
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
-              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
                 {t("Annuler")}
               </Button>
               <Button type="submit" disabled={save.isPending}>

@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { BlockSpinner } from "@/components/spinner"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -134,8 +135,9 @@ function ViewDialog({ view, open, onOpenChange }: { view: DnsView | null; open: 
     }
   }, [open, view, resetSave])
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [name, networks] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form
           className="space-y-4"
@@ -169,7 +171,7 @@ function ViewDialog({ view, open, onOpenChange }: { view: DnsView | null; open: 
           </Field>
           <FormError message={formError(save.error, ["name", "networks"])} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending || !name.trim() || !networks.trim()}>

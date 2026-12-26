@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isCidr, isDomainName, isIP, isIPOrCidr, isIPv4, isIPv6, parsePort, reverseName, reverseZoneOf, urlHost } from "./net"
+import { isCidr, isDomainName, isIP, isIPOrCidr, isIPv4, isIPv6, isServerIP, parsePort, reverseName, reverseZoneOf, urlHost } from "./net"
 
 describe("adresses", () => {
   it("IPv4", () => {
@@ -30,6 +30,9 @@ describe("adresses", () => {
   })
   it("hôte d'une URL", () => {
     expect(urlHost("https://[fd00::1]:8443/x")).toBe("fd00::1")
+    expect(urlHost("https://[fe80::1%25eth0]:8443/x")).toBe("fe80::1%eth0")
+    expect(["fe80::1%eth0", "fd00::1", "10.0.0.1"].every(isServerIP)).toBe(true)
+    expect(["10.0.0.1%eth0", "fe80::1%", "%eth0", "nom"].some(isServerIP)).toBe(false)
     expect(urlHost("pas une url")).toBeNull()
   })
 })

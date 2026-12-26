@@ -7,6 +7,7 @@ import { dnsViewsQuery, qk } from "@/api/queries"
 import type { DnsRecord, RecordData, RecordInput, RecordType, Zone } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -16,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useDiscardGuard } from "@/components/unsaved-changes"
@@ -23,9 +25,11 @@ import { caaTags, humanDuration, recordTypeHelp, recordTypes, svcParamKeys } fro
 import { fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
 import { isIPv4, isIPv6 } from "@/lib/net"
+import { quoteTxt, txtLines, txtStrings, txtText } from "@/lib/txt"
 
 type DataKey = keyof RecordData
-type Form = { name: string; type: RecordType; ttl: string; viewId: string } & Record<DataKey, string>
+// split: the strings of a TXT are given one per line, in "strings".
+type Form = { name: string; type: RecordType; ttl: string; viewId: string; split: boolean } & Record<DataKey, string>
 
 // Data fields of each type, in display order.
 const fieldsByType: Record<RecordType, DataKey[]> = {
@@ -48,7 +52,7 @@ const numeric: DataKey[] = ["preference", "priority", "weight", "port", "flags"]
 // Fields that may stay empty.
 const optional: DataKey[] = ["params"]
 const allDataKeys: DataKey[] = [
-  "ip", "target", "host", "preference", "exchange", "text", "priority", "weight", "port", "flags", "tag", "value", "params",
+  "ip", "target", "host", "preference", "exchange", "text", "strings", "priority", "weight", "port", "flags", "tag", "value", "params",
 ]
 
 function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?: string; help?: string } {
@@ -75,6 +79,12 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
       return { label: t("Serveur de messagerie"), placeholder: "mail", help: t("« . » avec la priorité 0 : ce nom ne reçoit pas de courrier.") }
     case "text":
       return { label: t("Texte"), placeholder: "v=spf1 mx -all", help: t("Les textes longs sont découpés automatiquement. Il peut être vide.") }
+    case "strings":
+      return {
+        label: t("Chaînes"),
+        placeholder: "txtvers=1\nrp=ipp/print",
+        help: t("Une par ligne, dans l'ordre. Entre guillemets si elle est vide, ou commence ou finit par une espace : \"\"."),
+      }
     case "priority":
       if (type === "HTTPS" || type === "SVCB")
         return { label: t("Priorité"), placeholder: "1", help: t("0 = alias vers un autre nom. Sinon, le plus petit est essayé en premier.") }
@@ -104,7 +114,7 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
 
 function emptyForm(type: RecordType): Form {
   return {
-    name: "", type, ttl: "", viewId: "", ip: "", target: "", host: "", preference: "", exchange: "", text: "", priority: "", weight: "",
+    name: "", type, ttl: "", viewId: "", split: false, ip: "", target: "", host: "", preference: "", exchange: "", text: "", strings: "", priority: "", weight: "",
     port: "", flags: "0", tag: "issue", value: "", params: "",
   }
 }
@@ -121,6 +131,8 @@ function recordToForm(r: DnsRecord): Form {
     // The server omits zero values (omitempty): a missing number of this type is 0.
     else if (numeric.includes(k) && required.includes(k)) f[k] = "0"
   }
+  f.split = f.strings !== ""
+  f.strings = txtLines(f.strings)
   return f
 }
 
@@ -193,8 +205,18 @@ export function RecordDialog({
     if (save.isError) save.reset()
   }
   const err = (k: string) => local[k] ?? fieldError(save.error, k)
-  const fields = fieldsByType[form.type]
-  const known = ["name", "type", "ttl", "viewId", ...fields.map((k) => `data.${k}`)]
+  const fields: DataKey[] = form.type === "TXT" && form.split ? ["strings"] : fieldsByType[form.type]
+  // The text and the strings of a TXT are two ways to write the same thing: the one shown follows the other.
+  const setSplit = (split: boolean) => {
+    setForm((f) => {
+      const text = txtText(f.strings)
+      if (!split) return { ...f, split, text }
+      return { ...f, split, strings: f.text === text ? f.strings : txtLines(quoteTxt(f.text)) }
+    })
+    setLocal({})
+    if (save.isError) save.reset()
+  }
+  const known = ["name", "type", "ttl", "viewId", ...fields.map((k) => `data.${k}`), ...(form.type === "TXT" ? ["data.strings"] : [])]
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -202,7 +224,14 @@ export function RecordDialog({
     const data: RecordData = {}
     for (const k of fields) {
       if (k === "text") {
-        data.text = form.text // may be empty
+        // May be empty. The server keeps the strings of a text that did not change: to join them, it is sent as one.
+        if (record?.type === "TXT" && record.data?.strings) data.strings = quoteTxt(form.text)
+        else data.text = form.text
+        continue
+      }
+      if (k === "strings") {
+        data.strings = txtStrings(form.strings)
+        if (!data.strings) errors["data.strings"] = t("Obligatoire.")
         continue
       }
       const raw = form[k].trim()
@@ -306,7 +335,7 @@ export function RecordDialog({
                   label={meta.label}
                   htmlFor={`rec-${k}`}
                   help={meta.help}
-                  error={err(`data.${k}`)}
+                  error={err(`data.${k}`) ?? (k === "text" ? err("data.strings") : undefined)}
                   className={wide ? (form.type === "SRV" ? "sm:col-span-3" : "sm:col-span-2") : undefined}
                 >
                   {k === "flags" ? (
@@ -332,7 +361,7 @@ export function RecordDialog({
                         ))}
                       </SelectContent>
                     </Select>
-                  ) : k === "text" ? (
+                  ) : k === "text" || k === "strings" ? (
                     <Textarea
                       id={`rec-${k}`}
                       rows={4}
@@ -357,6 +386,17 @@ export function RecordDialog({
                 </Field>
               )
             })}
+            {form.type === "TXT" && (
+              <div className="flex items-start gap-3">
+                <Checkbox id="rec-split" checked={form.split} onCheckedChange={(v) => setSplit(v === true)} />
+                <Label htmlFor="rec-split" className="flex flex-col items-start gap-0.5 font-normal">
+                  <span>{t("Plusieurs chaînes séparées")}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {t("Pour les services qui lisent chaque chaîne à part, comme l'annonce d'une imprimante.")}
+                  </span>
+                </Label>
+              </div>
+            )}
           </div>
 
           {viewTypes.includes(form.type) && (views.length > 0 || form.viewId) && (

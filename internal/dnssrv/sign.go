@@ -159,6 +159,13 @@ func occluded(name, apex string, dels map[string]bool) bool {
 	return false
 }
 
+// ownedBy reports whether the zone answers for the type t of one of its
+// names: at a delegation point it only does for the NS and DS sets, the rest
+// is glue, which the denial chain must not list (RFC 4035 §2.3, RFC 5155 §7.1).
+func ownedBy(t uint16, delegated bool) bool {
+	return !delegated || t == dns.TypeNS || t == dns.TypeDS
+}
+
 // sign adds the DNSKEY (and NSEC3PARAM) sets, builds the denial chain and
 // signs every authoritative RRset.
 func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *sigCache) {
@@ -244,7 +251,9 @@ func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *si
 		for i, owner := range auth {
 			types := []uint16{dns.TypeNSEC, dns.TypeRRSIG}
 			for t := range z.rrs[owner] {
-				types = append(types, t)
+				if ownedBy(t, dels[owner]) {
+					types = append(types, t)
+				}
 			}
 			slices.Sort(types)
 			n := &dns.NSEC{Hdr: dns.RR_Header{Name: owner, Rrtype: dns.TypeNSEC, Class: dns.ClassINET, Ttl: sz.negTTL},
@@ -275,6 +284,9 @@ func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *si
 			var types []uint16
 			signed := false
 			for t := range z.rrs[n] {
+				if !ownedBy(t, dels[n]) {
+					continue
+				}
 				types = append(types, t)
 				if !dels[n] || t == dns.TypeDS {
 					signed = true
@@ -389,11 +401,12 @@ func (z *zoneData) closestEncloser(name string) (ce, next string) {
 	}
 }
 
-// wildcardOwner returns the wildcard that synthesizes name, if any.
+// wildcardOwner returns the wildcard that stands for a name that does not
+// exist, "" if none. It may have no record itself (empty non-terminal).
 func (z *zoneData) wildcardOwner(name string) string {
 	ce, _ := z.closestEncloser(name)
 	w := "*." + ce
-	if _, ok := z.rrs[w]; ok {
+	if z.names[w] {
 		return w
 	}
 	return ""
@@ -531,7 +544,7 @@ func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 			extra = append(extra, copyRRs(sigs, "")...)
 			continue
 		}
-		if w := p.z.wildcardOwner(k.owner); w != "" {
+		if w := p.z.wildcardOwner(k.owner); len(p.z.rrs[w]) > 0 {
 			// Synthesized from a wildcard: its signatures, plus proof that
 			// the exact name does not exist.
 			extra = append(extra, copyRRs(p.z.sec.sigs[w][k.t], k.owner)...)

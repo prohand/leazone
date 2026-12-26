@@ -623,7 +623,12 @@ func (n *Node) hFullState(r *http.Request) (any, int) {
 func toUpdate(l dhcpsrv.Lease) proto.LeaseUpdate {
 	return proto.LeaseUpdate{ScopeID: l.ScopeID, IP: l.IP.String(), MAC: l.MAC, ClientID: l.ClientID, Hostname: l.Hostname,
 		State: l.State, Starts: l.Starts, Ends: l.Ends, CircuitID: l.CircuitID, RemoteID: l.RemoteID, GIAddr: l.GIAddr,
-		Owner: l.Owner, HLC: l.HLC, NameFrom: l.NameFrom}
+		Owner: l.Owner, HLC: l.HLC, NameFrom: l.NameFrom, Named: named(l.DNSName)}
+}
+
+func named(dnsName string) *bool {
+	b := dnsName != ""
+	return &b
 }
 
 func fromUpdate(u proto.LeaseUpdate) (dhcpsrv.Lease, bool) {
@@ -633,7 +638,7 @@ func fromUpdate(u proto.LeaseUpdate) (dhcpsrv.Lease, bool) {
 	}
 	return dhcpsrv.Lease{ScopeID: u.ScopeID, IP: ip, MAC: u.MAC, ClientID: u.ClientID, Hostname: u.Hostname, State: u.State,
 		Starts: u.Starts, Ends: u.Ends, CircuitID: u.CircuitID, RemoteID: u.RemoteID, GIAddr: u.GIAddr, Owner: u.Owner, HLC: u.HLC,
-		NameFrom: u.NameFrom}, true
+		NameFrom: u.NameFrom, Named: u.Named}, true
 }
 
 func (n *Node) hLeases(r *http.Request) (any, int) {
@@ -881,11 +886,38 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 		n.mu.Lock()
 		n.leaseGranted(sent, ms)
 		n.mu.Unlock()
+	} else if msg := n.staleHandoff(r.Context(), h); msg != "" {
+		return map[string]string{"error": msg}, http.StatusConflict
 	}
 	if err := n.becomePrimary(context.WithoutCancel(r.Context()), h.Epoch, "retour du primaire d'origine"); err != nil {
 		return map[string]string{"error": err.Error()}, http.StatusInternalServerError
 	}
 	return map[string]bool{"ok": true}, http.StatusOK
+}
+
+// staleHandoff tells why the role given by h is refused, "" if it is not.
+// Without a witness that keeps the roles, a message sent before a cut and
+// delivered after it would make a second primary: the sender took the role
+// again meanwhile.
+func (n *Node) staleHandoff(ctx context.Context, h proto.Handoff) string {
+	known, err := n.d.Repl.MaxEpoch(ctx)
+	if err != nil {
+		return "base de données indisponible"
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if h.Epoch <= max(known, n.epoch) {
+		return "rebascule dépassée : un nœud a pris le rôle depuis"
+	}
+	if p := n.livePrimary(); p != nil && p.status.NodeID != h.FromID {
+		return "un autre nœud est primaire"
+	}
+	for _, p := range n.peers {
+		if p.status.NodeID == h.FromID && p.alive(n.deadAfter()) {
+			return ""
+		}
+	}
+	return "rebascule dépassée : le nœud qui donne le rôle ne répondait plus"
 }
 
 // dekFingerprint identifies a data key without revealing it.

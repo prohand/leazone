@@ -211,10 +211,12 @@ func (w *Watcher) Run(ctx context.Context) {
 				linkCh = nil // a nil channel is never ready: no busy loop
 			}
 			debounce = time.After(300 * time.Millisecond)
-		case _, ok := <-addrCh:
+		case u, ok := <-addrCh:
 			if !ok {
 				w.log.Warn("netlink address events stopped, resubscribing at next poll")
 				addrCh = nil
+			} else if debounce == nil && w.knownIPv4(u) {
+				continue
 			}
 			debounce = time.After(300 * time.Millisecond)
 		case <-w.kick:
@@ -232,6 +234,28 @@ func (w *Watcher) Run(ctx context.Context) {
 			w.Refresh()
 		}
 	}
+}
+
+// knownIPv4 reports whether u only repeats an address of the snapshot: the
+// lifetime of an IPv4 address was renewed (the virtual IP, every second or so;
+// a DHCP client). IPv6 is different: the address comes twice, unusable first.
+func (w *Watcher) knownIPv4(u netlink.AddrUpdate) bool {
+	ip, ok := netip.AddrFromSlice(u.LinkAddress.IP)
+	if ip = ip.Unmap(); !ok || !u.NewAddr || !ip.Is4() {
+		return false
+	}
+	bits, _ := u.LinkAddress.Mask.Size()
+	for _, i := range w.Interfaces() {
+		if i.Index != u.LinkIndex {
+			continue
+		}
+		for _, a := range i.Addresses {
+			if a.Prefix.Addr() == ip && a.Prefix.Bits() == bits {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // subscribeLinks subscribes to link events.

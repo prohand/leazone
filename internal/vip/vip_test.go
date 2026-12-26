@@ -179,3 +179,46 @@ func TestAnnounceStopsWhenReleased(t *testing.T) {
 		t.Fatal("announced after Down")
 	}
 }
+
+// Nobody calls Ensure any more (crashed or frozen process): the kernel removes
+// the VIP by itself. As long as it is called, the VIP stays.
+func TestExpiresWithoutEnsure(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	l := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: "lzvip6"}, PeerName: "lzvip7"}
+	if err := netlink.LinkAdd(l); err != nil {
+		t.Skip(err)
+	}
+	defer netlink.LinkDel(l)
+	netlink.LinkSetUp(l)
+	link, _ := netlink.LinkByName("lzvip6")
+	m, _ := New("10.77.3.10/24", "lzvip6", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m.Life = func() time.Duration { return time.Second } // raised to minLife
+	has := func() bool { cur, _ := m.existing(link); return cur != nil }
+	if err := m.Up(); err != nil || !has() {
+		t.Fatalf("up: %v", err)
+	}
+	for end := time.Now().Add(minLife + 1500*time.Millisecond); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if err := m.Ensure(); err != nil {
+			t.Fatal(err)
+		}
+		if !has() {
+			t.Fatal("VIP lost although renewed")
+		}
+	}
+	end := time.Now().Add(minLife + 3*time.Second)
+	for has() {
+		if time.Now().After(end) {
+			t.Fatal("VIP still there without its process")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// The process was only frozen, and is still primary: put back.
+	if err := m.Ensure(); err != nil || !has() {
+		t.Fatalf("not put back: %v", err)
+	}
+	if err := m.Down(); err != nil || has() {
+		t.Fatalf("down: %v", err)
+	}
+}

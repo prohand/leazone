@@ -1,5 +1,55 @@
 # Changements
 
+## 1.9.5
+
+Version de corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- **TXT à plusieurs chaînes** (imprimantes AirPrint, DNS-SD) déjà importés : les versions d'avant les avaient collées en une seule.
+  Importez-les de nouveau, ou modifiez-les avec *Plusieurs chaînes séparées*.
+- En HA, évitez de modifier un TXT à plusieurs chaînes sur un nœud encore en 1.9.4 : il les réunirait.
+
+### Ce qui change pour vous
+
+- **IP virtuelle** : `ip addr` l'affiche maintenant avec une durée de vie de quelques secondes, prolongée sans arrêt. C'est normal.
+- **Copies de zones** : un NOTIFY au plus toutes les 5 secondes par zone ; les changements rapprochés sont annoncés ensemble.
+- **API** : une valeur du mauvais type (texte à la place d'un nombre, nombre trop grand) répond 422 avec le nom du champ, au lieu de
+  400. Un NS sur `*` et une adresse AAAA avec un nom d'interface (`fe80::1%eth0`) sont refusés.
+- **DHCP en HA** : une adresse libérée pendant que les nœuds sont coupés l'un de l'autre reste réservée à son appareil jusqu'à ce que
+  l'autre nœud le sache, ou jusqu'à la fin prévue du bail. Gardez les deux nœuds à l'heure (NTP), à moins de 10 secondes d'écart.
+- **Interface** : le formulaire d'un redirecteur DoH montre son port et son nom TLS.
+
+### Corrections
+
+- **DHCP**
+  - En HA, un appareil avec réservation ne perd plus son bail quand les deux nœuds lui répondent (après une coupure de courant, par
+    exemple) : son renouvellement était refusé.
+  - En HA, quand les deux nœuds donnent des durées différentes au même appareil, ils gardent tous les deux la plus longue.
+  - Une adresse libérée pendant une coupure entre les nœuds n'est plus redonnée trop tôt, et un nœud isolé ne refuse plus un bail
+    qu'il ne connaît pas.
+  - Un paquet DHCP sans option de fin est accepté.
+- **Noms DNS des baux**
+  - Deux appareils du même nom : les deux nœuds donnent la même réponse, même après une coupure.
+  - Un appareil revenu sur son ancien VLAN a la même adresse DNS sur les deux nœuds.
+  - Un bail pris pendant que sa zone était supprimée reçoit son nom dès qu'elle revient.
+- **Cluster**
+  - Si Leazone s'arrête brutalement ou se bloque sur le primaire, l'hôte retire l'IP virtuelle tout seul : elle ne reste plus sur deux
+    machines à la fois.
+  - Avec un témoin par ping, un ordre de rebascule reçu en retard, après une coupure, est refusé, et les deux nœuds ne prennent plus le
+    rôle en même temps après deux pannes croisées.
+- **DNS**
+  - Un redirecteur DoH reprend en 6 secondes environ quand sa connexion est coupée sans prévenir, au lieu de 15 minutes.
+  - Un serveur secondaire qui copie beaucoup de zones, ou une zone qui change souvent, se met à jour en quelques secondes.
+  - Un TXT garde ses chaînes séparées partout : interface, API, import, export, mises à jour et copies.
+  - Les délégations imbriquées, les noms sous un DNAME et les zones signées avec une délégation répondent comme BIND.
+  - Zone secondaire : un nom sous `*` ne fait plus répondre « n'existe pas » à la place d'une réponse vide.
+- **Interface**
+  - Leazone demande avant de perdre une saisie non enregistrée, dans tous les formulaires.
+  - Au clavier, fermer une fenêtre ramène au bouton qui l'a ouverte.
+  - Désactiver une interface qui n'est plus sur le serveur n'affiche plus d'erreur.
+  - Enregistrer sans rien changer garde le nom TLS d'un redirecteur DoH, les espaces d'une option DHCP et la liste des relais.
+
 ## 1.9.4
 
 Version de corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
