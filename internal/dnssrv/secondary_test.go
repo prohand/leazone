@@ -104,6 +104,49 @@ func TestZoneCopyDNAME(t *testing.T) {
 	}
 }
 
+// The highest cut wins: nothing below a delegation or a DNAME is of this zone,
+// not even another delegation or DNAME.
+func TestHighestCutWins(t *testing.T) {
+	e, _ := copyServer(t, wire(t, copySOA,
+		"up.ex.lan. 300 IN NS ns1.ex.org.", "low.up.ex.lan. 300 IN NS ns2.ex.org.", "red.up.ex.lan. 300 IN DNAME ex.org.",
+		"alias.ex.lan. 300 IN DNAME new.ex.lan.", "x.alias.ex.lan. 300 IN NS ns3.ex.org.", "y.alias.ex.lan. 300 IN DNAME ex.org.",
+		"*.new.ex.lan. 300 IN A 192.0.2.4"))
+	for _, name := range []string{"low.up.ex.lan.", "a.low.up.ex.lan.", "a.red.up.ex.lan."} {
+		for _, q := range []uint16{dns.TypeA, dns.TypeDS} {
+			ref := e.st.Load().zones.zones["ex.lan."].referral(name, q)
+			if ref == nil || len(ref.Ns) != 1 || ref.Ns[0].Header().Name != "up.ex.lan." {
+				t.Errorf("%s %s: referral %v", name, dns.TypeToString[q], ref)
+			}
+		}
+	}
+	for _, name := range []string{"x.alias.ex.lan.", "a.x.alias.ex.lan.", "a.y.alias.ex.lan."} {
+		r := askLocal(e, name, dns.TypeA)
+		if len(r.Answer) != 3 || r.Answer[0].Header().Name != "alias.ex.lan." || r.Answer[2].(*dns.A).A.String() != "192.0.2.4" {
+			t.Errorf("%s: %v", name, r)
+		}
+	}
+	// The DS set of a delegation is still answered by this zone.
+	if r := askLocal(e, "up.ex.lan.", dns.TypeDS); r.Rcode != dns.RcodeSuccess || len(r.Ns) != 1 || r.Ns[0].Header().Rrtype != dns.TypeSOA {
+		t.Error(r)
+	}
+}
+
+// "a.*.w" makes "*.w" exist without any record: the names it stands for have
+// no data, they are not denied (RFC 4592 §2.2.2).
+func TestEmptyWildcard(t *testing.T) {
+	e, _ := copyServer(t, wire(t, copySOA, "a.*.w.ex.lan. 300 IN A 192.0.2.4"))
+	for _, name := range []string{"x.w.ex.lan.", "x.y.w.ex.lan.", "*.w.ex.lan."} {
+		for _, q := range []uint16{dns.TypeA, dns.TypeANY} {
+			if r := askLocal(e, name, q); r.Rcode != dns.RcodeSuccess || len(r.Answer) != 0 || len(r.Ns) != 1 {
+				t.Errorf("%s: %v", name, r)
+			}
+		}
+	}
+	if r := askLocal(e, "x.ex.lan.", dns.TypeA); r.Rcode != dns.RcodeNameError {
+		t.Error(r)
+	}
+}
+
 // A zone without usable content fails: its names are not asked elsewhere.
 func TestZoneCopyExpired(t *testing.T) {
 	e, c := copyServer(t, wire(t, copySOA, "www.ex.lan. 300 IN A 192.0.2.1"))

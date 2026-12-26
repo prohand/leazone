@@ -106,6 +106,50 @@ func TestDNSSECSignAndValidate(t *testing.T) {
 	}
 }
 
+// At a delegation point, the denial chain lists the NS and DS sets only: the
+// address of a name server that has the same name is glue.
+func TestDelegationTypeBitmap(t *testing.T) {
+	for _, mode := range []string{"nsec", "nsec3"} {
+		auth, _, _ := signedPair(t, dns.ED25519, mode)
+		z, r := testZones()
+		r["z1"] = append(r["z1"], &dnsconf.Record{Name: "cut", Type: "NS", Data: dnsconf.RecordData{Host: "cut.maison.lan."}},
+			&dnsconf.Record{Name: "cut", Type: "A", Data: dnsconf.RecordData{IP: "192.0.2.9"}})
+		auth.Load(z, r, nil, dnsconf.DefaultSettings())
+		m := askDO(auth, "cut.maison.lan", dns.TypeDS)
+		var got []string
+		for _, rr := range m.Ns {
+			switch v := rr.(type) {
+			case *dns.NSEC:
+				got = append(got, fmt.Sprint(v.TypeBitMap))
+			case *dns.NSEC3:
+				got = append(got, fmt.Sprint(v.TypeBitMap))
+			}
+		}
+		want := fmt.Sprint([]uint16{dns.TypeNS})
+		if mode == "nsec" {
+			want = fmt.Sprint([]uint16{dns.TypeNS, dns.TypeRRSIG, dns.TypeNSEC})
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("%s: types %v, want %s", mode, got, want)
+		}
+	}
+}
+
+// The proofs of the names an empty "*" stands for can be checked.
+func TestDNSSECEmptyWildcard(t *testing.T) {
+	for _, mode := range []string{"nsec", "nsec3"} {
+		auth, val, _ := signedPair(t, dns.ED25519, mode)
+		z, r := testZones()
+		r["z1"] = append(r["z1"], &dnsconf.Record{Name: "a.*.w", Type: "A", Data: dnsconf.RecordData{IP: "192.0.2.9"}})
+		auth.Load(z, r, nil, dnsconf.DefaultSettings())
+		for _, name := range []string{"x.w.maison.lan", "x.y.w.maison.lan", "zz.w.maison.lan"} {
+			if m := askDO(val, name, dns.TypeA); m.Rcode != dns.RcodeSuccess || !m.AuthenticatedData || len(m.Answer) != 0 {
+				t.Errorf("%s %s: %v", mode, name, m)
+			}
+		}
+	}
+}
+
 func TestDNSSECBogus(t *testing.T) {
 	auth, _, _ := signedPair(t, dns.ECDSAP256SHA256, "nsec3")
 	// A trust anchor that matches no key: everything in the zone is bogus.
