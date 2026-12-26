@@ -161,3 +161,31 @@ func TestPingWitnessStepAside(t *testing.T) {
 		}
 	}
 }
+
+// A node cut from the network right after it took the role, before its first
+// ping as primary, steps aside like any other.
+func TestPingWitnessCutRightAfterTheElection(t *testing.T) {
+	n := idleNode(t, nil)
+	n.witnessM = "ping"
+	n.d.Config.Witness = "ping:192.0.2.1"
+	var ping switchPing
+	ping.up.Store(true)
+	n.d.Pinger = &ping
+	ctx := context.Background()
+	n.mu.Lock()
+	n.lastPrimary = time.Now().Add(-time.Hour)
+	n.mu.Unlock()
+	if n.asFollower(ctx); !n.IsPrimary() {
+		t.Fatalf("role not taken: %s", n.Health().Role)
+	}
+	ping.up.Store(false)
+	n.mu.Lock()
+	n.witness.lastOK = time.Now().Add(-n.isolatedAfter())
+	n.mu.Unlock()
+	for range 3 {
+		n.asPrimary(ctx)
+	}
+	if n.IsPrimary() {
+		t.Fatal("still primary although nobody answers")
+	}
+}
