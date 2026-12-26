@@ -379,3 +379,40 @@ func TestSpecMatchesAnswers(t *testing.T) {
 		}
 	}
 }
+
+// A value of the wrong type is the error of its field, in the words of the
+// interface and not those of the Go decoder.
+func TestWrongTypeInBody(t *testing.T) {
+	h := newHarness(t, nil)
+	c := adminClient(t, h)
+	for _, x := range []struct {
+		method, path, body string
+		status             int
+		field, want        string
+	}{
+		{"POST", "/dns/zones", `{"name":"a.lan","ttl":4294967296}`, 422, "ttl", "nombre trop grand ou trop petit"},
+		{"POST", "/dns/zones", `{"name":"a.lan","ttl":-1}`, 422, "ttl", "nombre trop grand ou trop petit"},
+		{"POST", "/dns/zones", `{"name":"a.lan","soa":{"refresh":1099511627776}}`, 422, "soa.refresh", "nombre trop grand ou trop petit"},
+		{"POST", "/vlans", `{"vlanId":5.5,"name":"x"}`, 422, "vlanId", "nombre entier attendu"},
+		{"POST", "/vlans", `{"vlanId":"5","name":"x"}`, 422, "vlanId", "nombre entier attendu"},
+		{"POST", "/vlans", `{"vlanId":5,"name":["x"]}`, 422, "name", "texte attendu"},
+		{"POST", "/dns/forwarders", `{"protocol":"udp","address":"10.0.0.1","enabled":"yes"}`, 422, "enabled", "true ou false attendu"},
+		{"POST", "/dns/views", `{"name":"v","networks":"10.0.0.0/8"}`, 422, "networks", "liste attendue"},
+		{"PUT", "/dhcp/v6", `{"refreshHours":1e30}`, 422, "refreshHours", "nombre entier attendu"},
+		{"POST", "/me/tokens", `{"name":"x","scope":"read","expiresAt":"demain"}`, 400, "", "date attendue"},
+		{"POST", "/vlans", `[1]`, 400, "", "un objet {…} est attendu"},
+		{"POST", "/vlans", `{"vlanId":5,}`, 400, "", "erreur au caractère 13"},
+		{"POST", "/vlans", `{"vlanId":5`, 400, "", "corps vide, incomplet"},
+		{"POST", "/vlans", `{"vlanID2":5}`, 400, "", `champ inconnu "vlanID2"`},
+	} {
+		var p Problem
+		s := c.do(x.method, "/api/v1"+x.path, json.RawMessage(x.body), &p)
+		got := p.Detail
+		if x.field != "" {
+			got = p.Errors[x.field]
+		}
+		if s != x.status || !strings.Contains(got, x.want) || (x.status == 422) != (p.Type == TValidation) {
+			t.Errorf("%s %s: %d %+v", x.path, x.body, s, p)
+		}
+	}
+}
