@@ -3,6 +3,7 @@ package dnsmgr
 import (
 	"context"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/prohand/leazone/internal/dnssrv"
@@ -18,20 +19,27 @@ import (
 // stream of DHCP changes must not make the secondaries copy it all the time.
 const bumpGap = time.Minute
 
+// announceGap is the shortest time between two NOTIFY for one zone: a
+// secondary copies the whole zone at each one. The first change is announced
+// at once, those that follow together, once the gap is over.
+const announceGap = 5 * time.Second
+
 type published struct {
 	serial uint32
 	digest string // content last seen with this serial
 	bumped time.Time
 	told   map[netip.AddrPort]uint32 // serial last sent to each server
+	spoke  time.Time                 // last NOTIFY
 }
 
-// publishZones raises the serials and sends the NOTIFY messages due. Only
-// runTransfers calls it.
-func (m *Manager) publishZones(ctx context.Context) {
+// publishZones raises the serials and sends the NOTIFY messages due. It
+// returns the wait before the next one due, 0 if none. Only runTransfers calls
+// it.
+func (m *Manager) publishZones(ctx context.Context) (next time.Duration) {
 	list := m.Engine.Published()
 	if len(list) == 0 {
 		m.published = nil
-		return
+		return 0
 	}
 	done := func() {}
 	if m.BeginWrite != nil {
@@ -40,7 +48,7 @@ func (m *Manager) publishZones(ctx context.Context) {
 			// Not the primary: forget everything, so that this node starts
 			// afresh (new serial, NOTIFY) if it becomes the primary.
 			m.published = nil
-			return
+			return 0
 		}
 		done = d
 	}
@@ -57,10 +65,7 @@ func (m *Manager) publishZones(ctx context.Context) {
 		switch {
 		case z.Serial != p.serial:
 			p.serial, p.digest = z.Serial, z.Digest
-		case z.Digest != p.digest:
-			if now.Sub(p.bumped) < bumpGap {
-				continue // on a next call
-			}
+		case z.Digest != p.digest && now.Sub(p.bumped) >= bumpGap: // else on a next call
 			ok, err := m.Store.BumpSerial(ctx, z.ID, z.Serial)
 			if err != nil {
 				m.log.Warn("DNS zone serial", "zone", z.Name, "err", err)
@@ -70,11 +75,20 @@ func (m *Manager) publishZones(ctx context.Context) {
 			reload = reload || ok
 			continue // announced once the engine serves the new serial
 		}
-		for _, to := range z.Notify {
-			if p.told[to] != z.Serial {
-				p.told[to] = z.Serial
-				go m.sendNotify(ctx, to, z)
+		late := slices.DeleteFunc(slices.Clone(z.Notify), func(to netip.AddrPort) bool { return p.told[to] == z.Serial })
+		if len(late) == 0 {
+			continue
+		}
+		if wait := announceGap - now.Sub(p.spoke); wait > 0 {
+			if next == 0 || wait < next {
+				next = wait
 			}
+			continue
+		}
+		p.spoke = now
+		for _, to := range late {
+			p.told[to] = z.Serial
+			go m.sendNotify(ctx, to, z)
 		}
 	}
 	done()
@@ -84,6 +98,7 @@ func (m *Manager) publishZones(ctx context.Context) {
 			m.log.Error("DNS reload", "err", err)
 		}
 	}
+	return next
 }
 
 func (m *Manager) sendNotify(ctx context.Context, to netip.AddrPort, z dnssrv.PublishedZone) {
@@ -106,10 +121,14 @@ func (m *Manager) runTransfers(ctx context.Context) {
 	defer t.Stop()
 	for {
 		m.startChecks(ctx)
-		m.publishZones(ctx)
+		var due <-chan time.Time
+		if next := m.publishZones(ctx); next > 0 {
+			due = time.After(next)
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-due:
 		case <-t.C:
 		case <-m.wake:
 		}

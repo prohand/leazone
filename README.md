@@ -305,12 +305,16 @@ primaire (5 au plus, essayés dans l'ordre). Leazone répond alors pour cette zo
 le faire (REFUSED).
 
 - On autorise des adresses ou réseaux, des clés TSIG, ou les deux ; dans ce dernier cas, les deux sont exigés.
-- *Serveurs à prévenir* : ils reçoivent un NOTIFY quand la zone change. En HA, seul le nœud primaire l'envoie.
+- *Serveurs à prévenir* : ils reçoivent un NOTIFY quand la zone change, au plus un toutes les 5 secondes par zone : les
+  changements rapprochés sont annoncés ensemble. En HA, seul le nœud primaire l'envoie.
 - Ce qui est copié : les enregistrements normaux, **y compris ceux du DHCP**. Ceux réservés à une vue ne le sont jamais.
   Une zone signée est copiée avec ses signatures (DNSSEC en ligne, clés publiques comprises, jamais les clés privées).
 - Une demande IXFR reçoit la zone entière. Une zone secondaire ne peut pas être recopiée à partir de Leazone.
 - Le numéro de série change au plus une fois par minute pour les changements du DHCP.
-- 8 copies en même temps au plus, 2 par client.
+- 8 copies en même temps au plus, 2 par client ; les suivantes attendent leur tour (10 secondes et 16 par client au plus).
+  Un client peut copier 10 fois de suite la même zone, puis une fois toutes les 2 secondes, et environ un million
+  d'enregistrements de suite, toutes zones comprises, puis 20 000 par seconde. Au-delà : REFUSED, et une ligne
+  `DNS transfer refused: too many transfers` dans le journal de Leazone.
 
 **Clés TSIG** : dans *Paramètres > DNS > Clés TSIG*, choisir l'usage **Transferts de zone**. Une telle clé ne peut rien modifier,
 et une clé de mises à jour dynamiques ne permet jamais de copier une zone. Si la clé existe déjà sur l'autre serveur, collez

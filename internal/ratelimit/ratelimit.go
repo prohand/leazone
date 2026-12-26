@@ -40,7 +40,10 @@ func (l *Limiter[K]) SetClock(now func() time.Time) {
 }
 
 // Allow takes one token for key and reports whether it was available.
-func (l *Limiter[K]) Allow(key K) bool {
+func (l *Limiter[K]) Allow(key K) bool { return l.AllowN(key, 1) }
+
+// AllowN takes n tokens for key, or none when there are not enough.
+func (l *Limiter[K]) AllowN(key K, n float64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -54,11 +57,11 @@ func (l *Limiter[K]) Allow(key K) bool {
 		b.tokens = min(l.burst, b.tokens+d.Seconds()*l.rate)
 		b.last = now
 	}
-	if b.tokens < 1 {
+	if b.tokens < n {
 		l.m[key] = b
 		return false
 	}
-	b.tokens--
+	b.tokens -= n
 	l.m[key] = b
 	return true
 }

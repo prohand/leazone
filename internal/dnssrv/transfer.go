@@ -20,10 +20,23 @@ import (
 // signatures and denial chain. An IXFR gets the whole zone (RFC 1995 §4).
 
 const (
-	maxTransfers       = 8  // transfers running, all clients
-	maxTransfersClient = 2  // per client address
-	transferRate       = .1 // transfers per second and client, after a burst
-	transferBurst      = 20
+	maxTransfers       = 8 // transfers running, all clients
+	maxTransfersClient = 2 // per client address
+	// A transfer beyond these waits for its turn: a secondary that is refused
+	// only comes back after the "retry" of the SOA, and serves an old zone, or
+	// nothing, until then.
+	transferWait       = 10 * time.Second
+	maxTransfersQueued = 16 // waiting, per client address
+	// One zone for one client: enough for a copy at each NOTIFY (see
+	// dnsmgr.announceGap), not to copy it in a loop.
+	zoneTransferRate  = .5
+	zoneTransferBurst = 10
+	// All the zones of one client, in records sent: a secondary may have many
+	// zones, all copied when it starts, but the work it asks for is bounded.
+	// transferCost is what a transfer costs before its first record.
+	transferRecords      = 20_000 // per second, after a burst
+	transferRecordsBurst = 1_000_000
+	transferCost         = 500
 	// transferTimeout ends a transfer whose client reads too slowly.
 	transferTimeout = 5 * time.Minute
 	// transferMsgSize is the size aimed at for each message, before name
@@ -72,23 +85,60 @@ func transferRules(zones []*dnsconf.Zone) map[string]transferRule {
 
 // transferSlots bounds the transfers running.
 type transferSlots struct {
-	mu    sync.Mutex
-	total int
-	byIP  map[netip.Addr]int
+	mu     sync.Mutex
+	total  int
+	byIP   map[netip.Addr]int
+	queued map[netip.Addr]int
+	freed  chan struct{} // closed when a transfer ends (nil = nobody waits)
 }
 
-func (s *transferSlots) take(ip netip.Addr) bool {
+// take takes a slot for ip, waiting at most wait for one.
+func (s *transferSlots) take(ip netip.Addr, wait time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.total >= maxTransfers || s.byIP[ip] >= maxTransfersClient {
+	if s.byIP == nil {
+		s.byIP, s.queued = map[netip.Addr]int{}, map[netip.Addr]int{}
+	}
+	if s.free(ip) {
+		s.total++
+		s.byIP[ip]++
+		return true
+	}
+	if s.queued[ip] >= maxTransfersQueued {
 		return false
 	}
-	if s.byIP == nil {
-		s.byIP = map[netip.Addr]int{}
+	s.queued[ip]++
+	defer func() {
+		if s.queued[ip]--; s.queued[ip] <= 0 {
+			delete(s.queued, ip)
+		}
+	}()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	for !s.free(ip) {
+		if s.freed == nil {
+			s.freed = make(chan struct{})
+		}
+		freed := s.freed
+		s.mu.Unlock()
+		late := false
+		select {
+		case <-freed:
+		case <-t.C:
+			late = true
+		}
+		s.mu.Lock()
+		if late {
+			return false
+		}
 	}
 	s.total++
 	s.byIP[ip]++
 	return true
+}
+
+func (s *transferSlots) free(ip netip.Addr) bool {
+	return s.total < maxTransfers && s.byIP[ip] < maxTransfersClient
 }
 
 func (s *transferSlots) give(ip netip.Addr) {
@@ -98,6 +148,16 @@ func (s *transferSlots) give(ip netip.Addr) {
 	if s.byIP[ip]--; s.byIP[ip] <= 0 {
 		delete(s.byIP, ip)
 	}
+	if s.freed != nil {
+		close(s.freed)
+		s.freed = nil
+	}
+}
+
+// zoneClient is a zone copied by a client.
+type zoneClient struct {
+	client netip.Addr
+	zone   string
 }
 
 // serveTransfer answers an AXFR or IXFR query.
@@ -119,10 +179,14 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 	}
 	name := strings.ToLower(r.Question[0].Name)
 	kind := dns.TypeToString[r.Question[0].Qtype]
-	st := e.st.Load()
-	z := st.zones.zones[name]
-	// The same answer whether the zone exists or not: nothing to learn here.
-	if rule, ok := st.transfers[name]; !ok || z == nil || z.expired() || !rule.allows(client, t) {
+	// zone is the zone as it is now, nil when it is refused.
+	zone := func() *zoneData {
+		st := e.st.Load()
+		z := st.zones.zones[name]
+		// The same answer whether the zone exists or not: nothing to learn here.
+		if rule, ok := st.transfers[name]; ok && z != nil && !z.expired() && rule.allows(client, t) {
+			return z
+		}
 		if n, ok := e.transferLog.pass(); ok {
 			key := ""
 			if t != nil {
@@ -131,6 +195,10 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 			e.log.Info("DNS transfer refused", "zone", logName(name), "type", kind, "client", client, "key", key, "similar_not_logged", n)
 		}
 		reply(dns.RcodeRefused)
+		return nil
+	}
+	z := zone()
+	if z == nil {
 		return
 	}
 	if r.Question[0].Qtype == dns.TypeIXFR {
@@ -153,7 +221,7 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 		return
 	}
 	key := clientKey(client)
-	if !e.xfrRate.Allow(key) || !e.xfrSlots.take(key) {
+	if !e.xfrRate.Allow(zoneClient{key, name}) || !e.xfrRecords.AllowN(key, transferCost+float64(z.size())) || !e.xfrSlots.take(key, transferWait) {
 		if n, ok := e.transferLog.pass(); ok {
 			e.log.Warn("DNS transfer refused: too many transfers", "zone", name, "client", client, "similar_not_logged", n)
 		}
@@ -161,6 +229,9 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 		return
 	}
 	defer e.xfrSlots.give(key)
+	if z = zone(); z == nil { // it may have changed, or its rights, while waiting
+		return
+	}
 	start := time.Now()
 	rrs := z.transferRRs()
 	for i := 0; i < len(rrs); {
@@ -182,6 +253,17 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 		i = j
 	}
 	e.log.Info("DNS zone transferred", "zone", name, "serial", z.soa.Serial, "records", len(rrs)-1, "client", client)
+}
+
+// size is the number of records of the zone, without the signatures.
+func (z *zoneData) size() int {
+	n := 0
+	for _, sets := range z.rrs {
+		for _, set := range sets {
+			n += len(set)
+		}
+	}
+	return n
 }
 
 // transferRRs lists the zone in the order of an AXFR: the SOA, the rest, the

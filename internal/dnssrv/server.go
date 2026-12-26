@@ -114,7 +114,8 @@ type Engine struct {
 	// of the outgoing transfers.
 	secondaryCfg atomic.Pointer[[]*Secondary]
 	onNotify     func(zoneID string)
-	xfrRate      *ratelimit.Limiter[netip.Addr]
+	xfrRate      *ratelimit.Limiter[zoneClient]
+	xfrRecords   *ratelimit.Limiter[netip.Addr]
 	xfrSlots     transferSlots
 
 	sigs      *sigCache
@@ -346,9 +347,11 @@ func handOver(ctx context.Context) (free func()) {
 // New creates an engine listening on the given port (53 in production).
 func New(log *slog.Logger, port int) *Engine {
 	e := &Engine{log: log, port: port, cache: newCache(), iter: newIterator(), listeners: map[string]*listener{}, sigs: newSigCache(),
-		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), xfrRate: ratelimit.New[netip.Addr](transferRate, transferBurst, 4096), inflight: make(chan struct{}, maxInflight),
-		upstream: make(chan struct{}, maxInflight),
-		lookups:  make(chan struct{}, maxToolLookups), started: time.Now(),
+		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), inflight: make(chan struct{}, maxInflight),
+		xfrRate:    ratelimit.New[zoneClient](zoneTransferRate, zoneTransferBurst, 16384),
+		xfrRecords: ratelimit.New[netip.Addr](transferRecords, transferRecordsBurst, 4096),
+		upstream:   make(chan struct{}, maxInflight),
+		lookups:    make(chan struct{}, maxToolLookups), started: time.Now(),
 		perCli: map[netip.Addr]int{}, perNet: map[netip.Addr]int{}, perUser: map[string]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
 	e.tcp.outside = newConnLimits(maxTCPConnsOutside, maxTCPConnsPerIP)
 	e.tcp.local = func(ip netip.Addr) bool { return e.mayRecurse(e.st.Load(), ip) }

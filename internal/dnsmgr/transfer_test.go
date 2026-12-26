@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
 	"path/filepath"
 	"slices"
@@ -274,6 +275,58 @@ func TestPublishOnlyOnPrimary(t *testing.T) {
 	a.publishZones(context.Background())
 	if got, _ := a.Store.Zone(context.Background(), z.ID); got.Serial != a.Engine.Published()[0].Serial || a.published != nil {
 		t.Fatal("serial raised by a secondary node")
+	}
+}
+
+// The changes of a burst are announced together, the last one included: a
+// secondary copies the whole zone at each NOTIFY.
+func TestNotifyGrouped(t *testing.T) {
+	ctx := context.Background()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := make(chan struct{}, 100)
+	srv := &dns.Server{PacketConn: pc, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		_ = w.WriteMsg(new(dns.Msg).SetReply(r))
+		told <- struct{}{}
+	})}
+	go func() { _ = srv.ActivateAndServe() }()
+	t.Cleanup(func() { _ = srv.Shutdown() })
+	a := newServer(t)
+	a.stop() // publishZones is called here
+	tr := local
+	tr.Notify = []string{pc.LocalAddr().String()}
+	z := a.zone("maison.lan", tr)
+	a.publishZones(ctx) // raises the serial
+	if next := a.publishZones(ctx); next != 0 {
+		t.Fatalf("first change delayed by %v", next)
+	}
+	<-told
+	var next time.Duration
+	for i := range 5 {
+		a.record(z, dnsconf.RecordInput{Name: fmt.Sprint("n", i), Type: "A", Data: dnsconf.RecordData{IP: "192.0.2.99"}})
+		a.reload()
+		next = a.publishZones(ctx)
+		if next <= 0 || next > announceGap {
+			t.Fatalf("change %d: next NOTIFY in %v", i, next)
+		}
+	}
+	// A record of the DHCP, which waits longer for its serial, does not hold
+	// back the others.
+	if err := a.Store.PutDHCPRecord(ctx, z.ID, "pc", "A", 300, dnsconf.RecordData{IP: "192.0.2.50"}, "lease"); err != nil {
+		t.Fatal(err)
+	}
+	a.reload()
+	p := a.published[z.ID]
+	p.spoke = p.spoke.Add(-announceGap)
+	if next = a.publishZones(ctx); next != 0 || p.told[netip.MustParseAddrPort(tr.Notify[0])] != a.Engine.Published()[0].Serial {
+		t.Fatalf("last change not announced: %+v, next in %v", p, next)
+	}
+	<-told
+	a.publishZones(ctx)
+	if len(told) != 0 {
+		t.Fatalf("%d more NOTIFY", len(told))
 	}
 }
 
