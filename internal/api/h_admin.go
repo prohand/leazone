@@ -249,14 +249,20 @@ func (s *Server) passkeyOnlyLockOut(r *http.Request, in auth.SecuritySettings) (
 	if p := current(r); p.Session != nil && p.Session.Via == auth.ViaSSOMFA {
 		return "", nil // the second factor of the provider is still accepted
 	}
-	ok, err := s.auth.AdminHasPasskey(r.Context())
+	old, _ := s.rp(r)
+	all, usable, err := s.auth.AdminPasskeys(r.Context(), rp.ID, old.ID == rp.ID)
 	if err != nil {
 		return "", err
 	}
-	if !ok {
+	if all == 0 {
 		return "aucun administrateur actif n'a de passkey : ajoutez-en une d'abord dans Mon compte", nil
 	}
-	if old, _ := s.rp(r); old.ID != rp.ID {
+	switch {
+	case usable > 0:
+	case old.ID == rp.ID:
+		return "les passkeys existantes ont été créées pour un autre nom de ce serveur et ne marchent pas avec " + rp.ID +
+			" : recréez votre passkey à cette adresse, puis choisissez « passkey seulement »", nil
+	default:
 		return "les passkeys existantes ne marcheront plus avec ce nouveau domaine (RP ID) : enregistrez d'abord le domaine, " +
 			"recréez votre passkey, puis choisissez « passkey seulement »", nil
 	}
