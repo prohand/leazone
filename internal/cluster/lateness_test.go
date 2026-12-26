@@ -20,13 +20,13 @@ import (
 // The preferred node is back and sees the other node, but not the witness: it
 // could not confirm the role, so it does not get it until it can.
 func TestFailbackNeedsTheWitnessOfTheTarget(t *testing.T) {
-	defer func(d time.Duration) { failbackRetry = d }(failbackRetry)
-	failbackRetry = time.Second
 	h := newHarness(t)
 	n1, n2 := h.add("node1", "primary"), h.add("node2", "secondary")
 	h.start(n1, "primary")
 	h.start(n2, "secondary")
-	defer func() { h.stop(n1); h.stop(n2) }()
+	n2.node.mu.Lock()
+	n2.node.failbackRetry = time.Second
+	n2.node.mu.Unlock()
 	h.waitRole(n1, proto.RolePrimary, 10*time.Second)
 	h.waitRole(n2, proto.RoleSecondary, 10*time.Second)
 	h.waitSame(n1, n2, 10*time.Second)
