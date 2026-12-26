@@ -524,7 +524,8 @@ une adresse dans ce réseau, ou recevoir les demandes d'un relais.
 actif/passif, seul le primaire donne des adresses) ; un client qui attend depuis 5 s est servi par les deux. Les baux
 sont copiés à l'autre nœud avant la réponse. Quand l'autre nœud ne confirme pas, un bail sur **une de ses** adresses
 n'est pas prolongé : le client garde sa fin actuelle, puis reçoit une autre adresse. Deux clients n'ont donc jamais la
-même adresse. Pendant une mise à jour, un nœud d'une version plus ancienne ignore les étendues IPv6.
+même adresse. Un bail libéré pendant une coupure entre les nœuds suit la même règle qu'en IPv4. Pendant une mise à jour,
+un nœud d'une version plus ancienne ignore les étendues IPv6.
 
 ### Pour chaque étendue
 
@@ -1087,6 +1088,10 @@ d'adhésion la contient : ne le partagez pas.
 - Quand l'autre nœud ne confirme pas, un bail sur une adresse de **sa** moitié n'est pas prolongé : le client garde sa fin
   actuelle, puis reçoit une autre adresse. Sans témoin en conteneur, un nœud resté seul longtemps ne dispose donc que de
   sa moitié de la plage : prévoyez-la assez grande.
+- Un bail libéré pendant que les nœuds sont coupés l'un de l'autre reste réservé à son appareil jusqu'à sa fin prévue, ou
+  jusqu'à ce que l'autre nœud le sache : l'autre peut encore l'accepter. Un nœud qui sert toute la plage le redonne aussitôt.
+- Deux réponses différentes des nœuds au même client : le bail le plus long est gardé. Mettez les nœuds à l'heure (NTP) :
+  avec plus de 10 s d'écart, le plus court peut l'emporter.
 - Quand le témoin confirme que l'autre nœud est en panne, le survivant sert tous les clients et toute la plage.
 - Un client qui attend depuis 5 s ou plus (l'autre nœud redémarre, par exemple) est servi par n'importe quel nœud,
   toujours dans la moitié de plage de ce nœud.

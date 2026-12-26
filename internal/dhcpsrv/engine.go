@@ -472,6 +472,12 @@ func (e *Engine) store(_ context.Context, l *Lease) {
 	var prev int64
 	if cur := e.leases[l.ScopeID][u]; cur != nil {
 		prev = cur.HLC
+		switch {
+		case l.State == StateReleased && cur.State == StateBound:
+			l.until = cur.Ends
+		case l.State != StateBound:
+			l.until = cur.until // offered again, then not taken
+		}
 	}
 	e.hlc = max(e.Now().UnixMilli(), e.hlc+1, prev+1)
 	l.HLC = e.hlc
@@ -527,6 +533,56 @@ func (e *Engine) ApplyRemote(ctx context.Context, list []Lease) {
 	e.WaitHooks(ctx)
 }
 
+// SameAnswer is how far apart two leases of a client may begin and still answer
+// the same request, read by both nodes (their clocks may differ).
+const SameAnswer = 10 * time.Second
+
+// laterChange reports whether a is a more recent change than b.
+func laterChange(a, b *Lease) bool {
+	return a.HLC > b.HLC || a.HLC == b.HLC && a.Owner > b.Owner
+}
+
+// staysOver reports whether lease a stays although b, of the same client and
+// address, looks more recent. Both nodes may answer a client at once, and their
+// clocks do not tell which answer it took: what it was given wins over what it
+// was only offered, and the longer of two leases over the other. Both nodes
+// find the same answer, whichever of a and b they had.
+func staysOver(a, b *Lease, now time.Time) bool {
+	if a.State != StateBound || !a.Active(now) {
+		return false
+	}
+	switch b.State {
+	case StateOffered:
+		return true
+	case StateReleased:
+		// A node before 1.9.5 releases its offer when the client takes the
+		// other one, even for the same address. The release of a lease has the
+		// beginning of that lease, which this node knows.
+		return b.Owner != a.Owner && b.Starts.UnixMilli() != a.Starts.UnixMilli() && b.Ends.Sub(b.Starts) <= offerHold
+	case StateBound, StateExpired:
+		// The node that could not confirm the lease kept its old end (see
+		// shorten). One that began later is a renewal: it may be shorter.
+		return a.Ends.UnixMilli() > b.Ends.UnixMilli() && b.Starts.Before(a.Starts.Add(SameAnswer))
+	}
+	return false
+}
+
+// wins reports whether the lease r received from the peer replaces cur.
+func wins(r, cur *Lease, now time.Time) bool {
+	if r.HLC == cur.HLC && r.Owner == cur.Owner {
+		return false
+	}
+	if r.sameClient(cur.MAC, cur.ClientID) {
+		if staysOver(cur, r, now) {
+			return false
+		}
+		if staysOver(r, cur, now) {
+			return true
+		}
+	}
+	return laterChange(r, cur)
+}
+
 // MergeRemote is ApplyRemote without waiting for the DNS registration: it
 // goes on in the background, whatever becomes of ctx.
 func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
@@ -542,12 +598,19 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 			e.hlc = max(e.hlc, r.HLC)
 			u := dhcpconf.U32(r.IP)
 			cur := e.leaseAt(r.ScopeID, u)
-			if cur != nil && (cur.HLC > r.HLC || (cur.HLC == r.HLC && cur.Owner >= r.Owner)) {
+			if cur != nil && !wins(&r, cur, now) {
+				if laterChange(&r, cur) {
+					// The peer has the other one: send ours as a new change, that
+					// any version takes.
+					c := *cur
+					e.store(ctx, &c)
+				}
 				if r.NameFrom != "" { // sent again only for this
 					e.followPeer(r)
 				}
 				continue
 			}
+			again := cur != nil && !laterChange(&r, cur)
 			var old Lease
 			if cur != nil {
 				old = *cur
@@ -559,8 +622,12 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 			} else {
 				nl.DNSName = ""
 			}
-			e.setLease(&nl)
-			e.w.put(&nl)
+			if again {
+				e.store(ctx, &nl) // the peer may have taken ours meanwhile
+			} else {
+				e.setLease(&nl)
+				e.w.put(&nl)
+			}
 			e.remoteHooks(sc.Scope, old, nl, now)
 			if r.NameFrom != "" {
 				e.followPeer(r)
@@ -613,10 +680,19 @@ func (e *Engine) usable(s *scopeRT, ip uint32, mac, cid string, now time.Time) b
 	if e.pending[s.ID][ip] {
 		return false
 	}
-	if l := e.leaseAt(s.ID, ip); l != nil && l.Active(now) && !l.sameClient(mac, cid) {
+	l := e.leaseAt(s.ID, ip)
+	return l == nil || l.sameClient(mac, cid) || !l.Active(now) && !e.peerMayRenew(l, now)
+}
+
+// peerMayRenew reports whether a released lease goes on for the peer: it did not
+// get the release yet, and lets the client use the address until the end it
+// knows if it asks again (e.mu held).
+func (e *Engine) peerMayRenew(l *Lease, now time.Time) bool {
+	if e.Sync == nil || !now.Before(l.until) {
 		return false
 	}
-	return true
+	o, waiting := e.outbox[outKey{l.ScopeID, l.IP}]
+	return waiting && o.HLC == l.HLC && !OwnsAll(e.Owns)
 }
 
 // allocatable reports whether the configuration lets the client have ip:

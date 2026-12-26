@@ -631,6 +631,27 @@ func servesAny(serves func(byte) bool) bool {
 // LoadBalanceMaxSecs: above this "secs" value, both nodes answer a client.
 const LoadBalanceMaxSecs = 5
 
+// ownsAny reports whether a node may give new addresses.
+func ownsAny(owns func(string, uint32) bool) bool {
+	for ip := range uint32(256) {
+		if owns("", ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// OwnsAll reports whether a node may give every address: its peer is stopped, or
+// gives none.
+func OwnsAll(owns func(string, uint32) bool) bool {
+	for ip := range uint32(256) {
+		if !owns("", ip) {
+			return false
+		}
+	}
+	return true
+}
+
 // leaseFields notes what a request says of its client; cur is the lease the
 // client has on this address, nil if none.
 func (e *Engine) leaseFields(p Packet, l, cur *Lease) {
@@ -711,35 +732,32 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 			continue
 		}
 		cur = e.leaseAt(s.ID, u) // may have changed during the ping
+		offer := func() *Reply {
+			return e.reply(p, s, src, dhcpv4.MessageTypeOffer, ip, time.Duration(s.LeaseTime)*time.Second)
+		}
+		if cur != nil && cur.sameClient(mac, cid) && cur.State == StateBound && cur.Active(now) {
+			// A bound client re-discovering keeps its lease, as it is: the
+			// REQUEST that follows changes it. Stored again here, it would look
+			// more recent than the one the other node may be giving now.
+			e.mu.Unlock()
+			return offer()
+		}
 		var was Lease
 		if cur != nil {
 			was = *cur
 		}
 		l := &Lease{ScopeID: s.ID, IP: ip, MAC: mac, ClientID: cid, State: StateOffered, Starts: now, Ends: now.Add(offerHold)}
-		keep := false
 		if cur != nil && cur.sameClient(mac, cid) {
 			l.Hostname, l.DNSName, l.NameFrom = cur.Hostname, cur.DNSName, cur.NameFrom
-			if cur.State == StateBound && cur.Active(now) {
-				// A bound client re-discovering keeps its lease bound.
-				l.State, l.Starts, l.Ends = StateBound, cur.Starts, cur.Ends
-				keep = true
-			}
 		}
 		e.leaseFields(p, l, sameHolder(cur, mac, cid))
 		l.seenFrom(p, sameHolder(cur, mac, cid))
-		if keep {
-			// The lease stays as registered in DNS (name, owner key): the
-			// REQUEST that follows sees the change and updates the records.
-			l.Hostname, l.MAC, l.ClientID = cur.Hostname, cur.MAC, cur.ClientID
-		}
 		e.store(ctx, l)
 		e.mu.Unlock()
-		if !keep {
-			// A bound lease past its end, not swept yet (maybe another
-			// client's): its DNS records must not point to the new holder.
-			e.endReplaced(ctx, s, was)
-		}
-		return e.reply(p, s, src, dhcpv4.MessageTypeOffer, ip, time.Duration(s.LeaseTime)*time.Second)
+		// A bound lease past its end, not swept yet (maybe another client's):
+		// its DNS records must not point to the new holder.
+		e.endReplaced(ctx, s, was)
+		return offer()
 	}
 	return nil
 }
@@ -771,8 +789,10 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		// SELECTING another server's offer: free ours.
 		e.mu.Lock()
 		// Only our own offer: the chosen server's offer reached us through
-		// lease sync and must stay untouched.
-		if l := e.clientLease(s.ID, mac, cid); l != nil && l.State == StateOffered && (l.Owner == "" || l.Owner == e.NodeID) {
+		// lease sync and must stay untouched. Nor when it was for the same
+		// address (reservation): that server is giving it now, and our release,
+		// sent to it, would end the new lease.
+		if l := e.clientLease(s.ID, mac, cid); l != nil && l.IP != want && l.State == StateOffered && (l.Owner == "" || l.Owner == e.NodeID) {
 			nl := *l
 			nl.State, nl.Ends = StateReleased, e.Now()
 			e.store(ctx, &nl)
@@ -844,6 +864,13 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 			}
 			return e.nak(p, s, src), nil
 		}
+	case cur == nil && !ownsAny(e.Owns) && e.allocatable(s, u, mac, cid):
+		// This node gives no new address: it is cut from the other one, or did
+		// not get its leases yet. That one may know this lease: refusing it
+		// would make the client drop an address that is its own.
+		e.mu.Unlock()
+		e.log.Debug("DHCP request ignored: unknown lease, maybe one of the other node", "mac", mac, "ip", want, "scope", s.Name)
+		return nil, nil
 	case p.renewing:
 		// Scope chosen by ciaddr, outside the receiving network: only a
 		// lease the client already holds is renewed.

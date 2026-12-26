@@ -43,6 +43,9 @@ type Lease struct {
 	// via: MAC address of the frames of the client, when this node knows it.
 	// It is not always MAC: a Wi-Fi repeater sends with its own.
 	via string
+	// until: end that a lease released since had (see peerMayRenew). Not kept over a
+	// restart: this node then gives no address before it exchanged its leases.
+	until time.Time
 	// NameFrom: this node gave the DNS name of another lease of the device to
 	// this one, once nobody answered at the old address: "scope|address" of
 	// that lease. Sent to the peer, which does the same (see tellMove); not
