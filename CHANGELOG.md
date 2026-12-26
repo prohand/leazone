@@ -15,6 +15,7 @@ Version de corrections. La base ne change pas de version. **En HA, mettez à jou
   - Une sauvegarde restaurée pendant une synchronisation ne peut plus envoyer à l'autre nœud des données avec la mauvaise clé.
   - Avec un témoin par ping, un primaire dont la base de données est bloquée rend son rôle plus tôt, bien avant que l'autre nœud le
     prenne. Le nœud préféré attend deux battements de plus (2 secondes par défaut) avant de remplacer un nœud qui ne répond plus.
+  - Avec un témoin par ping, un primaire qui a rendu son rôle parce qu'il était trop lent écoute l'autre nœud avant de le reprendre.
   - Avec un témoin par ping, un nœud coupé du réseau juste après avoir pris le rôle se met bien de côté.
   - Quand un appareil change de VLAN, les deux nœuds donnent son nom à la même adresse, même si un seul peut vérifier l'ancienne.
 - **Import depuis Technitium** : un redirecteur sur `*.domaine` est importé pour `domaine`, au lieu d'être refusé. Si `domaine` a déjà

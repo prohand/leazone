@@ -796,6 +796,9 @@ func (n *Node) overdue(paused time.Duration) string {
 func (n *Node) drop(to proto.Role) {
 	n.mu.Lock()
 	n.role, n.partnerDown, n.lastPrimary, n.recordingOn = to, false, time.Now(), true
+	// The other node may be primary by now: with a ping witness, it is listened
+	// to before this node takes the role again (see asFollower).
+	n.pingLost, n.pingBack = true, time.Time{}
 	n.mu.Unlock()
 	// No new config write passes Writable from here on.
 	n.applyDHCPPolicy()
