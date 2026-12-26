@@ -18,6 +18,11 @@ import { useCurrentUser } from "@/hooks/use-session"
 import { formatDateTime } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
 import { can } from "@/lib/permissions"
+import { serverName, serverText } from "@/lib/server-text"
+
+/** Details holding a message of the server; the others are data, shown as they are. */
+const messageKeys = new Set(["error", "reason", "detail", "warning"])
+const translated = (key: string, v: unknown) => (typeof v === "string" && messageKeys.has(key) ? serverText(v) : v)
 
 /* Action prefixes written by the server (grep of the audit calls in internal/). */
 const actionFilters = [
@@ -310,7 +315,7 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
   return (
     <TableRow>
       <TableCell label={t("Date")} className="whitespace-nowrap">{formatDateTime(e.ts)}</TableCell>
-      <TableCell label={t("Acteur")} className="font-medium">{e.actor || "—"}</TableCell>
+      <TableCell label={t("Acteur")} className="font-medium">{serverName(e.actor) || "—"}</TableCell>
       <TableCell label={t("Action")}>
         {e.action && actionLabel[e.action] ? (
           <div className="min-w-0">
@@ -342,7 +347,7 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
             </PopoverTrigger>
             <PopoverContent align="end" className="w-80">
               <pre className="max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">
-                {JSON.stringify(e.details, null, 2)}
+                {JSON.stringify(e.details, translated, 2)}
               </pre>
             </PopoverContent>
           </Popover>

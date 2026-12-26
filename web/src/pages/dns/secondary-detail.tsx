@@ -22,6 +22,7 @@ import { errorMessage } from "@/lib/errors"
 import { formatDateTime, formatRelative } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { serverText } from "@/lib/server-text"
 import { SecondaryZoneDialog } from "./secondary-dialog"
 import { secondaryHelp, SecondaryStateBadge } from "./secondary-state"
 import { ZoneKindBadge } from "./zones"
@@ -98,7 +99,7 @@ export default function SecondaryZonePage() {
     onSuccess: (z) => {
       qc.setQueryData(qk.secondaryZone(id), z)
       void qc.invalidateQueries({ queryKey: qk.secondaryZones, exact: true })
-      if (z.status?.error) toast.error(t("Copie impossible : {e}", { e: z.status.error }))
+      if (z.status?.error) toast.error(t("Copie impossible : {e}", { e: serverText(z.status.error) }))
       else if (z.status?.refreshing) toast.info(t("La copie est longue : elle continue."))
       else toast.success(t("Zone copiée."))
     },
@@ -189,7 +190,7 @@ export default function SecondaryZonePage() {
         <Alert variant={s.state === "late" ? "default" : "destructive"} className="mb-4">
           <TriangleAlert />
           <AlertTitle>{secondaryHelp(s.state)}</AlertTitle>
-          {s.error && <AlertDescription className="break-words">{s.error}</AlertDescription>}
+          {s.error && <AlertDescription className="break-words">{serverText(s.error)}</AlertDescription>}
         </Alert>
       )}
 

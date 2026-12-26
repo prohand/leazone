@@ -22,6 +22,7 @@ import { formatDateTime, formatRelative } from "@/lib/format"
 import { changeTitle, entryTitle, fieldName, formatValue, type HistoryKind, kindLabel, reasonHelp, reasonLabel, sortFields, undoErrorMessage } from "@/lib/history"
 import { t } from "@/lib/i18n"
 import { fmtInt } from "@/lib/logs"
+import { serverName, serverText } from "@/lib/server-text"
 
 export default function HistoryPage() {
   const [q, setQ] = React.useState("")
@@ -118,7 +119,7 @@ export default function HistoryPage() {
                       {formatDateTime(e.ts)}
                     </TableCell>
                     <TableCell label={t("Auteur")} className="font-medium">
-                      {e.actor || "—"}
+                      {serverName(e.actor) || "—"}
                     </TableCell>
                     <TableCell label={t("Modification")}>
                       <div className="min-w-0">
@@ -194,7 +195,7 @@ function EntryDialog({ id, newest, onClose }: { id: string; newest: boolean; onC
           {e ? (
             <>
               {e.target && <span className="font-medium break-all text-foreground">{e.target} · </span>}
-              {t("{d} par {u}", { d: formatDateTime(e.ts), u: e.actor || "—" })}
+              {t("{d} par {u}", { d: formatDateTime(e.ts), u: serverName(e.actor) || "—" })}
               {e.ip && ` (${e.ip})`}
             </>
           ) : (
@@ -213,7 +214,7 @@ function EntryDialog({ id, newest, onClose }: { id: string; newest: boolean; onC
               <Alert>
                 <AlertDescription>
                   {reasonHelp[e.reason]}
-                  {e.undoneBy && ` ${t("Annulée par {u} {d}.", { u: e.undoneBy.actor || "—", d: formatRelative(e.undoneBy.ts) })}`}
+                  {e.undoneBy && ` ${t("Annulée par {u} {d}.", { u: serverName(e.undoneBy.actor) || "—", d: formatRelative(e.undoneBy.ts) })}`}
                 </AlertDescription>
               </Alert>
             )}
@@ -297,7 +298,7 @@ function UndoPreview({ entry, action, onBack, onDone }: { entry: HistoryEntry; a
               {p.warnings.map((w) => (
                 <Alert key={w}>
                   <TriangleAlert className="text-warning" />
-                  <AlertDescription>{w}</AlertDescription>
+                  <AlertDescription>{serverText(w)}</AlertDescription>
                 </Alert>
               ))}
               <p className="text-sm font-medium">{t("Ce qui va changer :")}</p>

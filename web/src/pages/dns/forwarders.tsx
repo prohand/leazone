@@ -24,6 +24,7 @@ import { usePermissions } from "@/hooks/use-cluster"
 import { formatLatency, forwarderTarget, protocolLabel } from "@/lib/dns"
 import { formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 import { ForwarderDialog } from "./forwarder-dialog"
 import { LocalZoneNotice } from "./local-zone-notice"
 
@@ -52,7 +53,7 @@ function Health({ f }: { f: Forwarder }) {
           <StatusDot tone="error" label={<span className="text-xs text-destructive">{t("en panne")}</span>} />
         </span>
       </TooltipTrigger>
-      <TooltipContent className="max-w-xs">{h.lastError || t("Ne répond pas.")}</TooltipContent>
+      <TooltipContent className="max-w-xs">{serverText(h.lastError) || t("Ne répond pas.")}</TooltipContent>
     </Tooltip>
   )
 }
@@ -209,7 +210,7 @@ export default function ForwardersPage() {
         toast.success(t("{name} répond en {ms}", { name: forwarderTarget(f), ms: formatLatency(r.latencyMs) }), {
           description: answers || r.rcode,
         })
-      else toast.error(t("{name} ne répond pas", { name: forwarderTarget(f) }), { description: r.error || r.rcode })
+      else toast.error(t("{name} ne répond pas", { name: forwarderTarget(f) }), { description: serverText(r.error) || r.rcode })
       void qc.invalidateQueries({ queryKey: qk.forwarders })
     },
   })

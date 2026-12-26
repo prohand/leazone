@@ -6,3 +6,6 @@
 const files = import.meta.glob<Record<string, Record<string, string>>>(["./*.ts", "!./index.ts"], { eager: true })
 
 export const en: Record<string, string> = Object.assign({}, ...Object.values(files).flatMap((f) => Object.values(f)))
+
+/** The texts of the server alone, for lib/server-text. */
+export { server, serverNames } from "./server"

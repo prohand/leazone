@@ -43,6 +43,7 @@ import { cn } from "@/lib/utils"
 import type { ClusterRole } from "@/api/types"
 import { LOCALE } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 
 /* Dashboard of this node: live figures from the /events stream (polling as a fallback). */
 
@@ -622,7 +623,7 @@ function ListenerAlert({ listeners }: { listeners?: DnsListener[] }) {
       </AlertTitle>
       <AlertDescription>
         <p>
-          {failed[0].error || `${failed[0].address} (${failed[0].protocol})`}{" "}
+          {serverText(failed[0].error) || `${failed[0].address} (${failed[0].protocol})`}{" "}
           <Link to="/interfaces" className="underline underline-offset-4">
             {t("Voir les interfaces")}
           </Link>

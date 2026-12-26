@@ -6,6 +6,7 @@ import { forwarderTarget, protocolLabel } from "@/lib/dns"
 import { cn } from "@/lib/utils"
 import { LOCALE, PCT } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 
 /*
  * Health of the forwarders: availability and answer time over a period
@@ -80,8 +81,8 @@ export function ForwarderHealth({ rows, live, periodLabel }: { rows: ForwarderRo
                   </div>
                 </td>
                 {live && (
-                  <td data-label={t("Maintenant")} className={cn("px-2 py-2 text-right text-xs tabular-nums", !r.healthy && "text-destructive")} title={r.error || undefined}>
-                    {r.healthy ? ms(r.latencyMs) : r.error || t("en échec")}
+                  <td data-label={t("Maintenant")} className={cn("px-2 py-2 text-right text-xs tabular-nums", !r.healthy && "text-destructive")} title={serverText(r.error) || undefined}>
+                    {r.healthy ? ms(r.latencyMs) : serverText(r.error) || t("en échec")}
                   </td>
                 )}
                 <td data-label={t("Disponible")} className={cn("px-2 py-2 text-right text-xs tabular-nums", (r.upPct ?? 100) < 99 && "text-warning", down && "text-destructive")}>

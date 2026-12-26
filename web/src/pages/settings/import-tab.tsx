@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { fieldError, formError } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { serverName, serverNotes } from "@/lib/server-text"
 
 type Form = {
   url: string
@@ -340,13 +341,13 @@ function ReportCard({ report }: { report: ImportReport }) {
                   <TableBody>
                     {group.map((i, n) => (
                       <TableRow key={`${i.name}-${n}`}>
-                        <TableCell className="font-mono text-xs">{i.name}</TableCell>
+                        <TableCell className="font-mono text-xs">{serverName(i.name)}</TableCell>
                         <TableCell>
                           <Badge variant="outline" className={actionClass[i.action ?? "skip"]}>
                             {actionLabel(i.action ?? "skip", dry)}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-sm whitespace-normal text-muted-foreground">{i.detail || "—"}</TableCell>
+                        <TableCell className="text-sm whitespace-normal text-muted-foreground">{serverNotes(i.detail ?? "") || "—"}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

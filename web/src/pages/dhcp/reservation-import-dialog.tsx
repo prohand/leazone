@@ -16,6 +16,7 @@ import { countLabel } from "@/lib/dhcp"
 import { errorMessage, fieldError } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { serverText } from "@/lib/server-text"
 
 /** Request body limit of the server is 1 MiB (JSON included). */
 const MAX_FILE = 900 * 1024
@@ -234,7 +235,7 @@ export function ReservationImportDialog({
                             <Badge variant="outline" className={a.className}>
                               {a.label}
                             </Badge>
-                            {l.error && <span className="mt-1 block text-destructive">{l.error}</span>}
+                            {l.error && <span className="mt-1 block text-destructive">{serverText(l.error)}</span>}
                           </TableCell>
                         </TableRow>
                       )

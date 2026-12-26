@@ -18,6 +18,7 @@ import { LoadError } from "@/components/form-field"
 import { fieldError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
+import { serverName } from "@/lib/server-text"
 
 const sourceLabel: Record<NonNullable<TlsInfo["source"]>, string> = {
   selfsigned: t("Auto-signé"),
@@ -76,7 +77,7 @@ function TlsDetails({ info }: { info: TlsInfo }) {
           </Badge>
         </dd>
         <dt className="text-muted-foreground">{t("Sujet")}</dt>
-        <dd className="break-all">{info.subject || "—"}</dd>
+        <dd className="break-all">{serverName(info.subject) || "—"}</dd>
         <dt className="text-muted-foreground">{t("Noms")}</dt>
         <dd className="flex flex-wrap gap-1.5">
           {info.dnsNames?.length

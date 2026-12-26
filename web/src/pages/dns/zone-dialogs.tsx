@@ -29,6 +29,7 @@ import { t, tr } from "@/lib/i18n"
 import { isCidr, reverseZoneOf } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import { LOCALE } from "@/lib/format"
+import { serverText } from "@/lib/server-text"
 import { DnsWarning } from "./local-zone-notice"
 
 // ---- SOA fields shared by "Nouvelle zone" and "Paramètres" ----
@@ -504,7 +505,7 @@ export function ZoneImportDialog({
                 <p className="text-sm font-medium text-destructive">{t("Lignes en erreur")}</p>
                 <ul className="max-h-48 space-y-1 overflow-y-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
                   {(result.errors ?? []).map((e, i) => (
-                    <li key={i}>{e}</li>
+                    <li key={i}>{serverText(e)}</li>
                   ))}
                 </ul>
               </div>

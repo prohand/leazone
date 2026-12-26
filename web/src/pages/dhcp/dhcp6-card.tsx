@@ -18,6 +18,7 @@ import { formatRelative } from "@/lib/format"
 import { countLabel, fmtInt } from "@/lib/dhcp"
 import { t, tr } from "@/lib/i18n"
 import { useSyncedForm } from "@/lib/synced-form"
+import { serverText } from "@/lib/server-text"
 
 /** "a, b c" -> ["a", "b", "c"] */
 const splitList = (v: string) => v.split(/[\s,;]+/).filter(Boolean)
@@ -130,12 +131,12 @@ export function Dhcp6Card() {
                 {t("Dernière demande : {d}", { d: st.lastRequest ? formatRelative(st.lastRequest) : t("aucune") })}
               </span>
             </div>
-            {st.error && <p className="text-destructive">{st.error}</p>}
+            {st.error && <p className="text-destructive">{serverText(st.error)}</p>}
             {(st.interfaces ?? [])
               .filter((i) => i.error)
               .map((i) => (
                 <p key={i.name} className="text-destructive">
-                  {tr(`${i.name} : ${i.error}`, `${i.name}: ${i.error}`)}
+                  {tr(`${i.name} : ${i.error}`, `${i.name}: ${serverText(i.error)}`)}
                 </p>
               ))}
           </div>

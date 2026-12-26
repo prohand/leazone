@@ -11,6 +11,7 @@ import { errorMessage } from "@/lib/errors"
 import { t } from "@/lib/i18n"
 import { isIP } from "@/lib/net"
 import { cn } from "@/lib/utils"
+import { serverText } from "@/lib/server-text"
 
 /** "Is this name blocked, and why?" (POST /blocking/check, any role). */
 export function CheckCard({ focus }: { focus?: boolean }) {
@@ -102,7 +103,7 @@ export function CheckCard({ focus }: { focus?: boolean }) {
             <p className={cn("flex items-center gap-2 font-semibold", r.blocked ? "text-destructive" : "text-success")}>
               {r.blocked ? <Ban className="size-4" /> : <CircleCheck className="size-4" />}
               {r.blocked ? t("Bloqué") : r.rewrite ? t("Autorisé, version filtrée") : t("Autorisé")}
-              {r.reason && <span className="font-normal text-foreground">· {r.reason}</span>}
+              {r.reason && <span className="font-normal text-foreground">· {serverText(r.reason)}</span>}
             </p>
             {r.matched && (
               <p className="text-muted-foreground">
@@ -122,7 +123,7 @@ export function CheckCard({ focus }: { focus?: boolean }) {
                 <p>{client.trim() ? t("Ces règles ne s'appliquent pas à ce client en ce moment :") : t("Ces règles s'appliquent à d'autres clients ou à d'autres heures (indiquez l'IP du client) :")}</p>
                 <ul className="list-disc pl-5">
                   {r.other?.map((x) => (
-                    <li key={x}>{x}</li>
+                    <li key={x}>{serverText(x)}</li>
                   ))}
                 </ul>
               </div>

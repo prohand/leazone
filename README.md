@@ -1418,6 +1418,10 @@ Traduction anglaise : les textes sont écrits en français dans le code et passe
 (`web/src/lib/i18n.ts`) ; leur version anglaise est dans `web/src/locales/en/` (un texte absent reste en
 français). Un test vérifie que chaque traduction garde les mêmes `{variables}`.
 
+Les messages du serveur (erreurs, états) sont toujours en français, dans l'API aussi. L'interface en anglais les traduit
+à l'affichage avec `serverText()` (`web/src/lib/server-text.ts`) et `web/src/locales/en/server.ts`. Un test lit le code Go
+et signale chaque message qui n'a pas encore son texte anglais.
+
 Tests de l'interface (fonctions utiles, sans navigateur) :
 
 ```bash

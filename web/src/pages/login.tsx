@@ -18,6 +18,7 @@ import { safeNext } from "@/lib/safe-next"
 import { ssoMessage } from "@/lib/sso"
 import { authenticate, webauthnSupported } from "@/lib/webauthn"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 
 export default function LoginPage() {
   const info = useQuery(systemInfoQuery)
@@ -95,7 +96,7 @@ export default function LoginPage() {
   const passkeyBlocker = !webauthnSupported()
     ? t("Ce navigateur ne gère pas les passkeys.")
     : info.data && !info.data.passkeysAvailable
-      ? info.data.passkeysUnavailableReason || t("Les passkeys ne sont pas disponibles avec cette adresse.")
+      ? serverText(info.data.passkeysUnavailableReason) || t("Les passkeys ne sont pas disponibles avec cette adresse.")
       : null
 
   const locked = cooldown.remaining > 0
@@ -180,7 +181,7 @@ export default function LoginPage() {
                   {t("Se connecter avec {name}", { name: info.data.sso.name })}
                 </Button>
                 {!info.data.sso.available && (
-                  <p className="text-center text-xs break-words text-muted-foreground">{info.data.sso.unavailableReason}</p>
+                  <p className="text-center text-xs break-words text-muted-foreground">{serverText(info.data.sso.unavailableReason)}</p>
                 )}
               </>
             )}

@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { fmtInt, formatPercent, leaseStateLabel, modeHelp, modeLabel } from "@/lib/dhcp"
 import { cn } from "@/lib/utils"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 
 /* Small DHCP building blocks shared by the VLAN, scope, lease and dashboard pages. */
 
@@ -155,7 +156,7 @@ export function DhcpStatusBanner({ className }: { className?: string }) {
       <TriangleAlert />
       <AlertTitle>{t("Le serveur DHCP n'écoute pas")}{s.port ? ` (port ${s.port})` : ""}</AlertTitle>
       <AlertDescription>
-        <p>{s.error || t("Aucune interface n'a le DHCP activé ou le port est déjà utilisé.")}</p>
+        <p>{serverText(s.error) || t("Aucune interface n'a le DHCP activé ou le port est déjà utilisé.")}</p>
       </AlertDescription>
     </Alert>
   )

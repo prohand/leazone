@@ -24,6 +24,7 @@ import { DnsViewsCard } from "./dns-views-card"
 import { TsigKeysCard } from "./tsig-keys-card"
 import { LOCALE } from "@/lib/format"
 import { useSyncedForm } from "@/lib/synced-form"
+import { serverText } from "@/lib/server-text"
 
 type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl" | "staleMaxAge"
 type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean; serveStale: boolean }
@@ -119,7 +120,7 @@ function DnsStatusCard() {
                       <span className="text-xs text-muted-foreground uppercase">{l.protocol}</span>
                       {l.interface && <span className="text-xs text-muted-foreground">{l.interface}</span>}
                       <span className={l.state === "listening" ? "ml-auto text-xs text-success" : "ml-auto text-xs text-destructive"}>
-                        {l.state === "listening" ? t("écoute") : l.error || t("erreur")}
+                        {l.state === "listening" ? t("écoute") : serverText(l.error) || t("erreur")}
                       </span>
                     </li>
                   ))}
