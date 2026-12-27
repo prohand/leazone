@@ -83,7 +83,7 @@ func (s *SecuritySettings) Validate() map[string]string {
 		nets = append(nets, p.String())
 	}
 	s.UIAllowedNetworks = nets
-	s.WebAuthnRPID = strings.ToLower(strings.TrimSpace(s.WebAuthnRPID))
+	s.WebAuthnRPID = config.ASCIIHost(strings.TrimSpace(s.WebAuthnRPID))
 	if s.WebAuthnRPID != "" {
 		if _, err := netip.ParseAddr(s.WebAuthnRPID); err == nil {
 			errs["webauthnRpId"] = "les passkeys exigent un nom de domaine, pas une adresse IP"
@@ -129,7 +129,7 @@ func NormalizeOrigin(o string) (origin, host string, err error) {
 	if perr != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return "", "", errors.New("adresse invalide : " + strings.TrimSpace(o) + " (attendu : https://nom ou https://nom:port)")
 	}
-	host = strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	host = config.ASCIIHost(strings.TrimSuffix(u.Hostname(), "."))
 	if _, err := netip.ParseAddr(host); err == nil {
 		return "", "", errors.New("les passkeys exigent un nom de domaine, pas une adresse IP : " + host)
 	}

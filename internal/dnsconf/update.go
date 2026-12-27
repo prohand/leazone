@@ -427,18 +427,19 @@ func applyOp(op upOp, set *upSet, allowed UpdateAllowed) error {
 		here := live(set, op.name, "")
 		for _, r := range here {
 			// CNAME rules: an add that conflicts with a CNAME is ignored,
-			// a CNAME replaces the CNAME of the name.
-			if op.typ == "CNAME" && r.typ != "CNAME" || op.typ != "CNAME" && r.typ == "CNAME" {
+			// a CNAME replaces the CNAME of the name. The records of the DHCP
+			// do not count: a manual one goes before them (see hideDHCP).
+			if r.source == "manual" && (op.typ == "CNAME" && r.typ != "CNAME" || op.typ != "CNAME" && r.typ == "CNAME") {
 				return nil
 			}
 		}
 		for _, r := range here {
-			if r.typ != op.typ {
+			if r.typ != op.typ || r.source != "manual" {
 				continue
 			}
 			if r.key == op.key {
-				// Same record: the TTL is updated (manual records only).
-				if r.source == "manual" && !apexNS && !sameTTL(r.ttl, op.in.TTL) {
+				// Same record: the TTL is updated.
+				if !apexNS && !sameTTL(r.ttl, op.in.TTL) {
 					r.ttl, r.ttlSet = op.in.TTL, true
 				}
 				return nil

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/prohand/leazone/internal/cluster/proto"
+	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/store"
 )
@@ -48,7 +50,8 @@ func GivesAccess(c proto.Change) bool {
 //     back disabled. Its sessions end when it changes;
 //   - of an API token, only the revocation is applied;
 //   - a refused SSO identity stays refused;
-//   - a zone keeps its current transfer rule; deleted since, it has none.
+//   - a zone keeps its current transfer rule; deleted since, it has none. Its
+//     serial goes on from the higher of the two, and it stays signed when it is.
 func (s *Store) applyLost(ctx context.Context, tx *sql.Tx, c proto.Change) error {
 	t := s.byName[c.Table]
 	if t == nil {
@@ -83,13 +86,98 @@ func (s *Store) applyLost(ctx context.Context, tx *sql.Tx, c proto.Change) error
 			return err
 		}
 	case "zones":
-		transfer := ""
-		if err := tx.QueryRowContext(ctx, `SELECT transfer FROM zones WHERE id = ?`, row["id"]).Scan(&transfer); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err := keepZone(ctx, tx, row); err != nil {
 			return err
 		}
-		row["transfer"] = transfer
 	}
 	return s.upsert(ctx, tx, t, row)
+}
+
+// keepZone: every change of a record is saved with the row of its zone, so a
+// lost row says nothing of what the primary did with the zone since.
+func keepZone(ctx context.Context, tx *sql.Tx, row map[string]any) error {
+	var transfer, nsec string
+	var serial, algorithm int64
+	var signed bool
+	// Signed and with its keys: a lost "stop signing" deletes the keys first, and
+	// then goes to its end.
+	err := tx.QueryRowContext(ctx, `SELECT transfer, serial, dnssec_algorithm, nsec_mode,
+		dnssec_enabled AND EXISTS (SELECT 1 FROM dnssec_keys WHERE zone_id = zones.id) FROM zones WHERE id = ?`, row["id"]).
+		Scan(&transfer, &serial, &algorithm, &nsec, &signed)
+	if errors.Is(err, sql.ErrNoRows) {
+		row["transfer"] = ""
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	row["transfer"] = transfer
+	// Servers that copy the zone ignore a serial that goes back.
+	if lost, ok := intOf(row["serial"]); !ok || int32(uint32(serial)-uint32(lost)) > 0 {
+		row["serial"] = serial
+	}
+	last, _ := intOf(row["serial"])
+	zones := dnsconf.Store{Now: time.Now}
+	row["serial"] = int64(zones.NextSerial(uint32(last)))
+	if signed {
+		// Unsigned while its DS is published, the zone would be refused by the
+		// resolvers that validate.
+		row["dnssec_enabled"], row["dnssec_algorithm"], row["nsec_mode"] = 1, algorithm, nsec
+	}
+	return nil
+}
+
+// ErrNoParent: what the change belongs to was deleted since.
+var ErrNoParent = errors.New("l'élément auquel il appartient (zone, étendue, compte...) n'existe plus : recréez-le, ou ignorez ce conflit")
+
+// applyLostAll applies lost changes in order. The journal has a record before
+// the row of its zone: parents are checked at the end, once a zone deleted
+// since is back. The error names the change that failed.
+func (s *Store) applyLostAll(ctx context.Context, tx *sql.Tx, changes []proto.Change, applied func(i int, err error) error) error {
+	if _, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys = ON`); err != nil {
+		return err
+	}
+	named := func(c proto.Change, err error) error { return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err) }
+	for i, c := range changes {
+		if err := applied(i, s.applyLost(ctx, tx, c)); err != nil {
+			return named(c, err)
+		}
+	}
+	// Before the commit: its own error would name nothing.
+	orphans := map[string]map[string]bool{}
+	for _, c := range changes {
+		if c.Op == "delete" || s.byName[c.Table] == nil {
+			continue
+		}
+		if orphans[c.Table] == nil {
+			var err error
+			if orphans[c.Table], err = s.orphans(ctx, tx, s.byName[c.Table]); err != nil {
+				return err
+			}
+		}
+		if orphans[c.Table][c.PK] {
+			return named(c, ErrNoParent)
+		}
+	}
+	return nil
+}
+
+// orphans returns the keys of the rows of t whose parent does not exist.
+func (s *Store) orphans(ctx context.Context, tx *sql.Tx, t *table) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT t.%s FROM pragma_foreign_key_check('%s') f JOIN %s t ON t.rowid = f.rowid`, t.pk, t.name, t.name))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var pk string
+		if err := rows.Scan(&pk); err != nil {
+			return nil, err
+		}
+		out[pk] = true
+	}
+	return out, rows.Err()
 }
 
 // roleRank orders the roles from the least to the most powerful.
@@ -163,12 +251,12 @@ func (s *Store) ApplyLocal(ctx context.Context, c proto.Change) error {
 // pending, or does not know yet that they are (older version).
 func (s *Store) ApplyLocalBatch(ctx context.Context, changes []proto.Change) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range changes {
-			if err := s.applyLost(ctx, tx, c); err != nil && !errors.Is(err, ErrAccessChange) {
-				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
+		return s.applyLostAll(ctx, tx, changes, func(_ int, err error) error {
+			if errors.Is(err, ErrAccessChange) {
+				return nil
 			}
-		}
-		return nil
+			return err
+		})
 	})
 }
 
@@ -194,16 +282,17 @@ func (s *Store) ReapplyAll(ctx context.Context) (int, error) {
 	if list = Reappliable(list); len(list) == 0 {
 		return 0, nil
 	}
+	changes := make([]proto.Change, len(list))
+	for i, c := range list {
+		changes[i] = c.Change()
+	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range list {
-			if err := s.applyLost(ctx, tx, c.Change()); err != nil {
-				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
+		return s.applyLostAll(ctx, tx, changes, func(i int, err error) error {
+			if err == nil {
+				_, err = tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, list[i].ID)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, c.ID); err != nil {
-				return err
-			}
-		}
-		return nil
+			return err
+		})
 	})
 	if err != nil {
 		return 0, err

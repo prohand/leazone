@@ -1,4 +1,5 @@
 import * as React from "react"
+import { axisWidth, bandLine } from "@/lib/chart-path"
 import { compact, fmtInt } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { LOCALE } from "@/lib/format"
@@ -27,7 +28,7 @@ export const colorClass: Record<ChartColor, { stroke: string; fill: string; bg: 
 export type ChartSeries = { key: string; label: string; color: ChartColor; dashed?: boolean }
 export type ChartPoint = { t?: string } & Record<string, unknown>
 
-const M = { top: 12, right: 16, bottom: 24, left: 48 }
+const M = { top: 12, right: 16, bottom: 24 }
 
 const hourFmt = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit" })
 const dayFmt = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric" })
@@ -104,7 +105,6 @@ export function TimeChart({
   const [hover, setHover] = React.useState<number | null>(null)
   const stacked = mode !== "lines"
   const n = points.length
-  const innerW = Math.max(0, width - M.left - M.right)
   const innerH = height - M.top - M.bottom
   const base = M.top + innerH
 
@@ -124,12 +124,13 @@ export function TimeChart({
   )
   const dataMax = Math.max(0, ...tops.flatMap((row) => row.map((v) => v ?? 0)))
   const { max, step } = maxValue ? { max: maxValue, step: maxValue / 4 } : niceScale(dataMax, !decimals)
-  const band = n > 0 ? innerW / n : 0
-  const x = (i: number) => (mode === "bars" ? M.left + (i + 0.5) * band : M.left + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW))
-  const y = (v: number) => M.top + innerH - (Math.min(v, max) / max) * innerH
-
   const ticks: number[] = []
   for (let t = 0; t <= max + step / 2; t += step) ticks.push(t)
+  const left = axisWidth(ticks.map(axisFormat))
+  const innerW = Math.max(0, width - left - M.right)
+  const band = n > 0 ? innerW / n : 0
+  const x = (i: number) => (mode === "bars" ? left + (i + 0.5) * band : left + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW))
+  const y = (v: number) => M.top + innerH - (Math.min(v, max) / max) * innerH
 
   // X labels: day starts (hourly buckets over several days), every 3 hours
   // (one day), every day/week (daily buckets); thinned so they never touch.
@@ -153,6 +154,7 @@ export function TimeChart({
   }
 
   const path = (k: number) => {
+    if (stacked) return bandLine(tops as number[][], k, x, y)
     let d = ""
     let pen = false
     tops.forEach((row, i) => {
@@ -178,7 +180,7 @@ export function TimeChart({
 
   const indexAt = (clientX: number, rect: DOMRect) => {
     if (n === 0) return null
-    const px = clientX - rect.left - M.left
+    const px = clientX - rect.left - left
     const i = mode === "bars" ? Math.floor(px / Math.max(1, band)) : Math.round((px / Math.max(1, innerW)) * (n - 1))
     return Math.max(0, Math.min(n - 1, i))
   }
@@ -227,8 +229,8 @@ export function TimeChart({
           >
             {ticks.map((t) => (
               <g key={t}>
-                <line x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} className="stroke-border" strokeWidth={1} shapeRendering="crispEdges" />
-                <text x={M.left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
+                <line x1={left} x2={width - M.right} y1={y(t)} y2={y(t)} className="stroke-border" strokeWidth={1} shapeRendering="crispEdges" />
+                <text x={left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
                   {axisFormat(t)}
                 </text>
               </g>
@@ -236,9 +238,9 @@ export function TimeChart({
             {xLabels.map((i) => (
               <text
                 key={i}
-                x={Math.max(M.left, Math.min(width - M.right, x(i)))}
+                x={Math.max(left, Math.min(width - M.right, x(i)))}
                 y={height - 6}
-                textAnchor={x(i) - 30 < M.left ? "start" : x(i) + 30 > width - M.right ? "end" : "middle"}
+                textAnchor={x(i) - 30 < left ? "start" : x(i) + 30 > width - M.right ? "end" : "middle"}
                 className="fill-muted-foreground text-[11px] tabular-nums"
               >
                 {xText(i)}

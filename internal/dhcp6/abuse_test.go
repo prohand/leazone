@@ -257,7 +257,7 @@ func TestInfoRequestFromLinkOnly(t *testing.T) {
 	if !last("ff02::1:2", "fe80::1") || last("fd00:20::1", "fe80::1") || last("fd00:20::1", "2001:db8::5") || last("ff02::1:2", "fd00:20::5") {
 		t.Fatal("wrong senders read")
 	}
-	if a := s.replyTo(&net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "eth0", Port: 1234}, false); a.Port != 546 || a.Zone != "eth0" {
+	if a := s.replyTo(&net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "eth0", Port: 1234}, false, false); a.Port != 546 || a.Zone != "eth0" {
 		t.Fatalf("reply to %v", a)
 	}
 	for a, want := range map[string]bool{"fd00:99::1": true, "fe80::1": true, "2001:db8::1": false, "8.8.8.8": false} {

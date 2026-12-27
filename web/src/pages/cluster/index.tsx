@@ -34,6 +34,7 @@ import { formatAgo, formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { serverText } from "@/lib/server-text"
+import { witnessState } from "@/lib/topology"
 import { ConflictsCard } from "./conflicts-card"
 import { ClusterKeyCard } from "./key-card"
 import { SettingsCard } from "./settings-card"
@@ -172,7 +173,7 @@ export default function ClusterPage() {
       </div>
 
       <div className="mt-4 grid gap-4 md:grid-cols-2">
-        <WitnessCard witness={view.witness} />
+        <WitnessCard witness={view.witness} role={self?.role} />
         {view.vip ? <VipCard vip={view.vip} /> : <GapsCard gaps={gaps} />}
       </div>
       {view.vip && (
@@ -393,8 +394,9 @@ const witnessMode: Record<string, string> = {
   none: t("aucun"),
 }
 
-function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
+function WitnessCard({ witness: w, role }: { witness?: ClusterWitness; role: ClusterNode["role"] }) {
   const mode = w?.mode ?? "none"
+  const state = witnessState(w, role)
   return (
     <Card className="gap-3" data-testid="witness-card">
       <CardHeader className="flex flex-row items-start justify-between gap-3">
@@ -414,8 +416,8 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
             <Row label={t("Adresse")}>{w?.address ? <span className="font-mono text-xs">{w.address}</span> : "—"}</Row>
             <Row label={t("Joignable")}>
               <StatusDot
-                tone={w?.reachable ? "ok" : "error"}
-                label={w?.reachable ? t("oui") : w?.refused ? t("oui, mais en erreur") : t("non")}
+                tone={state === "ok" ? "ok" : state === "down" ? "error" : "off"}
+                label={state === "ok" ? t("oui") : state === "unknown" ? t("Témoin suivi par le primaire") : w?.refused ? t("oui, mais en erreur") : t("non")}
                 className="justify-end"
               />
             </Row>

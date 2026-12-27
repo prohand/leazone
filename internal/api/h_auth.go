@@ -72,7 +72,8 @@ func (s *Server) writeState(w http.ResponseWriter, r *http.Request, u *auth.User
 }
 
 func (s *Server) record(r *http.Request, action, target, result string, details map[string]any) {
-	if before, ok := details["before"]; ok && result == audit.Success && sameJSON(before, details["after"]) {
+	if before, ok := details["before"]; ok && result == audit.Success && sameJSON(before, details["after"]) &&
+		details["secretChanged"] != true && details["caChanged"] != true { // what before and after leave out
 		return // saved again as it was: nothing to tell
 	}
 	actor := current(r).actor()

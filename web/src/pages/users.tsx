@@ -64,7 +64,11 @@ export default function UsersPage() {
   const [pending, setPending] = React.useState<Pending>(null)
   const [secret, setSecret] = React.useState<{ title: string; value: string } | null>(null)
 
-  const refresh = () => void qc.invalidateQueries({ queryKey: qk.users })
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: qk.users })
+    // Tokens and sessions of every account, on the same page: a change of role or a deletion removes some.
+    void qc.invalidateQueries({ queryKey: qk.access })
+  }
 
   const update = useMutation({
     mutationFn: (v: { id: string; role?: Role; disabled?: boolean }) =>

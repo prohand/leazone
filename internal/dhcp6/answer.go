@@ -80,7 +80,32 @@ func wrap(pkt dhcpv6.DHCPv6, rep *dhcpv6.Message) (dhcpv6.DHCPv6, string) {
 		if err != nil {
 			return nil, IgnoredBad
 		}
+		echoRelayPort(relay, out)
 		return out, ""
 	}
 	return rep, ""
+}
+
+// echoRelayPort copies the Relay Source Port option of each relay in the reply
+// for it: without it, a relay does not know which port the next one listens on
+// (RFC 8357 §5.2).
+func echoRelayPort(relay *dhcpv6.RelayMessage, reply dhcpv6.DHCPv6) {
+	for relay != nil {
+		out, ok := reply.(*dhcpv6.RelayMessage)
+		if !ok {
+			return
+		}
+		if o := relay.GetOneOption(dhcpv6.OptionRelayPort); o != nil {
+			out.AddOption(o)
+		}
+		relay, _ = relay.Options.RelayMessage().(*dhcpv6.RelayMessage)
+		reply = out.Options.RelayMessage()
+	}
+}
+
+// ownRelayPort tells whether a relay listens on the port it sends from
+// (RFC 8357), and not on the one of the relays.
+func ownRelayPort(pkt dhcpv6.DHCPv6) bool {
+	relay, ok := pkt.(*dhcpv6.RelayMessage)
+	return ok && relay.GetOneOption(dhcpv6.OptionRelayPort) != nil
 }

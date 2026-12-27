@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/miekg/dns"
 	"golang.org/x/net/idna"
@@ -170,7 +171,7 @@ func (in *ListInput) validate() error {
 	errs := dnsconf.Validation{}
 	in.Name = strings.TrimSpace(in.Name)
 	in.URL = strings.TrimSpace(in.URL)
-	if in.Name == "" || len(in.Name) > 100 {
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 {
 		errs["name"] = "nom requis (100 caractères maximum)"
 	}
 	u, err := url.Parse(in.URL)
@@ -411,7 +412,7 @@ func (s *Store) AddRule(ctx context.Context, domain, kind, comment string) (*Rul
 	if kind != "allow" && kind != "deny" {
 		errs["kind"] = "allow ou deny"
 	}
-	if len(comment) > 200 {
+	if utf8.RuneCountInString(comment) > 200 {
 		errs["comment"] = "200 caractères maximum"
 	}
 	if len(errs) > 0 {
@@ -474,7 +475,7 @@ func validateTarget(kind string, target *string, errs map[string]string) {
 func (p *Policy) validate() error {
 	errs := dnsconf.Validation{}
 	validateTarget(p.TargetKind, &p.Target, errs)
-	if len(p.Comment) > 200 {
+	if utf8.RuneCountInString(p.Comment) > 200 {
 		errs["comment"] = "200 caractères maximum"
 	}
 	if p.Schedule != nil {

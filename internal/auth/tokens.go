@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/store"
@@ -58,7 +59,7 @@ func (s *Service) CreateZoneToken(ctx context.Context, userID, name, scope strin
 func (s *Service) CreateLimitedToken(ctx context.Context, userID, name, scope string, expires *time.Time, zones []string, limits *TokenLimits) (string, *APIToken, error) {
 	name = strings.TrimSpace(name)
 	errs := map[string]string{}
-	if name == "" || len(name) > 64 {
+	if name == "" || utf8.RuneCountInString(name) > 64 {
 		errs["name"] = "nom obligatoire (64 caractères max)"
 	}
 	if scope != "read" && scope != "write" {

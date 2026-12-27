@@ -505,6 +505,10 @@ func (n *Node) tidyKeys(ctx context.Context, k *keyring) error {
 		if err := n.askPeer(ctx, p.addr, p.op, k.active, false); err != nil {
 			return err
 		}
+		if p.op == proto.KeyOpCommit && n.d.Audit != nil {
+			// The former primary, which would have written it, stopped just before.
+			n.d.Audit(ctx, "cluster.key.changed", "cluster", nil)
+		}
 	}
 	if n.witnessM != "container" || !w.reachable || w.nextKey == "" {
 		return nil
