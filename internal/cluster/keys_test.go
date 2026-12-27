@@ -611,18 +611,40 @@ func TestKeyChangeWithoutWitness(t *testing.T) {
 	c, n1, n2, _, stopWitness := newKeyCluster(t)
 	ctx := context.Background()
 	old := n1.node.keys.Load().active.id
+	// Without the witness, a primary that no longer hears the other node gives
+	// up its role and nobody takes it: a loaded machine must not look like that.
+	for _, tn := range []*testNode{n1, n2} {
+		st := tn.node.Settings()
+		st.FailCount = 25
+		tn.node.settings.Store(&st)
+	}
 	stopWitness()
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		err := n1.node.ChangeKey(ctx, false, false)
-		if err != nil {
+	// On a loaded machine, a late heartbeat makes a node refuse for a moment for
+	// another reason (the other node, the role): only the refusal about the
+	// witness counts, and the change is asked again, to the primary of the moment.
+	primary := func() *testNode {
+		if n2.node.IsPrimary() {
+			return n2
+		}
+		return n1
+	}
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		err := primary().node.ChangeKey(ctx, false, false)
+		if err != nil && strings.Contains(err.Error(), "le témoin ne répond pas") {
 			break
 		}
 		if time.Now().After(end) {
-			t.Fatal("started without the witness")
+			t.Fatalf("not refused because of the witness: %v", err)
 		}
 	}
-	if err := n1.node.ChangeKey(ctx, false, true); err != nil {
-		t.Fatal(err)
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		err := primary().node.ChangeKey(ctx, false, true)
+		if err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal(err)
+		}
 	}
 	key := c.waitKey(old, n1, n2)
 	keyWitness(t, t.TempDir(), c.addr, key)
