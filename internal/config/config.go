@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/net/idna"
 	"gopkg.in/yaml.v3"
 )
 
@@ -460,7 +461,26 @@ func NormalizePublicURL(v string) (string, error) {
 		return "", fmt.Errorf("l'adresse doit ressembler à https://leazone.mondomaine.lan")
 	}
 	// Same form as the Origin header of the browsers: lower case, no default port.
-	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443"), nil
+	host := ASCIIHost(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if p := u.Port(); p != "" && p != "443" {
+		host += ":" + p
+	}
+	return "https://" + host, nil
+}
+
+// browserHost maps a host name as the browsers do before they send it.
+var browserHost = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.StrictDomainName(false))
+
+// ASCIIHost returns a host name as the browsers send it: lower case, a name
+// with accents in its "xn--" form.
+func ASCIIHost(h string) string {
+	if a, err := browserHost.ToASCII(h); err == nil {
+		return a
+	}
+	return strings.ToLower(h)
 }
 
 // ParsePrefixOrAddr accepts "10.0.0.0/8" or a single address "10.0.0.5".

@@ -415,7 +415,7 @@ func (s *Server) handle(pc *ipv6.PacketConn, data []byte, cm *ipv6.ControlMessag
 		}
 		return
 	}
-	s.send(pc, out, cm.IfIndex, s.replyTo(ua, relayed))
+	s.send(pc, out, cm.IfIndex, s.replyTo(ua, relayed, ownRelayPort(pkt)))
 }
 
 // fromLink reports whether a client's packet comes from the link: by
@@ -424,10 +424,14 @@ func fromLink(cm *ipv6.ControlMessage, ua *net.UDPAddr) bool {
 	return ua.IP.IsLoopback() || cm.Dst.IsMulticast() && ua.IP.IsLinkLocalUnicast()
 }
 
-// replyTo is where to send a reply: the relay, or the client port.
-func (s *Server) replyTo(ua *net.UDPAddr, relayed bool) *net.UDPAddr {
-	if relayed || ua.IP.IsLoopback() {
+// replyTo is where to send a reply: the port of the relays (547), whatever the
+// one a relay sends from unless it asks for it, or the port of the clients.
+func (s *Server) replyTo(ua *net.UDPAddr, relayed, ownPort bool) *net.UDPAddr {
+	if ownPort || ua.IP.IsLoopback() {
 		return ua
+	}
+	if relayed {
+		return &net.UDPAddr{IP: ua.IP, Zone: ua.Zone, Port: s.Port}
 	}
 	return &net.UDPAddr{IP: ua.IP, Zone: ua.Zone, Port: s.Port - 1} // clients listen on 546
 }
@@ -588,7 +592,7 @@ func (s *Server) assign(pc *ipv6.PacketConn, pkt dhcpv6.DHCPv6, req Request, cm 
 		return
 	}
 	s.assigned.Add(1)
-	s.send(pc, out, cm.IfIndex, s.replyTo(ua, req.Relay != ""))
+	s.send(pc, out, cm.IfIndex, s.replyTo(ua, req.Relay != "", ownRelayPort(pkt)))
 }
 
 func (s *Server) send(pc *ipv6.PacketConn, out dhcpv6.DHCPv6, ifIndex int, ua *net.UDPAddr) {

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/ids"
@@ -84,7 +85,7 @@ func (r *ServiceRule) validate() error {
 		errs["services"] = "choisissez au moins un service ou une recherche sécurisée"
 	}
 	r.Comment = strings.TrimSpace(r.Comment)
-	if len(r.Comment) > 200 {
+	if utf8.RuneCountInString(r.Comment) > 200 {
 		errs["comment"] = "200 caractères maximum"
 	}
 	if r.Schedule != nil {

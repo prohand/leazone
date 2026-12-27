@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/store"
@@ -41,7 +42,7 @@ func checkVLAN(vlanID int, name string) (string, error) {
 	if vlanID < 1 || vlanID > 4094 {
 		errs["vlanId"] = "VLAN entre 1 et 4094"
 	}
-	if name == "" || len(name) > 64 {
+	if name == "" || utf8.RuneCountInString(name) > 64 {
 		errs["name"] = "nom obligatoire (64 caractères max)"
 	}
 	if len(errs) > 0 {

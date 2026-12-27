@@ -108,9 +108,12 @@ func Parse(r io.Reader, format string) (Parsed, error) {
 // cosmetic tells whether line is an AdBlock cosmetic (element hiding,
 // scriptlet, CSS…) rule: "domain##sel", "domain#@#sel", "#?#", "#$#",
 // "#%#", "#@$?#"… These are browser rules: the domain they name must not
-// be blocked.
+// be blocked. A "#" after a space starts a comment ("0.0.0.0 domain ## ads").
 func cosmetic(line string) bool {
 	for i := strings.IndexByte(line, '#'); i >= 0; {
+		if i > 0 && (line[i-1] == ' ' || line[i-1] == '\t') {
+			return false
+		}
 		j := i + 1
 		for j < len(line) && strings.IndexByte("@?$%", line[j]) >= 0 {
 			j++

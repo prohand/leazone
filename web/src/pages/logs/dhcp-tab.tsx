@@ -3,6 +3,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { api } from "@/api/client"
 import { logSettingsQuery, qk, scopesQuery } from "@/api/queries"
 import type { DhcpLogEntry } from "@/api/types"
+import { Filters } from "@/components/filters"
 import { TableError } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -56,27 +57,29 @@ export function DhcpTab() {
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("MAC, IP ou nom")} label={t("Filtrer par MAC, IP ou nom")} className="col-span-2 sm:w-60" />
-        <UrlSelect
-          name="event"
-          params={params}
-          setParam={setParam}
-          label={t("Événement")}
-          allLabel={t("Tous les événements")}
-          className="col-span-2"
-          options={dhcpEvents.map((e) => ({ value: e, label: dhcpEventLabel[e] }))}
-        />
-        <UrlSelect
-          name="scope"
-          params={params}
-          setParam={setParam}
-          label={t("Étendue")}
-          allLabel={t("Toutes les étendues")}
-          className="col-span-2"
-          options={(scopes.data?.items ?? []).map((s) => ({ value: s.id ?? "", label: s.name ?? s.id ?? "" }))}
-        />
-        <PeriodFilter params={params} setParam={setParam} className="col-span-2" />
+      <div className="flex flex-wrap items-center gap-2">
+        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("MAC, IP ou nom")} label={t("Filtrer par MAC, IP ou nom")} className="min-w-0 flex-1 sm:w-60 sm:flex-none" />
+        <Filters active={[filters.event, filters.scope, period !== "1h"].filter(Boolean).length}>
+          <UrlSelect
+            name="event"
+            params={params}
+            setParam={setParam}
+            label={t("Événement")}
+            allLabel={t("Tous les événements")}
+            className="col-span-2"
+            options={dhcpEvents.map((e) => ({ value: e, label: dhcpEventLabel[e] }))}
+          />
+          <UrlSelect
+            name="scope"
+            params={params}
+            setParam={setParam}
+            label={t("Étendue")}
+            allLabel={t("Toutes les étendues")}
+            className="col-span-2"
+            options={(scopes.data?.items ?? []).map((s) => ({ value: s.id ?? "", label: s.name ?? s.id ?? "" }))}
+          />
+          <PeriodFilter params={params} setParam={setParam} className="col-span-2" />
+        </Filters>
       </div>
 
       {settings.data && settings.data.dhcpEvents === false && (

@@ -13,6 +13,7 @@ import { WriteGuard } from "@/components/read-only"
 import { useUndoToast } from "@/components/undo-toast"
 import { BlockSpinner } from "@/components/spinner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { RecordTypeBadge } from "@/components/record-type-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { usePermissions } from "@/hooks/use-cluster"
@@ -47,9 +48,7 @@ const columns: ColumnDef<SecondaryRecord>[] = [
     accessorKey: "type",
     header: ({ column }) => <SortHeader column={column} title={t("Type")} />,
     cell: ({ row }) => (
-      <Badge variant="outline" className="font-mono">
-        {row.original.type}
-      </Badge>
+      <RecordTypeBadge type={row.original.type} />
     ),
   },
   {

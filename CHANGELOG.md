@@ -1,5 +1,58 @@
 # Changements
 
+## 1.12.0
+
+Interface plus lisible et corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire.
+- **Passkeys et SSO avec une adresse à accents** (`https://réseau.exemple.fr`) : si la connexion ne marchait pas, enregistrez de
+  nouveau l'adresse publique dans *Paramètres > Général*.
+
+### Ce qui change pour vous
+
+- **Tableau de bord** : une ligne en haut dit si tout fonctionne (DNS, redirecteurs, DHCP, cluster, certificat) et mène à la page
+  concernée. Les chiffres clés ont une petite courbe de la dernière heure. « Bien démarrer » disparaît quand il ne reste que le
+  certificat à importer.
+- **Couleurs** : boutons et menu actif en bleu, fond légèrement teinté, thème sombre bleuté.
+- **Menu** : plus serré sur un écran bas, *Paramètres* reste visible.
+- **Baux et appareils** : barre du temps restant (orange quand l'appareil n'a pas renouvelé à temps) et état plus visible.
+- **Zones** : une couleur par type d'enregistrement.
+- **Téléphone** : les filtres des baux, des appareils et des journaux sont derrière un bouton, qui dit combien sont actifs.
+- **Export d'une zone** : les noms créés par le DHCP n'y sont plus. Réimportés, ils devenaient des enregistrements manuels que le
+  DHCP ne mettait plus à jour.
+- **Historique et audit** : les libellés qui manquaient sont là (DNS chiffré, adresses privées, DS publié).
+
+### Corrections
+
+- **DNS**
+  - Zone signée ici et déclarée chez le parent : la question DS est posée au parent. Un résolveur qui valide derrière Leazone
+    pouvait refuser toute la zone.
+  - Un enregistrement manuel peut être créé, importé ou ajouté par une mise à jour dynamique sur un nom déjà donné par le DHCP : il
+    passe avant.
+  - Listes de blocage : un commentaire `##` après un domaine ne fait plus ignorer la ligne.
+  - *Paramètres > DNS* par l'API : DoT et DoH ne sont plus coupés quand la demande ne les cite pas.
+- **DHCP**
+  - Avec une IP virtuelle, un renouvellement envoyé directement à l'adresse du nœud reçoit bien sa réponse.
+  - DHCPv6 derrière un relais : la réponse part vers le port 547, comme le veut la norme.
+  - Journal DHCP : un message sans effet n'est plus noté comme réussi, et une attribution rapide DHCPv6 est notée comme une
+    attribution.
+  - Un appareil au bail très long n'est plus retiré de la liste des appareils tant que son bail est actif.
+- **Cluster**
+  - Réappliquer un changement perdu ne fait plus reculer le numéro de série de la zone et ne retire plus sa signature.
+  - Réappliquer une zone supprimée avec ses enregistrements marche. Si l'élément parent n'existe plus, le message le dit.
+  - Un changement de clé fini par l'autre nœud est écrit dans l'audit.
+  - Sur un secondaire en bonne santé, la page Cluster ne montre plus le témoin comme en panne.
+- **Audit** : le remplacement d'un secret ou d'une adresse d'alerte est noté, même si rien d'autre ne change.
+- **Interface**
+  - *Statistiques* : plus de trait rouge « erreurs » quand il n'y en a aucune, et les valeurs de l'axe ne sont plus coupées.
+  - Fiche d'un client : un journal qui ne se charge pas affiche l'erreur, et non « aucune requête ».
+  - Restauration refusée : l'erreur est visible, la fenêtre de confirmation se ferme.
+  - *Utilisateurs* et *Sauvegarde* : les accès ouverts et les destinations se mettent à jour sans recharger la page.
+  - Les noms et commentaires avec des accents ont la longueur annoncée.
+  - En anglais, il ne reste plus d'erreur en français sur la vérification des mises à jour et les statistiques.
+
 ## 1.11.0
 
 La clé du cluster se change depuis l'interface. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image

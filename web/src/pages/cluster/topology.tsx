@@ -2,7 +2,7 @@ import type { ClusterNode, ClusterView } from "@/api/types"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { LOCALE } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { clip, withoutPrefix, witnessTarget } from "@/lib/topology"
+import { clip, withoutPrefix, witnessState, witnessTarget } from "@/lib/topology"
 import { cn } from "@/lib/utils"
 
 /*
@@ -96,7 +96,7 @@ export function TopologyCard({ view }: { view: ClusterView }) {
   const vip = view.vip
 
   const peerLink: LinkState = !peer ? "unknown" : peer.online ? "ok" : "down"
-  const selfWitness: LinkState = !hasWitness ? "unknown" : w?.reachable ? "ok" : "down"
+  const selfWitness: LinkState = witnessState(w, self?.role)
   // The witness container knows the name of the primary: if it is the peer, the peer reached it.
   const peerWitness: LinkState = hasWitness && peer && w?.primary && w.primary === peer.name && peer.online ? "ok" : "unknown"
   // VIP holder: this node says whether it holds it; otherwise the primary (when it is the peer).
@@ -145,7 +145,7 @@ export function TopologyCard({ view }: { view: ClusterView }) {
               <Link x1={LEFT} y1={NODE_Y + NODE_H / 2} x2={W / 2 - 40} y2={WIT_Y - 16} state={selfWitness} />
               <Link x1={RIGHT} y1={NODE_Y + NODE_H / 2} x2={W / 2 + 40} y2={WIT_Y - 16} state={peerWitness} />
               <g data-testid="topo-witness">
-                <rect x={W / 2 - witW / 2} y={WIT_Y - 18} width={witW} height={36} rx={8} className={cn("fill-card stroke-2", w?.reachable ? "stroke-border" : "stroke-destructive")} />
+                <rect x={W / 2 - witW / 2} y={WIT_Y - 18} width={witW} height={36} rx={8} className={cn("fill-card stroke-2", selfWitness === "down" ? "stroke-destructive" : "stroke-border")} />
                 <text x={W / 2} y={WIT_Y + 4} textAnchor="middle" className="fill-foreground text-[12px]">
                   {witText}
                 </text>

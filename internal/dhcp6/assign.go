@@ -271,6 +271,10 @@ func (e *Engine) Handle(ctx context.Context, r Request, serverID dhcpv6.DUID, in
 			e.callBound(ctx, h.sc, h.l)
 		}
 	}
+	if ch.stored && mt == dhcpv6.MessageTypeSolicit && len(ch.bound) > 0 {
+		// Rapid Commit: the address is given, not only offered.
+		mt = dhcpv6.MessageTypeRequest
+	}
 	e.report(mt, s, who, iface, out, global)
 	if silent {
 		return res

@@ -648,6 +648,14 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	// 1. Local zones answer everyone. A delegation inside a local zone is
 	// only a referral for clients that may not recurse (or when no forwarder
 	// serves it): the others get it resolved like any recursive query.
+	if up, secure, src := e.parentDS(ctx, st, zones, m, q, recurse, r.CheckingDisabled, do, client, local); up != nil {
+		if src == SourceForwarder {
+			e.forwarded.Add(1)
+		}
+		m.Answer, m.Ns = up.Answer, up.Ns
+		m.AuthenticatedData = secure && (do || r.AuthenticatedData)
+		return finish(src)
+	}
 	res := zones.answer(q.Name, q.Qtype, !mayRecurse)
 	if res.authorized && !(res.referral && recurse && st.upstreamFor(q.Name, true)) {
 		if res.expired {
@@ -730,6 +738,27 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	// AD only when we validated it ourselves (RFC 6840 §5.8).
 	m.AuthenticatedData = secure && (do || r.AuthenticatedData)
 	return finish(src)
+}
+
+// parentDS asks elsewhere for the DS of a zone signed here whose parent is not
+// local: only the parent has it (RFC 4035 §3.1.4.1), and a resolver that
+// validates behind this server would refuse the whole zone if it was denied.
+// nil: the local zone answers, also when the name does not exist elsewhere (an
+// internal zone).
+func (e *Engine) parentDS(ctx context.Context, st *state, zones *zoneSet, m *dns.Msg, q dns.Question, recurse, cd, do bool,
+	client, local netip.Addr) (up *dns.Msg, secure bool, src string) {
+	if q.Qtype != dns.TypeDS || !recurse || localOnly(q) != "" || !st.upstreamFor(q.Name, false) {
+		return nil, false, ""
+	}
+	name := strings.ToLower(q.Name)
+	if z := zones.zoneFor(name, q.Qtype); z == nil || z.name != name || z.sec == nil {
+		return nil, false, ""
+	}
+	up, secure, src, _, err := e.recurse(ctx, st, m.Copy(), q, q, cd, do, client, local, false)
+	if err != nil || up == nil || up.Rcode != dns.RcodeSuccess {
+		return nil, false, ""
+	}
+	return up, secure, src
 }
 
 // recurse resolves q for a client allowed to recurse: ad blocking, cache or

@@ -288,6 +288,8 @@ function RestoreCard() {
       // Everything may have changed: reload every query.
       void qc.invalidateQueries()
     },
+    // The error is written in the form, which the confirmation hides.
+    onError: () => setConfirming(false),
   })
 
   const reset = () => {
@@ -606,6 +608,8 @@ function AutoBackupSettings() {
     onSuccess: (s) => {
       qc.setQueryData(qk.generalSettings, s)
       void qc.invalidateQueries({ queryKey: backupsQuery.queryKey })
+      // The destinations say whether the daily backup is on.
+      void qc.invalidateQueries({ queryKey: qk.backupDestinations })
       setPassword("")
       setConfirm("")
       setEnabled(null)

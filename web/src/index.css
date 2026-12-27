@@ -7,28 +7,28 @@
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
+  --background: oklch(0.984 0.003 255);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
+  --primary: oklch(0.52 0.17 257);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
+  --muted: oklch(0.965 0.005 257);
+  --muted-foreground: oklch(0.52 0.018 257);
+  --accent: oklch(0.965 0.01 257);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --success: oklch(0.52 0.13 155);
   /* Also used as text colour: 5.3:1 on white, 4.6:1 on bg-warning/10 (WCAG AA). */
   --warning: oklch(0.54 0.13 60);
-  --brand: oklch(0.55 0.17 255);
-  --border: oklch(0.922 0 0);
+  --brand: oklch(0.52 0.17 257);
+  --border: oklch(0.918 0.006 257);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --ring: oklch(0.62 0.15 257);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -41,30 +41,30 @@
   --series-4: #8b5cf6;
   --series-5: #e11d48;
   --series-6: #64748b;
-  --sidebar: oklch(0.985 0 0);
+  --sidebar: oklch(1 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.955 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-accent: oklch(0.955 0.022 257);
+  --sidebar-accent-foreground: oklch(0.45 0.16 257);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
+  --background: oklch(0.165 0.012 260);
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.175 0 0);
+  --card: oklch(0.205 0.014 260);
   --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
+  --popover: oklch(0.225 0.015 260);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
+  --primary: oklch(0.7 0.14 255);
+  --primary-foreground: oklch(0.17 0.03 260);
+  --secondary: oklch(0.27 0.015 260);
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
+  --muted: oklch(0.27 0.015 260);
   --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
+  --accent: oklch(0.28 0.02 260);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --success: oklch(0.72 0.14 155);
@@ -72,7 +72,7 @@
   --brand: oklch(0.7 0.14 255);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: oklch(0.62 0.13 257);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
@@ -85,12 +85,12 @@
   --series-4: #9d7af7;
   --series-5: #f43f5e;
   --series-6: #94a3b8;
-  --sidebar: oklch(0.175 0 0);
+  --sidebar: oklch(0.185 0.013 260);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.29 0.045 257);
+  --sidebar-accent-foreground: oklch(0.86 0.07 255);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
 }
@@ -250,4 +250,20 @@ body[data-scroll-locked] {
   border-radius: var(--radius-lg);
   outline: 2px solid var(--ring);
   outline-offset: 6px;
+}
+
+/* Denser menu on a low screen, so that "Settings" stays visible. Not for fingers. */
+@media (height < 60rem) and (pointer: fine) {
+  [data-sidebar="group"] {
+    padding-block: 0.125rem;
+  }
+  [data-sidebar="group-label"] {
+    height: 1.625rem;
+  }
+  [data-sidebar="content"] [data-sidebar="menu-button"][data-size="default"] {
+    height: 1.75rem;
+  }
+  [data-sidebar="content"] [data-sidebar="menu"] {
+    gap: 0;
+  }
 }

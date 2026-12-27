@@ -589,6 +589,8 @@ export const server: Record<string, string> = {
   "connexion TLS refusée avant l'authentification : {e0}": "TLS connection refused before authentication: {e0}",
   "ce changement donne ou modifie un accès (jeton d'API, second facteur, liaison SSO, clé TSIG ou réglage d'accès) : il n'est pas réappliqué, car cet accès a pu être retiré depuis. Refaites-le à la main s'il est toujours voulu, puis ignorez ce conflit":
     "this change gives or changes an access (API token, second factor, SSO link, TSIG key or access setting): it is not applied again, because this access may have been removed since. Make it again by hand if it is still wanted, then ignore this conflict",
+  "l'élément auquel il appartient (zone, étendue, compte...) n'existe plus : recréez-le, ou ignorez ce conflit":
+    "what it belongs to (zone, scope, account...) no longer exists: create it again, or ignore this conflict",
   "table inconnue {0}": "unknown table {0}",
   "(masqué)": "(hidden)",
   "from/to invalides": "invalid from/to",
@@ -798,6 +800,7 @@ export const server: Record<string, string> = {
   "refus d'adresse (DECLINE) ignorée : envoyée par une autre machine que celle du bail{0}": "address refusal (DECLINE) ignored: sent by another machine than the one of the lease{0}",
   "refus d'adresse (DECLINE) ignorée : l'appareil du bail répond encore à cette adresse{0}": "address refusal (DECLINE) ignored: the device of the lease still answers at this address{0}",
   "refus d'adresse (DECLINE) ignorée : trop de vérifications en cours{0}": "address refusal (DECLINE) ignored: too many checks in progress{0}",
+  "libération ignorée : envoyée depuis une autre adresse que celle du bail": "release ignored: sent from another address than the one of the lease",
   "libération ignorée : envoyée par une autre machine que celle du bail{0}": "release ignored: sent by another machine than the one of the lease{0}",
   "libération ignorée : l'appareil du bail répond encore à cette adresse{0}": "release ignored: the device of the lease still answers at this address{0}",
   "libération ignorée : trop de vérifications en cours{0}": "release ignored: too many checks in progress{0}",

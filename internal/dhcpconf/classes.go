@@ -3,6 +3,7 @@ package dhcpconf
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // Boot holds the settings that a class or a reservation can give instead
@@ -137,7 +138,7 @@ func validateClasses(in []Class, errs Validation) []Class {
 		nc := Class{Name: strings.TrimSpace(c.Name), VendorClass: strings.TrimSpace(c.VendorClass),
 			UserClass: strings.TrimSpace(c.UserClass), Arch: []int{}}
 		switch {
-		case nc.Name == "" || len(nc.Name) > 64:
+		case nc.Name == "" || utf8.RuneCountInString(nc.Name) > 64:
 			errs[p+"name"] = "nom obligatoire (64 caractères max)"
 		case names[strings.ToLower(nc.Name)]:
 			errs[p+"name"] = "une autre classe porte ce nom"

@@ -226,9 +226,11 @@ func (s *Server) putDNSSettings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// Fields added later: a client that does not know them keeps them.
+	// Fields added later: a client that does not know them keeps them. The list
+	// is a copy: decoding writes in the one it is given.
 	in := dnsconf.Settings{ServeStale: before.ServeStale, StaleMaxAge: before.StaleMaxAge,
-		RebindProtection: before.RebindProtection, RebindExceptions: before.RebindExceptions}
+		RebindProtection: before.RebindProtection, RebindExceptions: slices.Clone(before.RebindExceptions),
+		DoT: before.DoT, DoH: before.DoH}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return

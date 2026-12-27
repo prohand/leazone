@@ -281,7 +281,7 @@ Protections contre les abus (sans réglage) :
 - **Zone inverse** : tapez simplement le réseau, ex. `192.168.20.0/24` → `20.168.192.in-addr.arpa`.
   Pour une partie de /24 (RFC 2317), tapez le nom entier, ex. `0/26.2.0.192.in-addr.arpa` ; dans la zone du /24, un NS sur
   `0/26` et un CNAME par adresse (`1` → `1.0/26`).
-- Import / export au format BIND (fichier `.zone`), pratique pour migrer.
+- Import / export au format BIND (fichier `.zone`), pratique pour migrer. Les noms créés par le DHCP ne sont pas exportés.
 - Les zones locales répondent à **tous** les clients ; la récursion (noms externes) est limitée aux
   *réseaux autorisés* (par défaut : réseaux privés RFC 1918, loopback, ULA IPv6, lien-local IPv6). Le CGNAT
   (`100.64.0.0/10`) n'y est plus par défaut : ajoutez-le si vos clients sont derrière un CGNAT à vous.
@@ -768,6 +768,8 @@ latence de chaque redirecteur, remplissage de chaque étendue DHCP, état de la 
 baux servis par chaque nœud). Ce sont les chiffres **du nœud affiché**. Les chiffres sur 24 h survivent à un
 redémarrage.
 
+La ligne du haut dit si tout fonctionne : DNS, redirecteurs, DHCP, cluster et certificat, avec un lien vers la page à ouvrir.
+
 ### Statistiques (page *Statistiques*)
 
 L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou par jour pour 30 et 90 jours) :
@@ -1249,6 +1251,7 @@ jusqu'à ce que les 3 hôtes soient à jour.
   Filtres : texte, type d'action, résultat, nœud et dates.
 - **API** : spec OpenAPI sur `/api/v1/openapi.json` (source : [api/openapi.yaml](api/openapi.yaml)).
   Les listes d'enregistrements, de baux et de réservations acceptent `q` (recherche), `limit` et `offset`, et donnent `total`.
+  En DHCPv6, seule la liste des baux accepte `q`, sans `limit`, `offset` ni `total`.
 
 ### Connexion unique (SSO, OpenID Connect)
 

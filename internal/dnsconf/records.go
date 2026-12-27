@@ -353,9 +353,9 @@ func (old sibling) conflict(typ, data, view string) error {
 const nullMX = `{"exchange":"."}`
 
 // checkConsistency checks a record against the others of its name in the
-// database.
+// database. Those of the DHCP do not count: it goes before them (see hideDHCP).
 func checkConsistency(ctx context.Context, tx *sql.Tx, zoneID, name, typ string, data RecordData, view, exceptID string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT type, data, view_id FROM records WHERE zone_id = ? AND name = ? AND id != ?`, zoneID, name, exceptID)
+	rows, err := tx.QueryContext(ctx, `SELECT type, data, view_id FROM records WHERE zone_id = ? AND name = ? AND id != ? AND source = 'manual'`, zoneID, name, exceptID)
 	if err != nil {
 		return err
 	}
@@ -699,20 +699,22 @@ type recordIndex struct {
 }
 
 func loadIndex(ctx context.Context, tx *sql.Tx, zoneID string) (*recordIndex, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name, type, data, view_id FROM records WHERE zone_id = ?`, zoneID)
+	rows, err := tx.QueryContext(ctx, `SELECT name, type, data, view_id, source FROM records WHERE zone_id = ?`, zoneID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	x := &recordIndex{byName: map[string][]sibling{}}
 	for rows.Next() {
-		var name string
+		var name, source string
 		var o sibling
-		if err := rows.Scan(&name, &o.typ, &o.data, &o.view); err != nil {
+		if err := rows.Scan(&name, &o.typ, &o.data, &o.view, &source); err != nil {
 			return nil, err
 		}
-		x.byName[name] = append(x.byName[name], o)
 		x.total++
+		if source == "manual" { // as in checkConsistency
+			x.byName[name] = append(x.byName[name], o)
+		}
 	}
 	return x, rows.Err()
 }
@@ -1061,6 +1063,11 @@ func (s *Store) Export(ctx context.Context, zoneID string) (string, error) {
 		s.Now().UTC().Format(time.RFC3339), dns.Fqdn(z.Name), z.TTL)
 	b.WriteString(SOARecord(z).String() + "\n")
 	for _, r := range recs {
+		if r.Source == "dhcp" {
+			// Imported again, the name of a lease would become a manual
+			// record, that the DHCP never changes.
+			continue
+		}
 		ttl := z.TTL
 		if r.TTL != nil {
 			ttl = *r.TTL

@@ -155,7 +155,16 @@ func (s *Store) Learn(ctx context.Context, seen []Seen) ([]Device, error) {
 			if err != nil {
 				return err
 			}
-			gone = append(gone, old...)
+			// A long lease is renewed rarely: its device is still there.
+			present := map[string]bool{}
+			for _, d := range seen {
+				present[normMAC(d.MAC)] = true
+			}
+			for _, mac := range old {
+				if !present[mac] {
+					gone = append(gone, mac)
+				}
+			}
 		}
 		for _, mac := range gone {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM known_devices WHERE mac = ?`, mac); err != nil {

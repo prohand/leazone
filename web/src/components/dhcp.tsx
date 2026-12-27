@@ -7,7 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { fmtInt, formatPercent, leaseStateLabel, modeHelp, modeLabel } from "@/lib/dhcp"
+import { fmtInt, formatPercent, leaseLeft, leaseStateLabel, modeHelp, modeLabel } from "@/lib/dhcp"
 import { cn } from "@/lib/utils"
 import { t } from "@/lib/i18n"
 import { serverText } from "@/lib/server-text"
@@ -28,7 +28,7 @@ export function ModeBadge({ mode }: { mode?: ScopeMode }) {
 }
 
 const stateClass: Record<LeaseState, string> = {
-  bound: "border-success/40 text-success",
+  bound: "border-transparent bg-success/10 text-success",
   offered: "border-brand/40 text-brand",
   declined: "border-destructive/40 text-destructive",
   // Plain filled badges: readable, and clearly not an active lease.
@@ -39,9 +39,25 @@ const stateClass: Record<LeaseState, string> = {
 export function LeaseStateBadge({ state }: { state?: LeaseState }) {
   if (!state) return null
   return (
-    <Badge variant="outline" className={stateClass[state]}>
+    <Badge variant="outline" className={cn("gap-1.5", stateClass[state])}>
+      <span className="size-1.5 shrink-0 rounded-full bg-current" aria-hidden />
       {leaseStateLabel[state]}
     </Badge>
+  )
+}
+
+/**
+ * Time left of a lease, as a thin bar (the text beside it says it too). A device
+ * renews at half of its lease, then tries again at 7/8: under 1/8, it is gone or
+ * cannot reach the server.
+ */
+export function LeaseTimeBar({ starts, ends }: { starts?: string; ends?: string }) {
+  const left = leaseLeft(starts, ends)
+  if (left === null) return null
+  return (
+    <span className="mt-1 block h-1 w-20 rounded-full bg-muted" aria-hidden>
+      <span className={cn("block h-1 rounded-full", left < 12.5 ? "bg-warning" : "bg-series-1")} style={{ width: `${Math.max(3, left)}%` }} />
+    </span>
   )
 }
 

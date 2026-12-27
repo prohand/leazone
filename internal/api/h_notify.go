@@ -73,8 +73,9 @@ func (s *Server) putNotify(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// The views carry no secret (only whether one is set).
-	s.record(r, "settings.update", "notifications", audit.Success, map[string]any{"before": before, "after": out})
+	// The views carry no secret (only whether one is set), and hide a part of
+	// the addresses.
+	s.record(r, "settings.update", "notifications", audit.Success, map[string]any{"before": before, "after": out, "secretChanged": out.SecretChanged})
 	v, err := s.notifyView(r)
 	if err != nil {
 		s.fail(w, r, err)

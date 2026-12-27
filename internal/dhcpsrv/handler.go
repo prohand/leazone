@@ -201,6 +201,13 @@ func (e *Engine) renewScope(p Packet) *scopeRT {
 	return nil
 }
 
+// isLocalLocked is isLocal for a caller that does not hold e.mu.
+func (e *Engine) isLocalLocked(a netip.Addr) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.isLocal(a)
+}
+
 // isLocal reports whether a is one of our interface addresses.
 func (e *Engine) isLocal(a netip.Addr) bool {
 	if !a.IsValid() || !a.Is4() {
@@ -492,7 +499,7 @@ func (e *Engine) Handle(ctx context.Context, p Packet) *Reply {
 	}
 	// The lease must be on disk before the client is told about it.
 	e.persisted(ctx)
-	if e.OnEvent != nil {
+	if e.OnEvent != nil && ignored != nothing {
 		e.emit(p, r, ignored)
 	}
 	return r
@@ -505,6 +512,9 @@ const maxClientID = 255
 // later: what becomes of the request is not known yet, whoever finds out
 // reports it.
 const later = "later"
+
+// nothing: the message gave or ended no lease, there is nothing to report.
+const nothing = "nothing"
 
 // unknownClient is the reason logged when a scope serves known clients only.
 const unknownClient = "client inconnu : l'étendue ne sert que les appareils réservés"
@@ -588,7 +598,7 @@ func (e *Engine) handle(ctx context.Context, p Packet) (_ *Reply, ignored string
 			e.log.Debug("DHCP INFORM ignored: client address outside its network", "mac", mac, "ciaddr", ci, "scope", s.Name)
 			return nil, ""
 		}
-		return e.reply(p, s, src, dhcpv4.MessageTypeAck, netip.Addr{}, 0), ""
+		return e.reply(p, s, src, dhcpv4.MessageTypeAck, netip.Addr{}, 0), nothing
 	}
 	return nil, ""
 }
@@ -605,8 +615,8 @@ func (e *Engine) answers(p Packet, mt dhcpv4.MessageType, src netip.Addr) bool {
 		if sid := ipOf(m.ServerIdentifier()); sid.IsValid() && !sid.IsUnspecified() {
 			return true // SELECTING: handled (ignored if another server was chosen)
 		}
-		if ci := ipOf(m.ClientIPAddr); ci.IsValid() && !ci.IsUnspecified() && p.Dst == src {
-			return true // RENEWING: unicast to us
+		if ci := ipOf(m.ClientIPAddr); ci.IsValid() && !ci.IsUnspecified() && (p.Dst == src || e.isLocalLocked(p.Dst)) {
+			return true // RENEWING: unicast to us (src may be the virtual IP, the client uses the address of the node)
 		}
 	}
 	e.mu.Lock()
@@ -1102,10 +1112,10 @@ const (
 func (e *Engine) decline(ctx context.Context, p Packet, s *scopeRT, src netip.Addr, mac, cid string) (ignored string) {
 	ip := ipOf(p.Msg.RequestedIPAddress())
 	if !ip.IsValid() || !s.prefix.Contains(ip) {
-		return ""
+		return nothing
 	}
 	if sid := ipOf(p.Msg.ServerIdentifier()); sid.IsValid() && !sid.IsUnspecified() && sid != src {
-		return "" // an address given by another server
+		return nothing // an address given by another server
 	}
 	// Only the client we offered or gave the address to may decline it, just
 	// after it got it: it checks the address before using it. Anyone on the
@@ -1140,7 +1150,7 @@ func (e *Engine) decline(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 	cur := lease(e.Now())
 	if cur == nil {
 		e.mu.Unlock()
-		return ""
+		return nothing
 	}
 	was := *cur
 	e.mu.Unlock()
@@ -1159,19 +1169,19 @@ func (e *Engine) decline(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 func (e *Engine) release(ctx context.Context, p Packet, s *scopeRT, mac, cid string) (ignored string) {
 	ip := ipOf(p.Msg.ClientIPAddr)
 	if !ip.Is4() {
-		return ""
+		return nothing
 	}
 	// A client releases its address from that address (RFC 2131 §4.4.6). A
 	// neighbor that knows its MAC address does not get further.
 	if gi := ipOf(p.Msg.GatewayIPAddr); (!gi.IsValid() || gi.IsUnspecified()) && p.Src.IsValid() && p.Src != ip {
 		e.log.Debug("DHCP RELEASE ignored: not sent from the released address", "mac", mac, "ip", ip, "src", p.Src, "scope", s.Name)
-		return ""
+		return "libération ignorée : envoyée depuis une autre adresse que celle du bail"
 	}
 	e.mu.Lock()
 	cur := e.leaseAt(s.ID, dhcpconf.U32(ip))
 	if cur == nil || !cur.sameClient(mac, cid) || cur.ClientID != "" && cur.ClientID != cid || cur.State != StateBound {
 		e.mu.Unlock()
-		return ""
+		return nothing
 	}
 	was := *cur
 	e.mu.Unlock()

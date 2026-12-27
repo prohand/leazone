@@ -5,6 +5,7 @@ import { Ban, CircleCheck, Filter, MonitorSmartphone, MoreHorizontal, Radio, Tex
 import { api, type ApiResponse } from "@/api/client"
 import { logSettingsQuery, qk } from "@/api/queries"
 import type { DnsLogEntry } from "@/api/types"
+import { Filters } from "@/components/filters"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { TableError } from "@/components/data-table"
 import { LoadError } from "@/components/form-field"
@@ -102,44 +103,46 @@ export function DnsTab() {
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("Nom (ex. : google)")} label={t("Filtrer par nom")} className="col-span-2 sm:w-56" mono />
-        <UrlTextFilter
-          name="client"
-          params={params}
-          setParam={setParam}
-          placeholder={t("Client (IP ou réseau)")}
-          label={t("Filtrer par client")}
-          className="col-span-2 sm:w-60"
-          mono
-          validate={validClient}
-        />
-        <UrlSelect name="type" params={params} setParam={setParam} label={t("Type demandé")} allLabel={t("Tous types demandés")} options={queryTypes.map((t) => ({ value: t, label: t }))} />
-        <UrlSelect
-          name="rcode"
-          params={params}
-          setParam={setParam}
-          label={t("Réponse")}
-          allLabel={t("Toutes réponses")}
-          options={rcodes.map((r) => ({ value: r, label: r }))}
-        />
-        <UrlSelect
-          name="source"
-          params={params}
-          setParam={setParam}
-          label={t("Source")}
-          allLabel={t("Toutes sources")}
-          options={dnsSources.map((s) => ({ value: s, label: dnsSourceLabel[s] }))}
-        />
-        <PeriodFilter params={params} setParam={setParam} />
-        <div className="col-span-2 flex items-center gap-2">
-          <Switch id="dns-cname" checked={filters.cname} onCheckedChange={(v) => setParam({ cname: v ? "1" : undefined })} />
-          <Label htmlFor="dns-cname" className="font-normal whitespace-nowrap">
-            {t("Alias (CNAME)")}
-          </Label>
-          <HelpTip label={t("Aide : filtre Alias (CNAME)")}>{cnameHelp}</HelpTip>
-        </div>
-        <div className="flex items-center gap-2 sm:ml-auto">
+      <div className="flex flex-wrap items-center gap-2">
+        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("Nom (ex. : google)")} label={t("Filtrer par nom")} className="min-w-0 flex-1 sm:w-56 sm:flex-none" mono />
+        <Filters active={[filters.client, filters.type, filters.rcode, filters.source, filters.cname, period !== "1h"].filter(Boolean).length}>
+          <UrlTextFilter
+            name="client"
+            params={params}
+            setParam={setParam}
+            placeholder={t("Client (IP ou réseau)")}
+            label={t("Filtrer par client")}
+            className="col-span-2 sm:w-60"
+            mono
+            validate={validClient}
+          />
+          <UrlSelect name="type" params={params} setParam={setParam} label={t("Type demandé")} allLabel={t("Tous types demandés")} options={queryTypes.map((t) => ({ value: t, label: t }))} />
+          <UrlSelect
+            name="rcode"
+            params={params}
+            setParam={setParam}
+            label={t("Réponse")}
+            allLabel={t("Toutes réponses")}
+            options={rcodes.map((r) => ({ value: r, label: r }))}
+          />
+          <UrlSelect
+            name="source"
+            params={params}
+            setParam={setParam}
+            label={t("Source")}
+            allLabel={t("Toutes sources")}
+            options={dnsSources.map((s) => ({ value: s, label: dnsSourceLabel[s] }))}
+          />
+          <PeriodFilter params={params} setParam={setParam} />
+          <div className="col-span-2 flex items-center gap-2">
+            <Switch id="dns-cname" checked={filters.cname} onCheckedChange={(v) => setParam({ cname: v ? "1" : undefined })} />
+            <Label htmlFor="dns-cname" className="font-normal whitespace-nowrap">
+              {t("Alias (CNAME)")}
+            </Label>
+            <HelpTip label={t("Aide : filtre Alias (CNAME)")}>{cnameHelp}</HelpTip>
+          </div>
+        </Filters>
+        <div className="order-last flex w-full items-center gap-2 sm:order-none sm:ml-auto sm:w-auto">
           <Switch id="dns-live" checked={live} onCheckedChange={(v) => setParam({ live: v ? "1" : undefined })} />
           <Label htmlFor="dns-live" className="font-normal whitespace-nowrap">
             {t("Suivre en direct")}

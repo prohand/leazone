@@ -28,7 +28,7 @@ export function UpdateCard({ settings }: { settings: GeneralSettings }) {
     mutationFn: () => api.post("/system/update/check"),
     onSuccess: (s) => {
       qc.setQueryData(qk.update, s)
-      if (s.error) toast.error(s.error)
+      if (s.error) toast.error(serverText(s.error))
       else if (s.available) toast.info(t("Leazone {v} est disponible.", { v: s.latest ?? "" }))
       else toast.success(t("Leazone est à jour."))
     },
