@@ -63,6 +63,9 @@ func TestWholeListsWait(t *testing.T) {
 		}
 		leave = append(leave, l)
 	}
+	// The refusal is only given at the end of the wait: here when the client
+	// gives up. On a busy machine, it may still receive it.
+	errRefused := errors.New("refused after the wait")
 	ask := func(path string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()
@@ -71,6 +74,9 @@ func TestWholeListsWait(t *testing.T) {
 		resp, err := c.hc.Do(req)
 		if err == nil {
 			resp.Body.Close()
+			if resp.StatusCode == http.StatusTooManyRequests && ctx.Err() != nil {
+				return errRefused
+			}
 		}
 		return err
 	}
@@ -79,7 +85,7 @@ func TestWholeListsWait(t *testing.T) {
 	}
 	for _, path := range []string{"/dns/zones/x/records", "/dns/zones/x/export", "/dns/secondary-zones/x/records", "/dhcp/leases", "/dhcp/reservations",
 		"/dhcp/devices", "/dhcp/devices/x", "/devices", "/devices/x", "/dhcp/v6/leases", "/dhcp/v6/reservations"} {
-		if err := ask(path); !errors.Is(err, context.DeadlineExceeded) {
+		if err := ask(path); !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, errRefused) {
 			t.Errorf("%s did not wait: %v", path, err)
 		}
 	}
