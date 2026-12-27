@@ -196,6 +196,7 @@ type View struct {
 	History     []proto.EpochStart `json:"history"`
 	Settings    Settings           `json:"settings"`
 	VIP         *VIPView           `json:"vip"`
+	Key         KeyView            `json:"key"`
 }
 
 // WitnessView describes the witness.
@@ -246,7 +247,7 @@ func (n *Node) Status(ctx context.Context) View {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	v := View{Enabled: true, Role: n.role, Epoch: n.epoch, Seq: self.Seq, PrimaryURL: n.primaryURL, Writable: werr == nil,
-		Conflicts: pending, History: hist, Settings: n.Settings(), Gaps: []Gap{}}
+		Conflicts: pending, History: hist, Settings: n.Settings(), Gaps: []Gap{}, Key: n.keyView()}
 	if werr != nil {
 		v.ReadOnlyWhy = werr.Error()
 	}

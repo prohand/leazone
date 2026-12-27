@@ -1117,6 +1117,37 @@ La clé de cluster est étirée par Argon2id (64 Mio, une fois au démarrage). C
 aléatoires ; elle est rangée dans la base de chaque nœud, chiffrée par sa clé maître (`/data/keys`). Le code
 d'adhésion la contient : ne le partagez pas.
 
+### Changer la clé du cluster
+
+À faire si quelqu'un a pu voir la clé ou le code d'adhésion, ou si une des machines est perdue ou volée. Sur le primaire :
+*Cluster > Clé du cluster > Changer la clé*. Il faut les deux nœuds **et** le témoin en version 1.11.0 ou plus.
+
+- Leazone crée la clé et l'envoie lui-même à l'autre nœud et au témoin. DNS, DHCP, IP virtuelle et rôle de primaire ne sont pas
+  coupés.
+- Pendant le changement, l'ancienne et la nouvelle clé marchent. L'ancienne est refusée quand tous ont confirmé la nouvelle. Un nœud
+  ou un témoin arrêté au milieu ne bloque rien : la suite se fait à son retour, même si le primaire a changé.
+- *Annuler le changement* est possible tant que la nouvelle clé n'est pas en service (étape 1).
+- **Ensuite, mettez la nouvelle clé dans le fichier du témoin** (commandes de *Code d'adhésion et clé du témoin*). Le témoin garde
+  la nouvelle clé dans ses données, mais ne peut pas modifier son fichier. La page Cluster le rappelle tant que ce n'est pas fait.
+
+**Si un membre ne répond plus** (une seule des deux cases à la fois) :
+
+| Case | Conséquence |
+|---|---|
+| *Sans l'autre nœud* (il doit être arrêté) | Il ne peut plus revenir. Réinstallez-le avec des données vides et le nouveau code d'adhésion. Sans conteneur témoin, laissez-le arrêté d'ici là : rallumé, il pourrait se croire seul et devenir primaire |
+| *Sans le témoin* | Donnez-lui la nouvelle clé à la main (étape 3). Il repart alors de zéro : le rôle de primaire est repris après quelques secondes, pendant lesquelles l'IP virtuelle peut être absente |
+
+**À savoir** :
+
+- La nouvelle clé passe par le réseau, protégée par l'ancienne. Si l'ancienne a fui **et** que le réseau entre les machines n'est pas
+  sûr, arrêtez l'autre nœud, faites le changement *sans l'autre nœud*, puis réinstallez-le avec le nouveau code d'adhésion.
+- Seule la clé du cluster change. Si une machine a été volée, changez aussi les mots de passe, les jetons d'API, les clés TSIG et les
+  autres secrets enregistrés dans Leazone.
+- Un nœud remis depuis une ancienne copie de son disque a l'ancienne clé : réinstallez-le avec le code d'adhésion.
+- Clé réglée par `LEAZONE_CLUSTER_KEY_FILE` : l'interface ne peut pas la changer. Mettez la même nouvelle clé dans le fichier des
+  deux nœuds et redémarrez-les ensemble, puis donnez sa clé au témoin (étape 3, avec `leazone cluster witness-key` sur un nœud).
+  D'ici là, la configuration est en lecture seule et l'IP virtuelle peut être absente.
+
 ### DHCP en HA
 
 - **Load-balancing** (par défaut) : chaque client est servi par un seul nœud selon le hachage de sa MAC ou de son

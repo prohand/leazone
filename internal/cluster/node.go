@@ -5,7 +5,6 @@ package cluster
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -105,6 +104,9 @@ type Deps struct {
 	// StatsHours returns the hourly statistics of this node in [from, to)
 	// (unix seconds), for the cluster-wide statistics of the peers.
 	StatsHours func(ctx context.Context, from, to int64) ([]stats.Hour, error)
+	// SaveKeys stores the cluster key of this node and the change in progress
+	// (nil: none). nil: the key comes from the environment, it cannot change.
+	SaveKeys func(ctx context.Context, key string, change *config.KeyChange, changedAt time.Time) error
 }
 
 type peer struct {
@@ -148,10 +150,13 @@ type compatibility struct {
 
 // Node is a cluster member.
 type Node struct {
-	d    Deps
-	ca   *pki.CA         // node CA: port 7443 between nodes
-	cert tls.Certificate // "node:<id>", node CA
-	kek  []byte          // wraps the data key in snapshots
+	d Deps
+	// keys are the cluster keys in use, replaced as a whole (see keys.go).
+	// keyMu: one change at a time.
+	keys    atomic.Pointer[keyring]
+	keyMu   sync.Mutex
+	keyWake chan struct{}
+	keyWait string // what the change of the key waits for (n.mu)
 	// client talks to the peers (node CA, server must be "node:<id>");
 	// wclient talks to the witness (witness CA, server must be "witness"),
 	// with the certificate it asks for (see pki).
@@ -234,6 +239,9 @@ type witnessState struct {
 	refusal   string // it answers, but does not extend our lease (see witnessCall)
 	state     proto.WitnessState
 	protected *bool // proto.LeaseResponse.Protected; nil: no answer yet
+	// The keys of the witness, see proto.LeaseResponse.
+	key, nextKey string
+	keyFileOld   bool
 }
 
 // position is a place in the history of the configuration.
@@ -241,33 +249,16 @@ type position struct{ epoch, seq uint64 }
 
 // New prepares a node; Start runs it.
 func New(d Deps) (*Node, error) {
-	keys, err := pki.DeriveKeys(d.Config.ClusterKey)
+	keys, err := newKeyring(d.NodeID, d.Config.ClusterKey, d.Config.KeyChange, d.Config.KeyChangedAt)
 	if err != nil {
 		return nil, err
 	}
 	if pki.WeakKey(d.Config.ClusterKey) {
 		d.Log.Warn("the cluster key looks weak: use 32 random bytes (leazone cluster gen-key), see the README")
 	}
-	ca, err := keys.NodeCA()
-	if err != nil {
-		return nil, err
-	}
-	cert, err := ca.Issue(pki.NodePrefix + d.NodeID)
-	if err != nil {
-		return nil, err
-	}
-	wca, err := keys.WitnessCA()
-	if err != nil {
-		return nil, err
-	}
-	wcert, err := wca.Issue(pki.NodePrefix + d.NodeID)
-	if err != nil {
-		return nil, err
-	}
-	wtls := wca.ClientConfig(cert, pki.OnlyWitness)
-	wtls.Certificates = append(wtls.Certificates, wcert)
-	n := &Node{d: d, ca: ca, cert: cert, kek: keys.KEK(), started: time.Now(), role: proto.RoleJoining, failbackRetry: failbackRetry, peers: map[string]*peer{},
+	n := &Node{d: d, keyWake: make(chan struct{}, 1), started: time.Now(), role: proto.RoleJoining, failbackRetry: failbackRetry, peers: map[string]*peer{},
 		appliedNotif: make(chan struct{}, 1), shipSem: make(chan struct{}, 1), shipSem6: make(chan struct{}, 1)}
+	n.keys.Store(keys)
 	n.syncDB = d.DB.SyncWAL
 	if d.VIP != nil {
 		// Gone before the other node takes it, one second of delay of the
@@ -276,10 +267,10 @@ func New(d Deps) (*Node, error) {
 	}
 	def := DefaultSettings()
 	n.settings.Store(&def)
-	n.client = &http.Client{Transport: &http.Transport{DialTLSContext: ca.Dialer(cert, pki.AnyNode), Proxy: nil,
-		MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second, CheckRedirect: noRedirect}
-	n.wclient = &http.Client{Transport: &http.Transport{TLSClientConfig: wtls, Proxy: nil, DisableCompression: true,
-		MaxIdleConnsPerHost: 2, IdleConnTimeout: 60 * time.Second}, Timeout: 10 * time.Second, CheckRedirect: noRedirect}
+	n.client = &http.Client{Transport: keyTransport(func() *http.Transport { return n.keys.Load().nodes }),
+		Timeout: 10 * time.Second, CheckRedirect: noRedirect}
+	n.wclient = &http.Client{Transport: keyTransport(func() *http.Transport { return n.keys.Load().witness }),
+		Timeout: 10 * time.Second, CheckRedirect: noRedirect}
 	for _, a := range d.Config.Peers {
 		if a == d.Config.ClusterAddr {
 			n.dropSelf(a)
@@ -432,6 +423,7 @@ func (n *Node) Start(ctx context.Context) error {
 	go n.watch(ctx)
 	go n.follow(ctx)
 	go n.shipLoop(ctx)
+	go n.keyLoop(ctx)
 	n.log().Info("cluster node started", "node", n.d.Config.NodeName, "addr", n.d.Config.ClusterAddr,
 		"peers", n.d.Config.Peers, "witness", n.witnessM, "preferred", n.d.Config.PreferredRole)
 	return nil
@@ -486,7 +478,7 @@ func (n *Node) selfStatus(ctx context.Context) proto.NodeStatus {
 		PublicURL: n.d.Config.PublicURL, Role: n.role, Preferred: n.d.Config.PreferredRole, Epoch: n.epoch, Seq: seq,
 		ConfigHash: hash, Version: version.Version, Protocol: version.ClusterProtocol, Schema: store.LatestSchema(),
 		PrimaryID: n.primaryID, PartnerDown: n.partnerDown, Time: time.Now(), StartedAt: n.started, LastAppliedAt: n.lastApplied,
-		UpNs: int64(time.Since(n.started))}
+		UpNs: int64(time.Since(n.started)), Key: n.keyStatus()}
 	if n.d.VLANs != nil {
 		st.VLANs = n.d.VLANs()
 	}

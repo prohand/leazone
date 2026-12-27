@@ -2529,6 +2529,40 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ClusterView" }
+  /cluster/key:
+    post:
+      summary: Change the cluster key (admin, step-up, on the primary)
+      description: >
+        Creates a new key and gives it to the other node and to the witness. The answer comes at once: `key` in the state of the
+        cluster tells how far the change is. Refused (409) when a member cannot take part, unless it is left out: it must then be
+        installed again with the new key (GET /cluster/credentials). While a change is in progress, goes on without that member.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                withoutPeer: { type: boolean, default: false, description: "Leave out the other node, which must not answer any more" }
+                withoutWitness: { type: boolean, default: false, description: "Leave out the witness. Not together with withoutPeer" }
+      responses:
+        "200":
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterView" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Cancel the change of the cluster key while the new one is not in use yet (admin, step-up, on the primary)
+      responses:
+        "200":
+          description: Cancelled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterView" }
+        "409": { $ref: "#/components/responses/Problem" }
   /cluster/conflicts:
     get:
       summary: Changes made on this node while it was primary that were never replicated (admin); hashes and sealed values are masked
@@ -4842,6 +4876,18 @@ components:
             interface: { type: string }
             heldHere: { type: boolean }
             error: { type: string }
+        key:
+          type: object
+          description: The cluster key of this node (never the key itself). Absent on a single node
+          properties:
+            fixed: { type: boolean, description: "Set by the environment: cannot be changed here" }
+            phase: { type: string, enum: ["", prepared, switched], description: "Change in progress: prepared (can be cancelled), then switched. Both keys are accepted until the end" }
+            startedAt: { type: [string, "null"], format: date-time }
+            withoutPeer: { type: boolean }
+            withoutWitness: { type: boolean }
+            waiting: { type: string, description: "What holds the change back, empty when nothing does" }
+            changedAt: { type: [string, "null"], format: date-time, description: "End of the last change" }
+            witnessFileOld: { type: boolean, description: "The witness uses the new key, but the file it was installed with still has the old one (known by the primary only)" }
 
     Conflict:
       type: object

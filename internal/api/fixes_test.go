@@ -416,3 +416,61 @@ func TestWrongTypeInBody(t *testing.T) {
 		}
 	}
 }
+
+// The cluster key: administrators only, on the primary, and never shown.
+func TestClusterKeyChange(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	c := adminClient(t, h)
+	c.expect("POST", "/api/v1/cluster/key", map[string]any{}, 409, TConflict) // single node
+	h.secondary()
+	c.expect("POST", "/api/v1/cluster/key", map[string]any{}, 409, TConflict) // key set by the environment
+	rs, err := repl.Open(ctx, h.srv.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved string
+	n, err := cluster.New(cluster.Deps{Config: &config.Config{NodeName: "n1", ClusterKey: strings.Repeat("k3y-", 11)}, DB: h.srv.db,
+		Repl: rs, NodeID: "node-test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), ConfigApplied: func(context.Context) {},
+		SaveKeys: func(_ context.Context, _ string, k *config.KeyChange, _ time.Time) error {
+			if saved = ""; k != nil {
+				saved = k.Other
+			}
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.cluster = n
+	c.expect("POST", "/api/v1/cluster/key", map[string]any{}, 409, TConflict) // not the primary
+	if err := n.Promote(ctx); err != nil {
+		t.Fatal(err)
+	}
+	bob, err := h.auth.CreateUser(ctx, "bob", auth.RoleOperator, "amber window 47")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, _, err := h.auth.CreateToken(ctx, bob.ID, "t", "write", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := h.client()
+	b.token = tok
+	b.expect("POST", "/api/v1/cluster/key", map[string]any{}, 403, TForbidden)
+	b.expect("DELETE", "/api/v1/cluster/key", nil, 403, TForbidden)
+
+	var raw json.RawMessage
+	if s := c.do("POST", "/api/v1/cluster/key", map[string]any{}, &raw); s != 200 || saved == "" {
+		t.Fatalf("%d %s", s, raw)
+	}
+	if !strings.Contains(string(raw), `"phase":"prepared"`) || strings.Contains(string(raw), saved) {
+		t.Fatalf("%s", raw)
+	}
+	if s := c.do("DELETE", "/api/v1/cluster/key", nil, &raw); s != 200 || saved != "" || !strings.Contains(string(raw), `"phase":""`) {
+		t.Fatalf("%d %s", s, raw)
+	}
+	c.expect("DELETE", "/api/v1/cluster/key", nil, 409, TConflict)
+	if items, _, _ := h.audit.List(ctx, audit.Query{Action: "cluster.key.change"}); len(items) < 2 {
+		t.Fatalf("audit entries: %d", len(items))
+	}
+}

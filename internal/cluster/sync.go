@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -152,6 +153,7 @@ func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseReques
 		n.witness.state = proto.WitnessState{Epoch: resp.Epoch, PrimaryID: resp.PrimaryID, PrimaryName: resp.PrimaryName,
 			Committed: resp.Committed, LeaseActive: true, Version: clip(resp.Version), Time: time.Now()}
 		n.witness.protected = &resp.Protected
+		n.witness.key, n.witness.nextKey, n.witness.keyFileOld = clip(resp.Key), clip(resp.NextKey), resp.KeyFileOld
 	}
 	n.mu.Unlock()
 	return resp, err
@@ -191,6 +193,7 @@ func (n *Node) serve(ctx context.Context) error {
 	j("POST /cluster/v1/reapply", n.hReapply)
 	j("POST /cluster/v1/reapply-batch", n.hReapplyBatch)
 	j("GET /cluster/v1/stats", n.hStats)
+	j("POST /cluster/v1/key", n.hKey)
 	j("POST /cluster/v1/resync", func(*http.Request) (any, int) {
 		n.mu.Lock()
 		n.forceResync = true
@@ -201,7 +204,7 @@ func (n *Node) serve(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("port de cluster %s : %w", n.d.Config.ClusterListen, err)
 	}
-	srv := &http.Server{Handler: mux, TLSConfig: n.ca.ServerConfig(n.cert, pki.AnyNode), ReadHeaderTimeout: 5 * time.Second,
+	srv := &http.Server{Handler: n.currentKey(mux), TLSConfig: pki.Switching(func() *tls.Config { return n.keys.Load().server }), ReadHeaderTimeout: 5 * time.Second,
 		// Refused handshakes (other cluster key or version) are expected
 		// during an update: debug level only.
 		ErrorLog: slog.NewLogLogger(n.log().Handler(), slog.LevelDebug)}
@@ -359,7 +362,7 @@ func (n *Node) hSnapshot(r *http.Request) (any, int) {
 	if err != nil {
 		return map[string]string{"error": err.Error()}, http.StatusInternalServerError
 	}
-	wrap, _ := secrets.NewBox(n.kek)
+	wrap, _ := secrets.NewBox(n.keys.Load().active.kek)
 	snap.DEK = wrap.Seal(key, "cluster-dek")
 	snap.Epochs, _ = n.d.Repl.Epochs(r.Context())
 	return snap, http.StatusOK
@@ -537,8 +540,7 @@ func (n *Node) pullSnapshot(ctx context.Context, p pullTarget, diverged bool, re
 	if len(snap.Tables["users"]) == 0 && n.hasConfig(ctx) {
 		return errEmptyPrimary
 	}
-	unwrap, _ := secrets.NewBox(n.kek)
-	dek, err := unwrap.Open(snap.DEK, "cluster-dek")
+	dek, err := n.keys.Load().unwrap(snap.DEK)
 	if err != nil {
 		return fmt.Errorf("clé de données du cluster illisible (clé de cluster différente ?) : %w", err)
 	}

@@ -35,6 +35,7 @@ import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { serverText } from "@/lib/server-text"
 import { ConflictsCard } from "./conflicts-card"
+import { ClusterKeyCard } from "./key-card"
 import { SettingsCard } from "./settings-card"
 import { TopologyCard } from "./topology"
 import { ClusterSetupCard, CreateClusterCard } from "./setup-card"
@@ -199,8 +200,9 @@ export default function ClusterPage() {
         <SettingsCard view={view} isAdmin={isAdmin} />
       </div>
       {isAdmin && (
-        <div className="mt-4">
+        <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
           <ClusterSetupCard />
+          <ClusterKeyCard view={view} />
         </div>
       )}
 

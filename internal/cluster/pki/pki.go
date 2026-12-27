@@ -6,6 +6,7 @@
 //
 //	root        = Argon2id(cluster key, fixed domain salt)      slow, once per process
 //	node CA     = Ed25519(HKDF(root, "node-ca-ed25519"))      nodes only (port 7443)
+//	key ID      = HKDF(root, "key-id")                        names the key
 //	KEK         = HKDF(root, "dek-wrap")                      wraps the data key in snapshots
 //	witness key = HKDF(root, "witness")                       given to the witness
 //	witness CA  = Ed25519(HKDF(witness key, "witness-ca-ed25519"))
@@ -133,6 +134,9 @@ func (k *Keys) NodeCA() (*CA, error) {
 	return newCA(k.sub("node-ca-ed25519", ed25519.SeedSize), nodeCAName)
 }
 
+// ID tells two cluster keys apart without revealing them.
+func (k *Keys) ID() string { return hex.EncodeToString(k.sub("key-id", 8)) }
+
 // KEK derives the key that wraps the data encryption key in snapshots.
 func (k *Keys) KEK() []byte { return k.sub("dek-wrap", 32) }
 
@@ -184,28 +188,47 @@ func WitnessCluster(witnessKey string) (string, error) {
 // WitnessServer is the TLS configuration of the witness. protected: its key
 // carries the public key of the node CA, and only nodes are served.
 func WitnessServer(witnessKey string) (cfg *tls.Config, protected bool, err error) {
-	ca, err := WitnessCA(witnessKey)
+	clients, protected, err := WitnessClients(witnessKey)
 	if err != nil {
 		return nil, false, err
+	}
+	cfg, err = WitnessServerFor(witnessKey, clients)
+	return cfg, protected, err
+}
+
+// WitnessClients is the authority of the clients that a witness with this key
+// serves (see WitnessServer).
+func WitnessClients(witnessKey string) (clients *CA, protected bool, err error) {
+	_, pub, err := parseWitnessKey(witnessKey)
+	if err != nil {
+		return nil, false, err
+	}
+	if pub == nil {
+		clients, err = WitnessCA(witnessKey)
+		return clients, false, err
+	}
+	// The certificate of the node CA as the nodes build it, but its
+	// signature: a trusted root is known by its name and key only.
+	_, signer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, false, err
+	}
+	clients, err = newRoot(pub, signer, nodeCAName)
+	return clients, true, err
+}
+
+// WitnessServerFor is the TLS configuration of a witness that proves itself
+// with witnessKey and serves the nodes of clients.
+func WitnessServerFor(witnessKey string, clients *CA) (*tls.Config, error) {
+	ca, err := WitnessCA(witnessKey)
+	if err != nil {
+		return nil, err
 	}
 	cert, err := ca.Issue(WitnessName)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	clients := ca
-	if _, pub, _ := parseWitnessKey(witnessKey); pub != nil {
-		// The certificate of the node CA as the nodes build it, but its
-		// signature: a trusted root is known by its name and key only.
-		_, signer, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			return nil, false, err
-		}
-		if clients, err = newRoot(pub, signer, nodeCAName); err != nil {
-			return nil, false, err
-		}
-		protected = true
-	}
-	return clients.ServerConfig(cert, AnyNode), protected, nil
+	return clients.ServerConfig(cert, AnyNode), nil
 }
 
 // IsWitnessKey reports whether s has the format of a witness key.
@@ -275,6 +298,30 @@ func newRoot(pub ed25519.PublicKey, signer ed25519.PrivateKey, name string) (*CA
 	return &CA{cert: cert, pool: pool}, nil
 }
 
+// Trust is an authority that only verifies: it accepts the certificates of
+// each of cas. While the cluster key changes, both keys are valid.
+func Trust(cas ...*CA) *CA {
+	t := &CA{cert: cas[0].cert, pool: x509.NewCertPool()}
+	for _, ca := range cas {
+		t.pool.AddCert(ca.cert)
+	}
+	return t
+}
+
+// Accepts reports whether the client certificate of r is still accepted. The
+// handshake checked it, but a connection stays open after the key it was made
+// with is no longer valid.
+func (ca *CA) Accepts(r *http.Request, allow Allow) bool {
+	return r.TLS != nil && len(r.TLS.PeerCertificates) > 0 && ca.check(r.TLS.PeerCertificates[0], allow) == nil
+}
+
+// Switching is the TLS configuration of a server whose keys can change while it
+// runs: current gives the one of each new connection.
+func Switching(current func() *tls.Config) *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13,
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { return current(), nil }}
+}
+
 // Issue returns a fresh certificate (common name: the identity), valid for
 // both server and client authentication. It lives in memory only.
 func (ca *CA) Issue(name string) (tls.Certificate, error) {
@@ -329,6 +376,10 @@ func (ca *CA) verify(rawCerts [][]byte, allow Allow) error {
 	if err != nil {
 		return &MismatchError{err}
 	}
+	return ca.check(cert, allow)
+}
+
+func (ca *CA) check(cert *x509.Certificate, allow Allow) error {
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: ca.pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
 		return &MismatchError{err}
 	}

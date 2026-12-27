@@ -207,4 +207,9 @@ export const logsPages: Record<string, string> = {
   "Cluster quitté": "Cluster left",
   "Configuration du cluster modifiée": "Cluster configuration changed",
   "Code d'adhésion affiché": "Join code shown",
+  "Changement de la clé du cluster demandé": "Change of the cluster key requested",
+  "Changement de la clé du cluster demandé sans un des membres": "Change of the cluster key requested without one of the members",
+  "Clé du cluster changée": "Cluster key changed",
+  "Changement de la clé du cluster annulé": "Change of the cluster key cancelled",
+  "Nouvelle clé du cluster abandonnée": "New cluster key dropped",
 }
