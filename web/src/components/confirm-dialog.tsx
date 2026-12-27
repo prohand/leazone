@@ -23,6 +23,7 @@ export function ConfirmDialog({
   description,
   confirmLabel = t("Confirmer"),
   destructive = false,
+  disabled = false,
   onConfirm,
 }: {
   open: boolean
@@ -31,6 +32,8 @@ export function ConfirmDialog({
   description?: React.ReactNode
   confirmLabel?: string
   destructive?: boolean
+  /** The dialog asks for a choice that is not made yet. */
+  disabled?: boolean
   onConfirm: () => unknown
 }) {
   const [busy, setBusy] = React.useState(false)
@@ -54,7 +57,7 @@ export function ConfirmDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>{t("Annuler")}</AlertDialogCancel>
-          <Button variant={destructive ? "destructive" : "default"} onClick={run} disabled={busy}>
+          <Button variant={destructive ? "destructive" : "default"} onClick={run} disabled={busy || disabled}>
             {busy && <Loader2 className="animate-spin" />}
             {confirmLabel}
           </Button>

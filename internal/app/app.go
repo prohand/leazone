@@ -409,6 +409,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 				n.audit.Record(ctx, audit.Entry{Actor: "cluster", Action: action, Target: target, Details: details})
 				n.notify.ClusterEvent(ctx, action, details) // role changes
 			}}
+		if !n.sys.KeyFixed() {
+			deps.SaveKeys = n.sys.SaveKeys
+		}
 		if p, ok := dhcpEngine.Pinger.(*dhcpsrv.ICMPPinger); ok && p != nil {
 			deps.Pinger = p
 		}

@@ -16,6 +16,7 @@ const NOT_SHOWN: { file: string; funcs?: string[]; why: string }[] = [
   { file: "control/", why: "command line" },
   { file: "backup/backup.go", funcs: ["Summary"], why: "command line (the page has its own texts)" },
   { file: "witness/witness.go", funcs: ["ResolveKey"], why: "start of the witness" },
+  { file: "witness/keys.go", funcs: ["loadKeys"], why: "start of the witness" },
   { file: "blocking/safesearch.go", why: "names of domains" },
   { file: "dnssrv/validate.go", why: "answers to DNS clients and logs" },
   { file: "dnssrv/iterative.go", why: "answers to DNS clients and logs" },

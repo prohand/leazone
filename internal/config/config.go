@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -65,6 +66,10 @@ type Config struct {
 	// Secrets (never stored in the YAML file).
 	AdminPassword string `yaml:"-"`
 	ClusterKey    string `yaml:"-"`
+	// KeyChange is the change of the cluster key in progress (nil: none), and
+	// KeyChangedAt when the last one ended (zero: never).
+	KeyChange    *KeyChange `yaml:"-"`
+	KeyChangedAt time.Time  `yaml:"-"`
 	// WitnessKey is the only secret of the witness (leazone cluster
 	// witness-key prints it on a node). The nodes derive it themselves.
 	WitnessKey string `yaml:"-"`
@@ -84,6 +89,20 @@ type Config struct {
 	// dyn holds the public URL and proxies in effect: they can change
 	// while the node runs (web interface).
 	dyn atomic.Pointer[dynamic]
+}
+
+// KeyChange is a change of the cluster key that is not over: this node accepts
+// two keys, the one it shows (Config.ClusterKey) and Other.
+type KeyChange struct {
+	Other string `json:"other"`
+	// Phase: proto.KeyPrepared (Other is the new key) or proto.KeySwitched
+	// (Other is the old one).
+	Phase     string    `json:"phase"`
+	StartedAt time.Time `json:"startedAt"`
+	// The members that are left out: they will have to be installed again with
+	// the new key.
+	WithoutPeer    bool `json:"withoutPeer,omitempty"`
+	WithoutWitness bool `json:"withoutWitness,omitempty"`
 }
 
 type dynamic struct {

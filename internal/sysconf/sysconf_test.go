@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/netif"
@@ -259,5 +261,51 @@ func TestClusterOnWebPort(t *testing.T) {
 	in.Address = "192.168.2.2"
 	if err := m.UpdateCluster(ctx, in); !errors.As(err, &ve) || ve["address"] == "" {
 		t.Fatalf("cluster moved to the address of the web interface: %v", err)
+	}
+}
+
+// The cluster key and its change in progress are kept sealed, are in effect
+// again after a restart, and survive a change of the other settings.
+func TestSaveKeys(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t, nil, "192.168.1.2/24")
+	in := ClusterRequest{Address: "192.168.1.2", Peer: "192.168.1.3"}
+	if err := m.SaveKeys(ctx, "new cluster key 0123456789", nil, time.Time{}); err == nil {
+		t.Fatal("saved without a cluster")
+	}
+	if _, err := m.CreateCluster(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	key, other, at := "new cluster key 0123456789", "old cluster key 0123456789", time.Unix(1700000000, 0).UTC()
+	if err := m.SaveKeys(ctx, key, &config.KeyChange{Other: other, Phase: "switched", StartedAt: at, WithoutPeer: true}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UpdateCluster(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := m.DB.Meta(ctx, nodeMeta)
+	if err != nil || strings.Contains(raw, "cluster key 0123") {
+		t.Fatalf("keys in clear: %s %v", raw, err)
+	}
+	if err := m.ApplyNode(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := m.Cfg; c.ClusterKey != key || !c.KeyChangedAt.Equal(at) || c.KeyChange == nil || c.KeyChange.Other != other ||
+		c.KeyChange.Phase != "switched" || !c.KeyChange.WithoutPeer || !c.KeyChange.StartedAt.Equal(at) {
+		t.Fatalf("%q %+v", c.ClusterKey, c.KeyChange)
+	}
+	// The codes for a new member carry the key this node shows.
+	cred, err := m.Credentials(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := decodeJoinCode(cred.JoinCode); err != nil || p.Key != key {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if err := m.SaveKeys(ctx, key, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := m.Node(ctx); err != nil || n.Cluster.KeyChange != nil {
+		t.Fatalf("%+v %v", n.Cluster, err)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/logging"
@@ -72,6 +73,10 @@ type Cluster struct {
 	PreferredRole string `json:"preferredRole"`
 	// Key is the cluster key, sealed with the local master key.
 	Key string `json:"key"`
+	// KeyChange is the change of the key in progress (its key is sealed too),
+	// KeyChangedAt when the last one ended.
+	KeyChange    *config.KeyChange `json:"keyChange,omitempty"`
+	KeyChangedAt time.Time         `json:"keyChangedAt,omitzero"`
 }
 
 // Manager reads, checks and applies the settings.
@@ -289,7 +294,16 @@ func (m *Manager) ApplyNode(ctx context.Context) error {
 	if port == 0 {
 		port = DefaultClusterPort
 	}
-	cfg.ClusterKey = string(key)
+	cfg.ClusterKey, cfg.KeyChangedAt = string(key), c.KeyChangedAt
+	if c.KeyChange != nil {
+		other, err := m.Master.Open(c.KeyChange.Other, "cluster-key")
+		if err != nil {
+			return fmt.Errorf("clé de cluster illisible (clé maître changée ?) : %w", err)
+		}
+		change := *c.KeyChange
+		change.Other = string(other)
+		cfg.KeyChange = &change
+	}
 	cfg.ClusterListen = net.JoinHostPort(c.Address, strconv.Itoa(port))
 	cfg.ClusterAddr = "https://" + cfg.ClusterListen
 	cfg.Peers = []string{"https://" + net.JoinHostPort(c.Peer, strconv.Itoa(port))}

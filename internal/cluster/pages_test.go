@@ -175,7 +175,7 @@ func TestWitnessAnswerBounded(t *testing.T) {
 	if r, err := n.witnessCall(context.Background(), "renew", req); err != nil || len(r.Reason) > 1000 {
 		t.Fatalf("reason of %d bytes, %v", len(r.Reason), err)
 	}
-	if tr := func() *http.Transport { m := idleNode(t, nil); return m.wclient.Transport.(*http.Transport) }(); !tr.DisableCompression {
+	if tr := func() *http.Transport { m := idleNode(t, nil); return m.keys.Load().witness }(); !tr.DisableCompression {
 		t.Fatal("compressed answers of the witness accepted")
 	}
 	// An epoch that no election can follow is not taken.

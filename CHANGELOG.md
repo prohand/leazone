@@ -1,5 +1,23 @@
 # Changements
 
+## 1.11.0
+
+La clé du cluster se change depuis l'interface. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image
+du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire. Pour changer la clé, le témoin doit lui aussi être en 1.11.0.
+
+### Ce qui change pour vous
+
+- **Clé du cluster** : *Cluster > Clé du cluster > Changer la clé* crée une nouvelle clé et l'envoie à l'autre nœud et au témoin,
+  sans couper le DNS, le DHCP ni le rôle de primaire. L'ancienne clé et l'ancien code d'adhésion ne marchent plus à la fin.
+- Si un nœud ou le témoin est perdu, le changement peut se faire sans lui. Il devra ensuite recevoir la nouvelle clé (README,
+  « Changer la clé du cluster »).
+- Après un changement, la page Cluster rappelle de mettre la nouvelle clé dans le fichier du témoin.
+- **Audit** : le changement de clé, sa fin et son annulation y sont écrits.
+
 ## 1.10.0
 
 Version de sécurité et d'améliorations. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**

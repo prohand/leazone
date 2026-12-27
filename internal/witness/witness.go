@@ -7,6 +7,7 @@ package witness
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,8 +17,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prohand/leazone/internal/cluster/pki"
@@ -53,8 +56,9 @@ type Witness struct {
 	path string
 	log  *slog.Logger
 	now  func() time.Time // monotonic clock in production
-	// protected: only the nodes are served (see pki.WitnessServer).
-	protected bool
+	// keys are the ones in use, read without mu. nil: tests without Server.
+	keys   atomic.Pointer[keyring]
+	fileID string // pki.WitnessCluster of the key of the file
 
 	cluster string // written in the state file at each change (see bind)
 
@@ -93,14 +97,16 @@ func New(dataDir string, log *slog.Logger) (*Witness, error) {
 // one for ever. The file itself only changes with the first request granted,
 // from a node that has the key: a wrong key given for a while loses nothing.
 func (w *Witness) bind(witnessKey string) error {
-	id, err := pki.WitnessCluster(witnessKey)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	k, err := w.loadKeys(witnessKey)
 	if err != nil {
 		return err
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.cluster = id
-	if w.st.Cluster != "" && w.st.Cluster != id {
+	w.keys.Store(k)
+	w.cluster = k.id
+	// The same cluster under a key that was replaced: its state counts.
+	if w.st.Cluster != "" && w.st.Cluster != k.id && !slices.Contains(k.Replaced, w.st.Cluster) {
 		w.log.Warn("the witness key is the one of another cluster: starting with an empty state", "epoch", w.st.Epoch, "primary", w.st.PrimaryName)
 		w.st = persisted{}
 	}
@@ -123,7 +129,12 @@ func (w *Witness) commit(st persisted, now time.Time, leaseMs int64) error {
 
 func (w *Witness) save(st persisted) error {
 	b, _ := json.Marshal(st)
-	tmp := w.path + ".tmp"
+	return writeFile(w.path, b)
+}
+
+// writeFile replaces a file at once, readable by its owner only.
+func writeFile(path string, b []byte) error {
+	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -137,7 +148,17 @@ func (w *Witness) save(st persisted) error {
 		return err
 	}
 	f.Close()
-	return os.Rename(tmp, w.path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	// The name too must survive a power cut: the nodes count on what the
+	// witness confirmed.
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 func leaseOf(ms int64) time.Duration {
@@ -152,9 +173,13 @@ func leaseOf(ms int64) time.Duration {
 }
 
 func (w *Witness) resp(granted bool, reason string) proto.LeaseResponse {
-	return proto.LeaseResponse{Granted: granted, Epoch: w.st.Epoch, PrimaryID: w.st.PrimaryID, PrimaryName: w.st.PrimaryName,
+	r := proto.LeaseResponse{Granted: granted, Epoch: w.st.Epoch, PrimaryID: w.st.PrimaryID, PrimaryName: w.st.PrimaryName,
 		Committed: w.st.Committed, CommittedEpoch: w.st.CommittedEpoch, Reason: reason,
-		Protected: w.protected, Version: version.Version}
+		Version: version.Version}
+	if k := w.keys.Load(); k != nil {
+		r.Protected, r.Key, r.NextKey, r.KeyFileOld = k.protected, k.id, k.nextID, k.id != w.fileID
+	}
+	return r
 }
 
 // raise records (lastEpoch, seq) as committed when it is further than the
@@ -315,11 +340,24 @@ func (w *Witness) Handler() http.Handler {
 	post("/witness/v1/renew", w.Renew)
 	post("/witness/v1/acquire", w.Acquire)
 	post("/witness/v1/transfer", w.Transfer)
+	mux.HandleFunc("POST /witness/v1/key", func(rw http.ResponseWriter, r *http.Request) {
+		var req proto.KeyRequest
+		if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 1<<16)).Decode(&req); err != nil {
+			http.Error(rw, "bad request", http.StatusBadRequest)
+			return
+		}
+		if id, ok := pki.PeerNodeID(r); !ok || req.NodeID == "" || id != req.NodeID {
+			http.Error(rw, "le nœud indiqué n'est pas celui du certificat client", http.StatusForbidden)
+			return
+		}
+		rw.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(rw).Encode(w.ChangeKey(req))
+	})
 	mux.HandleFunc("GET /witness/v1/state", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(rw).Encode(w.State())
 	})
-	return mux
+	return w.current(mux)
 }
 
 // ResolveKey picks the witness key from the configuration: the witness key
@@ -352,16 +390,12 @@ func ResolveKey(witnessKey, clusterKey string) (key string, legacy bool, err err
 // Server is the HTTPS server of the witness (mutual TLS, see
 // pki.WitnessServer), to serve with ServeTLS(ln, "", "").
 func (w *Witness) Server(witnessKey string) (*http.Server, error) {
-	cfg, protected, err := pki.WitnessServer(witnessKey)
-	if err != nil {
-		return nil, err
-	}
 	if err := w.bind(witnessKey); err != nil {
 		return nil, err
 	}
-	w.protected = protected
-	srv := &http.Server{Handler: w.Handler(), TLSConfig: cfg, ReadHeaderTimeout: 5 * time.Second}
-	if protected {
+	srv := &http.Server{Handler: w.Handler(), TLSConfig: pki.Switching(func() *tls.Config { return w.keys.Load().tls }),
+		ReadHeaderTimeout: 5 * time.Second}
+	if w.keys.Load().protected {
 		srv.ErrorLog = stdlog.New(&refusals{log: w.log}, "", 0)
 	} else {
 		srv.ErrorLog = slog.NewLogLogger(w.log.Handler(), slog.LevelDebug)
@@ -407,7 +441,11 @@ func Run(ctx context.Context, listen, dataDir, witnessKey string, log *slog.Logg
 	if err != nil {
 		return err
 	}
-	if !w.protected {
+	if k := w.keys.Load(); k.id != w.fileID {
+		log.Warn("La clé du cluster a été changée : ce témoin utilise la nouvelle, reçue des nœuds. Mettez-la aussi dans son fichier " +
+			"(page Cluster, bouton « Code d'adhésion et clé du témoin ») : sans elle, il ne marchera plus si son volume est effacé.")
+	}
+	if !w.keys.Load().protected {
 		log.Warn("SÉCURITÉ : cette clé témoin a l'ancien format. Quelqu'un qui en a une copie peut bloquer le rôle de primaire. " +
 			"Quand les deux nœuds sont à jour, remplacez-la par celle de la page Cluster (bouton « Code d'adhésion et clé du témoin ») ou de " +
 			"« leazone cluster witness-key », puis recréez le conteneur du témoin (voir le README).")

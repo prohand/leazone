@@ -6333,6 +6333,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the cluster key (admin, step-up, on the primary)
+         * @description Creates a new key and gives it to the other node and to the witness. The answer comes at once: `key` in the state of the cluster tells how far the change is. Refused (409) when a member cannot take part, unless it is left out: it must then be installed again with the new key (GET /cluster/credentials). While a change is in progress, goes on without that member.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Leave out the other node, which must not answer any more
+                         * @default false
+                         */
+                        withoutPeer?: boolean;
+                        /**
+                         * @description Leave out the witness. Not together with withoutPeer
+                         * @default false
+                         */
+                        withoutWitness?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Started */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClusterView"];
+                    };
+                };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        /** Cancel the change of the cluster key while the new one is not in use yet (admin, step-up, on the primary) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cancelled */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClusterView"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/conflicts": {
         parameters: {
             query?: never;
@@ -10147,6 +10225,29 @@ export interface components {
                 heldHere?: boolean;
                 error?: string;
             } | null;
+            /** @description The cluster key of this node (never the key itself). Absent on a single node */
+            key?: {
+                /** @description Set by the environment: cannot be changed here */
+                fixed?: boolean;
+                /**
+                 * @description Change in progress: prepared (can be cancelled), then switched. Both keys are accepted until the end
+                 * @enum {string}
+                 */
+                phase?: "" | "prepared" | "switched";
+                /** Format: date-time */
+                startedAt?: string | null;
+                withoutPeer?: boolean;
+                withoutWitness?: boolean;
+                /** @description What holds the change back, empty when nothing does */
+                waiting?: string;
+                /**
+                 * Format: date-time
+                 * @description End of the last change
+                 */
+                changedAt?: string | null;
+                /** @description The witness uses the new key, but the file it was installed with still has the old one (known by the primary only) */
+                witnessFileOld?: boolean;
+            };
         };
         Conflict: {
             id?: string;

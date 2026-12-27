@@ -39,6 +39,56 @@ type NodeStatus struct {
 	// UpNs: time since StartedAt when this was written, from a clock that never
 	// goes back: the order of the messages of a node. 0 before 1.9.4.
 	UpNs int64 `json:"upNs,omitempty"`
+	// Key tells which cluster key the node uses. nil before 1.11.0: such a
+	// node cannot take part in a change of the key.
+	Key *KeyStatus `json:"key,omitempty"`
+}
+
+// Phases of a change of the cluster key on a node. In both, the node accepts
+// the two keys. A node goes to the next phase only when every other member is
+// known to be in the previous one, so two members always have a key in common.
+const (
+	KeyPrepared = "prepared" // shows the old key, has the new one
+	KeySwitched = "switched" // shows the new key, still accepts the old one
+)
+
+// KeyStatus is the cluster key of a node, by the ID of the keys (pki.Keys.ID).
+type KeyStatus struct {
+	Active string `json:"active"`          // the one it shows
+	Other  string `json:"other,omitempty"` // accepted too, while the key changes
+	Phase  string `json:"phase,omitempty"` // "", KeyPrepared or KeySwitched
+	// Fixed: the key is given by the environment, the node cannot change it.
+	Fixed bool `json:"fixed,omitempty"`
+}
+
+// Steps of a change of the cluster key, asked by the primary to the other node
+// and to the witness (which only knows prepare, commit and abort). Each can be
+// asked again.
+const (
+	KeyOpPrepare = "prepare" // accept Key too
+	KeyOpSwitch  = "switch"  // show it
+	KeyOpCommit  = "commit"  // accept no other
+	KeyOpAbort   = "abort"   // forget it, keep the one in use
+)
+
+// KeyRequest is a step of a change of the cluster key.
+type KeyRequest struct {
+	NodeID string `json:"nodeId"`
+	Epoch  uint64 `json:"epoch"`
+	Op     string `json:"op"`
+	// Key is the new key (abort: ""). A node gets the cluster key, the witness
+	// only its own (pki.Keys.WitnessInstallKey).
+	Key string `json:"key,omitempty"`
+	// Keep is the ID of the key that stays (abort).
+	Keep string `json:"keep,omitempty"`
+	// WithoutWitness: the witness does not take part (see config.KeyChange).
+	WithoutWitness bool `json:"withoutWitness,omitempty"`
+}
+
+// KeyAnswer is the answer to a KeyRequest.
+type KeyAnswer struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
 }
 
 // LeaseRequest asks the witness to renew or acquire the primary lease.
@@ -91,6 +141,12 @@ type LeaseResponse struct {
 	// (see pki.WitnessServer). Version is "" up to 1.8.0.
 	Protected bool   `json:"protected,omitempty"`
 	Version   string `json:"version,omitempty"`
+	// Key and NextKey name the key of the witness and the one it is asked to
+	// take (pki.WitnessCluster). "" before 1.11.0.
+	Key     string `json:"key,omitempty"`
+	NextKey string `json:"nextKey,omitempty"`
+	// KeyFileOld: the file of the witness still has a key that was replaced.
+	KeyFileOld bool `json:"keyFileOld,omitempty"`
 }
 
 // WitnessState is the public state of the witness.

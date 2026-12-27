@@ -192,6 +192,11 @@ export const actionLabel: Record<string, string> = {
   "cluster.leave": "Cluster quitté",
   "cluster.setup.update": "Configuration du cluster modifiée",
   "cluster.credentials.show": "Code d'adhésion affiché",
+  "cluster.key.change": t("Changement de la clé du cluster demandé"),
+  "cluster.key.change_without": t("Changement de la clé du cluster demandé sans un des membres"),
+  "cluster.key.changed": t("Clé du cluster changée"),
+  "cluster.key.cancel": t("Changement de la clé du cluster annulé"),
+  "cluster.key.dropped": t("Nouvelle clé du cluster abandonnée"),
 }
 
 export function AuditTab() {

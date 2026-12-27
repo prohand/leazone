@@ -53,6 +53,42 @@ export const clusterPages: Record<string, string> = {
   "Aucune de ces modifications perdues ne sera appliquée. Elles restent visibles dans la liste comme « ignorées ».":
     "None of these lost changes will be applied. They stay in the list as \"dismissed\".",
 
+  // key
+  "Changement de la clé lancé.": "Change of the key started.",
+  "Changement de la clé annulé : l'ancienne clé reste en service.": "Change of the key cancelled: the old key stays in use.",
+  "Clé du cluster": "Cluster key",
+  "Réglée par l'environnement (LEAZONE_CLUSTER_KEY_FILE) : elle se change à la main, voir le README.":
+    "Set by the environment (LEAZONE_CLUSTER_KEY_FILE): it is changed by hand, see the README.",
+  "Elle prouve aux nœuds et au témoin qu'ils font partie du même cluster. Changez-la si quelqu'un a pu la voir, ou si une des machines est perdue ou volée.":
+    "It proves to the nodes and the witness that they belong to the same cluster. Change it if someone may have seen it, or if one of the machines is lost or stolen.",
+  "Étape 1 sur 2 : envoi de la nouvelle clé": "Step 1 of 2: sending the new key",
+  "Étape 2 sur 2 : la nouvelle clé remplace l'ancienne": "Step 2 of 2: the new key replaces the old one",
+  "Commencé le {d}. Tant que ce n'est pas fini, l'ancienne clé marche encore.": "Started on {d}. Until it is over, the old key still works.",
+  "Sans l'autre nœud : il faudra le réinstaller.": "Without the other node: it will have to be installed again.",
+  "Sans le témoin : il faudra lui donner la nouvelle clé à la main.": "Without the witness: it will have to be given the new key by hand.",
+  "En attente : {m}": "Waiting: {m}",
+  "Changée le {d}.": "Changed on {d}.",
+  "Jamais changée depuis la création du cluster.": "Never changed since the cluster was created.",
+  "À faire : mettre la nouvelle clé dans le fichier du témoin.": "To do: put the new key in the file of the witness.",
+  "Le témoin a bien reçu la nouvelle clé et l'utilise. Mais son fichier contient encore l'ancienne : si ses données sont effacées, il ne marchera plus. Refaites sur sa machine les commandes affichées par « Code d'adhésion et clé du témoin ».":
+    "The witness received the new key and uses it. But its file still has the old one: if its data is erased, it will stop working. On its machine, run again the commands shown by \"Join code and witness key\".",
+  "À faire sur le nœud primaire.": "To do on the primary node.",
+  "Changer la clé": "Change the key",
+  "Continuer sans…": "Go on without…",
+  "Annuler le changement": "Cancel the change",
+  "Continuer sans un des membres ?": "Go on without one of the members?",
+  "Changer la clé du cluster ?": "Change the cluster key?",
+  "Leazone crée une nouvelle clé et l'envoie lui-même à l'autre nœud et au témoin. DNS, DHCP et rôle de primaire ne sont pas coupés. L'ancienne clé est refusée à la fin, et l'ancien code d'adhésion ne marche plus.":
+    "Leazone creates a new key and sends it to the other node and to the witness by itself. DNS, DHCP and the primary role are not interrupted. The old key is refused at the end, and the old join code no longer works.",
+  "Sans l'autre nœud (perdu ou volé)": "Without the other node (lost or stolen)",
+  "Il ne reçoit pas la nouvelle clé et ne pourra plus revenir dans le cluster. Pour le remplacer, installez un serveur vide avec le nouveau code d'adhésion.":
+    "It does not receive the new key and cannot come back into the cluster. To replace it, install an empty server with the new join code.",
+  "Sans le témoin (perdu, ou trop ancien)": "Without the witness (lost, or too old)",
+  "Jusqu'à ce que vous lui donniez la nouvelle clé à la main, il n'y a plus d'arbitre : si un nœud tombe, l'autre ne peut pas être primaire.":
+    "Until you give it the new key by hand, there is no tie-breaker: if a node goes down, the other one cannot be primary.",
+  "Annuler le changement de clé ?": "Cancel the change of the key?",
+  "L'ancienne clé reste en service et la nouvelle est oubliée partout.": "The old key stays in use and the new one is forgotten everywhere.",
+
   // page and actions
   "Resynchro demandée aux nœuds secondaires.": "Resync requested from the secondary nodes.",
   "Resynchro lancée : ce nœud recopie la configuration du primaire.": "Resync started: this node copies the configuration of the primary again.",
