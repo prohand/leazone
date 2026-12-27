@@ -10,6 +10,7 @@ import { BulkDeleteButton } from "@/components/bulk-delete"
 import { ActionsHeader, DataTable, SortHeader, type ColumnDef, type SortingFn } from "@/components/data-table"
 import { EmptyState } from "@/components/empty-state"
 import { BlockSpinner } from "@/components/spinner"
+import { RecordTypeBadge } from "@/components/record-type-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -117,9 +118,7 @@ export default function ZoneDetailPage() {
         accessorKey: "type",
         header: ({ column }) => <SortHeader column={column} title="Type" />,
         cell: ({ row }) => (
-          <Badge variant="outline" className="font-mono">
-            {row.original.type}
-          </Badge>
+          <RecordTypeBadge type={row.original.type} />
         ),
       },
       {

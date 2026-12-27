@@ -768,6 +768,8 @@ latence de chaque redirecteur, remplissage de chaque étendue DHCP, état de la 
 baux servis par chaque nœud). Ce sont les chiffres **du nœud affiché**. Les chiffres sur 24 h survivent à un
 redémarrage.
 
+La ligne du haut dit si tout fonctionne : DNS, redirecteurs, DHCP, cluster et certificat, avec un lien vers la page à ouvrir.
+
 ### Statistiques (page *Statistiques*)
 
 L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou par jour pour 30 et 90 jours) :

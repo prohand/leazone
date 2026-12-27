@@ -8,7 +8,7 @@ import { leases6Query, qk, scopes6Query } from "@/api/queries"
 import type { Lease6 } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
-import { LeaseStateBadge } from "@/components/dhcp"
+import { LeaseStateBadge, LeaseTimeBar } from "@/components/dhcp"
 import { PageHeader } from "@/components/page-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -169,6 +169,7 @@ export function Leases6Page() {
             title={t("Début : {s}\nFin : {e}", { s: formatDateTime(row.original.starts), e: formatDateTime(row.original.ends) })}
           >
             {formatRelativeShort(row.original.ends)}
+            {row.original.state === "bound" && <LeaseTimeBar starts={row.original.starts} ends={row.original.ends} />}
           </span>
         ),
       },
@@ -247,7 +248,8 @@ export function Leases6Page() {
           searchPlaceholder={t("IP, DUID, MAC, nom…")}
           initialSorting={[{ id: "ip", desc: false }]}
           empty={scopes.data && scopeItems.length === 0 ? t("Aucune étendue IPv6 : créez-en une dans DHCP > Étendues.") : t("Aucun bail pour ces filtres.")}
-          toolbar={
+          activeFilters={[scope, showOld].filter(Boolean).length}
+          filters={
             <>
               <Select value={scope || "all"} onValueChange={(v) => setParam("scope", v === "all" ? undefined : v)}>
                 <SelectTrigger className="w-48" aria-label={t("Filtrer par étendue")}>

@@ -4,6 +4,7 @@ import { Info, Loader2, Lock, Search } from "lucide-react"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { AuditEntry } from "@/api/types"
+import { Filters } from "@/components/filters"
 import { EmptyState } from "@/components/empty-state"
 import { TableError } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
@@ -254,8 +255,8 @@ export function AuditTab() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-        <div className="relative sm:max-w-xs sm:flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={q}
@@ -266,49 +267,51 @@ export function AuditTab() {
             data-table-search=""
           />
         </div>
-        <Select value={action} onValueChange={setAction}>
-          <SelectTrigger className="w-full sm:w-auto sm:min-w-56" aria-label={t("Filtrer par action")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="max-h-80">
-            {actionFilters.map((f) => (
-              <SelectItem key={f.value} value={f.value}>
-                {f.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={result} onValueChange={setResult}>
-          <SelectTrigger className="w-full sm:w-auto" aria-label={t("Filtrer par résultat")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("Tous les résultats")}</SelectItem>
-            <SelectItem value="success">{t("Succès")}</SelectItem>
-            <SelectItem value="failure">{t("Échec")}</SelectItem>
-          </SelectContent>
-        </Select>
-        {nodes.length > 1 && (
-          <Select value={node} onValueChange={setNode}>
-            <SelectTrigger className="w-full sm:w-auto" aria-label={t("Filtrer par nœud")}>
+        <Filters active={[action !== "all", result !== "all", node !== "all", from, to].filter(Boolean).length}>
+          <Select value={action} onValueChange={setAction}>
+            <SelectTrigger className="w-full sm:w-auto sm:min-w-56" aria-label={t("Filtrer par action")}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("Tous les nœuds")}</SelectItem>
-              {nodes.map((n) => (
-                <SelectItem key={n.id} value={n.id ?? ""}>
-                  {n.name || n.id}
+            <SelectContent className="max-h-80">
+              {actionFilters.map((f) => (
+                <SelectItem key={f.value} value={f.value}>
+                  {f.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-        )}
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <label htmlFor="audit-from">{t("Du")}</label>
-          <Input id="audit-from" type="date" className="w-auto" max={to || undefined} value={from} onChange={(e) => setFrom(e.target.value)} />
-          <label htmlFor="audit-to">{t("au")}</label>
-          <Input id="audit-to" type="date" className="w-auto" min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />
-        </div>
+          <Select value={result} onValueChange={setResult}>
+            <SelectTrigger className="w-full sm:w-auto" aria-label={t("Filtrer par résultat")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("Tous les résultats")}</SelectItem>
+              <SelectItem value="success">{t("Succès")}</SelectItem>
+              <SelectItem value="failure">{t("Échec")}</SelectItem>
+            </SelectContent>
+          </Select>
+          {nodes.length > 1 && (
+            <Select value={node} onValueChange={setNode}>
+              <SelectTrigger className="w-full sm:w-auto" aria-label={t("Filtrer par nœud")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("Tous les nœuds")}</SelectItem>
+                {nodes.map((n) => (
+                  <SelectItem key={n.id} value={n.id ?? ""}>
+                    {n.name || n.id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <div className="col-span-2 grid grid-cols-[auto_1fr] items-center gap-2 text-sm text-muted-foreground sm:flex">
+            <label htmlFor="audit-from">{t("Du")}</label>
+            <Input id="audit-from" type="date" className="sm:w-auto" max={to || undefined} value={from} onChange={(e) => setFrom(e.target.value)} />
+            <label htmlFor="audit-to">{t("au")}</label>
+            <Input id="audit-to" type="date" className="sm:w-auto" min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />
+          </div>
+        </Filters>
       </div>
 
       <div className="rounded-lg border">

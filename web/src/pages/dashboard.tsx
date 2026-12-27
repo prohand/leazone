@@ -20,11 +20,12 @@ import {
 import { meQuery } from "@/api/queries"
 import type { Dashboard, DashboardBlocking, DashboardForwarder, DashboardHa, DashboardScope, DnsListener, TopCount } from "@/api/types"
 import { ClusterRoleBadge } from "@/components/cluster"
-import { UsageBar, usageTone, usageToneClass } from "@/components/dhcp"
+import { UsageBar, usageToneClass } from "@/components/dhcp"
 import { ForwarderHealth } from "@/components/forwarder-health"
 import { PageHeader } from "@/components/page-header"
 import { QueryChart } from "@/components/query-chart"
-import { StatusDot } from "@/components/status-dot"
+import { StatusDot, type DotTone } from "@/components/status-dot"
+import { Sparkline, type ChartColor } from "@/components/time-chart"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -34,6 +35,7 @@ import { useDismissed } from "@/hooks/use-dismissed"
 import { useDashboard } from "@/hooks/use-dashboard"
 import { useCurrentUser } from "@/hooks/use-session"
 import { humanDuration } from "@/lib/dns"
+import { healthItems, healthSummary, scopeTone } from "@/lib/health"
 import { fmtInt, formatRate, formatPct, hhmm } from "@/lib/logs"
 import { can } from "@/lib/permissions"
 import { clientPath } from "@/lib/clients"
@@ -53,6 +55,8 @@ export default function DashboardPage() {
   const blocking = d?.blocking ?? null
   // Polling failed while the stream is down: the figures shown are those of the last answer.
   const stale = dash.isError && !dash.live && !!d
+  // Last hour, one value per minute.
+  const series = d?.dns?.series
   const side = !!d?.ha || !!blocking
   const [layout, setLayout] = useDashboardLayout()
 
@@ -60,7 +64,7 @@ export default function DashboardPage() {
     kpis: (
       <>
         <div className={cn("grid grid-cols-2 gap-3 sm:gap-4", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
-          <Kpi title={t("Requêtes/s")} icon={Gauge} value={d ? formatRate(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} />
+          <Kpi title={t("Requêtes/s")} icon={Gauge} value={d ? formatRate(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} trend={series?.map((p) => p.queries ?? 0)} />
           <Kpi
             title={t("Requêtes 24 h")}
             icon={Activity}
@@ -68,16 +72,24 @@ export default function DashboardPage() {
             hint={queriesHint(d)}
             tone={(d?.dns?.failed24h ?? 0) > 0 ? "warning" : undefined}
           />
-          <Kpi title={t("Taux de cache")} icon={DatabaseZap} value={d ? formatPct(d.dns?.cacheHitRate) : undefined} hint={t("réponses depuis le cache (1 h)")} />
           <Kpi
-            title={t("Temps de réponse")}
+            title={t("Taux de cache")}
+            icon={DatabaseZap}
+            value={d ? formatPct(d.dns?.cacheHitRate) : undefined}
+            hint={t("sur une heure")}
+            color={3}
+            trend={series?.map((p) => (p.queries ? (100 * (p.cached ?? 0)) / p.queries : null))}
+          />
+          <Kpi
+            title={t("Latence")}
             icon={Hourglass}
+            color={4}
             value={d ? latency(d.dns?.latencyP50Ms) : undefined}
             hint={d?.dns?.latencyP95Ms ? t("médiane 24 h · 95 % sous {v}", { v: latency(d.dns.latencyP95Ms) }) : t("médiane sur 24 h")}
             to="/stats"
           />
           {blocking && (
-            <Kpi title={t("Bloquées 24 h")} icon={ShieldBan} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint={t("publicités et traqueurs")} to="/blocking" />
+            <Kpi title={t("Bloquées 24 h")} icon={ShieldBan} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint={t("publicités et traqueurs")} to="/blocking" color={2} trend={series?.map((p) => p.blocked ?? 0)} />
           )}
           <Kpi
             title={t("Baux actifs")}
@@ -206,6 +218,7 @@ export default function DashboardPage() {
         </Alert>
       )}
       <ListenerAlert listeners={d?.setup?.dnsListeners} />
+      <HealthLine d={d} stale={stale} />
       <GettingStarted dashboard={d} />
       <div className="space-y-6">
         {layout.order
@@ -221,14 +234,6 @@ export default function DashboardPage() {
       )}
     </>
   )
-}
-
-/** Tone of a scope: same rules as the DHCP pages (usageTone), the server's `alert` verdict winning. */
-function scopeTone(s: DashboardScope) {
-  const tone = usageTone(s.percent, s.alertThreshold || 80)
-  if (s.alert) return "alert"
-  if (s.alert === false && tone === "alert") return "warning"
-  return tone
 }
 
 /** t("Requêtes 24 h") hint: failures and NXDOMAIN share. */
@@ -268,6 +273,71 @@ function LiveIndicator({ live, hasData, error }: { live: boolean; hasData: boole
   )
 }
 
+const healthClass: Record<DotTone, string> = {
+  ok: "bg-success/15 text-success",
+  warning: "bg-warning/15 text-warning",
+  error: "bg-destructive/15 text-destructive",
+  off: "bg-muted text-muted-foreground",
+}
+
+/** One line at the top that says whether everything works and, if not, where to look. */
+function HealthLine({ d, stale }: { d?: Dashboard; stale: boolean }) {
+  const user = useCurrentUser()
+  if (!d) return <Skeleton className="mb-6 h-20 w-full rounded-xl" />
+  const items = healthItems(d)
+  // Server unreachable: the last answer says nothing of now, so nothing is green.
+  const sum = stale ? ({ tone: "off", title: t("Dernier état connu"), text: t("serveur injoignable") } as const) : healthSummary(items)
+  const Icon = sum.tone === "ok" ? CircleCheck : TriangleAlert
+  return (
+    <Card className="mb-6 gap-3 p-4 lg:flex-row lg:items-center" data-testid="health" data-tone={sum.tone}>
+      <div className="flex shrink-0 items-center gap-3 lg:pr-2" role="status">
+        <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-full", healthClass[sum.tone])}>
+          <Icon className="size-5" aria-hidden />
+        </span>
+        <div>
+          <div className="text-sm font-semibold">{sum.title}</div>
+          <div className="text-xs text-muted-foreground">{sum.text}</div>
+        </div>
+      </div>
+      <ul className="grid flex-1 grid-cols-2 gap-2 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
+        {items.map((i) => {
+          const body = (
+            <>
+              <StatusDot tone={stale ? "off" : i.tone} />
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{i.label}</span>
+                <span className="block truncate text-xs text-muted-foreground" title={i.value}>
+                  {i.value}
+                </span>
+              </span>
+            </>
+          )
+          const box = "flex h-full min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-sm"
+          return (
+            <li key={i.id} className="min-w-0" data-testid={`health-${i.id}`} data-tone={i.tone}>
+              {i.adminOnly && !can(user?.role, "admin") ? (
+                <div className={box}>{body}</div>
+              ) : (
+                <Link to={i.to} className={cn(box, "transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none")}>
+                  {body}
+                </Link>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </Card>
+  )
+}
+
+/** Literal class names (Tailwind only generates what it sees). */
+const kpiTint = {
+  1: "bg-series-1/10 text-series-1",
+  2: "bg-series-2/10 text-series-2",
+  3: "bg-series-3/10 text-series-3",
+  4: "bg-series-4/10 text-series-4",
+} satisfies Partial<Record<ChartColor, string>>
+
 function Kpi({
   title,
   icon: Icon,
@@ -275,6 +345,8 @@ function Kpi({
   hint,
   to,
   tone,
+  color = 1,
+  trend,
 }: {
   title: string
   icon: LucideIcon
@@ -282,14 +354,21 @@ function Kpi({
   hint: string
   to?: string
   tone?: "warning"
+  color?: keyof typeof kpiTint
+  /** Small curve under the figure (null: no value). */
+  trend?: (number | null)[]
 }) {
   const card = (
     <Card className={cn("h-full gap-2 py-4 sm:py-5", to && "transition-colors hover:bg-muted/40")}>
-      <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 sm:px-5">
-        <CardDescription className="text-sm font-medium">{title}</CardDescription>
-        <Icon className="size-4 text-muted-foreground" />
+      <CardHeader className="flex flex-row items-center justify-between gap-1.5 px-4">
+        <CardDescription className="truncate text-[13px] font-medium" title={title}>
+          {title}
+        </CardDescription>
+        <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-md", kpiTint[color])}>
+          <Icon className="size-3.5" aria-hidden />
+        </span>
       </CardHeader>
-      <CardContent className="px-4 sm:px-5">
+      <CardContent className="px-4">
         {value === undefined ? (
           <Skeleton className="h-9 w-20" />
         ) : (
@@ -298,6 +377,7 @@ function Kpi({
           </div>
         )}
         <p className={cn("mt-1 text-xs", tone === "warning" ? "text-warning" : "text-muted-foreground")}>{hint || " "}</p>
+        {trend && trend.filter((v) => v !== null).length > 1 && <Sparkline values={trend} color={color} className="mt-3" />}
       </CardContent>
     </Card>
   )
@@ -654,14 +734,16 @@ function GettingStarted({ dashboard }: { dashboard?: Dashboard }) {
     to: isAdmin ? to : undefined,
     note: !isAdmin && !done ? t("Administrateur") : undefined,
   })
+  const certificate = t("Importer un certificat")
   const steps: Step[] = [
     { label: t("Configurer le MFA"), done: !!me.data.totpEnabled || (me.data.passkeyCount ?? 0) > 0, to: "/account?tab=passkeys" },
-    adminStep(t("Importer un certificat"), !setup?.selfSignedCertificate, "/settings?tab=https"),
+    adminStep(certificate, !setup?.selfSignedCertificate, "/settings?tab=https"),
     adminStep(t("Activer le DNS sur une interface"), listening, "/interfaces"),
     adminStep(t("Ajouter un redirecteur (ex. : Quad9)"), forwarders, "/dns/forwarders?new=1"),
     adminStep(t("Créer une étendue DHCP"), scopes, "/dhcp/scopes?new=1"),
   ]
-  if (closed || steps.every((s) => s.done)) return null
+  // The certificate alone does not keep the card: the health line says it already.
+  if (closed || steps.every((s) => s.done || s.label === certificate)) return null
   const left = steps.filter((s) => !s.done).length
 
   return (

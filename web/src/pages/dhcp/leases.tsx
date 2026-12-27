@@ -8,7 +8,7 @@ import { leasesQuery, newDevicesQuery, qk, scopesQuery, type LeaseFilters } from
 import type { Lease, LeaseState } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DataTable, SortHeader, type ColumnDef } from "@/components/data-table"
-import { LeaseStateBadge } from "@/components/dhcp"
+import { LeaseStateBadge, LeaseTimeBar } from "@/components/dhcp"
 import { PageHeader } from "@/components/page-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -329,6 +329,7 @@ function Leases4Page() {
               title={t("Début : {s}\nFin : {e}", { s: formatDateTime(l.starts), e: formatDateTime(l.ends) })}
             >
               {formatRelativeShort(l.ends)}
+              {isLive(l) && <LeaseTimeBar starts={l.starts} ends={l.ends} />}
             </span>
           )
         },
@@ -476,7 +477,8 @@ function Leases4Page() {
           empty={
             scopes.data && scopeItems.length === 0 ? t("Aucune étendue : créez-en une pour distribuer des adresses.") : t("Aucun bail pour ces filtres.")
           }
-          toolbar={
+          activeFilters={[scope, vlan, state, showOld].filter(Boolean).length}
+          filters={
             <>
               <Select value={scope || "all"} onValueChange={(v) => setParam("scope", v === "all" ? undefined : v)}>
                 <SelectTrigger className="w-48" aria-label={t("Filtrer par étendue")}>

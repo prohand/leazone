@@ -1,8 +1,8 @@
 # Changements
 
-## 1.11.1
+## 1.12.0
 
-Version de corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+Interface plus lisible et corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
 
 ### À faire après la mise à jour
 
@@ -12,6 +12,14 @@ Version de corrections. La base ne change pas de version. **En HA, mettez à jou
 
 ### Ce qui change pour vous
 
+- **Tableau de bord** : une ligne en haut dit si tout fonctionne (DNS, redirecteurs, DHCP, cluster, certificat) et mène à la page
+  concernée. Les chiffres clés ont une petite courbe de la dernière heure. « Bien démarrer » disparaît quand il ne reste que le
+  certificat à importer.
+- **Couleurs** : boutons et menu actif en bleu, fond légèrement teinté, thème sombre bleuté.
+- **Menu** : plus serré sur un écran bas, *Paramètres* reste visible.
+- **Baux et appareils** : barre du temps restant (orange quand l'appareil n'a pas renouvelé à temps) et état plus visible.
+- **Zones** : une couleur par type d'enregistrement.
+- **Téléphone** : les filtres des baux, des appareils et des journaux sont derrière un bouton, qui dit combien sont actifs.
 - **Export d'une zone** : les noms créés par le DHCP n'y sont plus. Réimportés, ils devenaient des enregistrements manuels que le
   DHCP ne mettait plus à jour.
 - **Historique et audit** : les libellés qui manquaient sont là (DNS chiffré, adresses privées, DS publié).

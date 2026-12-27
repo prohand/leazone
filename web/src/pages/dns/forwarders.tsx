@@ -232,7 +232,7 @@ export default function ForwardersPage() {
   const testingId = test.isPending ? test.variables?.id : undefined
 
   const renderList = (items: Forwarder[], inCard = false) => (
-    <ul className={inCard ? "divide-y border-t" : "divide-y rounded-lg border"}>
+    <ul className={inCard ? "divide-y border-t" : "divide-y rounded-lg border bg-card"}>
       {items.map((f, i) => (
         <ForwarderRow
           key={f.id}
