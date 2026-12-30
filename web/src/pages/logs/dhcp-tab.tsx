@@ -1,18 +1,18 @@
 import { Link } from "react-router"
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import { api } from "@/api/client"
-import { logSettingsQuery, qk, scopesQuery } from "@/api/queries"
+import { logSettingsQuery, qk, scopes6Query, scopesQuery } from "@/api/queries"
 import type { DhcpLogEntry } from "@/api/types"
 import { Filters } from "@/components/filters"
 import { TableError } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { dhcpEventClass, dhcpEventLabel, dhcpEventShort, dhcpEvents, periodRange } from "@/lib/logs"
+import { dhcpEventClass, dhcpEventLabel, dhcpEventShort, dhcpEvents, leasesLink, periodRange, scopeOptions } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { t, tr } from "@/lib/i18n"
 import { serverText } from "@/lib/server-text"
-import { LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
+import { csvTime, ExportButton, LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
 
 const COLS = 8
 
@@ -28,22 +28,24 @@ export function DhcpTab() {
     to: period === "custom" ? to : "",
   }
   const scopes = useQuery({ ...scopesQuery, refetchInterval: false })
+  const scopes6 = useQuery({ ...scopes6Query, refetchInterval: false })
   const settings = useQuery(logSettingsQuery)
 
+  const read = (before: number | undefined, limit: number, signal?: AbortSignal) =>
+    api.get("/logs/dhcp", {
+      query: {
+        q: filters.q || undefined,
+        event: (filters.event || undefined) as DhcpLogEntry["event"],
+        scope: filters.scope || undefined,
+        ...periodRange(period, from, to),
+        before,
+        limit,
+      },
+      signal,
+    })
   const logs = useInfiniteQuery({
     queryKey: qk.dhcpLogs(filters),
-    queryFn: ({ pageParam, signal }) =>
-      api.get("/logs/dhcp", {
-        query: {
-          q: filters.q || undefined,
-          event: (filters.event || undefined) as DhcpLogEntry["event"],
-          scope: filters.scope || undefined,
-          ...periodRange(period, from, to),
-          before: pageParam,
-          limit: 100,
-        },
-        signal,
-      }),
+    queryFn: ({ pageParam, signal }) => read(pageParam, 100, signal),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     placeholderData: keepPreviousData,
@@ -76,10 +78,19 @@ export function DhcpTab() {
             label={t("Étendue")}
             allLabel={t("Toutes les étendues")}
             className="col-span-2"
-            options={(scopes.data?.items ?? []).map((s) => ({ value: s.id ?? "", label: s.name ?? s.id ?? "" }))}
+            options={scopeOptions(scopes.data?.items, scopes6.data?.items)}
           />
           <PeriodFilter params={params} setParam={setParam} className="col-span-2" />
         </Filters>
+        <div className="ml-auto">
+          <ExportButton
+            name="leazone-journal-dhcp"
+            header={[tr("Heure", "Time"), t("Événement"), "MAC", "IP", t("Nom"), t("Étendue"), t("Interface"), t("Relais"), t("Détail")]}
+            read={read}
+            row={(e) => [csvTime(e.time), e.event && (dhcpEventLabel[e.event] ?? e.event), e.mac, e.ip, e.hostname, e.scopeName || e.scopeId, e.interface, e.relay, serverText(e.detail)]}
+            disabled={rows.length === 0}
+          />
+        </div>
       </div>
 
       {settings.data && settings.data.dhcpEvents === false && (
@@ -126,7 +137,7 @@ export function DhcpTab() {
                 </TableCell>
               </TableRow>
             ) : (
-              rows.map((e) => <DhcpRow key={e.id} e={e} />)
+              rows.map((e) => <DhcpRow key={e.id} e={e} v6={!!scopes6.data?.items?.some((s) => s.id === e.scopeId)} />)
             )}
           </TableBody>
         </Table>
@@ -137,7 +148,7 @@ export function DhcpTab() {
   )
 }
 
-function DhcpRow({ e }: { e: DhcpLogEntry }) {
+function DhcpRow({ e, v6 }: { e: DhcpLogEntry; v6: boolean }) {
   return (
     <TableRow data-testid="dhcp-row">
       <TableCell label={tr("Heure", "Time")} className="text-xs">
@@ -157,7 +168,7 @@ function DhcpRow({ e }: { e: DhcpLogEntry }) {
       </TableCell>
       <TableCell label={t("Étendue")} data-empty={e.scopeId ? undefined : ""} className="whitespace-nowrap">
         {e.scopeId ? (
-          <Link to={`/dhcp/leases?scope=${encodeURIComponent(e.scopeId)}`} className="hover:underline">
+          <Link to={leasesLink(e.scopeId, v6 || !!e.ip?.includes(":"))} className="hover:underline">
             {e.scopeName || e.scopeId}
           </Link>
         ) : (

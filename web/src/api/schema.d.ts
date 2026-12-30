@@ -3828,8 +3828,8 @@ export interface paths {
          * Choose who may copy a zone (AXFR) and who is told of its changes (config.write, step-up required)
          * @description By default nobody may copy a zone. A request must come from one of `networks` and be
          *     signed with one of `keys` when both are given. The copy holds what a client without
-         *     view gets, DHCP records included; a signed zone goes out signed. TCP only, an IXFR
-         *     gets the whole zone. NOTIFY is sent by the primary node of a cluster.
+         *     view gets, DHCP records included; a signed zone goes out signed. TCP only. An IXFR
+         *     gets the differences when this node sent the version of the client itself, else the whole zone. NOTIFY is sent by the primary node of a cluster.
          */
         put: {
             parameters: {
@@ -7070,7 +7070,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Add a domain to the blacklist or whitelist (config.write). The whitelist wins. */
+        /** Add a domain or a regular expression to the blacklist or whitelist (config.write). The whitelist wins. */
         post: {
             parameters: {
                 query?: never;
@@ -7081,7 +7081,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @description Blocks/allows the domain and its sub-domains */
+                        /** @description Blocks/allows the domain and its sub-domains. Between slashes (/^ads[0-9]+[.]/), a regular expression (RE2) looked for in the whole name asked, in lower case, without its final dot: 200 characters, 100 expressions at most. */
                         domain: string;
                         /** @enum {string} */
                         kind: "allow" | "deny";
@@ -9343,6 +9343,22 @@ export interface components {
             dot?: boolean;
             /** @description DNS over HTTPS at /dns-query on the port of the interface, for the recursion networks. Default false. Omitted: unchanged. */
             doh?: boolean;
+            /** @description Renew in the background a cache entry asked for in the last tenth of its life. Default true. Omitted: unchanged. */
+            prefetch?: boolean;
+            /**
+             * @description Order in which the global forwarders are tried: that of the list, or the fastest first. Default order. Omitted: unchanged.
+             * @enum {string}
+             */
+            forwarderMode?: "order" | "fastest";
+            /** @description Make IPv6 addresses from the IPv4 ones of the names without IPv6 (DNS64, RFC 6147). Default false. Omitted: unchanged. */
+            dns64?: boolean;
+            /**
+             * @description Prefix of the NAT64 gateway: /32, /40, /48, /56, /64 or /96. Default 64:ff9b::/96, never used for private IPv4 addresses. Omitted: unchanged.
+             * @example 64:ff9b::/96
+             */
+            dns64Prefix?: string;
+            /** @description Clients concerned by dns64; empty = all. Omitted: unchanged. */
+            dns64Networks?: string[];
             /** @description Domains that may give private addresses with rebindProtection, sub-domains included. Omitted: unchanged. */
             rebindExceptions?: string[];
         };
@@ -9355,12 +9371,16 @@ export interface components {
                 misses?: number;
                 /** @description Answers given from an expired entry */
                 stale?: number;
+                /** @description Entries renewed before they expired */
+                prefetched?: number;
             };
             forwarders?: {
                 id?: string;
                 healthy?: boolean;
                 lastError?: string;
                 lastLatencyMs?: number;
+                /** @description Average of the measures in the mode fastest, 0 = not measured */
+                speedMs?: number;
                 /** Format: date-time */
                 lastCheckAt?: string | null;
             }[];
@@ -9492,7 +9512,7 @@ export interface components {
             soa?: components["schemas"]["Soa"];
         };
         /** @enum {string} */
-        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS" | "CAA" | "HTTPS" | "SVCB";
+        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS" | "CAA" | "HTTPS" | "SVCB" | "TLSA" | "SSHFP" | "NAPTR" | "URI" | "DNAME";
         Record: {
             id?: string;
             /**
@@ -9567,6 +9587,13 @@ export interface components {
          *         params: "key=value" separated by spaces, keys mandatory, alpn, no-default-alpn
          *         (no value), port, ipv4hint, ech (base64), ipv6hint, dohpath; e.g. "alpn=h2,h3 port=8443".
          *         No params in alias mode.
+         *       TLSA: { usage (0-3), selector (0-1), matchingType (0-2), certificate (hexadecimal) }
+         *       SSHFP: { algorithm (1-4 or 6), fingerprintType (1 or 2), fingerprint (hexadecimal) }
+         *       NAPTR: { order, preference, naptrFlags, service, regexp, replacement }
+         *         regexp or replacement ("." = none), never both.
+         *       URI: { priority, weight, uri }
+         *       DNAME: { target }
+         *         Redirects every name below its own: a record there is refused.
          *     Host names may be relative to the zone (mail) or absolute (mail.maison.lan.).
          */
         RecordData: {
@@ -9588,6 +9615,26 @@ export interface components {
             value?: string;
             /** @example alpn=h2,h3 port=8443 */
             params?: string;
+            usage?: number;
+            selector?: number;
+            matchingType?: number;
+            /** @description Hexadecimal: the content, or its hash */
+            certificate?: string;
+            algorithm?: number;
+            fingerprintType?: number;
+            /** @description Hexadecimal */
+            fingerprint?: string;
+            order?: number;
+            /** @example U */
+            naptrFlags?: string;
+            /** @example E2U+sip */
+            service?: string;
+            /** @example !^.*$!sip:info@maison.lan! */
+            regexp?: string;
+            /** @example . */
+            replacement?: string;
+            /** @example https://www.maison.lan/ */
+            uri?: string;
         };
         /** @enum {string} */
         TsigAlgorithm: "hmac-sha256" | "hmac-sha512";
@@ -9674,6 +9721,8 @@ export interface components {
                 healthy?: boolean;
                 lastError?: string;
                 lastLatencyMs?: number;
+                /** @description Average of the measures in the mode fastest, 0 = not measured */
+                speedMs?: number;
                 /** Format: date-time */
                 lastCheckAt?: string | null;
             };

@@ -105,6 +105,8 @@ type snapshot struct {
 	hashed      []*hashedList // lists deny and allow were built from
 	manualDeny  map[string]bool
 	manualAllow map[string]bool
+	denyRe      []nameRegexp // manual rules too
+	allowRe     []nameRegexp
 	listNames   []string
 	lists       int
 	domains     int
@@ -289,12 +291,13 @@ func suffixes(name string, f func(string) bool) bool {
 }
 
 // decide tells whether name is blocked for a client, in this order: manual
-// whitelist (always wins), manual blacklist, blocked services, list
+// whitelist (always wins), manual blacklist, both with their expressions,
+// blocked services, list
 // exceptions (AdBlock "@@": they override the list filters), list filters.
 // Each step looks at the name and its parents. Where the policies turn the
 // blocking off, only the whitelist and the services are looked at.
 func (s *snapshot) decide(name string, o origin, v verdict, now time.Time) Decision {
-	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	name = plainName(name)
 	var d Decision
 	if suffixes(name, func(n string) bool {
 		if s.manualAllow[n] {
@@ -305,6 +308,9 @@ func (s *snapshot) decide(name string, o origin, v verdict, now time.Time) Decis
 	}) {
 		return d
 	}
+	if re := matchRegexp(s.allowRe, name); re != "" {
+		return Decision{Reason: "liste blanche", Matched: re}
+	}
 	if v.on && suffixes(name, func(n string) bool {
 		if s.manualDeny[n] {
 			d = Decision{Blocked: true, Reason: "liste noire", Matched: n}
@@ -313,6 +319,11 @@ func (s *snapshot) decide(name string, o origin, v verdict, now time.Time) Decis
 		return false
 	}) {
 		return d
+	}
+	if v.on {
+		if re := matchRegexp(s.denyRe, name); re != "" {
+			return Decision{Blocked: true, Reason: "liste noire", Matched: re}
+		}
 	}
 	if d, ok := s.blockedService(name, o, v, now); ok {
 		return d
@@ -343,7 +354,8 @@ func (s *snapshot) decide(name string, o origin, v verdict, now time.Time) Decis
 // targets are then not filtered either.
 func (e *Engine) Allowed(name string) bool {
 	s := e.snap.Load()
-	return suffixes(strings.TrimSuffix(strings.ToLower(name), "."), func(n string) bool { return s.manualAllow[n] })
+	name = plainName(name)
+	return suffixes(name, func(n string) bool { return s.manualAllow[n] }) || matchRegexp(s.allowRe, name) != ""
 }
 
 func (s *snapshot) listName(i uint16) string {
@@ -557,6 +569,18 @@ func (e *Engine) Load(c Config) {
 	s.placed = slices.ContainsFunc(s.rules, func(r svcRule) bool { return r.vlan != 0 || r.iface != "" })
 	for _, r := range c.Rules {
 		d := r.Domain
+		if isRegexp(d) {
+			// Checked when it was added: an undo or a restore may still
+			// bring more of them, or those of another version.
+			if x, problem := compileRegexp(d); problem != "" || len(s.denyRe)+len(s.allowRe) >= maxRegexps {
+				continue
+			} else if r.Kind == "allow" {
+				s.allowRe = append(s.allowRe, x)
+			} else {
+				s.denyRe = append(s.denyRe, x)
+			}
+			continue
+		}
 		if n, ok := NormalizeDomain(d); ok {
 			d = n // saved before accented domains were converted
 		}
@@ -608,7 +632,7 @@ func (e *Engine) Load(c Config) {
 			s.deny, s.allow = buildSet(deny), buildSet(allow)
 		}
 		s.lists = len(c.Lists)
-		s.domains = len(s.deny.keys) + len(s.manualDeny)
+		s.domains = len(s.deny.keys) + len(s.manualDeny) + len(s.denyRe)
 	}
 	e.snap.Store(s)
 	e.enabled.Store(c.Enabled)

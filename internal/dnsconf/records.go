@@ -18,7 +18,8 @@ import (
 )
 
 // Supported record types (SOA is managed through the zone).
-var RecordTypes = []string{"A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "CAA", "HTTPS", "SVCB"}
+var RecordTypes = []string{"A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "CAA", "HTTPS", "SVCB",
+	"TLSA", "SSHFP", "NAPTR", "URI", "DNAME"}
 
 // RecordData holds the type-specific fields (see api/openapi.yaml).
 type RecordData struct {
@@ -40,6 +41,23 @@ type RecordData struct {
 	// form, sorted by key, e.g. "alpn=h2,h3 port=8443". A string keeps
 	// RecordData comparable.
 	Params string `json:"params,omitempty"`
+	// TLSA (Certificate in hexadecimal: the content or its hash)
+	Usage        uint8  `json:"usage,omitempty"`
+	Selector     uint8  `json:"selector,omitempty"`
+	MatchingType uint8  `json:"matchingType,omitempty"`
+	Certificate  string `json:"certificate,omitempty"`
+	// SSHFP
+	Algorithm       uint8  `json:"algorithm,omitempty"`
+	FingerprintType uint8  `json:"fingerprintType,omitempty"`
+	Fingerprint     string `json:"fingerprint,omitempty"`
+	// NAPTR (with Preference)
+	Order       uint16 `json:"order,omitempty"`
+	NaptrFlags  string `json:"naptrFlags,omitempty"`
+	Service     string `json:"service,omitempty"`
+	Regexp      string `json:"regexp,omitempty"`
+	Replacement string `json:"replacement,omitempty"`
+	// URI (with Priority and Weight)
+	URI string `json:"uri,omitempty"`
 }
 
 // Record is a resource record of a zone.
@@ -141,6 +159,16 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 		out = checkCAA(d, errs)
 	case "SVCB", "HTTPS":
 		out = checkSVCB(d, zone, errs)
+	case "TLSA":
+		out = checkTLSA(d, errs)
+	case "SSHFP":
+		out = checkSSHFP(d, errs)
+	case "NAPTR":
+		out = checkNAPTR(d, zone, errs)
+	case "URI":
+		out = checkURI(d, errs)
+	case "DNAME":
+		out = checkDNAME(d, name, zone, errs)
 	default:
 		errs["type"] = "type non supporté (" + strings.Join(RecordTypes, ", ") + ")"
 	}
@@ -202,6 +230,9 @@ func ToRR(name, zone, typ string, ttl uint32, d RecordData) (dns.RR, error) {
 			return nil, err
 		}
 		return &dns.HTTPS{SVCB: rr}, nil
+	}
+	if rr := moreRR(hdr, typ, d); rr != nil {
+		return rr, nil
 	}
 	return nil, fmt.Errorf("unsupported type %s", typ)
 }
@@ -332,7 +363,7 @@ type sibling struct{ typ, data, view string }
 // name (nil: it can): CNAME exclusivity and no exact duplicate, among the
 // records a same client gets: those of the view (or the default ones), and
 // the default records of the types a view does not replace.
-func (old sibling) conflict(typ, data, view string) error {
+func (old sibling) conflict(name, typ, data, view string) error {
 	if old.view != view && (old.view == "" && slices.Contains(ViewTypes, old.typ) || view == "" && slices.Contains(ViewTypes, typ) || old.view != "" && view != "") {
 		return nil // never given together
 	}
@@ -341,6 +372,10 @@ func (old sibling) conflict(typ, data, view string) error {
 		return ErrConflict{"un CNAME ne peut pas coexister avec un autre enregistrement du même nom"}
 	case typ == "CNAME":
 		return ErrConflict{"il ne peut y avoir qu'un seul CNAME pour un nom"}
+	case old.typ == "DNAME" && typ == "DNAME":
+		return ErrConflict{"il ne peut y avoir qu'un seul DNAME pour un nom"}
+	case name != "@" && (old.typ == "DNAME" && typ == "NS" || old.typ == "NS" && typ == "DNAME"): // RFC 6672 §2.4
+		return ErrConflict{"un DNAME ne peut pas coexister avec un NS du même nom"}
 	case old.view == view && old.typ == typ && old.data == data:
 		return ErrConflict{"cet enregistrement existe déjà"}
 	case old.typ == "MX" && typ == "MX" && (old.data == nullMX || data == nullMX):
@@ -366,11 +401,14 @@ func checkConsistency(ctx context.Context, tx *sql.Tx, zoneID, name, typ string,
 		if err := rows.Scan(&o.typ, &o.data, &o.view); err != nil {
 			return err
 		}
-		if err := o.conflict(typ, string(want), view); err != nil {
+		if err := o.conflict(name, typ, string(want), view); err != nil {
 			return err
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return checkDNAMETree(ctx, tx, zoneID, name, typ, exceptID)
 }
 
 // Limits on what a zone may hold: every change loads and serves all of it,
@@ -696,6 +734,7 @@ type newRecord struct {
 type recordIndex struct {
 	byName map[string][]sibling
 	total  int
+	tree   dnameTree
 }
 
 func loadIndex(ctx context.Context, tx *sql.Tx, zoneID string) (*recordIndex, error) {
@@ -714,6 +753,7 @@ func loadIndex(ctx context.Context, tx *sql.Tx, zoneID string) (*recordIndex, er
 		x.total++
 		if source == "manual" { // as in checkConsistency
 			x.byName[name] = append(x.byName[name], o)
+			x.tree.change(name, o.typ, 1)
 		}
 	}
 	return x, rows.Err()
@@ -729,10 +769,20 @@ func (x *recordIndex) add(n newRecord) error {
 		return errNameFull
 	}
 	for _, o := range same {
-		if err := o.conflict(n.typ, n.data, n.view); err != nil {
+		if err := o.conflict(n.name, n.typ, n.data, n.view); err != nil {
 			return err
 		}
 	}
+	if err := x.tree.check(n.name, n.typ, func(each func(string)) {
+		for name, l := range x.byName {
+			for range l {
+				each(name)
+			}
+		}
+	}); err != nil {
+		return err
+	}
+	x.tree.change(n.name, n.typ, 1)
 	x.byName[n.name] = append(same, sibling{n.typ, n.data, n.view})
 	x.total++
 	return nil
@@ -1034,7 +1084,7 @@ func fromRR(rr dns.RR, z *Zone) (RecordInput, bool) {
 	case *dns.HTTPS:
 		in.Type, in.Data.Priority, in.Data.Target, in.Data.Params = "HTTPS", v.Priority, v.Target, svcParams(v.Value)
 	default:
-		return in, false
+		return in, fromMoreRR(rr, &in)
 	}
 	return in, true
 }

@@ -2,6 +2,7 @@ package dhcp6
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"testing"
@@ -269,5 +270,60 @@ func TestLeaseRenamedByItsDeviceOnly(t *testing.T) {
 	}
 	if send(dhcpv6.MessageTypeRenew, "nas2", ip, own); v.lease(ip).Hostname != "nas2" || v.hook.names[ip] != "nas2" {
 		t.Fatalf("not renamed: %+v", v.lease(ip))
+	}
+}
+
+// The deletion of a scope is undone: its clients still use their addresses,
+// which are not given to others, and their names come back.
+func TestUndoneDeletionKeepsLeases(t *testing.T) {
+	v := newEnv(t, ScopeInput{Network: "fd00:20::/64", RangeStart: "fd00:20::1000", RangeEnd: "fd00:20::100f"})
+	have := map[string]cli{}
+	for i := range 8 {
+		c := client(i + 1)
+		c.name = fmt.Sprint("pc", i+1)
+		have[v.request(c)] = c
+	}
+	v.e.WaitHooks(ctx)
+	names := len(v.hook.names)
+	scopes, err := v.conf.Scopes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.e.SetConfig(ctx, nil, nil)
+	v.e.WaitHooks(ctx)
+	if n := len(v.e.Leases()) + len(v.hook.names); n != 0 {
+		t.Fatalf("%d leases and names of a deleted scope", n)
+	}
+	if _, err := v.db.Exec(`DELETE FROM dhcp6_leases`); err != nil { // as the cascade does
+		t.Fatal(err)
+	}
+	v.now = v.now.Add(5 * time.Second)
+	v.e.SetConfig(ctx, scopes, nil)
+	v.e.WaitHooks(ctx)
+	if n := len(v.hook.names); n != names || n == 0 {
+		t.Errorf("%d names, %d before", n, names)
+	}
+	for i := 101; i <= 108; i++ {
+		if ip, _ := given(v.send(client(i).msg(dhcpv6.MessageTypeRequest, serverID, ""))); ip == "" {
+			t.Errorf("no address for client %d", i)
+		} else if _, ok := have[ip]; ok {
+			t.Errorf("%s given twice", ip)
+		}
+	}
+	for ip, c := range have {
+		if got, st := given(v.send(c.msg(dhcpv6.MessageTypeRenew, serverID, ip))); got != ip {
+			t.Errorf("renewal of %s: %q %v", ip, got, st)
+		}
+	}
+	v.start("n1") // from the database
+	if n := len(v.e.Leases()); n != 16 {
+		t.Errorf("%d leases after a restart", n)
+	}
+	// Deleted for good: nothing is kept once the leases are over.
+	v.e.SetConfig(ctx, nil, nil)
+	v.now = v.now.Add(400 * 24 * time.Hour)
+	v.e.Sweep(ctx)
+	if len(v.e.gone) != 0 {
+		t.Errorf("kept: %v", v.e.gone)
 	}
 }

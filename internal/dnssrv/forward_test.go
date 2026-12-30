@@ -264,7 +264,7 @@ func TestForwarderWithoutEDNS(t *testing.T) {
 
 // The internal name of a server ends where its labels do.
 func TestConditionalForwarderEscapedDot(t *testing.T) {
-	f := buildForwarders([]*dnsconf.Forwarder{fwd("c", "corp.lan", "udp", "127.0.0.1", 53)}, nil, nil)
+	f := buildForwarders([]*dnsconf.Forwarder{fwd("c", "corp.lan", "udp", "127.0.0.1", 53)}, nil, nil, false)
 	if len(f.pickConditional("a.CORP.lan.")) != 1 || len(f.pickConditional(`a\.corp.lan.`)) != 0 {
 		t.Fatal("conditional forwarder chosen on a part of a label")
 	}

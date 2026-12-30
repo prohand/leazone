@@ -61,6 +61,8 @@ var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery
 type column struct {
 	name string
 	blob bool
+	// def is the SQL of the value of a row that does not give one ("" = it must).
+	def string
 }
 
 type table struct {
@@ -133,19 +135,22 @@ func Open(ctx context.Context, db *store.DB) (*Store, error) {
 }
 
 func (s *Store) inspect(ctx context.Context, name string) (*table, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name, type, pk FROM pragma_table_info(?) ORDER BY cid`, name)
+	rows, err := s.db.QueryContext(ctx, `SELECT name, type, pk, "notnull", COALESCE(dflt_value, '') FROM pragma_table_info(?) ORDER BY cid`, name)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	t := &table{name: name}
 	for rows.Next() {
-		var n, typ string
-		var pk int
-		if err := rows.Scan(&n, &typ, &pk); err != nil {
+		var n, typ, def string
+		var pk, notNull int
+		if err := rows.Scan(&n, &typ, &pk, &notNull, &def); err != nil {
 			return nil, err
 		}
-		t.cols = append(t.cols, column{name: n, blob: strings.EqualFold(typ, "BLOB")})
+		if def == "" && notNull == 0 {
+			def = "NULL"
+		}
+		t.cols = append(t.cols, column{name: n, blob: strings.EqualFold(typ, "BLOB"), def: def})
 		if pk == 1 {
 			t.pk = n
 		}
@@ -1810,6 +1815,9 @@ func (s *Store) restore(ctx context.Context, tables map[string][]map[string]any,
 				if err := s.freeUnique(ctx, tx, t, r, done); err != nil {
 					return fmt.Errorf("%s: %w", t.name, err)
 				}
+				if err := resetMissing(ctx, tx, t, r); err != nil {
+					return fmt.Errorf("%s: %w", t.name, err)
+				}
 				if err := s.upsert(ctx, tx, t, r); err != nil {
 					return fmt.Errorf("%s: %w", t.name, err)
 				}
@@ -1832,6 +1840,38 @@ func (s *Store) restore(ctx context.Context, tables map[string][]map[string]any,
 	if errors.Is(err, errRollback) {
 		return nil
 	}
+	return err
+}
+
+// keptByRestore are the columns that keep their current value when the backup,
+// made by an earlier version, does not have them: their default would widen an
+// access, or let sessions ended since come back.
+var keptByRestore = map[string][]string{
+	"users":      {"sessions_gen", "sessions_kept"},
+	"api_tokens": {"zones", "created_via", "limits"},
+	"zones":      {"transfer"},
+	"tsig_keys":  {"usage"},
+}
+
+// resetMissing gives their default to the columns of a row kept in place that
+// the backup does not have. Left as they are, they would mix two
+// configurations: a record of the backup limited to a view created since, that
+// the restore removes, would be given to nobody.
+func resetMissing(ctx context.Context, tx *sql.Tx, t *table, row map[string]any) error {
+	var sets []string
+	for _, c := range t.cols {
+		if _, ok := row[c.name]; !ok && c.def != "" && !t.local[c.name] && !slices.Contains(keptByRestore[t.name], c.name) {
+			sets = append(sets, c.name+" = "+c.def)
+		}
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	pk, err := t.pkArg(row[t.pk])
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET %s WHERE %s = ?`, t.name, strings.Join(sets, ", "), t.pk), pk)
 	return err
 }
 

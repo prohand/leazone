@@ -1,7 +1,7 @@
 import * as React from "react"
 import { useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowDown, ArrowUp, FlaskConical, Forward, Globe, Loader2, Pencil, Plus, ShieldCheck, Trash2, TriangleAlert } from "lucide-react"
+import { ArrowDown, ArrowUp, FlaskConical, Forward, Gauge, Globe, Loader2, Pencil, Plus, ShieldCheck, Trash2, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { dnsSettingsQuery, forwardersQuery, qk } from "@/api/queries"
@@ -39,7 +39,8 @@ function Health({ f }: { f: Forwarder }) {
   if (f.enabled === false) return <Badge variant="outline">{t("désactivé")}</Badge>
   if (!h || !h.lastCheckAt)
     return <StatusDot tone="off" label={<span className="text-xs text-muted-foreground">{t("pas encore testé")}</span>} />
-  const latency = formatLatency(h.lastLatencyMs)
+  // Measured in the same way for all of them: what the order is made from.
+  const latency = h.speedMs ? t("moyenne {ms}", { ms: formatLatency(h.speedMs) }) : formatLatency(h.lastLatencyMs)
   if (h.healthy)
     return (
       <span title={h.lastCheckAt ? t("Vérifié le {d}", { d: formatDateTime(h.lastCheckAt) }) : undefined}>
@@ -170,7 +171,9 @@ export default function ForwardersPage() {
   const canEdit = perms.can("config.write")
   const [params, setParams] = useSearchParams()
   const list = useQuery(forwardersQuery)
-  const recursive = useQuery(dnsSettingsQuery).data?.recursive ?? false
+  const settings = useQuery(dnsSettingsQuery).data
+  const recursive = settings?.recursive ?? false
+  const fastest = !recursive && settings?.forwarderMode === "fastest"
   const [editing, setEditing] = React.useState<{ forwarder: Forwarder | null; domain?: string } | null>(null)
   const [deleting, setDeleting] = React.useState<Forwarder | null>(null)
 
@@ -261,7 +264,11 @@ export default function ForwardersPage() {
     <>
       <PageHeader
         title={t("Redirecteurs")}
-        description={t("Serveurs DNS qui résolvent les noms externes, dans l'ordre : si un redirecteur ne répond pas, Leazone passe au suivant.")}
+        description={
+          fastest
+            ? t("Serveurs DNS qui résolvent les noms externes. Si un redirecteur ne répond pas, Leazone passe au suivant.")
+            : t("Serveurs DNS qui résolvent les noms externes, dans l'ordre : si un redirecteur ne répond pas, Leazone passe au suivant.")
+        }
         actions={
           perms.allowed("config.write") && (
             <WriteGuard>
@@ -291,6 +298,18 @@ export default function ForwardersPage() {
                   {t(
                     "Leazone interroge lui-même les serveurs racine, les redirecteurs globaux ne sont pas utilisés. Les redirecteurs conditionnels restent utilisés.",
                   )}{" "}
+                  <Link to="/settings?tab=dns" className="text-brand hover:underline">
+                    {t("Paramètres DNS")}
+                  </Link>
+                </p>
+              </div>
+            )}
+            {fastest && groups.global.length > 1 && (
+              <div className="flex items-start gap-3 rounded-md border border-brand/30 bg-brand/5 p-3 text-sm" data-testid="fastest-note">
+                <Gauge className="mt-0.5 size-4 shrink-0 text-brand" />
+                <p>
+                  <span className="font-medium">{t("Le plus rapide d'abord :")}</span>{" "}
+                  {t("Leazone mesure chaque redirecteur toutes les 30 secondes et utilise le plus rapide. L'ordre de la liste ne compte pas.")}{" "}
                   <Link to="/settings?tab=dns" className="text-brand hover:underline">
                     {t("Paramètres DNS")}
                   </Link>

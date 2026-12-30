@@ -1,5 +1,55 @@
 # Changements
 
+## 1.13.0
+
+Nouveautés DNS, corrections du cluster et de l'import Technitium. La base ne change pas de version. **En HA, mettez à jour les
+deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire.
+- **En HA**, attendez que les deux nœuds soient à jour avant d'utiliser les nouveaux types d'enregistrements, les expressions
+  régulières, DNS64 ou « Le plus rapide d'abord » : l'ancienne version les ignore.
+- **Déjà passé de Technitium à Leazone ?** Si le nom d'un appareil reste sur une ancienne adresse, supprimez son enregistrement
+  manuel (A et PTR) : le DHCP reprend le nom au prochain renouvellement du bail.
+
+### Ce qui change pour vous
+
+- **Nouveaux types d'enregistrements** : TLSA, SSHFP, NAPTR, URI et DNAME, aussi à l'import d'une zone ou de Technitium.
+- **Cache plus rapide** : un nom encore demandé à la fin de sa durée de vie est renouvelé en arrière-plan. Activé par défaut,
+  réglable dans *Paramètres > DNS*.
+- **Redirecteurs** : au choix, l'ordre de la liste (comme avant) ou le plus rapide d'abord.
+- **DNS64** (désactivé par défaut) : pour un réseau d'appareils en IPv6 seul derrière une passerelle NAT64.
+- **Listes noire et blanche** : une règle entre deux `/` est une expression régulière. Ex. : `/^ads?[0-9]*\./`.
+- **Journaux** : bouton *Exporter CSV* pour les requêtes DNS et le DHCP, avec les filtres en cours (50 000 lignes au plus).
+- **Copies de zones** : Leazone envoie et demande les seules différences (IXFR) quand c'est possible, sinon la zone entière.
+
+### Corrections
+
+- **Cluster**
+  - Réappliquer un changement perdu suit les mêmes règles qu'un changement normal : pas de doublon, pas d'étendues qui se
+    chevauchent, et un message clair quand un nom est déjà pris.
+  - Réappliquer un enregistrement augmente le numéro de série de sa zone : les serveurs qui la copient le voient.
+  - Réappliquer un certificat HTTPS remplace celui en service. Avant, l'ancien pouvait rester servi.
+  - Un nœud ou un témoin démarré avec une mauvaise heure est accepté dès que son horloge est juste, sans redémarrage.
+- **Sauvegarde** : restaurer un fichier d'une ancienne version remet à leur valeur de départ les réglages qu'il ne connaît pas, sauf
+  ceux qui limitent un accès. Avant, un enregistrement pouvait rester limité à une vue supprimée, et n'être donné à personne.
+- **Import Technitium**
+  - Les noms écrits par le DHCP de Technitium ne deviennent plus des enregistrements manuels, que les baux ne pouvaient pas changer.
+  - Les zones DNS d'une étendue importée sont créées si besoin.
+  - La passerelle et les serveurs situés dans la plage deviennent des exclusions, comme le fait Technitium sans le dire.
+  - Les serveurs WINS et CAPWAP sont importés. Tous les réglages non repris sont nommés.
+- **DHCP**
+  - IPv6 : annuler la suppression d'une étendue rend leurs baux et leurs noms aux appareils. Avant, leurs adresses pouvaient être
+    données à d'autres.
+  - Un appareil qui demande une adresse pendant que le nœud prend l'IP virtuelle reçoit sa réponse du premier coup.
+  - Répartition entre les deux nœuds : un appareil à adresse fixe qui demande seulement ses options (INFORM) à un nœud reçoit une
+    réponse.
+  - Un réseau (`10.0.0.0/8`) n'est plus accepté à la place d'un nom de domaine.
+- **Audit** : plus de fausse alarme de chaîne interrompue après un démarrage avec une horloge en retard.
+- **Vues DNS** : un nom de 50 caractères est accepté, accents compris.
+- **Journal DHCP** : les étendues IPv6 sont dans le filtre, et le nom d'une étendue IPv6 ouvre bien ses baux.
+
 ## 1.12.0
 
 Interface plus lisible et corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**

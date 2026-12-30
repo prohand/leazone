@@ -12,7 +12,7 @@ import (
 const (
 	insZone = `INSERT INTO zones(id, name, kind, ttl, soa_primary_ns, soa_admin_email, soa_refresh, soa_retry, soa_expire, soa_minimum, serial, created_at, updated_at, dnssec_enabled)
 		VALUES ('z1', 'a.lan', 'primary', 77, 'ns', 'a', 1, 1, 1, 1, ?, 1, 1, ?)`
-	insRecord = `INSERT INTO records(id, zone_id, name, type, data, created_at, updated_at) VALUES ('r1', 'z1', 'x', 'A', '10.0.0.1', 1, 1)`
+	insRecord = `INSERT INTO records(id, zone_id, name, type, data, created_at, updated_at) VALUES ('r1', 'z1', 'x', 'A', '{"ip":"10.0.0.1"}', 1, 1)`
 	insKey    = `INSERT INTO dnssec_keys(id, zone_id, role, algorithm, key_tag, public, private_enc, state, created_at, active_at)
 		VALUES ('k1', 'z1', 'ksk', 13, 1, 'p', 'x', 'active', 1, 1)`
 )

@@ -482,3 +482,32 @@ func TestPurgeOverMaxEntries(t *testing.T) {
 		t.Fatalf("%d entries left", rep.Checked)
 	}
 }
+
+// A node that starts before its clock is set writes entries older than those
+// already purged: the chain goes on all the same.
+func TestClockNotSetKeepsChain(t *testing.T) {
+	ctx, db := context.Background(), testDB(t)
+	box, err := secrets.NewBox(secrets.NewDEK())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, _ := keyedLog(t, db, "n1", box)
+	now, day := time.Now(), 24*time.Hour
+	record := func(ts time.Time) { l.Record(ctx, Entry{Action: "x", TS: ts}) }
+	for _, d := range []time.Duration{-402 * day, -400 * day, -2 * day} {
+		record(now.Add(d))
+	}
+	if _, err := l.Purge(ctx, 365*day); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		record(time.Unix(int64(1000+i), 0))
+	}
+	record(now)
+	mustVerify(t, l)
+	if _, err := l.Purge(ctx, 365*day); err != nil {
+		t.Fatal(err)
+	}
+	record(now.Add(time.Second))
+	mustVerify(t, l)
+}

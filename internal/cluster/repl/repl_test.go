@@ -974,3 +974,43 @@ func TestFullExchangeSkipsKnownEntries(t *testing.T) {
 		t.Fatal("entries of the peer missing")
 	}
 }
+
+// A backup of an earlier version does not have the columns added since: they
+// go back to their default, except those that limit an access.
+func TestRestoreOlderBackupResetsNewColumns(t *testing.T) {
+	ctx := context.Background()
+	db, s := node(t)
+	exec(t, db, insZone, 1, 0)
+	exec(t, db, insRecord)
+	scope(t, db, "s1", "lan")
+	backup, err := s.Export(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for table, cols := range map[string][]string{"zones": {"dnssec_enabled", "transfer"}, "records": {"view_id"}, "dhcp_scopes": {"boot_file"}} {
+		for _, c := range cols {
+			if _, ok := backup[table][0][c]; !ok {
+				t.Fatalf("no column %s.%s", table, c)
+			}
+			delete(backup[table][0], c)
+		}
+	}
+	exec(t, db, `INSERT INTO dns_views(id, name, networks, created_at, updated_at) VALUES ('v1', 'VPN', '["10.8.0.0/24"]', 1, 1)`)
+	exec(t, db, `UPDATE records SET view_id = 'v1'`)
+	exec(t, db, `UPDATE dhcp_scopes SET boot_file = 'new.0'`)
+	exec(t, db, `UPDATE zones SET dnssec_enabled = 1, transfer = '{"networks":["10.0.0.1/32"]}'`)
+	if err := s.Restore(ctx, backup, nil); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]int{
+		`SELECT COUNT(*) FROM dns_views`:                         0,
+		`SELECT COUNT(*) FROM records WHERE view_id = ''`:        1, // else given to nobody
+		`SELECT COUNT(*) FROM dhcp_scopes WHERE boot_file = ''`:  1,
+		`SELECT dnssec_enabled FROM zones`:                       0,
+		`SELECT COUNT(*) FROM zones WHERE transfer LIKE '%/32%'`: 1,
+	} {
+		if n := count(db, q); n != want {
+			t.Errorf("%s: %d, want %d", q, n, want)
+		}
+	}
+}

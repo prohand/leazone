@@ -272,12 +272,16 @@ Protections contre les abus (sans réglage) :
 
 ### 2. Zones
 
-- **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Le SOA est géré par la zone
-  (numéro de série mis à jour tout seul). Sans enregistrement NS au nom de la zone (`@`), Leazone donne le *Serveur principal*
+- **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB,
+  TLSA, SSHFP, NAPTR, URI, DNAME. Le SOA est géré par la zone (numéro de série mis à jour tout seul). Sans enregistrement NS au nom de la zone (`@`), Leazone donne le *Serveur principal*
   du SOA ; vos propres NS le remplacent. Un TXT garde ses chaînes telles quelles (*Plusieurs chaînes séparées* dans le
   formulaire, `"a=1" "b=2"` dans un fichier) ; un texte simple est découpé tous les 255 octets. Pendant une mise à jour en HA,
   le nœud encore en 1.9.4 ou avant donne ces chaînes réunies en une seule. Un NS est refusé sur un
   nom qui commence par `*`. Un fichier exporté ne contient que vos enregistrements.
+- **DNAME** : redirige tous les noms *en dessous* du sien (`x.ancien.lan` → `x.nouveau.lan`), pas le nom lui-même. Un
+  enregistrement en dessous ne répondrait jamais : il est refusé, et un nom écrit par le DHCP y est caché. Pendant une mise
+  à jour en HA, un nœud en 1.12.0 ou avant ne donne pas les types TLSA, SSHFP, NAPTR, URI et DNAME : mettez les deux nœuds
+  à jour avant d'en créer.
 - **Zone inverse** : tapez simplement le réseau, ex. `192.168.20.0/24` → `20.168.192.in-addr.arpa`.
   Pour une partie de /24 (RFC 2317), tapez le nom entier, ex. `0/26.2.0.192.in-addr.arpa` ; dans la zone du /24, un NS sur
   `0/26` et un CNAME par adresse (`1` → `1.0/26`).
@@ -304,15 +308,17 @@ Un même nom peut répondre `192.168.1.10` au LAN et `10.8.0.10` au VPN :
   Leazone si la vue existe. *Remplacer* garde les enregistrements des vues si le fichier n'en contient pas.
 - Test DNS : champ **Vu depuis l'IP** pour voir la réponse d'un client donné.
 
-### Zones secondaires et transferts de zone (AXFR)
+### Zones secondaires et transferts de zone (AXFR, IXFR)
 
 **Copier la zone d'un autre serveur DNS** : *DNS > Zones > Zone secondaire*, avec le nom de la zone et l'adresse du serveur
 primaire (5 au plus, essayés dans l'ordre). Leazone répond alors pour cette zone, en lecture seule.
 
 - La copie est refaite selon le SOA du primaire (refresh, retry), dès qu'il envoie un NOTIFY, ou avec le bouton **Rafraîchir**.
   Un NOTIFY n'est écouté que s'il vient de l'adresse d'un des primaires.
-- La zone est toujours copiée en entier (AXFR, en TCP) : pas de copie des seules différences (IXFR). Limites : 32 Mio,
-  100 000 enregistrements, 2 minutes. La nouvelle copie remplace l'ancienne d'un coup, ou pas du tout.
+- La première copie prend la zone entière (AXFR, en TCP). Ensuite, Leazone demande les seules différences (IXFR). Si le
+  primaire ne sait pas les donner, ou si elles ne correspondent pas exactement à la copie, la zone est recopiée en entier. Le
+  bouton **Rafraîchir** la recopie toujours en entier. Limites : 32 Mio, 100 000 enregistrements, 2 minutes. La nouvelle copie
+  remplace l'ancienne d'un coup, ou pas du tout.
 - Elle est gardée au redémarrage. Si aucun primaire ne répond, elle reste servie jusqu'à l'expiration du SOA ; ensuite les noms
   de la zone répondent SERVFAIL.
 - Zone signée (DNSSEC) : elle est servie avec les signatures du primaire.
@@ -326,7 +332,9 @@ le faire (REFUSED).
   changements rapprochés sont annoncés ensemble. En HA, seul le nœud primaire l'envoie.
 - Ce qui est copié : les enregistrements normaux, **y compris ceux du DHCP**. Ceux réservés à une vue ne le sont jamais.
   Une zone signée est copiée avec ses signatures (DNSSEC en ligne, clés publiques comprises, jamais les clés privées).
-- Une demande IXFR reçoit la zone entière. Une zone secondaire ne peut pas être recopiée à partir de Leazone.
+- Une demande IXFR reçoit les seules différences si Leazone sait exactement ce que l'autre serveur possède : ce nœud lui a
+  lui-même envoyé cette version (les 4 dernières de chaque zone, en mémoire). Sinon elle reçoit la zone entière : première
+  copie, redémarrage de Leazone, bascule vers l'autre nœud. Une zone secondaire ne peut pas être recopiée à partir de Leazone.
 - Le numéro de série change au plus une fois par minute pour les changements du DHCP.
 - 8 copies en même temps au plus, 2 par client ; les suivantes attendent leur tour (10 secondes et 16 par client au plus).
   Un client peut copier 10 fois de suite la même zone, puis une fois toutes les 2 secondes, et environ un million
@@ -377,6 +385,9 @@ END
   serveur). L'interface avertit quand un redirecteur n'est pas utilisé.
 - Protocoles : UDP, TCP, **DoT** (DNS over TLS, port 853), **DoH** (DNS over HTTPS).
 - Ordre = priorité. Si un redirecteur ne répond pas, Leazone passe au suivant et le met de côté quelques secondes.
+- Ou *Paramètres > DNS > Ordre des redirecteurs globaux* : **Le plus rapide d'abord**. Leazone pose la même question à chacun
+  toutes les 30 secondes et utilise celui qui a la meilleure moyenne. Chaque nœud mesure pour lui-même. À réserver à des
+  redirecteurs équivalents : le choix ne dépend plus de la liste. Les redirecteurs conditionnels gardent leur ordre.
 - Bouton **Tester** : vraie requête, avec la latence ou l'erreur en clair (certificat invalide, délai dépassé…).
 - DoT/DoH : la vérification du certificat est active par défaut. Pour DoH, donnez l'**IP de démarrage**
   (Leazone ne peut pas résoudre le nom du serveur DoH avant d'avoir un redirecteur). Si l'URL contient déjà une IP,
@@ -420,12 +431,26 @@ adresses (10.x, 172.16.x, 192.168.x, 127.x, 100.64.x, fd…, fe80…) des répon
 Vos zones et les redirecteurs conditionnels ne sont pas concernés. Ajoutez aux **exceptions** les domaines qui en ont besoin :
 `plex.direct`, ou votre domaine public s'il a des adresses internes. Un nom retiré est signalé dans les journaux du conteneur.
 
+**DNS64** (*Paramètres > DNS*, désactivé par défaut) : pour un réseau d'appareils en IPv6 seul, derrière une passerelle NAT64
+(souvent le routeur). Quand un nom n'a pas d'adresse IPv6, Leazone en donne une, faite avec son adresse IPv4 et le préfixe de la
+passerelle.
+
+- **Préfixe** : le même que sur la passerelle (/32, /40, /48, /56, /64 ou /96). `64:ff9b::/96` ne sert que pour les adresses
+  d'Internet : pour joindre aussi vos appareils en IPv4 privé, prenez un préfixe à vous.
+- **Réseaux concernés** : ceux des appareils en IPv6 seul. Vide = tous les clients.
+- Les noms inverses (PTR) de ces adresses mènent à ceux des adresses IPv4.
+- Ces adresses ne sont pas signées par DNSSEC : un client qui valide lui-même (bit CD) reçoit la vraie réponse, sans elles.
+
 ### 4. Cache
 
 **Panne d'Internet** : quand les redirecteurs ne répondent pas (panne, délai dépassé, SERVFAIL), Leazone donne la
 dernière réponse connue, même périmée, au plus tard après 1,8 s d'attente (RFC 8767, activé par défaut, 1 jour maximum).
 Ces réponses ont un TTL de 30 s et l'origine *cache périmé* dans les journaux et les statistiques. Un nom bloqué entre-temps
 le reste, et une réponse refusée par DNSSEC n'est jamais donnée.
+
+**Renouvellement avant expiration** (activé par défaut, *Paramètres > DNS*) : un nom encore demandé dans le dernier dixième de sa
+durée de vie est redemandé en arrière-plan, sans faire attendre le client. Une seule fois par réponse, 20 à la fois au plus,
+jamais quand le serveur est très chargé, ni pour une durée de vie de moins de 30 s.
 
 TTL minimum / maximum, TTL négatif maximum et taille dans *Paramètres > DNS*. Bouton **Vider le cache**
 (tout, ou un seul nom et ses sous-domaines).
@@ -646,10 +671,10 @@ appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais 
 
 | Importé | Détail |
 |---|---|
-| Zones primaires | Tous les enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Les types propres à Technitium (APP, FWD, ALIAS…) sont ignorés et signalés. Un enregistrement refusé (nom avec « / » hors d'une zone inverse…) est nommé avec la raison |
+| Zones primaires | Tous les enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB, TLSA, SSHFP, NAPTR, URI, DNAME. Les types propres à Technitium (APP, FWD, ALIAS…) sont ignorés et signalés. Un enregistrement refusé (nom avec « / » hors d'une zone inverse…) est nommé avec la raison. Les noms écrits par le DHCP de Technitium ne sont pas repris si l'étendue l'est : chaque appareil retrouve le sien quand il obtient ou renouvelle son bail auprès de Leazone |
 | Zones « Forwarder » | Deviennent des redirecteurs conditionnels (UDP, TCP, DoT, DoH ; QUIC n'est pas géré), chacun pour le nom de son enregistrement FWD (`*.domaine` devient `domaine`). Les autres enregistrements de ces zones ne sont pas importés, ils sont listés |
 | Redirecteurs globaux | Seulement si Leazone n'en a pas encore |
-| Étendues DHCP | Plage, masque, bail, passerelle, DNS, domaine, NTP, exclusions, options, ping, réservations. Mode direct si l'hôte a une interface dans le réseau, sinon relais. « Utiliser ce serveur DNS » : l'adresse de Leazone remplace celle de Technitium (aucune en mode relais : à indiquer dans l'étendue ; en cluster, mettez l'IP virtuelle) |
+| Étendues DHCP | Plage, masque, bail, passerelle, DNS, domaine, NTP, exclusions, options, ping, réservations. Mode direct si l'hôte a une interface dans le réseau, sinon relais. « Utiliser ce serveur DNS » : l'adresse de Leazone remplace celle de Technitium (aucune en mode relais : à indiquer dans l'étendue ; en cluster, mettez l'IP virtuelle). La passerelle et les serveurs (DNS, WINS, NTP) situés dans la plage deviennent des exclusions, car Technitium ne les distribue pas. Les zones DNS de l'étendue sont créées si besoin |
 
 Rien d'existant n'est écrasé : un objet du même nom est ignoré. Les baux en cours ne sont pas importés
 (les clients renouvellent leur adresse auprès de Leazone). Le jeton ou le mot de passe ne sert que pour cette requête
@@ -669,6 +694,10 @@ Les pages *Blocage* et *DNSSEC* n'apparaissent que si le module est actif.
    (réglable) ; bouton **Mettre à jour maintenant**.
 2. **Liste noire / liste blanche** manuelles : un domaine bloque ou autorise aussi ses sous-domaines.
    **La liste blanche gagne toujours.** Les exceptions AdBlock (`@@||domaine^`) sont respectées.
+   Entre deux `/`, la règle est une **expression régulière** : `/^ads?[0-9]*\./` bloque `ad.example.com` et
+   `ads12.example.com`. Elle est cherchée dans le nom entier, en minuscules et sans le point final : mettez `^` et `$` pour
+   viser le début ou la fin. Syntaxe RE2 (sans références arrière ni `(?=…)`), 200 caractères, 100 expressions au plus pour
+   les deux listes.
 3. **Où bloquer** : par réseau client (ex : `192.168.30.0/24`), par VLAN ou par interface.
    La règle la plus précise gagne (réseau, puis VLAN, puis interface), sinon le réglage par défaut.
    Le VLAN et l'interface sont ceux du réseau de l'adresse du client. Pour un client derrière un routeur, ce sont ceux de
@@ -801,6 +830,8 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 | Audit | Connexions et modifications (qui, quoi, quand, depuis quelle IP) |
 
 - Stockés dans `/data/logs.db`, **par nœud** (non synchronisés).
+- **Exporter CSV** (DNS et DHCP) : toutes les entrées qui correspondent aux filtres et à la période, pas seulement celles
+  affichées, 50 000 au plus (les plus récentes). Séparateur `;`, heure locale du navigateur.
 - Rétention réglable : 7 jours et 500 Mo par défaut ; les plus anciens partent en premier.
 - Journalisation DNS désactivable (vie privée, ou très gros trafic). Sous forte charge, des entrées peuvent être
   sautées plutôt que de ralentir le DNS : le compteur « Perdues » l'indique.

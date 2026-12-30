@@ -146,14 +146,24 @@ func (z *zoneData) delegations() map[string]bool {
 	return d
 }
 
-// occluded reports whether name is strictly below a delegation point.
-func occluded(name, apex string, dels map[string]bool) bool {
-	for n := parentName(name); n != apex && dns.IsSubDomain(apex, n); n = parentName(n) {
-		if dels[n] {
-			return true
+// redirections returns the names that hide those below them: delegation
+// points and owners of a DNAME.
+func (z *zoneData) redirections() map[string]bool {
+	d := z.delegations()
+	for owner, sets := range z.rrs {
+		if len(sets[dns.TypeDNAME]) > 0 {
+			d[owner] = true
 		}
-		if n == "." {
-			break
+	}
+	return d
+}
+
+// occluded reports whether name is strictly below one of cuts.
+func occluded(name, apex string, cuts map[string]bool) bool {
+	for n := name; n != apex && n != "."; {
+		n = parentName(n)
+		if cuts[n] {
+			return true
 		}
 	}
 	return false
@@ -199,10 +209,10 @@ func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *si
 		z.add(&dns.NSEC3PARAM{Hdr: dns.RR_Header{Name: z.name, Rrtype: dns.TypeNSEC3PARAM, Class: dns.ClassINET, Ttl: 0},
 			Hash: dns.SHA1, Iterations: nsec3Iter})
 	}
-	dels := z.delegations()
+	dels, cuts := z.delegations(), z.redirections()
 	var auth []string // authoritative owners
 	for owner := range z.rrs {
-		if !occluded(owner, z.name, dels) {
+		if !occluded(owner, z.name, cuts) {
 			auth = append(auth, owner)
 		}
 	}
@@ -268,7 +278,7 @@ func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *si
 			names[owner] = true
 		}
 		for n := range z.names { // empty non-terminals
-			if !occluded(n, z.name, dels) {
+			if !occluded(n, z.name, cuts) {
 				names[n] = true
 			}
 		}

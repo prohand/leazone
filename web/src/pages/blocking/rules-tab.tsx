@@ -15,21 +15,23 @@ import { Label } from "@/components/ui/label"
 import { useUndoToast } from "@/components/undo-toast"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { usePermissions } from "@/hooks/use-cluster"
-import { cleanDomain, useAddRule } from "@/lib/blocking"
+import { cleanRule, useAddRule } from "@/lib/blocking"
 import { errorMessage, fieldError } from "@/lib/errors"
 import { formatDateTime, formatRelative } from "@/lib/format"
 import { t } from "@/lib/i18n"
 
-const text: Record<BlockRuleKind, { hint: string; empty: string; placeholder: string }> = {
+const text: Record<BlockRuleKind, { hint: string; empty: string; placeholder: string; regexp: string }> = {
   deny: {
     hint: t("Bloque aussi les sous-domaines. Utile pour un domaine absent des listes."),
     empty: t("Aucun domaine bloqué à la main."),
     placeholder: "pub.example.com",
+    regexp: "/^ads?[0-9]*\\./",
   },
   allow: {
     hint: t("La liste blanche gagne toujours : ces domaines (et leurs sous-domaines) ne sont jamais bloqués."),
     empty: t("Aucun domaine autorisé à la main."),
     placeholder: "cdn.example.com",
+    regexp: "/^cdn[0-9]+\\.example\\.com$/",
   },
 }
 
@@ -65,8 +67,8 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    const d = cleanDomain(domain)
-    if (!d) return setError(t("Nom de domaine non valide (ex. : example.com)."))
+    const d = cleanRule(domain)
+    if (!d) return setError(t("Nom de domaine non valide (ex. : example.com). Une expression régulière s'écrit entre deux « / »."))
     if (items.some((r) => r.domain === d)) return setError(t("Ce domaine est déjà dans la liste."))
     setError(undefined)
     add.mutate(
@@ -143,7 +145,7 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
           <form onSubmit={submit} className="space-y-2 rounded-lg border p-4" data-testid={`rule-form-${kind}`}>
             <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
               <div className="space-y-2">
-                <Label htmlFor={`rule-domain-${kind}`}>{t("Domaine")}</Label>
+                <Label htmlFor={`rule-domain-${kind}`}>{t("Domaine ou expression régulière")}</Label>
                 <Input
                   id={`rule-domain-${kind}`}
                   autoCapitalize="none"
@@ -167,7 +169,11 @@ export function RulesTab({ kind }: { kind: BlockRuleKind }) {
               </Button>
             </div>
             <FormError message={error} />
-            <p className="text-xs text-muted-foreground">{texts.hint}</p>
+            <p className="text-xs text-muted-foreground">
+              {texts.hint}{" "}
+              {t("Expression régulière : entre deux « / », cherchée dans le nom entier. Ex. :")}{" "}
+              <code className="font-mono">{texts.regexp}</code>
+            </p>
           </form>
         </WriteGuard>
       ) : (

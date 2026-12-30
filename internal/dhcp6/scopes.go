@@ -239,7 +239,7 @@ func normalizeScope(in ScopeInput) (Scope, error) {
 	domain := func(field, v string) string {
 		v = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(v), "."))
 		if v != "" {
-			if _, _, err := dnsconf.NormalizeZoneName(v); err != nil {
+			if err := dnsconf.CheckDomain(v); err != nil {
 				errs[field] = err.Error()
 			}
 		}

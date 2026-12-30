@@ -168,12 +168,25 @@ type upSet struct {
 	all    []*upRec
 	byName map[string][]*upRec
 	live   int // not deleted
+	tree   dnameTree
 }
 
 func (u *upSet) add(r *upRec) {
 	u.all = append(u.all, r)
 	u.byName[r.name] = append(u.byName[r.name], r)
 	u.live++
+	if r.source == "manual" {
+		u.tree.change(r.name, r.typ, 1)
+	}
+}
+
+// manual calls each with the name of every manual record left.
+func (u *upSet) manual(each func(string)) {
+	for _, r := range u.all {
+		if !r.deleted && r.source == "manual" {
+			each(r.name)
+		}
+	}
 }
 
 func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) (*upSet, error) {
@@ -417,6 +430,7 @@ func applyOp(op upOp, set *upSet, allowed UpdateAllowed) error {
 		}
 		r.deleted = true
 		set.live--
+		set.tree.change(r.name, r.typ, -1)
 		return nil
 	}
 	switch op.kind {
@@ -444,7 +458,7 @@ func applyOp(op upOp, set *upSet, allowed UpdateAllowed) error {
 				}
 				return nil
 			}
-			if op.typ == "CNAME" {
+			if op.typ == "CNAME" || op.typ == "DNAME" { // one only for a name
 				if err := del(r); err != nil {
 					return err
 				}
@@ -452,6 +466,12 @@ func applyOp(op upOp, set *upSet, allowed UpdateAllowed) error {
 		}
 		if apexNS {
 			return refusal{dns.RcodeRefused, "les NS de la zone ne se changent que dans Leazone"}
+		}
+		if op.name != "@" && (op.typ == "DNAME" && len(live(set, op.name, "NS")) > 0 || op.typ == "NS" && len(live(set, op.name, "DNAME")) > 0) {
+			return refusal{dns.RcodeRefused, "un DNAME ne peut pas coexister avec un NS du même nom : " + op.name}
+		}
+		if err := set.tree.check(op.name, op.typ, set.manual); err != nil {
+			return refusal{dns.RcodeRefused, op.name + " : " + err.Error()}
 		}
 		if set.live >= MaxZoneRecords {
 			return refusal{dns.RcodeRefused, errZoneFull.Msg}

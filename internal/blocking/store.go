@@ -402,11 +402,19 @@ func (s *Store) Rules(ctx context.Context, kind string) ([]*Rule, error) {
 	return out, rows.Err()
 }
 
-// AddRule adds a manual rule.
+// AddRule adds a manual rule: a domain, or an expression between slashes.
 func (s *Store) AddRule(ctx context.Context, domain, kind, comment string) (*Rule, error) {
 	errs := dnsconf.Validation{}
 	d, ok := NormalizeDomain(domain)
-	if !ok {
+	re := false
+	if expr := strings.TrimSpace(domain); strings.HasPrefix(expr, "/") {
+		re, d = true, expr
+		if !isRegexp(expr) {
+			errs["domain"] = "expression régulière attendue entre deux « / »"
+		} else if _, problem := compileRegexp(expr); problem != "" {
+			errs["domain"] = problem
+		}
+	} else if !ok {
 		errs["domain"] = "nom de domaine invalide"
 	}
 	if kind != "allow" && kind != "deny" {
@@ -419,12 +427,25 @@ func (s *Store) AddRule(ctx context.Context, domain, kind, comment string) (*Rul
 		return nil, errs
 	}
 	r := &Rule{ID: ids.New(), Domain: d, Kind: kind, Comment: strings.TrimSpace(comment), CreatedAt: s.Now().UTC().Truncate(time.Millisecond)}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO block_rules(id, domain, kind, comment, created_at) VALUES (?, ?, ?, ?, ?)`,
-		r.ID, r.Domain, r.Kind, r.Comment, r.CreatedAt.UnixMilli())
+	limit := -1 // none
+	if re {
+		limit = maxRegexps
+	}
+	// Counted in the same statement: two requests at once cannot both take
+	// the last place.
+	res, err := s.db.ExecContext(ctx, `INSERT INTO block_rules(id, domain, kind, comment, created_at) SELECT ?, ?, ?, ?, ?
+		WHERE ? < 0 OR (SELECT count(*) FROM block_rules WHERE domain LIKE '/%') < ?`,
+		r.ID, r.Domain, r.Kind, r.Comment, r.CreatedAt.UnixMilli(), limit, limit)
 	if isUnique(err) {
 		return nil, dnsconf.ErrConflict{Msg: "ce domaine est déjà dans la liste"}
 	}
-	return r, err
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, dnsconf.Validation{"domain": strconv.Itoa(maxRegexps) + " expressions régulières maximum, listes noire et blanche ensemble"}
+	}
+	return r, nil
 }
 
 // DeleteRule removes a manual rule.

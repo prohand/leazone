@@ -1580,8 +1580,8 @@ paths:
       description: |
         By default nobody may copy a zone. A request must come from one of `networks` and be
         signed with one of `keys` when both are given. The copy holds what a client without
-        view gets, DHCP records included; a signed zone goes out signed. TCP only, an IXFR
-        gets the whole zone. NOTIFY is sent by the primary node of a cluster.
+        view gets, DHCP records included; a signed zone goes out signed. TCP only. An IXFR
+        gets the differences when this node sent the version of the client itself, else the whole zone. NOTIFY is sent by the primary node of a cluster.
       requestBody:
         required: true
         content:
@@ -2815,7 +2815,7 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/BlockRule" } }
     post:
-      summary: Add a domain to the blacklist or whitelist (config.write). The whitelist wins.
+      summary: Add a domain or a regular expression to the blacklist or whitelist (config.write). The whitelist wins.
       requestBody:
         required: true
         content:
@@ -2824,7 +2824,7 @@ paths:
               type: object
               required: [domain, kind]
               properties:
-                domain: { type: string, description: "Blocks/allows the domain and its sub-domains" }
+                domain: { type: string, description: "Blocks/allows the domain and its sub-domains. Between slashes (/^ads[0-9]+[.]/), a regular expression (RE2) looked for in the whole name asked, in lower case, without its final dot: 200 characters, 100 expressions at most." }
                 kind: { type: string, enum: [allow, deny] }
                 comment: { type: string }
       responses:
@@ -4080,6 +4080,11 @@ components:
         rebindProtection: { type: boolean, description: "Take the private addresses out of the answers of the global forwarders and of the root servers (DNS rebinding). Default false. Omitted: unchanged." }
         dot: { type: boolean, description: "DNS over TLS on port 853, for the recursion networks. Default false. Omitted: unchanged." }
         doh: { type: boolean, description: "DNS over HTTPS at /dns-query on the port of the interface, for the recursion networks. Default false. Omitted: unchanged." }
+        prefetch: { type: boolean, description: "Renew in the background a cache entry asked for in the last tenth of its life. Default true. Omitted: unchanged." }
+        forwarderMode: { type: string, enum: [order, fastest], description: "Order in which the global forwarders are tried: that of the list, or the fastest first. Default order. Omitted: unchanged." }
+        dns64: { type: boolean, description: "Make IPv6 addresses from the IPv4 ones of the names without IPv6 (DNS64, RFC 6147). Default false. Omitted: unchanged." }
+        dns64Prefix: { type: string, example: "64:ff9b::/96", description: "Prefix of the NAT64 gateway: /32, /40, /48, /56, /64 or /96. Default 64:ff9b::/96, never used for private IPv4 addresses. Omitted: unchanged." }
+        dns64Networks: { type: array, maxItems: 100, items: { type: string }, description: "Clients concerned by dns64; empty = all. Omitted: unchanged." }
         rebindExceptions: { type: array, maxItems: 200, items: { type: string }, description: "Domains that may give private addresses with rebindProtection, sub-domains included. Omitted: unchanged." }
 
     DnsStatus:
@@ -4094,6 +4099,7 @@ components:
             hits: { type: integer }
             misses: { type: integer }
             stale: { type: integer, description: "Answers given from an expired entry" }
+            prefetched: { type: integer, description: "Entries renewed before they expired" }
         forwarders:
           type: array
           items:
@@ -4103,6 +4109,7 @@ components:
               healthy: { type: boolean }
               lastError: { type: string }
               lastLatencyMs: { type: number }
+              speedMs: { type: number, description: "Average of the measures in the mode fastest, 0 = not measured" }
               lastCheckAt: { type: [string, "null"], format: date-time }
 
     LookupResult:
@@ -4206,7 +4213,7 @@ components:
 
     RecordType:
       type: string
-      enum: [A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB]
+      enum: [A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB, TLSA, SSHFP, NAPTR, URI, DNAME]
 
     Record:
       type: object
@@ -4280,6 +4287,13 @@ components:
             params: "key=value" separated by spaces, keys mandatory, alpn, no-default-alpn
             (no value), port, ipv4hint, ech (base64), ipv6hint, dohpath; e.g. "alpn=h2,h3 port=8443".
             No params in alias mode.
+          TLSA: { usage (0-3), selector (0-1), matchingType (0-2), certificate (hexadecimal) }
+          SSHFP: { algorithm (1-4 or 6), fingerprintType (1 or 2), fingerprint (hexadecimal) }
+          NAPTR: { order, preference, naptrFlags, service, regexp, replacement }
+            regexp or replacement ("." = none), never both.
+          URI: { priority, weight, uri }
+          DNAME: { target }
+            Redirects every name below its own: a record there is refused.
         Host names may be relative to the zone (mail) or absolute (mail.maison.lan.).
       properties:
         ip: { type: string }
@@ -4296,6 +4310,19 @@ components:
         tag: { type: string, enum: [issue, issuewild, iodef] }
         value: { type: string, example: letsencrypt.org }
         params: { type: string, example: "alpn=h2,h3 port=8443" }
+        usage: { type: integer, minimum: 0, maximum: 3 }
+        selector: { type: integer, minimum: 0, maximum: 1 }
+        matchingType: { type: integer, minimum: 0, maximum: 2 }
+        certificate: { type: string, description: "Hexadecimal: the content, or its hash" }
+        algorithm: { type: integer, minimum: 1, maximum: 6 }
+        fingerprintType: { type: integer, minimum: 1, maximum: 2 }
+        fingerprint: { type: string, description: "Hexadecimal" }
+        order: { type: integer }
+        naptrFlags: { type: string, example: U }
+        service: { type: string, example: "E2U+sip" }
+        regexp: { type: string, example: "!^.*$!sip:info@maison.lan!" }
+        replacement: { type: string, example: "." }
+        uri: { type: string, maxLength: 255, example: "https://www.maison.lan/" }
 
     TsigAlgorithm:
       type: string
@@ -4364,6 +4391,7 @@ components:
                 healthy: { type: boolean }
                 lastError: { type: string }
                 lastLatencyMs: { type: number }
+                speedMs: { type: number, description: "Average of the measures in the mode fastest, 0 = not measured" }
                 lastCheckAt: { type: [string, "null"], format: date-time }
 
     ForwarderConfig:

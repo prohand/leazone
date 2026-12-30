@@ -16,7 +16,7 @@ func (c *cache) set(q dns.Question, do, cd bool, m *dns.Msg) {
 
 // cached returns the answer kept for q, nil if none.
 func cached(c *cache, q dns.Question, do, cd bool) *dns.Msg {
-	m, _ := c.get(q, do, cd)
+	m, _, _ := c.get(q, do, cd)
 	return m
 }
 
@@ -57,7 +57,7 @@ func TestCacheFlushSeveralNames(t *testing.T) {
 	names := []string{"Lan.", "a.example", "x.a.example", `d\.ot.example`}
 	fill := func() *cache {
 		c := newCache()
-		c.configure(1000, 0, 3600, 300, 0)
+		c.configure(1000, 0, 3600, 300, 0, false)
 		for name, target := range map[string]string{"lan.": "", "nas.LAN.": "", "wlan.": "", "a.example.": "", "b.a.example.": "", "ba.example.": "",
 			"example.": "", "www.example.": "srv.lan.", "ftp.example.": "srv.wlan.", `d\.ot.example.`: "", "ot.example.": "", ".": ""} {
 			m := new(dns.Msg)
@@ -97,7 +97,7 @@ func TestCacheFlushSeveralNames(t *testing.T) {
 // Many zones loaded at once with a full cache: one pass, not one for each.
 func BenchmarkCacheFlushManyZones(b *testing.B) {
 	c := newCache()
-	c.configure(100000, 0, 3600, 300, 0)
+	c.configure(100000, 0, 3600, 300, 0, false)
 	for i := range 100000 {
 		m := new(dns.Msg)
 		m.SetQuestion(fmt.Sprintf("h%d.example.", i), dns.TypeA)

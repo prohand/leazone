@@ -3,6 +3,7 @@ package dhcpsrv
 import (
 	"context"
 	"net"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -81,4 +82,55 @@ func stateOf(e *Engine, ip interface{ String() string }) any {
 		}
 	}
 	return "none"
+}
+
+// The node takes a virtual IP lower than its own address between the offer and
+// the request: the client named the address of the offer, and gets its lease
+// from it.
+func TestRequestAfterLowerVIP(t *testing.T) {
+	e, _, _ := newEngine(t)
+	ctx, hw := context.Background(), mac(5)
+	off := e.Handle(ctx, Packet{Msg: discover(hw), IfIndex: 30})
+	sid := ipOf(off.Msg.ServerIdentifier())
+	x := iface(30, "eth0.30", "10.0.30.1/24")
+	x.Addresses = append(x.Addresses, iface(30, "", "10.0.30.2/24").Addresses...)
+	e.SetInterfaces([]netif.Interface{x}, map[string]bool{"eth0.30": true})
+	r := e.Handle(ctx, Packet{Msg: request(hw, ipOf(off.Msg.YourIPAddr), sid), IfIndex: 30})
+	if !isAck(r) || ipOf(r.Msg.ServerIdentifier()) != sid {
+		t.Fatalf("offer of %v, then: %+v", sid, r)
+	}
+	// Another server is still another server.
+	hw = mac(6)
+	off = e.Handle(ctx, Packet{Msg: discover(hw), IfIndex: 30})
+	if r := e.Handle(ctx, Packet{Msg: request(hw, ipOf(off.Msg.YourIPAddr), netip.MustParseAddr("10.0.30.77")), IfIndex: 30}); r != nil {
+		t.Fatalf("answered for another server: %+v", r)
+	}
+}
+
+// An INFORM sent to one node only is answered by that node, whoever serves the
+// client; broadcast, by the node of the client, or by any after a while.
+func TestInformToOneNode(t *testing.T) {
+	e, _, _ := newEngine(t)
+	inform := func(dst string, secs uint16) *Reply {
+		m, _ := dhcpv4.New(dhcpv4.WithMessageType(dhcpv4.MessageTypeInform), dhcpv4.WithHwAddr(mac(4)), dhcpv4.WithClientIP(net.IPv4(10, 0, 10, 50)))
+		m.NumSeconds = secs
+		return e.Handle(context.Background(), Packet{Msg: m, IfIndex: 10, Src: netip.MustParseAddr("10.0.10.50"), Dst: netip.MustParseAddr(dst)})
+	}
+	m, _ := dhcpv4.New(dhcpv4.WithMessageType(dhcpv4.MessageTypeInform), dhcpv4.WithHwAddr(mac(4)))
+	other := ClientHash(m)
+	e.Serves = func(b uint8) bool { return b != other }
+	node := e.ifaces[10].IPv4()[0].String()
+	if r := inform(node, 0); !isAck(r) {
+		t.Errorf("sent to this node: %+v", r)
+	}
+	if r := inform("255.255.255.255", 0); r != nil {
+		t.Errorf("broadcast, client of the other node: %+v", r)
+	}
+	if r := inform("255.255.255.255", LoadBalanceMaxSecs); !isAck(r) {
+		t.Errorf("broadcast for a while: %+v", r)
+	}
+	e.Serves = func(uint8) bool { return false } // passive
+	if r := inform("255.255.255.255", LoadBalanceMaxSecs); r != nil {
+		t.Errorf("passive node: %+v", r)
+	}
 }

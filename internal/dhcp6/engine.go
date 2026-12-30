@@ -182,6 +182,7 @@ type Engine struct {
 	fixed   map[netip.Addr]bool
 	leases  map[string]map[netip.Addr]*Lease
 	clients map[string]map[string]map[netip.Addr]struct{} // scope -> client (Lease.Key) -> addresses
+	gone    map[string]map[netip.Addr]*Lease              // leases of deleted scopes, until they end (the deletion may be undone)
 	outbox  map[outKey]Lease                              // last change of each address
 	noted   map[string]time.Time                          // DUID or relay -> last "ignored" event
 	relays  map[netip.Addr]bool                           // relays listed by the administrator
@@ -204,7 +205,7 @@ func (e *Engine) logSome(level slog.Level, msg string, args ...any) { e.logs.Log
 func NewEngine(ctx context.Context, db *store.DB, log *slog.Logger) (*Engine, error) {
 	e := &Engine{log: log, logs: dhcpsrv.NewLogLimit(log), db: db, Now: time.Now, scopes: map[string]*scopeRT{}, ifaces: map[int]netif.Interface{},
 		leases: map[string]map[netip.Addr]*Lease{}, clients: map[string]map[string]map[netip.Addr]struct{}{},
-		outbox: map[outKey]Lease{}, noted: map[string]time.Time{},
+		gone: map[string]map[netip.Addr]*Lease{}, outbox: map[outKey]Lease{}, noted: map[string]time.Time{},
 		owns: func(string, uint32) bool { return true }, serves: func(byte) bool { return true }}
 	if err := e.load(ctx); err != nil {
 		return nil, err
@@ -239,7 +240,7 @@ func (e *Engine) load(ctx context.Context) error {
 }
 
 // SetConfig replaces scopes and reservations. The leases of a scope that is
-// gone end (the database dropped them with it). Those whose DNS name changes
+// gone end (the database dropped them with it), and come back with it. Those whose DNS name changes
 // (reservation renamed, DNS settings of the scope) are registered again, in
 // the background.
 func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservation) {
@@ -296,6 +297,7 @@ func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservat
 		}
 		delete(e.leases, id)
 		delete(e.clients, id)
+		e.gone[id] = m
 		e.version.Add(1)
 	}
 	freed := freedNames(e.scopes, rt)
@@ -303,6 +305,7 @@ func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservat
 	for id, s := range rt {
 		old := e.scopes[id]
 		if old == nil {
+			e.restoreLeases(id)
 			continue
 		}
 		dns := old.DDNSEnabled != s.DDNSEnabled || s.DDNSEnabled && old.DDNSDomain != s.DDNSDomain
@@ -330,6 +333,25 @@ func (e *Engine) SetConfig(ctx context.Context, scopes []*Scope, res []*Reservat
 	}
 	e.Paths.Watch(keys)
 	e.callEnded(ctx, ended)
+}
+
+// restoreLeases puts back the leases of a scope whose deletion was undone: its
+// clients still use their addresses. The database lost them with the scope, and
+// their DNS names were removed (e.mu held).
+func (e *Engine) restoreLeases(id string) {
+	m := e.gone[id]
+	delete(e.gone, id)
+	var bound []*Lease
+	for _, was := range m {
+		l := *was
+		l.DNSName = ""
+		e.set(&l)
+		e.persist(&l)
+		if l.State == StateBound {
+			bound = append(bound, &l)
+		}
+	}
+	e.queueInOrder(bound)
 }
 
 // freedNames returns the names that no reservation has any more: a client that
@@ -1073,6 +1095,16 @@ func (e *Engine) Sweep(ctx context.Context) {
 					return err
 				})
 			}
+		}
+	}
+	for id, m := range e.gone {
+		for ip, l := range m {
+			if !l.Active(now) {
+				delete(m, ip)
+			}
+		}
+		if len(m) == 0 {
+			delete(e.gone, id)
 		}
 	}
 	for k, at := range e.noted {

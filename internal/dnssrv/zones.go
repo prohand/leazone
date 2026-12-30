@@ -180,7 +180,7 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 			}
 			return authResult{msg: m, cnameOut: name, ref: ref, authorized: true}
 		}
-		// A DNAME above the name (only in secondary zones) redirects it.
+		// A DNAME above the name redirects it.
 		if d := z.dname(name); d != nil {
 			target, ok := renamed(name, d)
 			m.Answer = append(m.Answer, copyRRs([]dns.RR{d}, "")...)

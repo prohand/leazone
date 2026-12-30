@@ -159,7 +159,7 @@ func TestForwarderZoneWildcard(t *testing.T) {
 // out with the reason.
 func TestRefusedRecordsNamed(t *testing.T) {
 	export := "$ORIGIN example.org.\n@ 3600 IN SOA ns1 admin 1 900 300 604800 900\n@ 3600 IN NS ns1\n@ 3600 IN MX 0 .\nns1 3600 IN A 10.0.0.1\n" +
-		"e 3600 IN TXT \"\"\n1/25 3600 IN PTR a.example.\nx 3600 IN SSHFP 1 1 00112233445566778899aabbccddeeff00112233\n"
+		"e 3600 IN TXT \"\"\n1/25 3600 IN PTR a.example.\nx 3600 IN LOC 51 30 12.748 N 0 7 39.611 W 0.00m\n"
 	im, url := newImporter(t, fakeAPI(export, nil))
 	for _, dry := range []*bool{yes(), no()} {
 		rep, err := im.Run(context.Background(), Options{URL: url, Token: "t", DryRun: dry, Forwarders: no(), DHCP: no()})
@@ -167,7 +167,7 @@ func TestRefusedRecordsNamed(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := lines(rep)
-		for _, want := range []string{"create zone example.org : 4 enregistrements", ", 1 non pris en charge (types SSHFP)",
+		for _, want := range []string{"create zone example.org : 4 enregistrements", ", 1 non pris en charge (types LOC)",
 			"error zone 1/25.example.org. PTR : "} {
 			if !strings.Contains(got, want) {
 				t.Errorf("dry=%v: no %q in\n%s", *dry, want, got)

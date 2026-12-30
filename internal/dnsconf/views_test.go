@@ -31,6 +31,12 @@ func TestViewsCRUD(t *testing.T) {
 			t.Errorf("%+v accepted", in)
 		}
 	}
+	// 50 characters, not 50 bytes.
+	if v, err := s.CreateView(ctx, ViewInput{Name: strings.Repeat("é", 50), Networks: []string{"10.2.0.0/24"}}); err != nil {
+		t.Error(err)
+	} else if err := s.DeleteView(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
 	// A view may keep its own networks, and be nested in another one.
 	if _, err := s.UpdateView(ctx, vpn.ID, ViewInput{Name: "VPN 2", Networks: vpn.Networks}); err != nil {
 		t.Fatal(err)
