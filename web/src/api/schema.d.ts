@@ -3828,8 +3828,8 @@ export interface paths {
          * Choose who may copy a zone (AXFR) and who is told of its changes (config.write, step-up required)
          * @description By default nobody may copy a zone. A request must come from one of `networks` and be
          *     signed with one of `keys` when both are given. The copy holds what a client without
-         *     view gets, DHCP records included; a signed zone goes out signed. TCP only, an IXFR
-         *     gets the whole zone. NOTIFY is sent by the primary node of a cluster.
+         *     view gets, DHCP records included; a signed zone goes out signed. TCP only. An IXFR
+         *     gets the differences when this node sent the version of the client itself, else the whole zone. NOTIFY is sent by the primary node of a cluster.
          */
         put: {
             parameters: {
@@ -7070,7 +7070,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Add a domain to the blacklist or whitelist (config.write). The whitelist wins. */
+        /** Add a domain or a regular expression to the blacklist or whitelist (config.write). The whitelist wins. */
         post: {
             parameters: {
                 query?: never;
@@ -7081,7 +7081,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @description Blocks/allows the domain and its sub-domains */
+                        /** @description Blocks/allows the domain and its sub-domains. Between slashes (/^ads[0-9]+[.]/), a regular expression (RE2) looked for in the whole name asked, in lower case, without its final dot: 200 characters, 100 expressions at most. */
                         domain: string;
                         /** @enum {string} */
                         kind: "allow" | "deny";

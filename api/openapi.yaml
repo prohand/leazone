@@ -1580,8 +1580,8 @@ paths:
       description: |
         By default nobody may copy a zone. A request must come from one of `networks` and be
         signed with one of `keys` when both are given. The copy holds what a client without
-        view gets, DHCP records included; a signed zone goes out signed. TCP only, an IXFR
-        gets the whole zone. NOTIFY is sent by the primary node of a cluster.
+        view gets, DHCP records included; a signed zone goes out signed. TCP only. An IXFR
+        gets the differences when this node sent the version of the client itself, else the whole zone. NOTIFY is sent by the primary node of a cluster.
       requestBody:
         required: true
         content:
@@ -2815,7 +2815,7 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/BlockRule" } }
     post:
-      summary: Add a domain to the blacklist or whitelist (config.write). The whitelist wins.
+      summary: Add a domain or a regular expression to the blacklist or whitelist (config.write). The whitelist wins.
       requestBody:
         required: true
         content:
@@ -2824,7 +2824,7 @@ paths:
               type: object
               required: [domain, kind]
               properties:
-                domain: { type: string, description: "Blocks/allows the domain and its sub-domains" }
+                domain: { type: string, description: "Blocks/allows the domain and its sub-domains. Between slashes (/^ads[0-9]+[.]/), a regular expression (RE2) looked for in the whole name asked, in lower case, without its final dot: 200 characters, 100 expressions at most." }
                 kind: { type: string, enum: [allow, deny] }
                 comment: { type: string }
       responses:

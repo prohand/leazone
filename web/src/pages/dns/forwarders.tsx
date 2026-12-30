@@ -264,7 +264,11 @@ export default function ForwardersPage() {
     <>
       <PageHeader
         title={t("Redirecteurs")}
-        description={t("Serveurs DNS qui résolvent les noms externes, dans l'ordre : si un redirecteur ne répond pas, Leazone passe au suivant.")}
+        description={
+          fastest
+            ? t("Serveurs DNS qui résolvent les noms externes. Si un redirecteur ne répond pas, Leazone passe au suivant.")
+            : t("Serveurs DNS qui résolvent les noms externes, dans l'ordre : si un redirecteur ne répond pas, Leazone passe au suivant.")
+        }
         actions={
           perms.allowed("config.write") && (
             <WriteGuard>

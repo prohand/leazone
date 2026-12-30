@@ -65,7 +65,6 @@ const long: DataKey[] = ["params", "value", "certificate", "fingerprint", "regex
 // Fields side by side, by type.
 const columns: Partial<Record<RecordType, string>> = {
   SRV: "sm:grid-cols-3",
-  TLSA: "sm:grid-cols-3",
   SSHFP: "sm:grid-cols-2",
   NAPTR: "sm:grid-cols-4",
   URI: "sm:grid-cols-2",

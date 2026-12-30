@@ -1,13 +1,17 @@
 import * as React from "react"
 import { useSearchParams } from "react-router"
-import { Loader2, Search, X } from "lucide-react"
+import { toast } from "sonner"
+import { Download, Loader2, Search, X } from "lucide-react"
 import { FormError } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useDebounced } from "@/hooks/use-debounced"
+import { downloadCsv, fileDate, localDay } from "@/lib/csv"
 import { errorMessage } from "@/lib/errors"
+import { exportMax, readAll, type LogPage } from "@/lib/log-export"
+import { LOCALE } from "@/lib/format"
 import { isPeriod, isoToLocal, logTime, periods, type Period } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 import { t, tr } from "@/lib/i18n"
@@ -221,6 +225,73 @@ export function PeriodFilter({ params, setParam, className }: { params: Params; 
       )}
     </>
   )
+}
+
+/**
+ * "Exporter CSV": everything the filters keep, not only the rows shown. A
+ * second click stops it.
+ */
+export function ExportButton<T>({
+  name,
+  header,
+  read,
+  row,
+  disabled,
+}: {
+  /** File name, before the date. */
+  name: string
+  header: string[]
+  /** One page of the log with the filters in use. */
+  read: (before: number | undefined, limit: number, signal: AbortSignal) => Promise<LogPage<T>>
+  row: (e: T) => (string | number | null | undefined)[]
+  disabled?: boolean
+}) {
+  const [count, setCount] = React.useState<number | null>(null)
+  const running = React.useRef<AbortController | null>(null)
+  React.useEffect(() => () => running.current?.abort(), [])
+  const start = async () => {
+    const ctl = new AbortController()
+    running.current = ctl
+    setCount(0)
+    try {
+      const { items, more } = await readAll((before, limit) => read(before, limit, ctl.signal), ctl.signal, setCount)
+      if (items.length === 0) toast.info(t("Rien à exporter pour ces filtres."))
+      else downloadCsv(`${name}-${fileDate()}.csv`, header, items.map(row))
+      if (more) {
+        toast.warning(
+          t("Export limité aux {n} entrées les plus récentes : choisissez une période plus courte pour avoir les autres.", {
+            n: exportMax.toLocaleString(LOCALE),
+          }),
+        )
+      }
+    } catch (e) {
+      if (!ctl.signal.aborted) toast.error(t("Export impossible : {e}", { e: errorMessage(e) }))
+    } finally {
+      if (running.current === ctl) {
+        running.current = null
+        setCount(null)
+      }
+    }
+  }
+  const stop = () => {
+    running.current?.abort()
+    running.current = null
+    setCount(null)
+  }
+  return (
+    <Button variant="outline" size="sm" disabled={disabled && count === null} onClick={count === null ? () => void start() : stop}>
+      {count === null ? <Download /> : <X />}
+      {count === null ? t("Exporter CSV") : t("Arrêter ({n})", { n: count.toLocaleString(LOCALE) })}
+    </Button>
+  )
+}
+
+/** Date of the CSV files: local time, sortable. */
+export const csvTime = (v?: string) => {
+  const d = new Date(v ?? "")
+  if (Number.isNaN(d.getTime())) return ""
+  const p = (n: number, l = 2) => String(n).padStart(l, "0")
+  return `${localDay(d)} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`
 }
 
 /** Time cell: "14:05:09" (date when not today), full date on hover. */

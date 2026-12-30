@@ -987,6 +987,14 @@ export const server: Record<string, string> = {
   "longueur attendue : /32, /40, /48, /56, /64 ou /96": "expected length: /32, /40, /48, /56, /64 or /96",
   "les bits 64 à 71 de ce préfixe doivent être à zéro (RFC 6052)": "bits 64 to 71 of this prefix must be zero (RFC 6052)",
   "{0} réseaux maximum": "{0} networks at most",
+  "expression régulière attendue entre deux « / »": "regular expression expected between two \"/\"",
+  "expression régulière invalide": "invalid regular expression",
+  "expression trop longue ({0} caractères maximum)": "expression too long ({0} characters at most)",
+  "expression trop complexe : réduisez les répétitions": "expression too complex: reduce the repetitions",
+  "cette expression correspond à tous les noms (pour le vouloir vraiment, écrivez /./)":
+    "this expression matches every name (if you really want that, write /./)",
+  "{0} expressions régulières maximum, listes noire et blanche ensemble": "{0} regular expressions at most, deny list and allow list together",
+  "différences incohérentes avec la copie": "differences that do not fit the copy",
   "entre 60 et 604800 secondes": "between 60 and 604800 seconds",
   "doit être inférieur au TTL maximum": "must be lower than the maximum TTL",
   "{0} veut dire toutes les adresses (WAN compris) : indiquez les adresses précises à servir":

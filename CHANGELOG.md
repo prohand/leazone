@@ -1,15 +1,28 @@
 # Changements
 
-## 1.12.1
+## 1.13.0
 
-Corrections du cluster et de l'import Technitium. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis
-l'image du témoin.**
+Nouveautés DNS, corrections du cluster et de l'import Technitium. La base ne change pas de version. **En HA, mettez à jour les
+deux nœuds, puis l'image du témoin.**
 
 ### À faire après la mise à jour
 
 - Rien d'obligatoire.
+- **En HA**, attendez que les deux nœuds soient à jour avant d'utiliser les nouveaux types d'enregistrements, les expressions
+  régulières, DNS64 ou « Le plus rapide d'abord » : l'ancienne version les ignore.
 - **Déjà passé de Technitium à Leazone ?** Si le nom d'un appareil reste sur une ancienne adresse, supprimez son enregistrement
   manuel (A et PTR) : le DHCP reprend le nom au prochain renouvellement du bail.
+
+### Ce qui change pour vous
+
+- **Nouveaux types d'enregistrements** : TLSA, SSHFP, NAPTR, URI et DNAME, aussi à l'import d'une zone ou de Technitium.
+- **Cache plus rapide** : un nom encore demandé à la fin de sa durée de vie est renouvelé en arrière-plan. Activé par défaut,
+  réglable dans *Paramètres > DNS*.
+- **Redirecteurs** : au choix, l'ordre de la liste (comme avant) ou le plus rapide d'abord.
+- **DNS64** (désactivé par défaut) : pour un réseau d'appareils en IPv6 seul derrière une passerelle NAT64.
+- **Listes noire et blanche** : une règle entre deux `/` est une expression régulière. Ex. : `/^ads?[0-9]*\./`.
+- **Journaux** : bouton *Exporter CSV* pour les requêtes DNS et le DHCP, avec les filtres en cours (50 000 lignes au plus).
+- **Copies de zones** : Leazone envoie et demande les seules différences (IXFR) quand c'est possible, sinon la zone entière.
 
 ### Corrections
 

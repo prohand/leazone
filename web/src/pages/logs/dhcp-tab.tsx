@@ -12,7 +12,7 @@ import { dhcpEventClass, dhcpEventLabel, dhcpEventShort, dhcpEvents, leasesLink,
 import { cn } from "@/lib/utils"
 import { t, tr } from "@/lib/i18n"
 import { serverText } from "@/lib/server-text"
-import { LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
+import { csvTime, ExportButton, LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
 
 const COLS = 8
 
@@ -31,20 +31,21 @@ export function DhcpTab() {
   const scopes6 = useQuery({ ...scopes6Query, refetchInterval: false })
   const settings = useQuery(logSettingsQuery)
 
+  const read = (before: number | undefined, limit: number, signal?: AbortSignal) =>
+    api.get("/logs/dhcp", {
+      query: {
+        q: filters.q || undefined,
+        event: (filters.event || undefined) as DhcpLogEntry["event"],
+        scope: filters.scope || undefined,
+        ...periodRange(period, from, to),
+        before,
+        limit,
+      },
+      signal,
+    })
   const logs = useInfiniteQuery({
     queryKey: qk.dhcpLogs(filters),
-    queryFn: ({ pageParam, signal }) =>
-      api.get("/logs/dhcp", {
-        query: {
-          q: filters.q || undefined,
-          event: (filters.event || undefined) as DhcpLogEntry["event"],
-          scope: filters.scope || undefined,
-          ...periodRange(period, from, to),
-          before: pageParam,
-          limit: 100,
-        },
-        signal,
-      }),
+    queryFn: ({ pageParam, signal }) => read(pageParam, 100, signal),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     placeholderData: keepPreviousData,
@@ -81,6 +82,15 @@ export function DhcpTab() {
           />
           <PeriodFilter params={params} setParam={setParam} className="col-span-2" />
         </Filters>
+        <div className="ml-auto">
+          <ExportButton
+            name="leazone-journal-dhcp"
+            header={[tr("Heure", "Time"), t("Événement"), "MAC", "IP", t("Nom"), t("Étendue"), t("Interface"), t("Relais"), t("Détail")]}
+            read={read}
+            row={(e) => [csvTime(e.time), e.event && (dhcpEventLabel[e.event] ?? e.event), e.mac, e.ip, e.hostname, e.scopeName || e.scopeId, e.interface, e.relay, serverText(e.detail)]}
+            disabled={rows.length === 0}
+          />
+        </div>
       </div>
 
       {settings.data && settings.data.dhcpEvents === false && (

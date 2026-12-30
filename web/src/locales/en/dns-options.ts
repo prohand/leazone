@@ -15,6 +15,8 @@ export const dnsOptions: Record<string, string> = {
   "Le plus rapide d'abord :": "The fastest first:",
   "Leazone mesure chaque redirecteur toutes les 30 secondes et utilise le plus rapide. L'ordre de la liste ne compte pas.":
     "Leazone measures each forwarder every 30 seconds and uses the fastest. The order of the list does not matter.",
+  "Serveurs DNS qui résolvent les noms externes. Si un redirecteur ne répond pas, Leazone passe au suivant.":
+    "DNS servers that resolve external names. If a forwarder does not answer, Leazone tries the next one.",
   "moyenne {ms}": "average {ms}",
   "DNS64 : donner des adresses IPv6 aux serveurs en IPv4": "DNS64: give IPv6 addresses to IPv4 servers",
   "Pour un réseau d'appareils en IPv6 seul. Il faut aussi une passerelle NAT64 (souvent le routeur) qui utilise le même préfixe.":

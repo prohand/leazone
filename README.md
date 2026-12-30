@@ -308,15 +308,17 @@ Un même nom peut répondre `192.168.1.10` au LAN et `10.8.0.10` au VPN :
   Leazone si la vue existe. *Remplacer* garde les enregistrements des vues si le fichier n'en contient pas.
 - Test DNS : champ **Vu depuis l'IP** pour voir la réponse d'un client donné.
 
-### Zones secondaires et transferts de zone (AXFR)
+### Zones secondaires et transferts de zone (AXFR, IXFR)
 
 **Copier la zone d'un autre serveur DNS** : *DNS > Zones > Zone secondaire*, avec le nom de la zone et l'adresse du serveur
 primaire (5 au plus, essayés dans l'ordre). Leazone répond alors pour cette zone, en lecture seule.
 
 - La copie est refaite selon le SOA du primaire (refresh, retry), dès qu'il envoie un NOTIFY, ou avec le bouton **Rafraîchir**.
   Un NOTIFY n'est écouté que s'il vient de l'adresse d'un des primaires.
-- La zone est toujours copiée en entier (AXFR, en TCP) : pas de copie des seules différences (IXFR). Limites : 32 Mio,
-  100 000 enregistrements, 2 minutes. La nouvelle copie remplace l'ancienne d'un coup, ou pas du tout.
+- La première copie prend la zone entière (AXFR, en TCP). Ensuite, Leazone demande les seules différences (IXFR). Si le
+  primaire ne sait pas les donner, ou si elles ne correspondent pas exactement à la copie, la zone est recopiée en entier. Le
+  bouton **Rafraîchir** la recopie toujours en entier. Limites : 32 Mio, 100 000 enregistrements, 2 minutes. La nouvelle copie
+  remplace l'ancienne d'un coup, ou pas du tout.
 - Elle est gardée au redémarrage. Si aucun primaire ne répond, elle reste servie jusqu'à l'expiration du SOA ; ensuite les noms
   de la zone répondent SERVFAIL.
 - Zone signée (DNSSEC) : elle est servie avec les signatures du primaire.
@@ -330,7 +332,9 @@ le faire (REFUSED).
   changements rapprochés sont annoncés ensemble. En HA, seul le nœud primaire l'envoie.
 - Ce qui est copié : les enregistrements normaux, **y compris ceux du DHCP**. Ceux réservés à une vue ne le sont jamais.
   Une zone signée est copiée avec ses signatures (DNSSEC en ligne, clés publiques comprises, jamais les clés privées).
-- Une demande IXFR reçoit la zone entière. Une zone secondaire ne peut pas être recopiée à partir de Leazone.
+- Une demande IXFR reçoit les seules différences si Leazone sait exactement ce que l'autre serveur possède : ce nœud lui a
+  lui-même envoyé cette version (les 4 dernières de chaque zone, en mémoire). Sinon elle reçoit la zone entière : première
+  copie, redémarrage de Leazone, bascule vers l'autre nœud. Une zone secondaire ne peut pas être recopiée à partir de Leazone.
 - Le numéro de série change au plus une fois par minute pour les changements du DHCP.
 - 8 copies en même temps au plus, 2 par client ; les suivantes attendent leur tour (10 secondes et 16 par client au plus).
   Un client peut copier 10 fois de suite la même zone, puis une fois toutes les 2 secondes, et environ un million
@@ -690,6 +694,10 @@ Les pages *Blocage* et *DNSSEC* n'apparaissent que si le module est actif.
    (réglable) ; bouton **Mettre à jour maintenant**.
 2. **Liste noire / liste blanche** manuelles : un domaine bloque ou autorise aussi ses sous-domaines.
    **La liste blanche gagne toujours.** Les exceptions AdBlock (`@@||domaine^`) sont respectées.
+   Entre deux `/`, la règle est une **expression régulière** : `/^ads?[0-9]*\./` bloque `ad.example.com` et
+   `ads12.example.com`. Elle est cherchée dans le nom entier, en minuscules et sans le point final : mettez `^` et `$` pour
+   viser le début ou la fin. Syntaxe RE2 (sans références arrière ni `(?=…)`), 200 caractères, 100 expressions au plus pour
+   les deux listes.
 3. **Où bloquer** : par réseau client (ex : `192.168.30.0/24`), par VLAN ou par interface.
    La règle la plus précise gagne (réseau, puis VLAN, puis interface), sinon le réglage par défaut.
    Le VLAN et l'interface sont ceux du réseau de l'adresse du client. Pour un client derrière un routeur, ce sont ceux de
@@ -822,6 +830,8 @@ L'historique du nœud sur **24 h, 7, 30 ou 90 jours** (une valeur par heure, ou 
 | Audit | Connexions et modifications (qui, quoi, quand, depuis quelle IP) |
 
 - Stockés dans `/data/logs.db`, **par nœud** (non synchronisés).
+- **Exporter CSV** (DNS et DHCP) : toutes les entrées qui correspondent aux filtres et à la période, pas seulement celles
+  affichées, 50 000 au plus (les plus récentes). Séparateur `;`, heure locale du navigateur.
 - Rétention réglable : 7 jours et 500 Mo par défaut ; les plus anciens partent en premier.
 - Journalisation DNS désactivable (vie privée, ou très gros trafic). Sous forte charge, des entrées peuvent être
   sautées plutôt que de ralentir le DNS : le compteur « Perdues » l'indique.
