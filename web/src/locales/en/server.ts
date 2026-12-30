@@ -1155,6 +1155,8 @@ export const server: Record<string, string> = {
   "{n0} non pris en charge": "{n0} not supported",
   "{n0} non pris en charge ({e1})": "{n0} not supported ({e1})",
   "{n0} enregistrements désactivés dans Technitium non importés": "{n0} records disabled in Technitium not imported",
+  "{n0} noms de baux DHCP non importés (chaque appareil retrouve le sien avec son bail Leazone)":
+    "{n0} names of DHCP leases not imported (each device gets its own back with its Leazone lease)",
   "{e0} (et la zone vide créée n'a pas pu être supprimée : {e1})": "{e0} (and the empty zone created could not be deleted: {e1})",
   "et {n0} autres enregistrements refusés": "and {n0} other records refused",
   "enregistrement non importé : {e0}": "record not imported: {e0}",
@@ -1170,6 +1172,9 @@ export const server: Record<string, string> = {
     "other records of this zone not imported ({0}), to create again in a DNS zone: {1}",
   "Leazone a déjà des redirecteurs globaux": "Leazone already has global forwarders",
   "adresses de l'étendue illisibles": "unreadable addresses of the scope",
+  "adresses gardées hors de la plage (passerelle ou serveur) : {0}": "addresses kept out of the range (gateway or server): {0}",
+  "serveurs NTP donnés par leur nom ({0})": "NTP servers given by name ({0})",
+  "refus des adresses MAC aléatoires (ces appareils recevront une adresse)": "refusal of random MAC addresses (these devices will get an address)",
   "clients réservés seulement": "reserved clients only",
   "non importé (non géré par Leazone) : {l0}": "not imported (not supported by Leazone): {l0}",
   "mode direct sur {0}": "direct mode on {0}",

@@ -50,6 +50,7 @@ const EXCEPTIONS: Record<string, string> = {
   // importer/technitium: reports joined by commas (serverNotes)
   ", {0} non pris en charge": "piece",
   ", {0} enregistrements désactivés dans Technitium non importés": "piece",
+  ", {0} noms de baux DHCP non importés (chaque appareil retrouve le sien avec son bail Leazone)": "piece",
   ", {0} refusés": "piece",
   " (désactivé dans Technitium)": "piece",
   "autres enregistrements de cette zone non importés ({0}), à recréer dans une zone DNS : ": "piece",
