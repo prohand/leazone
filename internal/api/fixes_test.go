@@ -29,8 +29,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// A Technitium token without the DHCP permission: what was imported before
-// the refusal is served and recorded, and the refusal is in the report.
+// A Technitium token without the DHCP permission: what could be imported is
+// served and recorded, and the refusal is in the report.
 func TestImportPartialFailure(t *testing.T) {
 	h := newHarness(t, nil)
 	tech := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,8 +57,12 @@ func TestImportPartialFailure(t *testing.T) {
 	if s := c.do("POST", "/api/v1/import/technitium", map[string]any{"url": tech.URL, "token": "tok", "dryRun": false}, &rep); s != 200 {
 		t.Fatalf("import: %d", s)
 	}
-	last := rep.Items[len(rep.Items)-1]
-	if rep.Created != 1 || rep.Errors != 1 || last.Kind != "scope" || last.Action != "error" || !strings.Contains(last.Detail, "Access was denied") {
+	if len(rep.Items) != 2 {
+		t.Fatalf("report: %+v", rep)
+	}
+	denied, zone := rep.Items[0], rep.Items[1] // the scopes come first
+	if rep.Created != 1 || rep.Errors != 1 || denied.Kind != "scope" || denied.Action != "error" || !strings.Contains(denied.Detail, "Access was denied") ||
+		zone.Kind != "zone" || zone.Action != "create" {
 		t.Fatalf("report: %+v", rep)
 	}
 	waitLookup(t, c, "nas.imp.lan", "A", "10.0.0.9")
