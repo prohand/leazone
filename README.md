@@ -437,9 +437,11 @@ passerelle.
 
 - **Préfixe** : le même que sur la passerelle (/32, /40, /48, /56, /64 ou /96). `64:ff9b::/96` ne sert que pour les adresses
   d'Internet : pour joindre aussi vos appareils en IPv4 privé, prenez un préfixe à vous.
-- **Réseaux concernés** : ceux des appareils en IPv6 seul. Vide = tous les clients.
+- **Réseaux concernés** : ceux des appareils en IPv6 seul. Vide = tous les clients autorisés à la résolution. Un autre serveur DNS
+  qui interroge vos zones reçoit toujours la vraie réponse.
+- Si la recherche de l'adresse IPv4 échoue, le client reçoit une erreur et redemande, au lieu de retenir « pas d'adresse ».
 - Les noms inverses (PTR) de ces adresses mènent à ceux des adresses IPv4.
-- Ces adresses ne sont pas signées par DNSSEC : un client qui valide lui-même (bit CD) reçoit la vraie réponse, sans elles.
+- Ces adresses ne sont pas signées par DNSSEC : un client qui valide lui-même (bits DO et CD) reçoit la vraie réponse, sans elles.
 
 ### 4. Cache
 

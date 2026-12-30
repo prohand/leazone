@@ -593,6 +593,8 @@ export const server: Record<string, string> = {
     "what it belongs to (zone, scope, account...) no longer exists: create it again, or ignore this conflict",
   "un autre élément a déjà ce nom ou cette valeur : changez-le ou supprimez-le, ou ignorez ce conflit":
     "another item already has this name or this value: change it or delete it, or ignore this conflict",
+  "plus aucun certificat ne serait en service : réappliquez d'abord celui qui le remplace, ou ignorez ce conflit":
+    "no certificate would be in service any more: apply again the one that replaces it first, or ignore this conflict",
   "nom de domaine attendu (ex : maison.lan), pas un réseau": "domain name expected (e.g. home.lan), not a network",
   "table inconnue {0}": "unknown table {0}",
   "(masqué)": "(hidden)",
@@ -994,6 +996,8 @@ export const server: Record<string, string> = {
   "cette expression correspond à tous les noms (pour le vouloir vraiment, écrivez /./)":
     "this expression matches every name (if you really want that, write /./)",
   "{0} expressions régulières maximum, listes noire et blanche ensemble": "{0} regular expressions at most, deny list and allow list together",
+  "il y a déjà {0} expressions régulières, le maximum : supprimez-en une d'abord":
+    "there are already {0} regular expressions, the maximum: delete one first",
   "différences incohérentes avec la copie": "differences that do not fit the copy",
   "entre 60 et 604800 secondes": "between 60 and 604800 seconds",
   "doit être inférieur au TTL maximum": "must be lower than the maximum TTL",

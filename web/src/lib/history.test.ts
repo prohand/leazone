@@ -18,6 +18,8 @@ describe("historique", () => {
     expect(fieldName("block_rules", "kind")).toBe("Effet")
     expect(fieldName("zones", "nouveau_champ")).toBe("nouveau_champ")
     for (const f of ["rebindProtection", "rebindExceptions", "dot", "doh"]) expect(fieldName("settings", f)).not.toBe(f)
+    for (const f of ["usage", "selector", "matchingType", "certificate", "algorithm", "fingerprintType", "fingerprint", "order", "naptrFlags", "service", "regexp", "replacement", "uri"])
+      expect(fieldName("records", f)).not.toBe(f)
     expect(changeTitle({ table: "settings", label: "modules", op: "update", fields: [] })).toEqual({ kind: "Réglages", name: "Modules" })
   })
   it("range les champs, le nom d'abord", () => {

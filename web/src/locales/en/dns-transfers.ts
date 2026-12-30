@@ -153,7 +153,7 @@ export const dnsTransfers: Record<string, string> = {
   "Un par ligne, relatif à la zone (@ = la zone elle-même, * = n'importe quelle suite). Vide = tous les noms. Ex. : _acme-challenge et _acme-challenge.*": "One per line, relative to the zone (@ = the zone itself, * = anything). Empty = every name. E.g. _acme-challenge and _acme-challenge.*",
   "Types autorisés (facultatif)": "Allowed types (optional)",
   "Aucun coché = tous les types, sauf NS et DNAME si la clé est limitée à des noms. Pour les certificats : TXT.":
-    "None checked = every type, except NS when the key is limited to names. For certificates: TXT.",
+    "None checked = every type, except NS and DNAME when the key is limited to names. For certificates: TXT.",
   // audit log
   "Copie de la zone par d'autres serveurs modifiée": "Zone copy by other servers changed",
   "Zone secondaire créée": "Secondary zone created",
