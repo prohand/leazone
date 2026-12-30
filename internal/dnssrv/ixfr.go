@@ -1,8 +1,11 @@
 package dnssrv
 
 import (
+	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/miekg/dns"
@@ -37,22 +40,48 @@ type zoneHolder struct {
 type sentCopy struct {
 	zone string
 	soa  *dns.SOA
-	rrs  map[string]dns.RR // without the SOA
-	to   map[zoneHolder]bool
+	rrs  map[string]dns.RR   // without the SOA
+	to   map[zoneHolder]bool // false: it may hold another content with this serial
 }
 
 // sentCopies remembers what was sent, oldest first.
 type sentCopies struct {
 	mu   sync.Mutex
 	list []*sentCopy
+	// forgotten holds, for each zone, the newest serial of a content that is no
+	// longer in list, or never was: who holds it is not known.
+	forgotten map[string]uint32
 }
 
-// recordMap indexes the records of a transfer by their text, SOA left out.
+func (s *sentCopies) forget(zone string, serial uint32) {
+	if s.forgotten == nil {
+		s.forgotten = map[string]uint32{}
+	}
+	if old, ok := s.forgotten[zone]; !ok || SerialNewer(serial, old) {
+		s.forgotten[zone] = serial
+	}
+}
+
+// RRKey tells two records apart, whatever the case of the owner. It is the wire
+// form: the text of some records is very slow to make, and a server chooses
+// what it sends to its secondaries.
+func RRKey(rr dns.RR) string {
+	c := dns.Copy(rr)
+	c.Header().Name = strings.ToLower(c.Header().Name)
+	b := make([]byte, dns.Len(c)+1)
+	n, err := dns.PackRR(c, b, 0, nil, false)
+	if err != nil { // never a record that came from the network
+		return fmt.Sprintf("%v %p", err, rr)
+	}
+	return string(b[:n])
+}
+
+// recordMap indexes the records of a transfer, SOA left out.
 func recordMap(rrs []dns.RR) map[string]dns.RR {
 	m := make(map[string]dns.RR, len(rrs))
 	for _, rr := range rrs {
 		if rr.Header().Rrtype != dns.TypeSOA {
-			m[rr.String()] = rr
+			m[RRKey(rr)] = rr
 		}
 	}
 	return m
@@ -72,11 +101,21 @@ func sameRecords(a, b map[string]dns.RR) bool {
 
 // add remembers that h now holds these records.
 func (s *sentCopies) add(zone string, soa *dns.SOA, rrs map[string]dns.RR, h zoneHolder) {
-	if len(rrs) > maxSentRecords/2 {
-		return // it would push out all the others
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Several secondaries may share an address: one may hold what was sent
+	// before with this serial, and another one what is sent now.
+	old, ok := s.forgotten[zone]
+	sure := !ok || SerialNewer(soa.Serial, old)
+	for _, c := range s.list {
+		if _, had := c.to[h]; had && c.zone == zone && c.soa.Serial == soa.Serial && !sameRecords(c.rrs, rrs) {
+			c.to[h], sure = false, false
+		}
+	}
+	if len(rrs) > maxSentRecords/2 {
+		s.forget(zone, soa.Serial)
+		return // it would push out all the others
+	}
 	i := slices.IndexFunc(s.list, func(c *sentCopy) bool {
 		return c.zone == zone && c.soa.Serial == soa.Serial && sameRecords(c.rrs, rrs)
 	})
@@ -84,8 +123,11 @@ func (s *sentCopies) add(zone string, soa *dns.SOA, rrs map[string]dns.RR, h zon
 		s.list = append(s.list, &sentCopy{zone: zone, soa: soa, rrs: rrs, to: map[zoneHolder]bool{}})
 		i = len(s.list) - 1
 	}
-	if c := s.list[i]; len(c.to) < maxSentClients {
-		c.to[h] = true
+	c := s.list[i]
+	if _, had := c.to[h]; !had && len(c.to) < maxSentClients {
+		c.to[h] = sure
+	} else if !had {
+		s.forget(zone, soa.Serial)
 	}
 	ofZone, records := 0, 0
 	for i := len(s.list) - 1; i >= 0; i-- { // the newest ones stay
@@ -96,6 +138,7 @@ func (s *sentCopies) add(zone string, soa *dns.SOA, rrs map[string]dns.RR, h zon
 		}
 		if records > maxSentRecords || c.zone == zone && ofZone > maxSentCopies {
 			records -= len(c.rrs)
+			s.forget(c.zone, c.soa.Serial)
 			s.list = slices.Delete(s.list, i, i+1)
 		}
 	}
@@ -106,16 +149,12 @@ func (s *sentCopies) add(zone string, soa *dns.SOA, rrs map[string]dns.RR, h zon
 func (s *sentCopies) find(zone string, serial uint32, h zoneHolder) *sentCopy {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var found *sentCopy
 	for _, c := range s.list {
 		if c.zone == zone && c.soa.Serial == serial && c.to[h] {
-			if found != nil {
-				return nil
-			}
-			found = c
+			return c
 		}
 	}
-	return found
+	return nil
 }
 
 // keep forgets the zones that are no longer copied by anybody.
@@ -123,6 +162,7 @@ func (s *sentCopies) keep(rules map[string]transferRule) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.list = slices.DeleteFunc(s.list, func(c *sentCopy) bool { _, ok := rules[c.zone]; return !ok })
+	maps.DeleteFunc(s.forgotten, func(zone string, _ uint32) bool { _, ok := rules[zone]; return !ok })
 }
 
 // differences lists what leads from old to the records now: the new SOA, the

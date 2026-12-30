@@ -448,6 +448,18 @@ func (s *Store) AddRule(ctx context.Context, domain, kind, comment string) (*Rul
 	return r, nil
 }
 
+// CheckRule applies the limit of expressions to a rule that comes back without
+// AddRule (undo, change of a former primary): over it, a rule would be listed
+// but have no effect.
+func CheckRule(ctx context.Context, tx *sql.Tx, id string) error {
+	var over bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM block_rules WHERE id = ? AND domain LIKE '/%')
+		AND (SELECT count(*) FROM block_rules WHERE domain LIKE '/%') > ?`, id, maxRegexps).Scan(&over); err != nil || !over {
+		return err
+	}
+	return dnsconf.ErrConflict{Msg: "il y a déjà " + strconv.Itoa(maxRegexps) + " expressions régulières, le maximum : supprimez-en une d'abord"}
+}
+
 // DeleteRule removes a manual rule.
 func (s *Store) DeleteRule(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM block_rules WHERE id = ?`, id)

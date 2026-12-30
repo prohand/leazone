@@ -7,8 +7,11 @@ import (
 	"log/slog"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/miekg/dns"
 
 	"github.com/prohand/leazone/internal/store"
 )
@@ -275,5 +278,34 @@ func TestDeleteDHCPOwnerAtKeepsNewerLease(t *testing.T) {
 	// The current lease ends: its records go.
 	if n, err := s.DeleteDHCPOwnerAt(ctx, owner, netip.MustParseAddr("10.0.0.200")); err != nil || n != 1 {
 		t.Fatalf("current lease removed %d records (%v), want 1", n, err)
+	}
+}
+
+// An update cannot hide the records of a view under a DNAME, as in the page.
+func TestUpdateDNAMEOverView(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	z, err := s.CreateZone(ctx, ZoneInput{Name: "maison.lan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.CreateView(ctx, ViewInput{Name: "VPN", Networks: []string{"10.8.0.0/24"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRecord(ctx, z.ID, RecordInput{Name: "nas.old", Type: "A", Data: RecordData{IP: "10.8.0.10"}, ViewID: &v.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for owner, want := range map[string]bool{"old": false, "free": true} {
+		r, _ := dns.NewRR(owner + ".maison.lan. 300 IN DNAME new.maison.lan.")
+		if _, err := s.ApplyUpdate(ctx, z.ID, nil, []dns.RR{r}, func(string, string) bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		recs, err := s.Records(ctx, z.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := slices.ContainsFunc(recs, func(r *Record) bool { return r.Type == "DNAME" && r.Name == owner }); has != want {
+			t.Errorf("%s: DNAME added: %v", owner, has)
+		}
 	}
 }

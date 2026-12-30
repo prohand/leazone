@@ -57,9 +57,8 @@ func (d *dns64) embed(v4 [4]byte) netip.Addr {
 	return netip.AddrFrom16(b)
 }
 
-// extract is the reverse of embed. ok is false for an address that embed
-// never gives.
-func (d *dns64) extract(a netip.Addr) (v4 netip.Addr, ok bool) {
+// inner returns the IPv4 address held by an address of the prefix.
+func (d *dns64) inner(a netip.Addr) netip.Addr {
 	b := a.As16()
 	var out [4]byte
 	i := d.prefix.Bits() / 8
@@ -70,8 +69,14 @@ func (d *dns64) extract(a netip.Addr) (v4 netip.Addr, ok bool) {
 		out[n] = b[i]
 		i++
 	}
-	v4 = netip.AddrFrom4(out)
-	return v4, d.embed(out) == a && d.reachable(v4)
+	return netip.AddrFrom4(out)
+}
+
+// extract is the reverse of embed. ok is false for an address that embed
+// never gives.
+func (d *dns64) extract(a netip.Addr) (v4 netip.Addr, ok bool) {
+	v4 = d.inner(a)
+	return v4, d.embed(v4.As4()) == a && d.reachable(v4)
 }
 
 // ipv4only are the addresses of ipv4only.arpa, by which a client finds the
@@ -111,25 +116,37 @@ func hasIPv6(m *dns.Msg) bool {
 const dns64TTL = 600
 
 // synthesize completes m, the answer to r, with addresses made from the IPv4
-// ones of the name when it has no IPv6 address.
+// ones of the name when it has no IPv6 address. Only for the clients that this
+// server resolves for: another resolver would keep the addresses of our gateway
+// for clients that cannot reach it, and could not validate them.
 func (e *Engine) synthesize(ctx context.Context, st *state, r, m *dns.Msg, src string, client, local netip.Addr) (*dns.Msg, string) {
 	d := st.dns64
-	if len(r.Question) != 1 || r.Question[0].Qtype != dns.TypeAAAA || !d.serves(client) || m.Rcode != dns.RcodeSuccess || hasIPv6(m) {
+	if len(r.Question) != 1 || r.Question[0].Qtype != dns.TypeAAAA || !d.serves(client) || !r.RecursionDesired || !e.mayRecurse(st, client) || hasIPv6(m) {
 		return m, src
 	}
-	switch src {
-	case SourceBlocked, SourceRefused, SourceError:
+	// Some servers fail for the types they do not know: that is no reason to
+	// lose the IPv4 address (RFC 6147 §5.1.2).
+	slot, _ := ctx.Value(recursionSlotKey{}).(*recursionSlot)
+	failed := m.Rcode != dns.RcodeSuccess
+	if failed && (slot == nil || !slot.unanswered) || src == SourceBlocked || src == SourceRefused {
 		return m, src
 	}
-	// A client that validates by itself makes its addresses itself: those
-	// from here would be forged to it (RFC 6147 §5.5).
-	o := r.IsEdns0()
-	if o != nil && o.Do() && r.CheckingDisabled || !slices.ContainsFunc(m.Ns, isSOA) && slices.ContainsFunc(m.Ns, isNS) {
+	if validates(r) || !slices.ContainsFunc(m.Ns, isSOA) && slices.ContainsFunc(m.Ns, isNS) {
 		return m, src // or a referral
 	}
-	v4 := e.subquery(ctx, st, r, r.Question[0].Name, dns.TypeA, client, local)
-	if v4 == nil {
+	v4, from := e.subquery(ctx, st, r, r.Question[0].Name, dns.TypeA, client, local)
+	switch {
+	case v4 == nil || from == SourceBlocked || from == SourceRefused || v4.Rcode == dns.RcodeNameError:
 		return m, src
+	case v4.Rcode != dns.RcodeSuccess:
+		if failed {
+			return m, src
+		}
+		// "No address" would be kept by the client, when it is only not known
+		// for now or not valid (RFC 6147 §5.1.6, §5.5).
+		m.Rcode, m.Answer, m.Ns, m.Extra = v4.Rcode, nil, nil, v4.Extra
+		m.Authoritative, m.AuthenticatedData = false, false
+		return m, SourceError
 	}
 	ttl := uint32(dns64TTL)
 	for _, rr := range m.Ns {
@@ -163,31 +180,40 @@ func (e *Engine) synthesize(ctx context.Context, st *state, r, m *dns.Msg, src s
 	m.Answer, m.Ns = out, nil
 	m.Extra = slices.DeleteFunc(m.Extra, func(rr dns.RR) bool { return rr.Header().Rrtype != dns.TypeOPT })
 	m.AuthenticatedData = false
+	if failed {
+		m.Rcode, src = dns.RcodeSuccess, from
+	}
 	return m, src
+}
+
+// validates tells a client that validates by itself: it makes its addresses
+// itself, those from here would be forged to it (RFC 6147 §5.5).
+func validates(r *dns.Msg) bool {
+	o := r.IsEdns0()
+	return o != nil && o.Do() && r.CheckingDisabled
 }
 
 func isSOA(rr dns.RR) bool { return rr.Header().Rrtype == dns.TypeSOA }
 func isNS(rr dns.RR) bool  { return rr.Header().Rrtype == dns.TypeNS }
 
 // subquery answers another question for the same client, with the same rights,
-// blocking and limits. nil: no answer.
-func (e *Engine) subquery(ctx context.Context, st *state, r *dns.Msg, name string, qtype uint16, client, local netip.Addr) *dns.Msg {
+// blocking and limits.
+func (e *Engine) subquery(ctx context.Context, st *state, r *dns.Msg, name string, qtype uint16, client, local netip.Addr) (*dns.Msg, string) {
 	q := new(dns.Msg)
 	q.SetQuestion(name, qtype)
 	q.Question[0].Qclass = r.Question[0].Qclass
 	q.RecursionDesired, q.CheckingDisabled = r.RecursionDesired, r.CheckingDisabled
-	m, src := e.answer(ctx, st, q, client, local, false)
-	if m == nil || m.Rcode != dns.RcodeSuccess || src == SourceBlocked {
-		return nil
+	if o := r.IsEdns0(); o != nil {
+		q.SetEdns0(ednsSize, o.Do()) // for the reason of a failure
 	}
-	return m
+	return e.answer(ctx, st, q, client, local, false)
 }
 
 // reverse64 answers a reverse query for a made address: it is an alias of the
 // reverse name of the IPv4 one (RFC 6147 §5.3.1). nil: not such a query.
 func (e *Engine) reverse64(ctx context.Context, st *state, r *dns.Msg, client, local netip.Addr) (*dns.Msg, string) {
 	d := st.dns64
-	if d == nil || len(r.Question) != 1 || r.Question[0].Qtype != dns.TypePTR || r.Opcode != dns.OpcodeQuery {
+	if d == nil || len(r.Question) != 1 || r.Question[0].Qtype != dns.TypePTR || r.Opcode != dns.OpcodeQuery || validates(r) {
 		return nil, ""
 	}
 	name := strings.ToLower(r.Question[0].Name)

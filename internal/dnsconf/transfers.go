@@ -449,3 +449,18 @@ func (s *Store) secondaryFor(ctx context.Context, name string) (string, error) {
 	}
 	return z, err
 }
+
+// CheckKeyUnused refuses the end of a key that signs transfers while a zone
+// uses it: the zone would no longer be protected, or no longer be copied.
+func CheckKeyUnused(ctx context.Context, tx *sql.Tx, id string) error {
+	var zone string
+	err := tx.QueryRowContext(ctx, `SELECT name FROM secondary_zones WHERE tsig_key_id = ?1
+		UNION ALL SELECT z.name FROM zones z, json_each(CASE z.transfer WHEN '' THEN '{}' ELSE z.transfer END, '$.keys') k WHERE k.value = ?1 LIMIT 1`, id).Scan(&zone)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrConflict{Msg: "cette clé sert aux transferts de la zone " + zone + " : retirez-la de la zone d'abord"}
+}

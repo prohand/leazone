@@ -570,8 +570,8 @@ func (e *Engine) Load(c Config) {
 	for _, r := range c.Rules {
 		d := r.Domain
 		if isRegexp(d) {
-			// Checked when it was added: an undo or a restore may still
-			// bring more of them, or those of another version.
+			// Checked when it was added (see CheckRule): this is for the rows
+			// of another version.
 			if x, problem := compileRegexp(d); problem != "" || len(s.denyRe)+len(s.allowRe) >= maxRegexps {
 				continue
 			} else if r.Kind == "allow" {

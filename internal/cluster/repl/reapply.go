@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpconf"
@@ -148,6 +149,9 @@ var ErrNoParent = errors.New("l'élément auquel il appartient (zone, étendue, 
 // ErrTaken: something created since has the same name or the same address.
 var ErrTaken = errors.New("un autre élément a déjà ce nom ou cette valeur : changez-le ou supprimez-le, ou ignorez ce conflit")
 
+// ErrNoCertificate: the change only holds one half of a replacement.
+var ErrNoCertificate = errors.New("plus aucun certificat ne serait en service : réappliquez d'abord celui qui le remplace, ou ignorez ce conflit")
+
 // lostError tells which change of several was refused.
 type lostError struct {
 	c   proto.Change
@@ -168,13 +172,25 @@ func (s *Store) applyLostAll(ctx context.Context, tx *sql.Tx, changes []proto.Ch
 		return err
 	}
 	named := func(c proto.Change, err error) error { return &lostError{c, err} }
-	zones := map[string]bool{} // with a record changed
+	var served bool // a certificate is in service
+	if err := tx.QueryRowContext(ctx, servedCert).Scan(&served); err != nil {
+		return err
+	}
+	zones := map[string]bool{}  // with a record changed
+	vlans := map[string]int64{} // number of those deleted
 	for i, c := range changes {
 		if c.Table == "records" {
 			// Read before: the record may move, or go away.
 			if err := zoneOf(ctx, tx, c.PK, zones); err != nil {
 				return err
 			}
+		}
+		if c.Table == "vlans" && c.Op == "delete" {
+			var n int64
+			if err := tx.QueryRowContext(ctx, `SELECT vlan_id FROM vlans WHERE id = ?`, c.PK).Scan(&n); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			vlans[c.PK] = n
 		}
 		if err := applied(i, s.applyLost(ctx, tx, c)); err != nil {
 			return named(c, err)
@@ -196,8 +212,17 @@ func (s *Store) applyLostAll(ctx context.Context, tx *sql.Tx, changes []proto.Ch
 			return named(c, ErrNoParent)
 		}
 	}
-	return checkLost(ctx, tx, changes, zones, named)
+	if i := slices.IndexFunc(changes, func(c proto.Change) bool { return c.Table == "certificates" }); i >= 0 && served {
+		if err := tx.QueryRowContext(ctx, servedCert).Scan(&served); err != nil {
+			return err
+		} else if !served {
+			return named(changes[i], ErrNoCertificate)
+		}
+	}
+	return checkLost(ctx, tx, changes, zones, vlans, named)
 }
+
+const servedCert = `SELECT EXISTS (SELECT 1 FROM certificates WHERE active <> 0)`
 
 // zoneOf adds the zone of a record to zones, if the record exists.
 func zoneOf(ctx context.Context, tx *sql.Tx, id string, zones map[string]bool) error {
@@ -213,17 +238,24 @@ func zoneOf(ctx context.Context, tx *sql.Tx, id string, zones map[string]bool) e
 // checkLost applies the rules of a normal change once every row is there, as an
 // undo does (history.undoing.finish): the primary went on without these rows,
 // and a row alone does not tell whether it can live with those made since.
-func checkLost(ctx context.Context, tx *sql.Tx, changes []proto.Change, zones map[string]bool, named func(proto.Change, error) error) error {
+func checkLost(ctx context.Context, tx *sql.Tx, changes []proto.Change, zones map[string]bool, vlans map[string]int64, named func(proto.Change, error) error) error {
 	for _, c := range changes {
-		gone := false
-		if c.Op == "delete" {
-			if c.Table != "dns_views" {
-				continue
-			}
-			gone = true
+		gone := c.Op == "delete"
+		if gone && c.Table != "dns_views" && c.Table != "tsig_keys" && c.Table != "vlans" {
+			continue
 		}
 		var err error
 		switch c.Table {
+		case "tsig_keys": // only a deletion gets here, see GivesAccess
+			err = dnsconf.CheckKeyUnused(ctx, tx, c.PK)
+		case "vlans":
+			var n int
+			if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM dhcp_scopes WHERE vlan_id = ? AND vlan_id NOT IN (SELECT vlan_id FROM vlans)`,
+				vlans[c.PK]).Scan(&n); err == nil && gone && n > 0 {
+				err = dhcpconf.ErrConflict{Msg: "des étendues utilisent ce VLAN"}
+			}
+		case "block_rules":
+			err = blocking.CheckRule(ctx, tx, c.PK)
 		case "records":
 			if err = zoneOf(ctx, tx, c.PK, zones); err != nil {
 				return err

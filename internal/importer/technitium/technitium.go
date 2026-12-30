@@ -353,10 +353,20 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 		return nil, err
 	}
 	rep.Source = clip("Technitium DNS Server " + settings.Version)
+	// The scopes come first: which names of leases to leave out of the zones
+	// depends on those that are accepted. Their own zones come last, once the
+	// zones of Technitium that may already hold their names are there.
+	served := map[string]bool{}
+	var made []*dhcpconf.Scope
+	if on(o.DHCP) {
+		if made, err = im.dhcp(ctx, c, rep, served); err != nil {
+			rep.add("scope", "liste des étendues", "error", err.Error())
+		}
+	}
 	if on(o.Zones) || on(o.Forwarders) {
 		// From here on, a failure is a line of the report, like the ones of a
 		// zone or a scope: the rest of the import may be written already.
-		if err := im.zones(ctx, c, rep, on(o.Zones), on(o.Forwarders), on(o.DHCP)); err != nil {
+		if err := im.zones(ctx, c, rep, on(o.Zones), on(o.Forwarders), served); err != nil {
 			kind := "zone"
 			if !on(o.Zones) {
 				kind = "forwarder"
@@ -367,10 +377,8 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 	if on(o.Forwarders) {
 		im.globalForwarders(ctx, rep, settings.Forwarders, settings.ForwarderProtocol)
 	}
-	if on(o.DHCP) {
-		if err := im.dhcp(ctx, c, rep); err != nil {
-			rep.add("scope", "liste des étendues", "error", err.Error())
-		}
+	for _, sc := range made {
+		im.scopeZones(ctx, rep, sc)
 	}
 	return rep, nil
 }
@@ -384,7 +392,7 @@ type tZone struct {
 	Disabled bool   `json:"disabled"`
 }
 
-func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fwd, dhcp bool) error {
+func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fwd bool, served map[string]bool) error {
 	var list struct {
 		Zones limited[tZone] `json:"zones"`
 	}
@@ -392,7 +400,7 @@ func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fw
 		return err
 	}
 	sort.Slice(list.Zones, func(i, j int) bool { return list.Zones[i].Name < list.Zones[j].Name })
-	leased, err := im.leaseNames(ctx, dhcp)
+	leased, err := im.leaseNames(ctx, served)
 	if err != nil {
 		return err
 	}
@@ -425,10 +433,10 @@ func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fw
 var viaScope = regexp.MustCompile(`^Via '(.*)' DHCP scope$`)
 
 // leaseNames tells the records that Technitium wrote for a lease of a scope
-// that Leazone serves, or will after this import. Imported, they would be
+// that Leazone serves, or will after this import (served). Imported, they would be
 // records made by hand: they would keep the name at its old address, and the
 // leases of Leazone could not change them.
-func (im *Importer) leaseNames(ctx context.Context, dhcp bool) (func(tRecord) bool, error) {
+func (im *Importer) leaseNames(ctx context.Context, served map[string]bool) (func(tRecord) bool, error) {
 	scopes, err := im.DHCP.Scopes(ctx)
 	if err != nil {
 		return nil, err
@@ -438,7 +446,7 @@ func (im *Importer) leaseNames(ctx context.Context, dhcp bool) (func(tRecord) bo
 		if m == nil || (r.Type != "A" && r.Type != "PTR") {
 			return false
 		}
-		return dhcp || slices.ContainsFunc(scopes, func(s *dhcpconf.Scope) bool { return s.Name == m[1] })
+		return served[m[1]] || slices.ContainsFunc(scopes, func(s *dhcpconf.Scope) bool { return s.Name == m[1] })
 	}, nil
 }
 
@@ -1024,7 +1032,9 @@ type tScope struct {
 	}] `json:"reservedLeases"`
 }
 
-func (im *Importer) dhcp(ctx context.Context, c *client, rep *Report) error {
+// dhcp imports the scopes. It returns those created, and adds the name of those
+// that are or would be to served.
+func (im *Importer) dhcp(ctx context.Context, c *client, rep *Report, served map[string]bool) (made []*dhcpconf.Scope, err error) {
 	var list struct {
 		Scopes limited[struct {
 			Name    string `json:"name"`
@@ -1032,11 +1042,11 @@ func (im *Importer) dhcp(ctx context.Context, c *client, rep *Report) error {
 		}] `json:"scopes"`
 	}
 	if err := c.get(ctx, "/api/dhcp/scopes/list", nil, &list); err != nil {
-		return err
+		return nil, err
 	}
 	for _, s := range list.Scopes {
 		if rep.full() {
-			return errTooMany
+			return made, errTooMany
 		}
 		var sc tScope
 		if err := c.get(ctx, "/api/dhcp/scopes/get", url.Values{"name": {s.Name}}, &sc); err != nil {
@@ -1044,17 +1054,39 @@ func (im *Importer) dhcp(ctx context.Context, c *client, rep *Report) error {
 			continue
 		}
 		sc.Enabled = s.Enabled
-		im.scope(ctx, rep, sc)
+		created, ok := im.scope(ctx, rep, sc)
+		if ok {
+			served[sc.Name] = true
+		}
+		if created != nil {
+			made = append(made, created)
+		}
 	}
-	return nil
+	return made, nil
 }
 
-func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
+// scopeZones creates the zones of a scope, as for one created by hand: without
+// them, the leases have no name.
+func (im *Importer) scopeZones(ctx context.Context, rep *Report, sc *dhcpconf.Scope) {
+	if prefix, err := netip.ParsePrefix(sc.Network); err == nil {
+		if _, err := im.DNS.EnsureReverseZones(ctx, prefix); err != nil {
+			rep.add("zone", prefix.String(), "error", humanErr(err))
+		}
+	}
+	if sc.DDNSEnabled {
+		if _, err := im.DNS.EnsureZone(ctx, sc.DDNSDomain); err != nil {
+			rep.add("zone", sc.DDNSDomain, "error", humanErr(err))
+		}
+	}
+}
+
+// scope imports a scope. ok: accepted, sc is nil in a preview.
+func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) (sc *dhcpconf.Scope, ok bool) {
 	start, err1 := netip.ParseAddr(t.StartingAddress)
 	mask := net.ParseIP(t.SubnetMask).To4()
 	if err1 != nil || mask == nil {
 		rep.add("scope", t.Name, "error", "adresses de l'étendue illisibles")
-		return
+		return nil, false
 	}
 	ones, _ := net.IPMask(mask).Size()
 	prefix := netip.PrefixFrom(start, ones).Masked()
@@ -1134,21 +1166,21 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 	for _, e := range existing {
 		if e.Name == t.Name {
 			rep.add("scope", t.Name, "skip", "une étendue porte déjà ce nom")
-			return
+			return nil, false
 		}
 	}
 	if err := im.DHCP.ValidateScope(ctx, in); err != nil {
 		rep.add("scope", t.Name, "error", humanErr(err))
-		return
+		return nil, false
 	}
 	detail := prefix.String() + ", " + strings.Join(notes, ", ")
 	if len(t.ReservedLeases) > maxItems/2 {
 		rep.add("scope", t.Name, "error", fmt.Sprintf("trop de réservations (%d)", len(t.ReservedLeases)))
-		return
+		return nil, false
 	}
 	if !rep.plan("scope", in, t.ReservedLeases) {
 		rep.add("scope", t.Name, "error", changed)
-		return
+		return nil, false
 	}
 	if rep.DryRun {
 		rep.add("scope", t.Name, "create", detail)
@@ -1164,23 +1196,14 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 			}
 			rep.add("reservation", r.Address, "create", "étendue "+t.Name+", MAC "+r.HardwareAddress)
 		}
-		return
+		return nil, true
 	}
 	sc, err := im.DHCP.CreateScope(ctx, in)
 	if err != nil {
 		rep.add("scope", t.Name, "error", humanErr(err))
-		return
+		return nil, false
 	}
 	rep.add("scope", t.Name, "create", detail)
-	// As for a scope created by hand: without them, the leases have no name.
-	if _, err := im.DNS.EnsureReverseZones(ctx, prefix); err != nil {
-		rep.add("zone", prefix.String(), "error", humanErr(err))
-	}
-	if sc.DDNSEnabled {
-		if _, err := im.DNS.EnsureZone(ctx, sc.DDNSDomain); err != nil {
-			rep.add("zone", sc.DDNSDomain, "error", humanErr(err))
-		}
-	}
 	for _, r := range t.ReservedLeases {
 		if im.ours(r.Address) {
 			rep.add("reservation", r.Address, "error", "ip : "+dhcpconf.HostAddressRefused)
@@ -1198,6 +1221,7 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		}
 		rep.add("reservation", r.Address, "create", "étendue "+t.Name+", MAC "+r.HardwareAddress)
 	}
+	return sc, true
 }
 
 // protect excludes from the range the addresses that Technitium never leases,

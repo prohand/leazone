@@ -108,6 +108,7 @@ export const dnsPages: Record<string, string> = {
   "Drapeaux": "Flags",
   "Service": "Service",
   "Expression (facultatif)": "Expression (optional)",
+  Expression: "Expression",
   "Nom de remplacement": "Replacement name",
   "Vide ou « . » si une expression est donnée : l'un ou l'autre.": "Empty or \".\" when there is an expression: one or the other.",
   "Adresse web": "Web address",

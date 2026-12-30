@@ -169,3 +169,52 @@ func TestScopeServersProtected(t *testing.T) {
 		}
 	}
 }
+
+// The names of a scope that Leazone refuses stay: nothing else would give them.
+func TestLeaseNamesOfRefusedScopeKept(t *testing.T) {
+	bad := strings.Replace(lanScope, `"endingAddress":"192.168.5.200"`, `"endingAddress":"192.168.6.200"`, 1)
+	im, url := newImporter(t, leaseAPI(bad))
+	yes := true
+	preview, err := im.Run(context.Background(), Options{URL: url, Token: "t", DryRun: &yes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := im.Run(context.Background(), Options{URL: url, Token: "t", DryRun: no(), Approved: preview.Approved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recordNames(t, im, "maison.lan"); !slices.Contains(got, "laptop") {
+		t.Errorf("records %v\n%s", got, lines(rep))
+	}
+	if got := recordNames(t, im, "5.168.192.in-addr.arpa"); len(got) != 1 {
+		t.Errorf("reverse records %v", got)
+	}
+}
+
+// A wider reverse zone of Technitium takes the names of the scope: a zone of
+// the scope next to it would hide its records.
+func TestScopeUsesImportedReverseZone(t *testing.T) {
+	api := leaseAPI(lanScope)
+	im, url := newImporter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch {
+		case r.URL.Path == "/api/zones/list":
+			w.Write([]byte(`{"status":"ok","response":{"zones":[{"name":"168.192.in-addr.arpa","type":"Primary"}]}}`))
+		case r.URL.Path == "/api/zones/export":
+			w.Write([]byte("$ORIGIN 168.192.in-addr.arpa.\n$TTL 900\n2.5 IN PTR nas.maison.lan.\n"))
+		case r.URL.Path == "/api/zones/records/get":
+			w.Write([]byte(`{"status":"ok","response":{"records":[]}}`))
+		default:
+			api(w, r)
+		}
+	}))
+	if _, err := im.Run(context.Background(), Options{URL: url, Token: "t", DryRun: no()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := recordNames(t, im, "168.192.in-addr.arpa"); len(got) != 1 {
+		t.Errorf("records %v", got)
+	}
+	if _, err := im.DNS.ZoneByName(context.Background(), "5.168.192.in-addr.arpa"); err == nil {
+		t.Error("a narrower zone was created")
+	}
+}

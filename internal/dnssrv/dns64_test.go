@@ -184,3 +184,110 @@ func TestDNS64Blocked(t *testing.T) {
 		t.Errorf("blocked: %v", m)
 	}
 }
+
+// Another resolver gets what the zone says: it would give the made address to
+// clients that cannot reach the gateway, and could not validate it.
+func TestDNS64NotForResolvers(t *testing.T) {
+	e := dns64Engine(t, func(st *dnsconf.Settings) { st.DNS64Prefix = "2001:db8:64::/96" })
+	for _, c := range []struct {
+		client string
+		rd     bool
+		want   string
+	}{
+		{"192.168.1.5", true, "2001:db8:64::c0a8:13c"},
+		{"192.168.1.5", false, ""},
+		{"203.0.113.9", true, ""},
+	} {
+		q := new(dns.Msg).SetQuestion("v4only.maison.lan.", dns.TypeAAAA)
+		q.RecursionDesired = c.rd
+		m, _ := e.handle(context.Background(), q, mustAddr(c.client))
+		if got := aaaa(m); got != c.want || m.Rcode != dns.RcodeSuccess {
+			t.Errorf("%s, RD %v: %q\n%v", c.client, c.rd, got, m)
+		}
+	}
+}
+
+// A failure of one of the two questions is not taken for "no address".
+func TestDNS64Failures(t *testing.T) {
+	soa := "example. 3600 IN SOA ns. h. 1 2 3 4 3600"
+	up := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		m := new(dns.Msg)
+		m.SetReply(r)
+		q := r.Question[0]
+		kind, _, _ := strings.Cut(strings.ToLower(q.Name), ".")
+		bad := map[string]int{"servfail": dns.RcodeServerFailure, "notimp": dns.RcodeNotImplemented, "bogus": dns.RcodeServerFailure}
+		if q.Qtype == dns.TypeA {
+			bad = map[string]int{"afails": dns.RcodeServerFailure, "servfail2": dns.RcodeServerFailure}
+		} else {
+			bad["servfail2"] = dns.RcodeServerFailure
+		}
+		switch rc, failed := bad[kind]; {
+		case failed:
+			m.Rcode = rc
+			if kind == "bogus" {
+				m.SetEdns0(1232, true)
+				m.IsEdns0().Option = []dns.EDNS0{&dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeDNSBogus}}
+			}
+		case q.Qtype == dns.TypeA && kind != "none":
+			m.Answer = []dns.RR{mustRR(t, q.Name+" 300 IN A 192.0.2.1")}
+		default:
+			m.Ns = []dns.RR{mustRR(t, soa)}
+		}
+		_ = w.WriteMsg(m)
+	})
+	e := New(quiet, 0)
+	st := dnsconf.DefaultSettings()
+	st.DNS64 = true
+	e.Load(nil, nil, []*dnsconf.Forwarder{fwd("f", "", "udp", "127.0.0.1", startUDPTCP(t, up))}, st)
+	for _, c := range []struct {
+		name  string
+		rcode int
+		want  string
+	}{
+		{"ok", dns.RcodeSuccess, "64:ff9b::c000:201"},
+		{"none", dns.RcodeSuccess, ""},
+		{"afails", dns.RcodeServerFailure, ""},              // not "no address"
+		{"servfail", dns.RcodeSuccess, "64:ff9b::c000:201"}, // the server does not know AAAA
+		{"notimp", dns.RcodeSuccess, "64:ff9b::c000:201"},   // same
+		{"servfail2", dns.RcodeServerFailure, ""},           // both fail
+		{"bogus", dns.RcodeServerFailure, ""},               // the name must fail
+	} {
+		m := ask(t, e, c.name+".example", dns.TypeAAAA, "192.168.1.2")
+		if got := aaaa(m); got != c.want || m.Rcode != c.rcode {
+			t.Errorf("%s: %s %q", c.name, dns.RcodeToString[m.Rcode], got)
+		}
+		if m.Rcode == dns.RcodeServerFailure && len(m.Ns) != 0 {
+			t.Errorf("%s: an SOA would make the failure last: %v", c.name, m)
+		}
+	}
+	// A client that validates by itself gets the real answer, reverse names too.
+	rev, _ := dns.ReverseAddr("64:ff9b::192.0.2.1")
+	q := new(dns.Msg).SetQuestion(rev, dns.TypePTR)
+	q.SetEdns0(1232, true)
+	q.CheckingDisabled = true
+	if m, _ := e.handle(context.Background(), q, mustAddr("192.168.1.2")); len(m.Answer) != 0 {
+		t.Errorf("made alias for a validating client: %v", m)
+	}
+}
+
+// A private address hidden in the prefix of the gateway is a private address.
+func TestDNS64Rebind(t *testing.T) {
+	up := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		m := new(dns.Msg)
+		m.SetReply(r)
+		if r.Question[0].Qtype == dns.TypeAAAA {
+			ip := map[string]string{"in.example.": "192.168.1.1", "loop.example.": "127.0.0.1", "out.example.": "192.0.2.1"}[strings.ToLower(r.Question[0].Name)]
+			m.Answer = []dns.RR{mustRR(t, r.Question[0].Name+" 300 IN AAAA 2001:db8:64::"+ip)}
+		}
+		_ = w.WriteMsg(m)
+	})
+	e := New(quiet, 0)
+	st := dnsconf.DefaultSettings()
+	st.DNS64, st.DNS64Prefix, st.RebindProtection = true, "2001:db8:64::/96", true
+	e.Load(nil, nil, []*dnsconf.Forwarder{fwd("f", "", "udp", "127.0.0.1", startUDPTCP(t, up))}, st)
+	for name, want := range map[string]string{"in.example": "", "loop.example": "", "out.example": "2001:db8:64::c000:201"} {
+		if got := aaaa(ask(t, e, name, dns.TypeAAAA, "192.168.1.2")); got != want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}

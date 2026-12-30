@@ -1,5 +1,43 @@
 # Changements
 
+## 1.13.1
+
+Corrections de la 1.13.0. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire.
+- **Zones importées de Technitium avec la 1.13.0** : si une étendue avait été refusée pendant l'import, les noms de ses appareils
+  manquent dans la zone. Ajoutez-les à la main, ou supprimez la zone puis refaites l'import (les changements faits depuis dans
+  cette zone sont perdus).
+
+### Ce qui change pour vous
+
+- **Prometheus** : nouvelle métrique `leazone_dns_cache_prefetched_total`, le nombre de réponses du cache renouvelées avant leur
+  expiration.
+
+### Sécurité
+
+- **Refus des adresses privées données par Internet** : il s'applique aussi aux adresses écrites avec votre propre préfixe DNS64.
+- **Zones secondaires** : la limite de temps d'une copie par différences est respectée dans tous les cas.
+- **Mises à jour DNS signées** : un DNAME ne peut plus masquer les enregistrements d'une vue, comme dans l'interface.
+
+### Corrections
+
+- **DNS64**
+  - Un nom reste joignable quand son serveur répond par une erreur à la demande d'adresse IPv6.
+  - Une panne passagère n'est plus prise pour « ce nom n'a pas d'adresse ».
+  - Les autres serveurs DNS qui interrogent vos zones reçoivent la vraie réponse. Avant, une zone signée pouvait être refusée.
+- **Cache** : un renouvellement en avance qui échoue ne fait plus servir une réponse périmée quand le redirecteur est revenu.
+- **Copies de zones (IXFR)**
+  - Deux serveurs secondaires derrière la même adresse ne peuvent plus recevoir des différences calculées pour l'autre.
+  - Après un changement de serveur primaire, la première copie est toujours entière, même après un redémarrage.
+- **Audit** : une entrée écrite avant la mise à l'heure de l'horloge ne provoque plus de fausse alerte « chaîne interrompue ».
+- **Cluster** : réappliquer un changement perdu est refusé, avec un message clair, s'il laisse le serveur sans certificat, supprime
+  une clé TSIG ou un VLAN encore utilisé, ou dépasse 100 expressions régulières. Annuler une suppression suit la même limite.
+- **Import Technitium** : les noms des appareils d'une étendue refusée sont gardés dans la zone.
+- **Interface** : l'historique nomme les champs des nouveaux types d'enregistrements. Un texte anglais des clés TSIG est corrigé.
+
 ## 1.13.0
 
 Nouveautés DNS, corrections du cluster et de l'import Technitium. La base ne change pas de version. **En HA, mettez à jour les

@@ -270,6 +270,21 @@ type recursionSlot struct {
 	release func()       // nil = not taken
 	queries atomic.Int64 // left for the recursive resolver
 	routed  int          // aliases followed out of the servers of the Internet
+	// unanswered: the last question got no usable answer from the upstreams,
+	// and nothing says that the name itself must fail (DNSSEC, limits).
+	unanswered bool
+}
+
+// noAnswer sets unanswered, from what the upstreams gave.
+func (s *recursionSlot) noAnswer(up *dns.Msg, err error) {
+	if s == nil {
+		return
+	}
+	if err != nil {
+		s.unanswered = !errors.Is(err, errLimited) && !errors.Is(err, errBusy)
+	} else if up != nil && up.Rcode != dns.RcodeSuccess && up.Rcode != dns.RcodeNameError {
+		s.unanswered = up.Rcode != dns.RcodeServerFailure || unusable(up)
+	}
 }
 
 type recursionSlotKey struct{}
@@ -622,6 +637,10 @@ func (e *Engine) answer(ctx context.Context, st *state, r *dns.Msg, client, loca
 			c.Add(1)
 		}
 	}
+	slot, _ := ctx.Value(recursionSlotKey{}).(*recursionSlot)
+	if slot != nil {
+		slot.unanswered = false
+	}
 	m := new(dns.Msg)
 	m.SetReply(r)
 	m.RecursionAvailable = true
@@ -704,6 +723,7 @@ func (e *Engine) answer(ctx context.Context, st *state, r *dns.Msg, client, loca
 		// query (ad blocking, DNSSEC validation).
 		target := dns.Question{Name: res.cnameOut, Qtype: q.Qtype, Qclass: q.Qclass}
 		up, _, src, x, err := e.recurse(ctx, st, m, q, target, r.CheckingDisabled, do, client, local, false)
+		slot.noAnswer(up, err)
 		ede = x
 		m.Authoritative = false
 		if errors.Is(err, errLimited) {
@@ -734,6 +754,7 @@ func (e *Engine) answer(ctx context.Context, st *state, r *dns.Msg, client, loca
 
 	// 3. Ad blocking, cache or forwarders, DNSSEC validation.
 	up, secure, src, x, err := e.recurse(ctx, st, m, q, q, r.CheckingDisabled, do, client, local, count)
+	slot.noAnswer(up, err)
 	ede = x
 	if err != nil {
 		if !errors.Is(err, errLimited) { // counted apart

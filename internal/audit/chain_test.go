@@ -511,3 +511,54 @@ func TestClockNotSetKeepsChain(t *testing.T) {
 	record(now.Add(time.Second))
 	mustVerify(t, l)
 }
+
+// An entry written while the clock was late is the head of the chain, and older
+// than those purged before the next one comes.
+func TestClockNotSetThenPurge(t *testing.T) {
+	for _, late := range []time.Duration{0, -390 * 24 * time.Hour} { // at 1970, or the date of the system image
+		for _, purged := range []bool{false, true} { // before
+			ctx, db := context.Background(), testDB(t)
+			if _, err := repl.Open(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			box, err := secrets.NewBox(secrets.NewDEK())
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, _ := keyedLog(t, db, "n1", box)
+			now, day := time.Now(), 24*time.Hour
+			record := func(ts time.Time) { l.Record(ctx, Entry{Action: "x", TS: ts}) }
+			for _, d := range []time.Duration{-400 * day, -365*day + time.Hour, -2 * day} {
+				record(now.Add(d))
+			}
+			purge := func() {
+				t.Helper()
+				if n, err := l.Purge(ctx, 365*day); err != nil || n != 1 {
+					t.Fatal(n, err)
+				}
+			}
+			if purged {
+				purge()
+			}
+			if late == 0 {
+				record(time.Unix(1000, 0))
+			} else {
+				record(now.Add(late))
+			}
+			if !purged {
+				purge()
+			}
+			l.Now = func() time.Time { return now.Add(2 * time.Hour) }
+			purge() // the second entry
+			mustVerify(t, l)
+			record(now.Add(2 * time.Hour))
+			mustVerify(t, l)
+			// The entry goes in its turn, with the ones around it.
+			l.Now = func() time.Time { return now.Add(364 * day) }
+			if n, err := l.Purge(ctx, 365*day); err != nil || n != 2 {
+				t.Errorf("late %v, purged %v: %d entries gone, %v", late, purged, n, err)
+			}
+			mustVerify(t, l)
+		}
+	}
+}
