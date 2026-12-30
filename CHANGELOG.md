@@ -1,5 +1,34 @@
 # Changements
 
+## 1.12.1
+
+Corrections du cluster et de l'import Technitium. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis
+l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire.
+- **Déjà passé de Technitium à Leazone ?** Si le nom d'un appareil reste sur une ancienne adresse, supprimez son enregistrement
+  manuel (A et PTR) : le DHCP reprend le nom au prochain renouvellement du bail.
+
+### Corrections
+
+- **Cluster**
+  - Réappliquer un changement perdu suit les mêmes règles qu'un changement normal : pas de doublon, pas d'étendues qui se
+    chevauchent, et un message clair quand un nom est déjà pris.
+  - Réappliquer un enregistrement augmente le numéro de série de sa zone : les serveurs qui la copient le voient.
+  - Réappliquer un certificat HTTPS remplace celui en service. Avant, l'ancien pouvait rester servi.
+  - Un nœud ou un témoin démarré avec une mauvaise heure est accepté dès que son horloge est juste, sans redémarrage.
+- **Sauvegarde** : restaurer un fichier d'une ancienne version remet à leur valeur de départ les réglages qu'il ne connaît pas, sauf
+  ceux qui limitent un accès. Avant, un enregistrement pouvait rester limité à une vue supprimée, et n'être donné à personne.
+- **Import Technitium**
+  - Les noms écrits par le DHCP de Technitium ne deviennent plus des enregistrements manuels, que les baux ne pouvaient pas changer.
+  - Les zones DNS d'une étendue importée sont créées si besoin.
+  - La passerelle et les serveurs situés dans la plage deviennent des exclusions, comme le fait Technitium sans le dire.
+  - Les serveurs WINS et CAPWAP sont importés. Tous les réglages non repris sont nommés.
+- **Audit** : plus de fausse alarme de chaîne interrompue après un démarrage avec une horloge en retard.
+- **Vues DNS** : un nom de 50 caractères est accepté, accents compris.
+
 ## 1.12.0
 
 Interface plus lisible et corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
