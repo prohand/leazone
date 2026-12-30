@@ -35,6 +35,7 @@ l'image du témoin.**
   - Un réseau (`10.0.0.0/8`) n'est plus accepté à la place d'un nom de domaine.
 - **Audit** : plus de fausse alarme de chaîne interrompue après un démarrage avec une horloge en retard.
 - **Vues DNS** : un nom de 50 caractères est accepté, accents compris.
+- **Journal DHCP** : les étendues IPv6 sont dans le filtre, et le nom d'une étendue IPv6 ouvre bien ses baux.
 
 ## 1.12.0
 

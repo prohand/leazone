@@ -149,3 +149,14 @@ export function formatPct(p?: number | null): string {
 export function compact(n: number): string {
   return new Intl.NumberFormat(LOCALE, { notation: "compact", maximumFractionDigits: 1 }).format(n)
 }
+
+/** The leases of a scope: IPv4 and IPv6 ones are on two tabs. */
+export const leasesLink = (scopeId: string, v6: boolean) => `/dhcp/leases?${v6 ? "v=6&" : ""}scope=${encodeURIComponent(scopeId)}`
+
+type NamedScope = { id?: string; name?: string }
+
+/** Scopes to choose from in the DHCP log, which holds both versions: two of them may have the same name. */
+export const scopeOptions = (v4: NamedScope[] = [], v6: NamedScope[] = []) => [
+  ...v4.map((s) => ({ value: s.id ?? "", label: s.name || s.id || "" })),
+  ...v6.map((s) => ({ value: s.id ?? "", label: `${s.name || s.id || ""} (IPv6)` })),
+]
