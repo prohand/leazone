@@ -591,6 +591,8 @@ export const server: Record<string, string> = {
     "this change gives or changes an access (API token, second factor, SSO link, TSIG key or access setting): it is not applied again, because this access may have been removed since. Make it again by hand if it is still wanted, then ignore this conflict",
   "l'élément auquel il appartient (zone, étendue, compte...) n'existe plus : recréez-le, ou ignorez ce conflit":
     "what it belongs to (zone, scope, account...) no longer exists: create it again, or ignore this conflict",
+  "un autre élément a déjà ce nom ou cette valeur : changez-le ou supprimez-le, ou ignorez ce conflit":
+    "another item already has this name or this value: change it or delete it, or ignore this conflict",
   "table inconnue {0}": "unknown table {0}",
   "(masqué)": "(hidden)",
   "from/to invalides": "invalid from/to",

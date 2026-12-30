@@ -279,6 +279,11 @@ func (l *Log) record(ctx context.Context, e Entry) error {
 		// One chain per node: entries replicated from the other node have
 		// their own chain. Copies of purged entries sent back by the other
 		// node (ts <= MaxTS) are not part of the chain any more.
+		// A clock not set yet (start without a battery) must not put a new
+		// entry among them: the next one would not follow it.
+		if e.TS.UnixMilli() <= a.MaxTS {
+			e.TS = time.UnixMilli(a.MaxTS + 1).UTC()
+		}
 		var prev string
 		err = tx.QueryRowContext(ctx, `SELECT hash FROM audit_log WHERE node_id = ? AND ts > ? ORDER BY seq DESC LIMIT 1`,
 			e.NodeID, a.MaxTS).Scan(&prev)

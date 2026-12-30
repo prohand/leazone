@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 const testKey = "a shared cluster key 123"
@@ -171,5 +173,33 @@ func TestWeakKey(t *testing.T) {
 		if WeakKey(key) != weak {
 			t.Errorf("WeakKey(%q) = %v", key, !weak)
 		}
+	}
+}
+
+// A node or a witness may start before its clock is set, or with a clock ahead:
+// its certificate is accepted once the clock is right.
+func TestCertificateDoesNotDependOnClock(t *testing.T) {
+	ca := mustCA(t)(mustKeys(t, testKey).NodeCA())
+	var cert tls.Certificate
+	synctest.Test(t, func(t *testing.T) { // its clock starts in 2000
+		c, err := ca.Issue("node:a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert = c
+	})
+	if err := ca.check(cert.Leaf, AnyNode); err != nil {
+		t.Errorf("clock late when issued: %v", err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Until(time.Now().AddDate(60, 0, 0)))
+		c, err := ca.Issue("node:a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert = c
+	})
+	if err := ca.check(cert.Leaf, AnyNode); err != nil {
+		t.Errorf("clock ahead when issued: %v", err)
 	}
 }

@@ -1,5 +1,5 @@
 // Package pki derives the cluster keys from the shared cluster key and issues
-// short-lived certificates. There is no enrollment step: knowing the cluster
+// certificates kept in memory only. There is no enrollment step: knowing the cluster
 // key is what makes a cluster node.
 //
 // Key schedule (protocol 2):
@@ -57,6 +57,16 @@ const (
 	argonMemKiB  = 64 * 1024
 	argonThreads = 4
 	argonSalt    = "leazone-cluster-key/v2"
+)
+
+// Validity of every certificate. It does not depend on the clock: a node or a
+// witness that starts before its clock is set (no battery, NTP not reached yet)
+// would keep a certificate that the others refuse, long after the clock is
+// right. A certificate only lives as long as its process, and what it proves is
+// the cluster key.
+var (
+	validFrom  = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	validUntil = time.Date(2124, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
 // Names used in certificates.
@@ -279,8 +289,8 @@ func newRoot(pub ed25519.PublicKey, signer ed25519.PrivateKey, name string) (*CA
 	tpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: name},
-		NotBefore:             time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
-		NotAfter:              time.Date(2124, 1, 1, 0, 0, 0, 0, time.UTC),
+		NotBefore:             validFrom,
+		NotAfter:              validUntil,
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
@@ -333,8 +343,8 @@ func (ca *CA) Issue(name string) (tls.Certificate, error) {
 	tpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: name},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(10 * 365 * 24 * time.Hour),
+		NotBefore:    validFrom,
+		NotAfter:     validUntil,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 	}
