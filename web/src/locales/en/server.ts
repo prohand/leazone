@@ -593,6 +593,7 @@ export const server: Record<string, string> = {
     "what it belongs to (zone, scope, account...) no longer exists: create it again, or ignore this conflict",
   "un autre élément a déjà ce nom ou cette valeur : changez-le ou supprimez-le, ou ignorez ce conflit":
     "another item already has this name or this value: change it or delete it, or ignore this conflict",
+  "nom de domaine attendu (ex : maison.lan), pas un réseau": "domain name expected (e.g. home.lan), not a network",
   "table inconnue {0}": "unknown table {0}",
   "(masqué)": "(hidden)",
   "from/to invalides": "invalid from/to",

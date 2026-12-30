@@ -36,6 +36,16 @@ func NormalizeZoneName(in string) (name, kind string, err error) {
 	return in, KindPrimary, nil
 }
 
+// CheckDomain checks a domain given to clients. NormalizeZoneName also takes a
+// network, for its reverse zone: that is not a domain.
+func CheckDomain(v string) error {
+	n, _, err := NormalizeZoneName(v)
+	if err == nil && n != v {
+		return fmt.Errorf("nom de domaine attendu (ex : maison.lan), pas un réseau")
+	}
+	return err
+}
+
 // IsReverseName reports whether a name is under in-addr.arpa or ip6.arpa.
 func IsReverseName(n string) bool {
 	n = strings.TrimSuffix(strings.ToLower(n), ".")

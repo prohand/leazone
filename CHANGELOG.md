@@ -26,6 +26,13 @@ l'image du témoin.**
   - Les zones DNS d'une étendue importée sont créées si besoin.
   - La passerelle et les serveurs situés dans la plage deviennent des exclusions, comme le fait Technitium sans le dire.
   - Les serveurs WINS et CAPWAP sont importés. Tous les réglages non repris sont nommés.
+- **DHCP**
+  - IPv6 : annuler la suppression d'une étendue rend leurs baux et leurs noms aux appareils. Avant, leurs adresses pouvaient être
+    données à d'autres.
+  - Un appareil qui demande une adresse pendant que le nœud prend l'IP virtuelle reçoit sa réponse du premier coup.
+  - Répartition entre les deux nœuds : un appareil à adresse fixe qui demande seulement ses options (INFORM) à un nœud reçoit une
+    réponse.
+  - Un réseau (`10.0.0.0/8`) n'est plus accepté à la place d'un nom de domaine.
 - **Audit** : plus de fausse alarme de chaîne interrompue après un démarrage avec une horloge en retard.
 - **Vues DNS** : un nom de 50 caractères est accepté, accents compris.
 

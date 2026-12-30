@@ -547,6 +547,12 @@ func (e *Engine) handle(ctx context.Context, p Packet) (_ *Reply, ignored string
 		s, src, p.renewing = rs, p.Dst, true
 	} else {
 		s, src = e.selectScope(p)
+		// The client answers an offer made before this node took a virtual
+		// IP: it names, and expects, the address of that offer. Behind a
+		// relay, that address is outside the network of the client.
+		if sid := ipOf(m.ServerIdentifier()); s != nil && src.IsValid() && e.own[sid] && (s.prefix.Contains(sid) || p.relayed()) {
+			src = sid
+		}
 	}
 	if s == nil {
 		e.mu.Unlock()
@@ -603,9 +609,16 @@ func (e *Engine) handle(ctx context.Context, p Packet) (_ *Reply, ignored string
 	return nil, ""
 }
 
+// relayed reports whether a relay sent the message.
+func (p Packet) relayed() bool {
+	gi := ipOf(p.Msg.GatewayIPAddr)
+	return gi.IsValid() && !gi.IsUnspecified()
+}
+
 // answers applies the HA rules: in load balancing each client is served
 // by the node owning its RFC 3074 bucket. A client that picked us (server
-// identifier) or renews by unicast to our address is always answered.
+// identifier), or renews or asks for options by unicast to our address, is
+// always answered.
 func (e *Engine) answers(p Packet, mt dhcpv4.MessageType, src netip.Addr) bool {
 	m := p.Msg
 	switch mt {
@@ -618,6 +631,12 @@ func (e *Engine) answers(p Packet, mt dhcpv4.MessageType, src netip.Addr) bool {
 		if ci := ipOf(m.ClientIPAddr); ci.IsValid() && !ci.IsUnspecified() && (p.Dst == src || e.isLocalLocked(p.Dst)) {
 			return true // RENEWING: unicast to us (src may be the virtual IP, the client uses the address of the node)
 		}
+	case dhcpv4.MessageTypeInform:
+		// Sent to us alone: nobody else will answer. A relay sends to every
+		// node: the usual rule.
+		if !p.relayed() && (p.Dst == src || e.isLocalLocked(p.Dst)) {
+			return true
+		}
 	}
 	e.mu.Lock()
 	serves := e.Serves
@@ -629,7 +648,7 @@ func (e *Engine) answers(p Packet, mt dhcpv4.MessageType, src netip.Addr) bool {
 	// answer anyway, from our own half of the pool (RFC 3074 §6, like ISC
 	// dhcpd "load balance max seconds"). Only in load balancing: a passive
 	// node (serving no bucket) never answers.
-	return (mt == dhcpv4.MessageTypeDiscover || mt == dhcpv4.MessageTypeRequest) && m.NumSeconds >= LoadBalanceMaxSecs &&
+	return (mt == dhcpv4.MessageTypeDiscover || mt == dhcpv4.MessageTypeRequest || mt == dhcpv4.MessageTypeInform) && m.NumSeconds >= LoadBalanceMaxSecs &&
 		servesAny(serves)
 }
 
