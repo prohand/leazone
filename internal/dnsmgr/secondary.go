@@ -301,10 +301,11 @@ func (m *Manager) fetch(ctx context.Context, job secondary) (*dnssrv.ZoneCopy, f
 				continue
 			}
 		}
-		rrs, err := dnsxfr.Fetch(ctx, addr, zone, job.key, dnsxfr.DefaultLimits)
-		var c *dnssrv.ZoneCopy
-		if err == nil {
-			c, err = dnssrv.NewZoneCopy(zone, rrs)
+		rrs, c := m.update(ctx, job, addr, zone)
+		if c == nil {
+			if rrs, err = dnsxfr.Fetch(ctx, addr, zone, job.key, dnsxfr.DefaultLimits); err == nil {
+				c, err = dnssrv.NewZoneCopy(zone, rrs)
+			}
 		}
 		if err != nil {
 			failed = append(failed, p+" : "+err.Error())
@@ -313,6 +314,33 @@ func (m *Manager) fetch(ctx context.Context, job secondary) (*dnssrv.ZoneCopy, f
 		return c, fetched{dnsconf.ZoneCopy{Serial: c.SOA().Serial, Records: c.Len(), Primary: p, TransferredAt: time.Now(), CheckedAt: start}, rrs}, start, nil
 	}
 	return nil, none, time.Time{}, errors.New(strings.Join(failed, " ; "))
+}
+
+// update brings the copy up to date with the differences alone, if the primary
+// gives them. nil: the whole zone must be copied.
+func (m *Manager) update(ctx context.Context, job secondary, addr netip.AddrPort, zone string) ([]dns.RR, *dnssrv.ZoneCopy) {
+	if job.copy == nil || job.full {
+		return nil, nil
+	}
+	info, data, err := m.Store.LoadCopy(ctx, job.def.ID)
+	if err != nil || info.Serial != job.info.Serial {
+		return nil, nil
+	}
+	held, err := dnsxfr.Decode(data)
+	if err != nil {
+		return nil, nil
+	}
+	rrs, whole, err := dnsxfr.Update(ctx, addr, zone, job.key, dnsxfr.DefaultLimits, held)
+	if err != nil {
+		m.log.Debug("DNS secondary zone: no differences from this primary, copying the whole zone", "zone", zone, "from", addr, "err", err)
+		return nil, nil
+	}
+	c, err := dnssrv.NewZoneCopy(zone, rrs)
+	if err != nil {
+		return nil, nil
+	}
+	m.log.Debug("DNS secondary zone updated", "zone", zone, "from", addr, "whole", whole)
+	return rrs, c
 }
 
 // RefreshSecondary copies a zone again, whatever its serial, and waits for

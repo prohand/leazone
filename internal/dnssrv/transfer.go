@@ -17,7 +17,8 @@ import (
 //
 // A zone is copied as a client without view sees it, DHCP records included,
 // from one immutable snapshot: a signed zone goes out signed, with its keys,
-// signatures and denial chain. An IXFR gets the whole zone (RFC 1995 §4).
+// signatures and denial chain. An IXFR gets the differences when they are
+// known for sure (see ixfr.go), else the whole zone (RFC 1995 §4).
 
 const (
 	maxTransfers       = 8 // transfers running, all clients
@@ -201,13 +202,14 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 	if z == nil {
 		return
 	}
+	var from *dns.SOA // held by the client (IXFR)
 	if r.Question[0].Qtype == dns.TypeIXFR {
 		// Up to date, or asked over UDP: the SOA alone. The client of a UDP
 		// query then asks again over TCP if it is late.
 		upToDate := false
 		if len(r.Ns) == 1 {
 			if soa, ok := r.Ns[0].(*dns.SOA); ok {
-				upToDate = !SerialNewer(z.soa.Serial, soa.Serial)
+				from, upToDate = soa, !SerialNewer(z.soa.Serial, soa.Serial)
 			}
 		}
 		if udp || upToDate {
@@ -234,6 +236,18 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 	}
 	start := time.Now()
 	rrs := z.transferRRs()
+	records, holder := recordMap(rrs), zoneHolder{client: client}
+	if t != nil {
+		holder.key = t.ID
+	}
+	sent := "whole zone"
+	if from != nil {
+		if old := e.sent.find(name, from.Serial, holder); old != nil && SerialNewer(z.soa.Serial, from.Serial) {
+			if d := differences(old, z.soa, records); d != nil {
+				rrs, sent = d, "differences"
+			}
+		}
+	}
 	for i := 0; i < len(rrs); {
 		size, j := 0, i
 		for ; j < len(rrs) && (j == i || size+dns.Len(rrs[j]) <= transferMsgSize); j++ {
@@ -252,7 +266,8 @@ func (e *Engine) serveTransfer(w dns.ResponseWriter, r *dns.Msg, client netip.Ad
 		w.TsigTimersOnly(true)
 		i = j
 	}
-	e.log.Info("DNS zone transferred", "zone", name, "serial", z.soa.Serial, "records", len(rrs)-1, "client", client)
+	e.sent.add(name, z.soa, records, holder)
+	e.log.Info("DNS zone transferred", "zone", name, "serial", z.soa.Serial, "sent", sent, "records", len(rrs)-1, "client", client)
 }
 
 // size is the number of records of the zone, without the signatures.

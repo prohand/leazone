@@ -35,6 +35,7 @@ type server struct {
 	box  *secrets.Box
 	addr netip.AddrPort
 	stop context.CancelFunc
+	log  *slog.Logger // of the manager
 }
 
 func newServer(t *testing.T) *server {
@@ -53,7 +54,7 @@ func newServer(t *testing.T) *server {
 		t.Fatal(err)
 	}
 	box, _ := secrets.NewBox(secrets.NewDEK())
-	s := &server{t: t, db: db, box: box}
+	s := &server{t: t, db: db, box: box, log: quiet}
 	s.start()
 	return s
 }
@@ -63,7 +64,7 @@ func (s *server) start() {
 	s.t.Helper()
 	port := freePort(s.t)
 	s.addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))
-	s.Manager = New(dnsconf.New(s.db), dnssrv.New(quiet, port), noIfaces{}, quiet)
+	s.Manager = New(dnsconf.New(s.db), dnssrv.New(quiet, port), noIfaces{}, s.log)
 	s.DB, s.DNSSEC = s.db, dnssec.NewStore(s.db, s.box)
 	s.TSIG = dnsupdate.NewStore(s.db, s.box, s.Store)
 	s.reload()

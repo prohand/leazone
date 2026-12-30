@@ -1,5 +1,5 @@
 // Package dnsxfr copies a zone from another DNS server (AXFR over TCP, RFC
-// 5936) and tells the other servers that a zone changed (NOTIFY, RFC 1996).
+// 5936, or its differences alone: IXFR, RFC 1995) and tells the other servers that a zone changed (NOTIFY, RFC 1996).
 //
 // What comes from the other server is hostile until proved otherwise: the
 // size, the number of records and the time of a transfer are bounded, and
@@ -69,9 +69,15 @@ func dial(ctx context.Context, addr netip.AddrPort, key *dnssrv.TSIGKey) (*conn,
 }
 
 // ask sends a query, signed when there is a key.
-func (c *conn) ask(zone string, qtype uint16) error {
+func (c *conn) ask(zone string, qtype uint16) error { return c.askFrom(zone, qtype, nil) }
+
+// askFrom is ask with the SOA of the copy held (IXFR).
+func (c *conn) askFrom(zone string, qtype uint16, held *dns.SOA) error {
 	m := new(dns.Msg)
 	m.SetQuestion(zone, qtype)
+	if held != nil {
+		m.Ns = []dns.RR{held}
+	}
 	m.RecursionDesired = false
 	c.id, c.mac, c.first, c.pending, c.unsigned = m.Id, "", true, nil, 0
 	var raw []byte

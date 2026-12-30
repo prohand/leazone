@@ -124,6 +124,7 @@ type Engine struct {
 	xfrRate      *ratelimit.Limiter[zoneClient]
 	xfrRecords   *ratelimit.Limiter[netip.Addr]
 	xfrSlots     transferSlots
+	sent         sentCopies // zones the secondaries hold (IXFR)
 
 	sigs      *sigCache
 	anchors   []*dns.DS
@@ -441,6 +442,7 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 	e.st.Store(&state{zones: zs, views: buildViews(views, zones, recs, zs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots, st.ForwarderMode == dnsconf.ForwarderFastest), recursion: nets,
 		recursive: st.Recursive, doh: st.DoH, rebind: st.RebindProtection, rebindOK: st.RebindExceptions, dns64: newDNS64(st), secondaries: secondaries, transfers: transferRules(zones),
 		published: publish(zones, zs, e.tsigKeys(), e.signedWin.Load())})
+	e.sent.keep(e.st.Load().transfers)
 	if old.recursive && !st.Recursive {
 		e.iter.flush()
 	}
