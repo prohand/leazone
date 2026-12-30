@@ -35,6 +35,7 @@ var (
 	mDNSAnswers     = desc("dns_answers_total", "DNS answers by origin.", "source")
 	mDNSCacheHits   = desc("dns_cache_hits_total", "Cache hits.")
 	mDNSCacheMisses = desc("dns_cache_misses_total", "Cache misses.")
+	mDNSPrefetched  = desc("dns_cache_prefetched_total", "Cache entries renewed before they expired.")
 	mDNSCacheSize   = desc("dns_cache_entries", "Entries in the DNS cache.")
 	mDNSBogus       = desc("dns_dnssec_bogus_total", "Forwarded answers refused by DNSSEC validation.")
 	mDNSLimited     = desc("dns_rate_limited_total", "Queries dropped or refused by the abuse limits (rate limiting).")
@@ -59,7 +60,7 @@ var (
 )
 
 func (c *metricsCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{mBuild, mDNSQueries, mDNSAnswers, mDNSCacheHits, mDNSCacheMisses, mDNSCacheSize, mDNSBogus, mDNSLimited,
+	for _, d := range []*prometheus.Desc{mBuild, mDNSQueries, mDNSAnswers, mDNSCacheHits, mDNSCacheMisses, mDNSPrefetched, mDNSCacheSize, mDNSBogus, mDNSLimited,
 		mFwdUp, mFwdLatency, mScopeSize, mScopeUsed, mScopeActive, mScope6Size, mScope6Used, mScope6Active, mBlockQueries, mBlockBlocked, mBlockDomains, mBlockPaused,
 		mRole, mPeerUp, mWitness, mEpoch, mGaps, mLogsDropped} {
 		ch <- d
@@ -90,6 +91,7 @@ func (c *metricsCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 		counter(mDNSCacheHits, float64(st.CacheHits))
 		counter(mDNSCacheMisses, float64(st.CacheMisses))
+		counter(mDNSPrefetched, float64(st.Prefetched))
 		gauge(mDNSCacheSize, float64(st.CacheEntries))
 		counter(mDNSBogus, float64(st.Bogus))
 		counter(mDNSLimited, float64(st.Limited))
