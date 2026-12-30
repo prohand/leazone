@@ -230,7 +230,8 @@ func (s *Server) putDNSSettings(w http.ResponseWriter, r *http.Request) {
 	// is a copy: decoding writes in the one it is given.
 	in := dnsconf.Settings{ServeStale: before.ServeStale, StaleMaxAge: before.StaleMaxAge,
 		RebindProtection: before.RebindProtection, RebindExceptions: slices.Clone(before.RebindExceptions),
-		DoT: before.DoT, DoH: before.DoH}
+		DoT: before.DoT, DoH: before.DoH, Prefetch: before.Prefetch, ForwarderMode: before.ForwarderMode,
+		DNS64: before.DNS64, DNS64Prefix: before.DNS64Prefix, DNS64Networks: slices.Clone(before.DNS64Networks)}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
@@ -261,7 +262,7 @@ func (s *Server) dnsStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"port":       s.dns.Engine.Port(),
 		"listeners":  ls,
-		"cache":      map[string]any{"entries": st.CacheEntries, "hits": st.CacheHits, "misses": st.CacheMisses, "stale": st.Stale},
+		"cache":      map[string]any{"entries": st.CacheEntries, "hits": st.CacheHits, "misses": st.CacheMisses, "stale": st.Stale, "prefetched": st.Prefetched},
 		"forwarders": fw,
 	})
 }

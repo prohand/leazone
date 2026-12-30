@@ -182,7 +182,7 @@ func TestStaleRefreshCounted(t *testing.T) {
 // Answers that cost much more to keep than their size on the wire are not.
 func TestCacheRefusesHugeAnswers(t *testing.T) {
 	c := newCache()
-	c.configure(10000, 0, 86400, 900, 0)
+	c.configure(10000, 0, 86400, 900, 0, false)
 	q := dns.Question{Name: "a.example.", Qtype: dns.TypeTXT, Qclass: dns.ClassINET}
 	m := new(dns.Msg)
 	m.Answer = []dns.RR{&dns.TXT{Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300}, Txt: make([]string, 60000)}}

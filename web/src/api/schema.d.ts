@@ -9343,6 +9343,22 @@ export interface components {
             dot?: boolean;
             /** @description DNS over HTTPS at /dns-query on the port of the interface, for the recursion networks. Default false. Omitted: unchanged. */
             doh?: boolean;
+            /** @description Renew in the background a cache entry asked for in the last tenth of its life. Default true. Omitted: unchanged. */
+            prefetch?: boolean;
+            /**
+             * @description Order in which the global forwarders are tried: that of the list, or the fastest first. Default order. Omitted: unchanged.
+             * @enum {string}
+             */
+            forwarderMode?: "order" | "fastest";
+            /** @description Make IPv6 addresses from the IPv4 ones of the names without IPv6 (DNS64, RFC 6147). Default false. Omitted: unchanged. */
+            dns64?: boolean;
+            /**
+             * @description Prefix of the NAT64 gateway: /32, /40, /48, /56, /64 or /96. Default 64:ff9b::/96, never used for private IPv4 addresses. Omitted: unchanged.
+             * @example 64:ff9b::/96
+             */
+            dns64Prefix?: string;
+            /** @description Clients concerned by dns64; empty = all. Omitted: unchanged. */
+            dns64Networks?: string[];
             /** @description Domains that may give private addresses with rebindProtection, sub-domains included. Omitted: unchanged. */
             rebindExceptions?: string[];
         };
@@ -9355,12 +9371,16 @@ export interface components {
                 misses?: number;
                 /** @description Answers given from an expired entry */
                 stale?: number;
+                /** @description Entries renewed before they expired */
+                prefetched?: number;
             };
             forwarders?: {
                 id?: string;
                 healthy?: boolean;
                 lastError?: string;
                 lastLatencyMs?: number;
+                /** @description Average of the measures in the mode fastest, 0 = not measured */
+                speedMs?: number;
                 /** Format: date-time */
                 lastCheckAt?: string | null;
             }[];
@@ -9701,6 +9721,8 @@ export interface components {
                 healthy?: boolean;
                 lastError?: string;
                 lastLatencyMs?: number;
+                /** @description Average of the measures in the mode fastest, 0 = not measured */
+                speedMs?: number;
                 /** Format: date-time */
                 lastCheckAt?: string | null;
             };

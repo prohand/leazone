@@ -26,6 +26,10 @@ type Settings struct {
 	// not answer (RFC 8767), at most StaleMaxAge seconds after it expired.
 	ServeStale  bool   `json:"serveStale"`
 	StaleMaxAge uint32 `json:"staleMaxAge"`
+	// Prefetch: a cache entry still asked for is renewed just before it expires.
+	Prefetch bool `json:"prefetch"`
+	// ForwarderMode: order in which the global forwarders are tried.
+	ForwarderMode string `json:"forwarderMode"`
 	// RebindProtection: private addresses given by the servers of the Internet
 	// are taken out of the answers, except in the domains of RebindExceptions.
 	RebindProtection bool     `json:"rebindProtection"`
@@ -34,7 +38,21 @@ type Settings struct {
 	// certificate of the interface.
 	DoT bool `json:"dot"`
 	DoH bool `json:"doh"`
+	// DNS64: IPv6 addresses made from the IPv4 ones, under DNS64Prefix, for
+	// the clients of DNS64Networks (empty = all of them).
+	DNS64         bool     `json:"dns64"`
+	DNS64Prefix   string   `json:"dns64Prefix"`
+	DNS64Networks []string `json:"dns64Networks"`
 }
+
+// Forwarder modes.
+const (
+	ForwarderOrder   = "order"   // in the order of the list
+	ForwarderFastest = "fastest" // the fastest first
+)
+
+// DNS64WellKnown is the prefix that NAT64 gateways use by default (RFC 6052).
+const DNS64WellKnown = "64:ff9b::/96"
 
 // maxRebindExceptions bounds the exceptions: each answer is compared to them.
 const maxRebindExceptions = 200
@@ -51,7 +69,8 @@ func DefaultSettings() Settings {
 		RecursionNetworks: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
 			"127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10"},
 		ExtraListenAddresses: []string{}, RebindExceptions: []string{},
-		ServeStale: true, StaleMaxAge: 86400,
+		ServeStale: true, StaleMaxAge: 86400, Prefetch: true, ForwarderMode: ForwarderOrder,
+		DNS64Prefix: DNS64WellKnown, DNS64Networks: []string{},
 	}
 }
 
@@ -84,19 +103,36 @@ func (st *Settings) Validate() error {
 	if st.StaleMaxAge < 60 || st.StaleMaxAge > 604800 {
 		errs["staleMaxAge"] = "entre 60 et 604800 secondes"
 	}
-	nets := []string{}
-	for _, n := range st.RecursionNetworks {
-		if n = strings.TrimSpace(n); n == "" {
-			continue
+	networks := func(field string, list []string) []string {
+		nets := []string{}
+		for _, n := range list {
+			if n = strings.TrimSpace(n); n == "" {
+				continue
+			}
+			p, err := config.ParsePrefixOrAddr(n)
+			if err != nil {
+				errs[field] = "réseau invalide : " + n
+				continue
+			}
+			nets = append(nets, p.String())
 		}
-		p, err := config.ParsePrefixOrAddr(n)
-		if err != nil {
-			errs["recursionNetworks"] = "réseau invalide : " + n
-			continue
-		}
-		nets = append(nets, p.String())
+		return nets
 	}
-	st.RecursionNetworks = nets
+	st.RecursionNetworks = networks("recursionNetworks", st.RecursionNetworks)
+	if st.ForwarderMode != ForwarderOrder && st.ForwarderMode != ForwarderFastest {
+		errs["forwarderMode"] = "« order » ou « fastest » attendu"
+	}
+	if st.DNS64Prefix = strings.TrimSpace(st.DNS64Prefix); st.DNS64Prefix == "" {
+		st.DNS64Prefix = DNS64WellKnown
+	}
+	if p, err := ParseDNS64Prefix(st.DNS64Prefix); err != nil {
+		errs["dns64Prefix"] = err.Error()
+	} else {
+		st.DNS64Prefix = p.String()
+	}
+	if st.DNS64Networks = networks("dns64Networks", st.DNS64Networks); len(st.DNS64Networks) > maxDNS64Networks {
+		errs["dns64Networks"] = fmt.Sprintf("%d réseaux maximum", maxDNS64Networks)
+	}
 	ips := []string{}
 	for _, a := range st.ExtraListenAddresses {
 		if a = strings.TrimSpace(a); a == "" {
@@ -134,6 +170,27 @@ func (st *Settings) Validate() error {
 		return errs
 	}
 	return nil
+}
+
+// maxDNS64Networks bounds the list: the client of each AAAA query is compared
+// to it.
+const maxDNS64Networks = 100
+
+// ParseDNS64Prefix reads the prefix of a NAT64 gateway: one of the lengths of
+// RFC 6052, whose bits 64 to 71 are zero.
+func ParseDNS64Prefix(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil || !p.Addr().Is6() || p.Addr().Is4In6() || p.Addr().IsMulticast() || p.Addr().IsLinkLocalUnicast() || p.Addr().IsUnspecified() {
+		return p, fmt.Errorf("préfixe IPv6 attendu, ex. : 64:ff9b::/96")
+	}
+	p = p.Masked()
+	if !slices.Contains([]int{32, 40, 48, 56, 64, 96}, p.Bits()) {
+		return p, fmt.Errorf("longueur attendue : /32, /40, /48, /56, /64 ou /96")
+	}
+	if p.Addr().As16()[8] != 0 {
+		return p, fmt.Errorf("les bits 64 à 71 de ce préfixe doivent être à zéro (RFC 6052)")
+	}
+	return p, nil
 }
 
 // Settings returns the stored settings or the defaults.

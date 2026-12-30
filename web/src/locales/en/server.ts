@@ -982,6 +982,11 @@ export const server: Record<string, string> = {
   "86400 secondes maximum": "86400 seconds at most",
   "604800 secondes maximum": "604800 seconds at most",
   "entre 1 et 604800 secondes": "between 1 and 604800 seconds",
+  "« order » ou « fastest » attendu": "\"order\" or \"fastest\" expected",
+  "préfixe IPv6 attendu, ex. : 64:ff9b::/96": "IPv6 prefix expected, e.g. 64:ff9b::/96",
+  "longueur attendue : /32, /40, /48, /56, /64 ou /96": "expected length: /32, /40, /48, /56, /64 or /96",
+  "les bits 64 à 71 de ce préfixe doivent être à zéro (RFC 6052)": "bits 64 to 71 of this prefix must be zero (RFC 6052)",
+  "{0} réseaux maximum": "{0} networks at most",
   "entre 60 et 604800 secondes": "between 60 and 604800 seconds",
   "doit être inférieur au TTL maximum": "must be lower than the maximum TTL",
   "{0} veut dire toutes les adresses (WAN compris) : indiquez les adresses précises à servir":

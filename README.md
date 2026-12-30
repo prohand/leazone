@@ -381,6 +381,9 @@ END
   serveur). L'interface avertit quand un redirecteur n'est pas utilisé.
 - Protocoles : UDP, TCP, **DoT** (DNS over TLS, port 853), **DoH** (DNS over HTTPS).
 - Ordre = priorité. Si un redirecteur ne répond pas, Leazone passe au suivant et le met de côté quelques secondes.
+- Ou *Paramètres > DNS > Ordre des redirecteurs globaux* : **Le plus rapide d'abord**. Leazone pose la même question à chacun
+  toutes les 30 secondes et utilise celui qui a la meilleure moyenne. Chaque nœud mesure pour lui-même. À réserver à des
+  redirecteurs équivalents : le choix ne dépend plus de la liste. Les redirecteurs conditionnels gardent leur ordre.
 - Bouton **Tester** : vraie requête, avec la latence ou l'erreur en clair (certificat invalide, délai dépassé…).
 - DoT/DoH : la vérification du certificat est active par défaut. Pour DoH, donnez l'**IP de démarrage**
   (Leazone ne peut pas résoudre le nom du serveur DoH avant d'avoir un redirecteur). Si l'URL contient déjà une IP,
@@ -424,12 +427,26 @@ adresses (10.x, 172.16.x, 192.168.x, 127.x, 100.64.x, fd…, fe80…) des répon
 Vos zones et les redirecteurs conditionnels ne sont pas concernés. Ajoutez aux **exceptions** les domaines qui en ont besoin :
 `plex.direct`, ou votre domaine public s'il a des adresses internes. Un nom retiré est signalé dans les journaux du conteneur.
 
+**DNS64** (*Paramètres > DNS*, désactivé par défaut) : pour un réseau d'appareils en IPv6 seul, derrière une passerelle NAT64
+(souvent le routeur). Quand un nom n'a pas d'adresse IPv6, Leazone en donne une, faite avec son adresse IPv4 et le préfixe de la
+passerelle.
+
+- **Préfixe** : le même que sur la passerelle (/32, /40, /48, /56, /64 ou /96). `64:ff9b::/96` ne sert que pour les adresses
+  d'Internet : pour joindre aussi vos appareils en IPv4 privé, prenez un préfixe à vous.
+- **Réseaux concernés** : ceux des appareils en IPv6 seul. Vide = tous les clients.
+- Les noms inverses (PTR) de ces adresses mènent à ceux des adresses IPv4.
+- Ces adresses ne sont pas signées par DNSSEC : un client qui valide lui-même (bit CD) reçoit la vraie réponse, sans elles.
+
 ### 4. Cache
 
 **Panne d'Internet** : quand les redirecteurs ne répondent pas (panne, délai dépassé, SERVFAIL), Leazone donne la
 dernière réponse connue, même périmée, au plus tard après 1,8 s d'attente (RFC 8767, activé par défaut, 1 jour maximum).
 Ces réponses ont un TTL de 30 s et l'origine *cache périmé* dans les journaux et les statistiques. Un nom bloqué entre-temps
 le reste, et une réponse refusée par DNSSEC n'est jamais donnée.
+
+**Renouvellement avant expiration** (activé par défaut, *Paramètres > DNS*) : un nom encore demandé dans le dernier dixième de sa
+durée de vie est redemandé en arrière-plan, sans faire attendre le client. Une seule fois par réponse, 20 à la fois au plus,
+jamais quand le serveur est très chargé, ni pour une durée de vie de moins de 30 s.
 
 TTL minimum / maximum, TTL négatif maximum et taille dans *Paramètres > DNS*. Bouton **Vider le cache**
 (tout, ou un seul nom et ses sous-domaines).

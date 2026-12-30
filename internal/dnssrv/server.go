@@ -78,6 +78,7 @@ type state struct {
 	doh      bool // answer DNS over HTTPS
 	rebind   bool
 	rebindOK []string
+	dns64    *dns64 // nil = off
 
 	transfers   map[string]transferRule // who may copy a zone, by zone name
 	published   []PublishedZone
@@ -141,7 +142,9 @@ type Engine struct {
 	lookups  chan struct{}      // of the lookup tool
 	perUser  map[string]int     // idem, by user
 	upstream chan struct{}      // resolutions running, those no client waits for included
-	tcp      *connLimits
+	// Renewals of the cache running (see renew).
+	prefetching chan struct{}
+	tcp         *connLimits
 
 	probing atomic.Bool // a ProbeForwarders call is running
 
@@ -166,7 +169,7 @@ type Engine struct {
 	signatures UseSignature
 	roleCheck  func()
 
-	queries, local, forwarded, refused, failed, blocked, bogus, limited, updates, stale atomic.Uint64
+	queries, local, forwarded, refused, failed, blocked, bogus, limited, updates, stale, prefetched atomic.Uint64
 }
 
 // Abuse limits.
@@ -363,8 +366,8 @@ func New(log *slog.Logger, port int) *Engine {
 		rrl: ratelimit.New[netip.Prefix](rrlRate, rrlBurst, rrlKeys), inflight: make(chan struct{}, maxInflight),
 		xfrRate:    ratelimit.New[zoneClient](zoneTransferRate, zoneTransferBurst, 16384),
 		xfrRecords: ratelimit.New[netip.Addr](transferRecords, transferRecordsBurst, 4096),
-		upstream:   make(chan struct{}, maxInflight),
-		lookups:    make(chan struct{}, maxToolLookups), started: time.Now(),
+		upstream:   make(chan struct{}, maxInflight), prefetching: make(chan struct{}, maxPrefetch),
+		lookups: make(chan struct{}, maxToolLookups), started: time.Now(),
 		perCli: map[netip.Addr]int{}, perNet: map[netip.Addr]int{}, perUser: map[string]int{}, tcp: newConnLimits(maxTCPConns, maxTCPConnsPerIP)}
 	e.tcp.outside = newConnLimits(maxTCPConnsOutside, maxTCPConnsPerIP)
 	e.tcp.local = func(ip netip.Addr) bool { return e.mayRecurse(e.st.Load(), ip) }
@@ -413,7 +416,7 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 			nets = append(nets, p)
 		}
 	}
-	e.cache.configure(st.CacheSize, st.CacheMinTTL, st.CacheMaxTTL, st.CacheNegativeMaxTTL, st.StaleFor())
+	e.cache.configure(st.CacheSize, st.CacheMinTTL, st.CacheMaxTTL, st.CacheNegativeMaxTTL, st.StaleFor(), st.Prefetch)
 	var sg *signing
 	c := e.dnssecCfg.Load()
 	if c != nil && len(c.Keys) > 0 {
@@ -435,8 +438,8 @@ func (e *Engine) Load(zones []*dnsconf.Zone, recs map[string][]*dnsconf.Record, 
 	if v := e.viewsCfg.Load(); v != nil {
 		views = *v
 	}
-	e.st.Store(&state{zones: zs, views: buildViews(views, zones, recs, zs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots), recursion: nets,
-		recursive: st.Recursive, doh: st.DoH, rebind: st.RebindProtection, rebindOK: st.RebindExceptions, secondaries: secondaries, transfers: transferRules(zones),
+	e.st.Store(&state{zones: zs, views: buildViews(views, zones, recs, zs, sg), fwd: buildForwarders(fwd, old.fwd, e.roots, st.ForwarderMode == dnsconf.ForwarderFastest), recursion: nets,
+		recursive: st.Recursive, doh: st.DoH, rebind: st.RebindProtection, rebindOK: st.RebindExceptions, dns64: newDNS64(st), secondaries: secondaries, transfers: transferRules(zones),
 		published: publish(zones, zs, e.tsigKeys(), e.signedWin.Load())})
 	if old.recursive && !st.Recursive {
 		e.iter.flush()
@@ -595,6 +598,28 @@ func (e *Engine) handle(ctx context.Context, r *dns.Msg, client netip.Addr) (*dn
 
 // handleFrom is handle for a query received on the local address local.
 func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip.Addr) (*dns.Msg, string) {
+	st := e.st.Load()
+	ctx = withStaleTimer(ctx)
+	slot := &recursionSlot{client: client}
+	slot.tool, _ = ctx.Value(toolKey{}).(*toolQuery)
+	slot.queries.Store(maxClientQueries)
+	ctx = context.WithValue(ctx, recursionSlotKey{}, slot)
+	defer slot.giveBack()
+	if m, src := e.reverse64(ctx, st, r, client, local); m != nil {
+		return m, src
+	}
+	m, src := e.answer(ctx, st, r, client, local, true)
+	return e.synthesize(ctx, st, r, m, src, client, local)
+}
+
+// answer is handleFrom without DNS64. count is false for a question that no
+// client asked: it is not in the statistics.
+func (e *Engine) answer(ctx context.Context, st *state, r *dns.Msg, client, local netip.Addr, count bool) (*dns.Msg, string) {
+	tally := func(c *atomic.Uint64) {
+		if count {
+			c.Add(1)
+		}
+	}
 	m := new(dns.Msg)
 	m.SetReply(r)
 	m.RecursionAvailable = true
@@ -631,13 +656,6 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		m.Rcode = dns.RcodeNotImplemented
 		return finish(SourceError)
 	}
-	st := e.st.Load()
-	ctx = withStaleTimer(ctx)
-	slot := &recursionSlot{client: client}
-	slot.tool, _ = ctx.Value(toolKey{}).(*toolQuery)
-	slot.queries.Store(maxClientQueries)
-	ctx = context.WithValue(ctx, recursionSlotKey{}, slot)
-	defer slot.giveBack()
 	zones := st.zonesFor(client)
 	// Without the RD bit, nothing is asked elsewhere: neither our own
 	// iterative queries, sent back to us by a delegation, nor the servers of
@@ -650,7 +668,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	// serves it): the others get it resolved like any recursive query.
 	if up, secure, src := e.parentDS(ctx, st, zones, m, q, recurse, r.CheckingDisabled, do, client, local); up != nil {
 		if src == SourceForwarder {
-			e.forwarded.Add(1)
+			tally(&e.forwarded)
 		}
 		m.Answer, m.Ns = up.Answer, up.Ns
 		m.AuthenticatedData = secure && (do || r.AuthenticatedData)
@@ -659,12 +677,12 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 	res := zones.answer(q.Name, q.Qtype, !mayRecurse)
 	if res.authorized && !(res.referral && recurse && st.upstreamFor(q.Name, true)) {
 		if res.expired {
-			e.failed.Add(1)
+			tally(&e.failed)
 			m.Rcode = dns.RcodeServerFailure
 			ede = &dns.EDNS0_EDE{InfoCode: dns.ExtendedErrorCodeNotReady, ExtraText: errExpiredZone.Error()}
 			return finish(SourceError)
 		}
-		e.local.Add(1)
+		tally(&e.local)
 		// The target may be in a sub-zone delegated by a local zone: the root
 		// servers do not know it (see upstreamFor).
 		last := res.cnameOut == "" || !recurse || res.ref != nil && !st.upstreamFor(res.cnameOut, true)
@@ -691,7 +709,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		}
 		if err != nil {
 			// The target could not be resolved: the chain is incomplete.
-			e.failed.Add(1)
+			tally(&e.failed)
 			m.Rcode = dns.RcodeServerFailure
 			return finish(SourceError)
 		}
@@ -706,18 +724,18 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 
 	// 2. Recursion is limited to the allowed networks.
 	if !recurse {
-		e.refused.Add(1)
+		tally(&e.refused)
 		m.Rcode = dns.RcodeRefused
 		m.RecursionAvailable = mayRecurse
 		return finish(SourceRefused)
 	}
 
 	// 3. Ad blocking, cache or forwarders, DNSSEC validation.
-	up, secure, src, x, err := e.recurse(ctx, st, m, q, q, r.CheckingDisabled, do, client, local, true)
+	up, secure, src, x, err := e.recurse(ctx, st, m, q, q, r.CheckingDisabled, do, client, local, count)
 	ede = x
 	if err != nil {
 		if !errors.Is(err, errLimited) { // counted apart
-			e.failed.Add(1)
+			tally(&e.failed)
 		}
 		m.Rcode = dns.RcodeServerFailure
 		return finish(SourceError)
@@ -726,7 +744,7 @@ func (e *Engine) handleFrom(ctx context.Context, r *dns.Msg, client, local netip
 		return finish(src)
 	}
 	if src == SourceForwarder {
-		e.forwarded.Add(1)
+		tally(&e.forwarded)
 	}
 	m.Rcode = up.Rcode
 	m.Answer, m.Ns = up.Answer, up.Ns
@@ -1019,6 +1037,76 @@ func unusable(r *dns.Msg) bool {
 	return true
 }
 
+// ask asks the upstreams for q and keeps the answer (a *heldMsg). gen and st
+// are read by the caller, in this order (see forward).
+func (e *Engine) ask(ctx context.Context, st *state, gen uint64, q dns.Question, do, cd bool) (any, error) {
+	// A client served an expired answer no longer counts: the
+	// resolutions left running are bounded here.
+	select {
+	case e.upstream <- struct{}{}:
+		defer func() { <-e.upstream }()
+	default:
+		return nil, errBusy
+	}
+	qm := new(dns.Msg)
+	qm.SetQuestion(q.Name, q.Qtype)
+	qm.Question[0].Qclass = q.Qclass
+	qm.RecursionDesired = true
+	qm.CheckingDisabled = cd
+	qm.SetEdns0(ednsSize, do)
+	var r *dns.Msg
+	var err error
+	var next string
+	if st.recursive && len(st.fwd.pickConditional(q.Name)) == 0 {
+		r, next, err = e.iter.resolveUntil(ctx, qm, func(name string) bool { return st.elsewhere(name, q.Qtype) })
+	} else {
+		r, _, err = st.fwd.resolve(ctx, qm)
+	}
+	if err != nil {
+		e.logResolveFailure(q, err)
+		e.cache.refreshFailed(q, do, cd)
+		return nil, err
+	}
+	if unusable(r) {
+		e.cache.refreshFailed(q, do, cd)
+	}
+	h := hold(r)
+	h.next = next
+	e.cache.setIf(gen, q, do, cd, h)
+	return h, nil
+}
+
+// maxPrefetch is how many answers of the cache are renewed at the same time.
+// They only save time: when the server is busy, none is.
+const maxPrefetch = 20
+
+// renew asks again for an answer of the cache about to expire, for nobody in
+// particular. It merges with the queries for the same name.
+func (e *Engine) renew(st *state, gen uint64, q dns.Question, do, cd bool) {
+	if len(e.upstream) > reserveFrom {
+		return
+	}
+	select {
+	case e.prefetching <- struct{}{}:
+	default:
+		return
+	}
+	slot := &recursionSlot{release: func() {}}
+	slot.queries.Store(maxClientQueries)
+	ctx := context.WithValue(context.Background(), recursionSlotKey{}, slot)
+	ch := e.sf.DoChan(sharedKey(q, do, cd, gen), func() (any, error) { return e.ask(ctx, st, gen, q, do, cd) })
+	e.prefetched.Add(1)
+	go func() {
+		<-ch
+		<-e.prefetching
+	}()
+}
+
+// sharedKey identifies the resolutions that can be merged.
+func sharedKey(q dns.Question, do, cd bool, gen uint64) string {
+	return cacheKey(q, do, cd) + "|" + strconv.FormatUint(gen, 10)
+}
+
 // forward answers from the cache or the upstreams, merging identical
 // concurrent queries. When the upstreams fail or are slow, an expired cache
 // entry is the answer (SourceStale). The message returned is a copy of the
@@ -1029,7 +1117,10 @@ func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns
 	// answer of the previous ones is never kept.
 	gen := e.cache.generation()
 	st := e.st.Load()
-	if m, h := e.cache.get(q, do, cd); m != nil {
+	if m, h, renew := e.cache.get(q, do, cd); m != nil {
+		if renew {
+			e.renew(st, gen, q, do, cd)
+		}
 		return m, h, SourceCache, nil
 	}
 	stale, old, wait := e.cache.stale(q, do, cd)
@@ -1053,48 +1144,13 @@ func (e *Engine) forward(ctx context.Context, q dns.Question, do, cd bool) (*dns
 			return stale, old, SourceStale, nil // refreshed another time
 		}
 	}
-	key := cacheKey(q, do, cd) + "|" + strconv.FormatUint(gen, 10)
+	key := sharedKey(q, do, cd, gen)
 	// The shared call serves every merged caller: it must not stop when
 	// the first one goes away (an API request cancelled), so it runs on a
 	// context detached from the caller's cancellation (resolve bounds it
 	// with its own timeout). Each caller still stops waiting on its own.
 	sctx := context.WithoutCancel(ctx)
-	ch := e.sf.DoChan(key, func() (any, error) {
-		// A client served an expired answer no longer counts: the
-		// resolutions left running are bounded here.
-		select {
-		case e.upstream <- struct{}{}:
-			defer func() { <-e.upstream }()
-		default:
-			return nil, errBusy
-		}
-		qm := new(dns.Msg)
-		qm.SetQuestion(q.Name, q.Qtype)
-		qm.Question[0].Qclass = q.Qclass
-		qm.RecursionDesired = true
-		qm.CheckingDisabled = cd
-		qm.SetEdns0(ednsSize, do)
-		var r *dns.Msg
-		var err error
-		var next string
-		if st.recursive && len(st.fwd.pickConditional(q.Name)) == 0 {
-			r, next, err = e.iter.resolveUntil(sctx, qm, func(name string) bool { return st.elsewhere(name, q.Qtype) })
-		} else {
-			r, _, err = st.fwd.resolve(sctx, qm)
-		}
-		if err != nil {
-			e.logResolveFailure(q, err)
-			e.cache.refreshFailed(q, do, cd)
-			return nil, err
-		}
-		if unusable(r) {
-			e.cache.refreshFailed(q, do, cd)
-		}
-		h := hold(r)
-		h.next = next
-		e.cache.setIf(gen, q, do, cd, h)
-		return h, nil
-	})
+	ch := e.sf.DoChan(key, func() (any, error) { return e.ask(sctx, st, gen, q, do, cd) })
 	var timeout <-chan time.Time // never without an expired answer
 	if stale != nil {
 		t := time.NewTimer(staleTimer(ctx))
@@ -1314,14 +1370,25 @@ func (e *Engine) ProbeForwarders(ctx context.Context) {
 	}
 	defer e.probing.Store(false)
 	now := time.Now()
+	fwd := e.st.Load().fwd
+	compared := map[*link]bool{} // measured to be sorted
+	if fwd.fastest && len(fwd.global) > 1 {
+		for _, u := range fwd.global {
+			compared[u.link] = true
+		}
+	}
 	var wg sync.WaitGroup
-	for _, u := range e.st.Load().fwd.enabled() {
-		if !u.needsProbe(now) {
+	for _, u := range fwd.enabled() {
+		if compared[u.link] && !u.needsMeasure(now) || !compared[u.link] && !u.needsProbe(now) {
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if compared[u.link] {
+				u.measure(ctx)
+				return
+			}
 			start := time.Now()
 			r, err := u.exchange(ctx, probeQuery())
 			if ctx.Err() == nil {
@@ -1361,6 +1428,7 @@ type Stats struct {
 	Limited                                    uint64 // dropped or refused by the abuse limits
 	Updates                                    uint64 // dynamic updates received (RFC 2136)
 	Stale                                      uint64 // expired cache entries served
+	Prefetched                                 uint64 // cache entries renewed before they expired
 	CacheEntries                               int
 	CacheHits, CacheMisses                     uint64
 }
@@ -1370,7 +1438,7 @@ func (e *Engine) Stats() Stats {
 	return Stats{Queries: e.queries.Load(), Local: e.local.Load(), Forwarded: e.forwarded.Load(),
 		Refused: e.refused.Load(), Failed: e.failed.Load(),
 		Blocked: e.blocked.Load(), Bogus: e.bogus.Load(), Limited: e.limited.Load(), Updates: e.updates.Load(), CacheEntries: e.cache.len(),
-		Stale:     e.stale.Load(),
+		Stale: e.stale.Load(), Prefetched: e.prefetched.Load(),
 		CacheHits: e.cache.hits.Load(), CacheMisses: e.cache.misses.Load()}
 }
 

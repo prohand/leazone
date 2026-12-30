@@ -182,6 +182,11 @@ const fieldLabel: Record<string, string> = {
   recursionNetworks: t("Réseaux autorisés pour la récursion"),
   extraListenAddresses: t("Adresses d'écoute supplémentaires"),
   recursive: t("Résolution récursive"),
+  prefetch: t("Renouveler le cache avant expiration"),
+  forwarderMode: t("Ordre des redirecteurs globaux"),
+  dns64: "DNS64",
+  dns64Prefix: t("DNS64 : préfixe"),
+  dns64Networks: t("DNS64 : réseaux concernés"),
   serveStale: t("Réponses périmées en cas de panne"),
   staleMaxAge: t("Âge maximum d'une réponse périmée (secondes)"),
   rebindProtection: t("Refuser les adresses privées données par Internet"),
@@ -229,6 +234,8 @@ const words: Record<string, string> = {
   "block_policies.target_kind.vlan": "VLAN",
   "block_policies.target_kind.network": t("Réseau"),
   "settings.responseMode.nxdomain": "NXDOMAIN",
+  "settings.forwarderMode.order": t("ordre de la liste"),
+  "settings.forwarderMode.fastest": t("le plus rapide d'abord"),
   "settings.responseMode.null-ip": t("adresse nulle (0.0.0.0)"),
 }
 

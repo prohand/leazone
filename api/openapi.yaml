@@ -4080,6 +4080,11 @@ components:
         rebindProtection: { type: boolean, description: "Take the private addresses out of the answers of the global forwarders and of the root servers (DNS rebinding). Default false. Omitted: unchanged." }
         dot: { type: boolean, description: "DNS over TLS on port 853, for the recursion networks. Default false. Omitted: unchanged." }
         doh: { type: boolean, description: "DNS over HTTPS at /dns-query on the port of the interface, for the recursion networks. Default false. Omitted: unchanged." }
+        prefetch: { type: boolean, description: "Renew in the background a cache entry asked for in the last tenth of its life. Default true. Omitted: unchanged." }
+        forwarderMode: { type: string, enum: [order, fastest], description: "Order in which the global forwarders are tried: that of the list, or the fastest first. Default order. Omitted: unchanged." }
+        dns64: { type: boolean, description: "Make IPv6 addresses from the IPv4 ones of the names without IPv6 (DNS64, RFC 6147). Default false. Omitted: unchanged." }
+        dns64Prefix: { type: string, example: "64:ff9b::/96", description: "Prefix of the NAT64 gateway: /32, /40, /48, /56, /64 or /96. Default 64:ff9b::/96, never used for private IPv4 addresses. Omitted: unchanged." }
+        dns64Networks: { type: array, maxItems: 100, items: { type: string }, description: "Clients concerned by dns64; empty = all. Omitted: unchanged." }
         rebindExceptions: { type: array, maxItems: 200, items: { type: string }, description: "Domains that may give private addresses with rebindProtection, sub-domains included. Omitted: unchanged." }
 
     DnsStatus:
@@ -4094,6 +4099,7 @@ components:
             hits: { type: integer }
             misses: { type: integer }
             stale: { type: integer, description: "Answers given from an expired entry" }
+            prefetched: { type: integer, description: "Entries renewed before they expired" }
         forwarders:
           type: array
           items:
@@ -4103,6 +4109,7 @@ components:
               healthy: { type: boolean }
               lastError: { type: string }
               lastLatencyMs: { type: number }
+              speedMs: { type: number, description: "Average of the measures in the mode fastest, 0 = not measured" }
               lastCheckAt: { type: [string, "null"], format: date-time }
 
     LookupResult:
@@ -4384,6 +4391,7 @@ components:
                 healthy: { type: boolean }
                 lastError: { type: string }
                 lastLatencyMs: { type: number }
+                speedMs: { type: number, description: "Average of the measures in the mode fastest, 0 = not measured" }
                 lastCheckAt: { type: [string, "null"], format: date-time }
 
     ForwarderConfig:
