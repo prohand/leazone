@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpconf"
@@ -471,6 +472,10 @@ func (w *undoing) finish() error {
 				return conflict("Impossible de remettre %s : son étendue n'existe plus.", c.Label)
 			}
 			checked(parent)[str(c.new["scope_id"])] = true
+		case c.Table == "block_rules" && !gone:
+			if err := blocking.CheckRule(ctx, tx.Tx, key); err != nil {
+				return named(c, err)
+			}
 		case c.Table == "vlans" && c.old != nil:
 			// A label in use cannot be deleted, as by hand.
 			n, err := count(`SELECT COUNT(*) FROM dhcp_scopes WHERE vlan_id = ? AND vlan_id NOT IN (SELECT vlan_id FROM vlans)`, str(c.old["vlan_id"]))

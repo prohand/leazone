@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/devices"
 	"github.com/prohand/leazone/internal/dhcp6"
@@ -1038,4 +1039,29 @@ func TestUndoTransfers(t *testing.T) {
 	if got, err := e.dns.Zone(ctx, z.ID); err != nil || got.Transfer.Enabled() {
 		t.Errorf("zone %+v %v", got, err)
 	}
+}
+
+// Over the limit, an expression brought back by an undo would have no effect.
+func TestUndoExpressionOverLimit(t *testing.T) {
+	e := newEnv(t, "n1")
+	bl := blocking.NewStore(e.db)
+	add := func(rule string) (id, entry string) {
+		entry = e.act("blocking.rule.create", func(ctx context.Context) error {
+			r, err := bl.AddRule(ctx, rule, "deny", "")
+			if err == nil {
+				id = r.ID
+			}
+			return err
+		})
+		return id, entry
+	}
+	first, _ := add("/r0/")
+	for i := 1; i < 100; i++ {
+		add(fmt.Sprintf("/r%d/", i))
+	}
+	del := e.act("blocking.rule.delete", func(ctx context.Context) error { return bl.DeleteRule(ctx, first) })
+	_, last := add("/last/")
+	e.refused(Request{ID: del}, "100 expressions")
+	e.mustUndo(Request{ID: last})
+	e.mustUndo(Request{ID: del})
 }

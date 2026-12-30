@@ -32,6 +32,7 @@ import (
 	"hash"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -279,19 +280,21 @@ func (l *Log) record(ctx context.Context, e Entry) error {
 		// One chain per node: entries replicated from the other node have
 		// their own chain. Copies of purged entries sent back by the other
 		// node (ts <= MaxTS) are not part of the chain any more.
-		// A clock not set yet (start without a battery) must not put a new
-		// entry among them: the next one would not follow it.
-		if e.TS.UnixMilli() <= a.MaxTS {
-			e.TS = time.UnixMilli(a.MaxTS + 1).UTC()
-		}
 		var prev string
-		err = tx.QueryRowContext(ctx, `SELECT hash FROM audit_log WHERE node_id = ? AND ts > ? ORDER BY seq DESC LIMIT 1`,
-			e.NodeID, a.MaxTS).Scan(&prev)
+		last := a.MaxTS + 1
+		err = tx.QueryRowContext(ctx, `SELECT hash, ts FROM audit_log WHERE node_id = ? AND ts > ? ORDER BY seq DESC LIMIT 1`,
+			e.NodeID, a.MaxTS).Scan(&prev, &last)
 		if errors.Is(err, sql.ErrNoRows) {
 			prev, err = a.Hash, nil
 		}
 		if err != nil {
 			return err
+		}
+		// A clock not set yet (start without a battery) must not put a new
+		// entry among them: the next one would not follow it. The date of the
+		// previous entry is also newer than what the other node purged.
+		if e.TS.UnixMilli() <= a.MaxTS {
+			e.TS = time.UnixMilli(last).UTC()
 		}
 		h := chainHash(key, prev, e, details)
 		_, err = tx.ExecContext(ctx, `INSERT INTO audit_log(id, ts, node_id, actor, ip, action, target, result, details, prev_hash, hash)
@@ -1171,16 +1174,21 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 			return err
 		}
 		na := a
-		var del []int64
+		type purged struct {
+			seq, ts int64
+			id      string
+		}
+		var del []purged
+		highest, kept := a.MaxTS, int64(math.MaxInt64) // newest one purged, oldest one kept
 		// Entries dated in the future (the clock was wrong when they were
 		// written) are as old as the next one: else they would hold back all
 		// the chain until that date.
 		limit := l.Now().Add(aheadMargin).UnixMilli()
 		var ahead []row
-		var gone []string // ids of those deleted
-		done := false     // an entry to keep was reached
+		done := false // an entry to keep was reached
 		w := newWalker(a.Hash, func(r row) {
 			if done {
+				kept = min(kept, r.ts)
 				return
 			}
 			if r.ts >= max(limit, cutoff) {
@@ -1188,35 +1196,43 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 				return
 			}
 			if done = r.ts >= cutoff; done {
+				kept = min(kept, r.ts)
 				return
 			}
 			for _, f := range ahead {
-				del, gone = append(del, f.seq), append(gone, f.id)
+				del = append(del, purged{f.seq, f.ts, f.id})
 			}
 			ahead = nil
-			del = append(del, r.seq)
+			del = append(del, purged{r.seq, r.ts, r.id})
 			na.ID, na.Hash, na.TS = r.id, r.hash, r.ts
-			na.MaxTS = max(na.MaxTS, r.ts)
+			highest = max(highest, r.ts)
 		})
 		if err := eachLink(ctx, tx, node, w.add); err != nil {
 			return err
 		}
+		// An entry written while the clock was late may be older than those
+		// purged before it. It stays above MaxTS: it is part of the chain, and
+		// the next entry must follow it.
+		na.MaxTS = max(a.MaxTS, min(highest, kept-1))
 		// Old entries off the chain: copies of purged entries sent back by
 		// the other node, or the remains of a chain broken long ago.
 		for _, r := range w.orphans() {
 			if r.ts < cutoff || r.ts <= na.MaxTS {
-				del = append(del, r.seq)
-				na.MaxTS = max(na.MaxTS, r.ts)
+				del = append(del, purged{r.seq, r.ts, r.id})
+				na.MaxTS = max(na.MaxTS, min(r.ts, kept-1))
 			}
 		}
 		if len(del) == 0 {
 			return nil
 		}
-		// MaxTS cannot tell the copies of these from the new entries: they are
+		// MaxTS cannot tell the copies of the others from the new entries: they are
 		// refused by their id (see repl.ApplyState).
-		for _, id := range gone {
+		for _, d := range del {
+			if d.ts <= na.MaxTS {
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO state_tombstones(tbl, pk, at) VALUES ('audit_log', ?, ?)
-				ON CONFLICT(tbl, pk) DO NOTHING`, id, l.Now().UnixMilli()); err != nil {
+				ON CONFLICT(tbl, pk) DO NOTHING`, d.id, l.Now().UnixMilli()); err != nil {
 				return err
 			}
 		}
@@ -1228,8 +1244,8 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 			chunk := del[:min(len(del), 500)]
 			del = del[len(chunk):]
 			args := make([]any, len(chunk))
-			for i, s := range chunk {
-				args[i] = s
+			for i, d := range chunk {
+				args[i] = d.seq
 			}
 			res, err := tx.ExecContext(ctx, `DELETE FROM audit_log WHERE seq IN (?`+strings.Repeat(",?", len(chunk)-1)+`)`, args...)
 			if err != nil {
