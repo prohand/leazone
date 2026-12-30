@@ -17,14 +17,6 @@ import (
 // errInconsistent: the differences do not fit the copy held.
 var errInconsistent = errors.New("différences incohérentes avec la copie")
 
-// rrKey tells two records apart, whatever the case of the owner: it is kept
-// in lower case in a copy.
-func rrKey(rr dns.RR) string {
-	c := dns.Copy(rr)
-	c.Header().Name = strings.ToLower(c.Header().Name)
-	return c.String()
-}
-
 // Update brings a copy (its SOA first) up to date with the differences alone
 // (IXFR, RFC 1995). It returns the whole zone, as Fetch does; the server may
 // also choose to send it whole. On any error the caller copies the zone with
@@ -59,6 +51,9 @@ func Update(ctx context.Context, addr netip.AddrPort, zone string, key *dnssrv.T
 	)
 	for {
 		m, err := c.read(zone, dns.TypeIXFR)
+		if err == nil {
+			err = ctx.Err() // the work on what was read counts too
+		}
 		if err != nil {
 			return nil, false, err
 		}
@@ -89,7 +84,7 @@ func Update(ctx context.Context, addr netip.AddrPort, zone string, key *dnssrv.T
 			case count == 2 && isSOA && soa.Serial == serial:
 				content = make(map[string]dns.RR, len(held))
 				for _, h := range held[1:] {
-					content[rrKey(h)] = h
+					content[dnssrv.RRKey(h)] = h
 				}
 			case content == nil: // whole
 				if count == 2 {
@@ -125,7 +120,7 @@ func Update(ctx context.Context, addr netip.AddrPort, zone string, key *dnssrv.T
 				}
 				adding = false
 			default:
-				k := rrKey(rr)
+				k := dnssrv.RRKey(rr)
 				if _, has := content[k]; has == adding {
 					return nil, false, errInconsistent
 				}

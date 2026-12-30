@@ -326,6 +326,11 @@ func (m *Manager) update(ctx context.Context, job secondary, addr netip.AddrPort
 	if err != nil || info.Serial != job.info.Serial {
 		return nil, nil
 	}
+	// The serials of another server may tell another story, also after a
+	// restart that followed a change of primary.
+	if from, err := netip.ParseAddrPort(info.Primary); err != nil || from != addr {
+		return nil, nil
+	}
 	held, err := dnsxfr.Decode(data)
 	if err != nil {
 		return nil, nil

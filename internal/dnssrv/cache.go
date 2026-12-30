@@ -389,12 +389,15 @@ func (c *cache) stale(q dns.Question, do, cd bool) (m *dns.Msg, h *heldMsg, wait
 }
 
 // refreshFailed notes that the expired answer held could not be refreshed
-// (or not in time): it is served without asking again for staleRetry.
+// (or not in time): it is served without asking again for staleRetry. An answer
+// renewed before its end is not expired: once it is, the upstreams are asked.
 func (c *cache) refreshFailed(q dns.Question, do, cd bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.items[cacheKey(q, do, cd)]; ok {
-		el.Value.(*cacheEntry).retryAt = c.now().Add(staleRetry)
+		if e, now := el.Value.(*cacheEntry), c.now(); !now.Before(e.expires) {
+			e.retryAt = now.Add(staleRetry)
+		}
 	}
 }
 

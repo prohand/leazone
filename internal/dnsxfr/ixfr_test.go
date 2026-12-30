@@ -83,3 +83,25 @@ func TestUpdate(t *testing.T) {
 		})
 	}
 }
+
+// The text of some records takes seconds to make: the primary chooses them, it
+// must not hold the work on the copy.
+func TestUpdateSlowRecords(t *testing.T) {
+	s7, s8 := soa(t, 7), soa(t, 8)
+	held := []dns.RR{s7}
+	for _, o := range []string{"a", "b", "c"} {
+		n := &dns.NSEC{Hdr: dns.RR_Header{Name: o + ".maison.lan.", Rrtype: dns.TypeNSEC, Class: dns.ClassINET, Ttl: 300}, NextDomain: "b.maison.lan."}
+		for i := 1; i < 65535; i++ {
+			n.TypeBitMap = append(n.TypeBitMap, uint16(i))
+		}
+		held = append(held, n)
+	}
+	start := time.Now()
+	rrs, _, err := Update(context.Background(), fakeServer(t, nil, []msg{{rrs: []dns.RR{s8, s7, s8, s8}}}), zone, nil, DefaultLimits, held)
+	if err != nil || len(rrs) != len(held) {
+		t.Fatal(len(rrs), err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("took %v", d)
+	}
+}

@@ -395,13 +395,7 @@ func (s *Store) Update(ctx context.Context, id string, in KeyInput) (*Key, error
 // it: the zone would no longer be protected, or no longer be copied.
 func (s *Store) Delete(ctx context.Context, id string) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		var zone string
-		err := tx.QueryRowContext(ctx, `SELECT name FROM secondary_zones WHERE tsig_key_id = ?1
-			UNION ALL SELECT z.name FROM zones z, json_each(CASE z.transfer WHEN '' THEN '{}' ELSE z.transfer END, '$.keys') k WHERE k.value = ?1 LIMIT 1`, id).Scan(&zone)
-		if err == nil {
-			return dnsconf.ErrConflict{Msg: "cette clé sert aux transferts de la zone " + zone + " : retirez-la de la zone d'abord"}
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if err := dnsconf.CheckKeyUnused(ctx, tx, id); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM tsig_keys WHERE id = ?`, id)

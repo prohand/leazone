@@ -94,8 +94,7 @@ func (s *Store) ApplyUpdate(ctx context.Context, zoneID string, prereq, update [
 		if err := checkPrereq(prereq, set, apex, z); err != nil {
 			return err
 		}
-		viewCNAME, err := viewCNAMEs(ctx, tx, zoneID)
-		if err != nil {
+		if set.views, err = viewNames(ctx, tx, zoneID); err != nil {
 			return err
 		}
 		ops, err := prescan(update, apex, z, allowed)
@@ -103,7 +102,7 @@ func (s *Store) ApplyUpdate(ctx context.Context, zoneID string, prereq, update [
 			return err
 		}
 		for _, op := range ops {
-			if op.kind == opAdd && viewCNAME[op.name] && !slices.Contains(ViewTypes, op.typ) {
+			if op.kind == opAdd && set.views[op.name] && !slices.Contains(ViewTypes, op.typ) {
 				continue // conflicts with the CNAME of a view: ignored, as below
 			}
 			if err := applyOp(op, set, allowed); err != nil {
@@ -169,6 +168,7 @@ type upSet struct {
 	byName map[string][]*upRec
 	live   int // not deleted
 	tree   dnameTree
+	views  map[string]bool // names that have a record in some view: true for a CNAME
 }
 
 func (u *upSet) add(r *upRec) {
@@ -180,8 +180,12 @@ func (u *upSet) add(r *upRec) {
 	}
 }
 
-// manual calls each with the name of every manual record left.
+// manual calls each with the name of every manual record left, those of the
+// views included.
 func (u *upSet) manual(each func(string)) {
+	for n := range u.views {
+		each(n)
+	}
 	for _, r := range u.all {
 		if !r.deleted && r.source == "manual" {
 			each(r.name)
@@ -222,9 +226,10 @@ func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) (*upSet, error) 
 	return out, rows.Err()
 }
 
-// viewCNAMEs returns the names that have a CNAME in some view.
-func viewCNAMEs(ctx context.Context, tx *sql.Tx, zoneID string) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM records WHERE zone_id = ? AND view_id != '' AND type = 'CNAME'`, zoneID)
+// viewNames returns the names that have a record in some view, and whether one
+// of them is a CNAME.
+func viewNames(ctx context.Context, tx *sql.Tx, zoneID string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name, MAX(type = 'CNAME') FROM records WHERE zone_id = ? AND view_id != '' GROUP BY name`, zoneID)
 	if err != nil {
 		return nil, err
 	}
@@ -232,10 +237,11 @@ func viewCNAMEs(ctx context.Context, tx *sql.Tx, zoneID string) (map[string]bool
 	out := map[string]bool{}
 	for rows.Next() {
 		var n string
-		if err := rows.Scan(&n); err != nil {
+		var cname bool
+		if err := rows.Scan(&n, &cname); err != nil {
 			return nil, err
 		}
-		out[n] = true
+		out[n] = cname
 	}
 	return out, rows.Err()
 }

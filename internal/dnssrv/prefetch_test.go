@@ -207,3 +207,37 @@ func TestFastestForwarder(t *testing.T) {
 		t.Errorf("fast one down: %s", ip)
 	}
 }
+
+// A renewal that failed does not count against the answer once it has expired:
+// the upstreams may be back.
+func TestFailedPrefetch(t *testing.T) {
+	var fail atomic.Bool
+	up := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		m := new(dns.Msg)
+		m.SetReply(r)
+		if fail.Load() {
+			m.Rcode = dns.RcodeServerFailure
+		} else {
+			m.Answer = []dns.RR{mustRR(t, r.Question[0].Name+" 100 IN A 10.0.0.1")}
+		}
+		_ = w.WriteMsg(m)
+	})
+	e := New(quiet, 0)
+	clock := &fakeClock{t: time.Now()}
+	e.cache.now = clock.now
+	e.Load(nil, nil, []*dnsconf.Forwarder{fwd("f", "", "udp", "127.0.0.1", startUDPTCP(t, up))}, dnsconf.DefaultSettings())
+	get := func() string {
+		_, src := e.handle(context.Background(), new(dns.Msg).SetQuestion("b.example.", dns.TypeA), mustAddr("192.168.1.2"))
+		return src
+	}
+	get()
+	clock.add(95 * time.Second)
+	fail.Store(true)
+	get()
+	until(t, "renewal", func() bool { return e.prefetched.Load() == 1 && len(e.prefetching) == 0 })
+	fail.Store(false)
+	clock.add(6 * time.Second)
+	if src := get(); src != SourceForwarder {
+		t.Errorf("expired answer served while the upstream is well: %s", src)
+	}
+}

@@ -17,8 +17,9 @@ import (
 // nat64 is the network whose addresses hold an IPv4 one (RFC 6052).
 var nat64 = netip.MustParsePrefix("64:ff9b::/96")
 
-// insideAddr reports whether a leads to this network or to the device itself.
-func insideAddr(b []byte) bool {
+// insideAddr reports whether a leads to this network or to the device itself,
+// maybe through the NAT64 gateway of d (nil = none).
+func insideAddr(d *dns64, b []byte) bool {
 	a, ok := netip.AddrFromSlice(b)
 	if !ok {
 		return false
@@ -26,6 +27,8 @@ func insideAddr(b []byte) bool {
 	if a = a.Unmap(); nat64.Contains(a) {
 		x := a.As16()
 		a = netip.AddrFrom4([4]byte(x[12:]))
+	} else if d != nil && d.prefix.Contains(a) {
+		a = d.inner(a)
 	}
 	return a.IsPrivate() || a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || cgnat.Contains(a)
 }
@@ -43,13 +46,13 @@ func (st *state) dropPrivate(m *dns.Msg) (dropped int) {
 		in := false
 		switch x := rr.(type) {
 		case *dns.A:
-			in = insideAddr(x.A)
+			in = insideAddr(st.dns64, x.A)
 		case *dns.AAAA:
-			in = insideAddr(x.AAAA)
+			in = insideAddr(st.dns64, x.AAAA)
 		case *dns.HTTPS:
-			in = insideHint(x.Value)
+			in = insideHint(st.dns64, x.Value)
 		case *dns.SVCB:
-			in = insideHint(x.Value)
+			in = insideHint(st.dns64, x.Value)
 		}
 		if in = in && !st.mayBePrivate(rr.Header().Name); in {
 			dropped++
@@ -62,18 +65,18 @@ func (st *state) dropPrivate(m *dns.Msg) (dropped int) {
 }
 
 // insideHint is insideAddr for the addresses of an HTTPS or SVCB record.
-func insideHint(list []dns.SVCBKeyValue) bool {
+func insideHint(d *dns64, list []dns.SVCBKeyValue) bool {
 	for _, kv := range list {
 		switch h := kv.(type) {
 		case *dns.SVCBIPv4Hint:
 			for _, ip := range h.Hint {
-				if insideAddr(ip) {
+				if insideAddr(d, ip) {
 					return true
 				}
 			}
 		case *dns.SVCBIPv6Hint:
 			for _, ip := range h.Hint {
-				if insideAddr(ip) {
+				if insideAddr(d, ip) {
 					return true
 				}
 			}

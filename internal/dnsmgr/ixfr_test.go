@@ -232,4 +232,21 @@ func updatedByDifferences(t *testing.T, mode string) {
 	if l := logs.String(); !strings.Contains(l, "DNS secondary zone updated") || !strings.Contains(l, "whole=false") {
 		t.Fatalf("not by differences:\n%s", l)
 	}
+	if mode != "" {
+		return
+	}
+	// The copy came from another server, replaced just before a restart: the
+	// serials of this one do not continue it.
+	b.stop()
+	if _, err := b.db.ExecContext(ctx, `UPDATE secondary_zone_state SET primary_addr = '192.0.2.1:53'`); err != nil {
+		t.Fatal(err)
+	}
+	a.record(z, dnsconf.RecordInput{Name: "later", Type: "A", Data: dnsconf.RecordData{IP: "192.0.2.78"}})
+	a.reload()
+	before := strings.Count(logs.String(), "DNS secondary zone updated")
+	b.start()
+	synced("after a change of primary")
+	if n := strings.Count(logs.String(), "DNS secondary zone updated"); n != before {
+		t.Error("differences on top of the copy of another server")
+	}
 }
