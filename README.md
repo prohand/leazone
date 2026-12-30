@@ -272,12 +272,16 @@ Protections contre les abus (sans réglage) :
 
 ### 2. Zones
 
-- **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Le SOA est géré par la zone
-  (numéro de série mis à jour tout seul). Sans enregistrement NS au nom de la zone (`@`), Leazone donne le *Serveur principal*
+- **Zone directe** : `maison.lan` → enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB,
+  TLSA, SSHFP, NAPTR, URI, DNAME. Le SOA est géré par la zone (numéro de série mis à jour tout seul). Sans enregistrement NS au nom de la zone (`@`), Leazone donne le *Serveur principal*
   du SOA ; vos propres NS le remplacent. Un TXT garde ses chaînes telles quelles (*Plusieurs chaînes séparées* dans le
   formulaire, `"a=1" "b=2"` dans un fichier) ; un texte simple est découpé tous les 255 octets. Pendant une mise à jour en HA,
   le nœud encore en 1.9.4 ou avant donne ces chaînes réunies en une seule. Un NS est refusé sur un
   nom qui commence par `*`. Un fichier exporté ne contient que vos enregistrements.
+- **DNAME** : redirige tous les noms *en dessous* du sien (`x.ancien.lan` → `x.nouveau.lan`), pas le nom lui-même. Un
+  enregistrement en dessous ne répondrait jamais : il est refusé, et un nom écrit par le DHCP y est caché. Pendant une mise
+  à jour en HA, un nœud en 1.12.0 ou avant ne donne pas les types TLSA, SSHFP, NAPTR, URI et DNAME : mettez les deux nœuds
+  à jour avant d'en créer.
 - **Zone inverse** : tapez simplement le réseau, ex. `192.168.20.0/24` → `20.168.192.in-addr.arpa`.
   Pour une partie de /24 (RFC 2317), tapez le nom entier, ex. `0/26.2.0.192.in-addr.arpa` ; dans la zone du /24, un NS sur
   `0/26` et un CNAME par adresse (`1` → `1.0/26`).
@@ -646,7 +650,7 @@ appareils à IP fixe repérés par leurs questions DNS. Le réseau n'est jamais 
 
 | Importé | Détail |
 |---|---|
-| Zones primaires | Tous les enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB. Les types propres à Technitium (APP, FWD, ALIAS…) sont ignorés et signalés. Un enregistrement refusé (nom avec « / » hors d'une zone inverse…) est nommé avec la raison. Les noms écrits par le DHCP de Technitium ne sont pas repris si l'étendue l'est : chaque appareil retrouve le sien quand il obtient ou renouvelle son bail auprès de Leazone |
+| Zones primaires | Tous les enregistrements A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB, TLSA, SSHFP, NAPTR, URI, DNAME. Les types propres à Technitium (APP, FWD, ALIAS…) sont ignorés et signalés. Un enregistrement refusé (nom avec « / » hors d'une zone inverse…) est nommé avec la raison. Les noms écrits par le DHCP de Technitium ne sont pas repris si l'étendue l'est : chaque appareil retrouve le sien quand il obtient ou renouvelle son bail auprès de Leazone |
 | Zones « Forwarder » | Deviennent des redirecteurs conditionnels (UDP, TCP, DoT, DoH ; QUIC n'est pas géré), chacun pour le nom de son enregistrement FWD (`*.domaine` devient `domaine`). Les autres enregistrements de ces zones ne sont pas importés, ils sont listés |
 | Redirecteurs globaux | Seulement si Leazone n'en a pas encore |
 | Étendues DHCP | Plage, masque, bail, passerelle, DNS, domaine, NTP, exclusions, options, ping, réservations. Mode direct si l'hôte a une interface dans le réseau, sinon relais. « Utiliser ce serveur DNS » : l'adresse de Leazone remplace celle de Technitium (aucune en mode relais : à indiquer dans l'étendue ; en cluster, mettez l'IP virtuelle). La passerelle et les serveurs (DNS, WINS, NTP) situés dans la plage deviennent des exclusions, car Technitium ne les distribue pas. Les zones DNS de l'étendue sont créées si besoin |

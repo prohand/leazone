@@ -4206,7 +4206,7 @@ components:
 
     RecordType:
       type: string
-      enum: [A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB]
+      enum: [A, AAAA, CNAME, MX, TXT, SRV, PTR, NS, CAA, HTTPS, SVCB, TLSA, SSHFP, NAPTR, URI, DNAME]
 
     Record:
       type: object
@@ -4280,6 +4280,13 @@ components:
             params: "key=value" separated by spaces, keys mandatory, alpn, no-default-alpn
             (no value), port, ipv4hint, ech (base64), ipv6hint, dohpath; e.g. "alpn=h2,h3 port=8443".
             No params in alias mode.
+          TLSA: { usage (0-3), selector (0-1), matchingType (0-2), certificate (hexadecimal) }
+          SSHFP: { algorithm (1-4 or 6), fingerprintType (1 or 2), fingerprint (hexadecimal) }
+          NAPTR: { order, preference, naptrFlags, service, regexp, replacement }
+            regexp or replacement ("." = none), never both.
+          URI: { priority, weight, uri }
+          DNAME: { target }
+            Redirects every name below its own: a record there is refused.
         Host names may be relative to the zone (mail) or absolute (mail.maison.lan.).
       properties:
         ip: { type: string }
@@ -4296,6 +4303,19 @@ components:
         tag: { type: string, enum: [issue, issuewild, iodef] }
         value: { type: string, example: letsencrypt.org }
         params: { type: string, example: "alpn=h2,h3 port=8443" }
+        usage: { type: integer, minimum: 0, maximum: 3 }
+        selector: { type: integer, minimum: 0, maximum: 1 }
+        matchingType: { type: integer, minimum: 0, maximum: 2 }
+        certificate: { type: string, description: "Hexadecimal: the content, or its hash" }
+        algorithm: { type: integer, minimum: 1, maximum: 6 }
+        fingerprintType: { type: integer, minimum: 1, maximum: 2 }
+        fingerprint: { type: string, description: "Hexadecimal" }
+        order: { type: integer }
+        naptrFlags: { type: string, example: U }
+        service: { type: string, example: "E2U+sip" }
+        regexp: { type: string, example: "!^.*$!sip:info@maison.lan!" }
+        replacement: { type: string, example: "." }
+        uri: { type: string, maxLength: 255, example: "https://www.maison.lan/" }
 
     TsigAlgorithm:
       type: string

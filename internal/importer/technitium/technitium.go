@@ -499,11 +499,37 @@ func (r tRecord) key() string {
 			target = "."
 		}
 		val = r.str("svcPriority") + " " + target
+	case "DNAME", "TLSA", "SSHFP", "NAPTR", "URI":
+		var parts []string
+		for _, f := range moreFields[r.Type] {
+			v := r.str(f)
+			if v == "" && f == "replacement" {
+				v = "."
+			} else if v == "" && f != "services" {
+				return anyValue(r.Name, r.Type)
+			}
+			parts = append(parts, v)
+		}
+		val = strings.Join(parts, " ")
 	default:
 		return ""
 	}
 	return recordKey(r.Name, r.Type, val)
 }
+
+// moreFields are the fields that tell apart the records of a name.
+var moreFields = map[string][]string{
+	"DNAME": {"dname"},
+	"TLSA":  {"certificateAssociationData"},
+	"SSHFP": {"fingerprint"},
+	"NAPTR": {"order", "preference", "services", "replacement"},
+	"URI":   {"priority", "weight", "uri"},
+}
+
+// anyValue is the key of every record of a name and type: that of a disabled
+// record whose value cannot be read. Importing too few records is better than
+// making a disabled one answer.
+func anyValue(name, typ string) string { return recordKey(name, typ, "\x00") }
 
 func recordKey(name, typ, val string) string {
 	norm := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".")) }
@@ -549,6 +575,16 @@ func rrKey(rr dns.RR) string {
 		return recordKey(name, "SVCB", fmt.Sprintf("%d %s", v.Priority, v.Target))
 	case *dns.HTTPS:
 		return recordKey(name, "HTTPS", fmt.Sprintf("%d %s", v.Priority, v.Target))
+	case *dns.DNAME:
+		return recordKey(name, "DNAME", v.Target)
+	case *dns.TLSA:
+		return recordKey(name, "TLSA", v.Certificate)
+	case *dns.SSHFP:
+		return recordKey(name, "SSHFP", v.FingerPrint)
+	case *dns.NAPTR:
+		return recordKey(name, "NAPTR", fmt.Sprintf("%d %d %s %s", v.Order, v.Preference, v.Service, v.Replacement))
+	case *dns.URI:
+		return recordKey(name, "URI", fmt.Sprintf("%d %d %s", v.Priority, v.Weight, v.Target))
 	}
 	return ""
 }
@@ -634,7 +670,7 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 	var kept []dns.RR
 	var content []string // without the SOA, not imported, whose serial may change
 	for _, rr := range rrs {
-		if k := rrKey(rr); k != "" && off[k] {
+		if k := rrKey(rr); k != "" && (off[k] || off[anyValue(rr.Header().Name, dns.Type(rr.Header().Rrtype).String())]) {
 			continue
 		}
 		kept = append(kept, rr)

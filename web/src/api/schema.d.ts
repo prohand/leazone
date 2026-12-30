@@ -9492,7 +9492,7 @@ export interface components {
             soa?: components["schemas"]["Soa"];
         };
         /** @enum {string} */
-        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS" | "CAA" | "HTTPS" | "SVCB";
+        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS" | "CAA" | "HTTPS" | "SVCB" | "TLSA" | "SSHFP" | "NAPTR" | "URI" | "DNAME";
         Record: {
             id?: string;
             /**
@@ -9567,6 +9567,13 @@ export interface components {
          *         params: "key=value" separated by spaces, keys mandatory, alpn, no-default-alpn
          *         (no value), port, ipv4hint, ech (base64), ipv6hint, dohpath; e.g. "alpn=h2,h3 port=8443".
          *         No params in alias mode.
+         *       TLSA: { usage (0-3), selector (0-1), matchingType (0-2), certificate (hexadecimal) }
+         *       SSHFP: { algorithm (1-4 or 6), fingerprintType (1 or 2), fingerprint (hexadecimal) }
+         *       NAPTR: { order, preference, naptrFlags, service, regexp, replacement }
+         *         regexp or replacement ("." = none), never both.
+         *       URI: { priority, weight, uri }
+         *       DNAME: { target }
+         *         Redirects every name below its own: a record there is refused.
          *     Host names may be relative to the zone (mail) or absolute (mail.maison.lan.).
          */
         RecordData: {
@@ -9588,6 +9595,26 @@ export interface components {
             value?: string;
             /** @example alpn=h2,h3 port=8443 */
             params?: string;
+            usage?: number;
+            selector?: number;
+            matchingType?: number;
+            /** @description Hexadecimal: the content, or its hash */
+            certificate?: string;
+            algorithm?: number;
+            fingerprintType?: number;
+            /** @description Hexadecimal */
+            fingerprint?: string;
+            order?: number;
+            /** @example U */
+            naptrFlags?: string;
+            /** @example E2U+sip */
+            service?: string;
+            /** @example !^.*$!sip:info@maison.lan! */
+            regexp?: string;
+            /** @example . */
+            replacement?: string;
+            /** @example https://www.maison.lan/ */
+            uri?: string;
         };
         /** @enum {string} */
         TsigAlgorithm: "hmac-sha256" | "hmac-sha512";

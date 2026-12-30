@@ -1,4 +1,4 @@
-import type { ForwarderConfig, ForwarderProtocol, InterfaceType, RecordType } from "@/api/types"
+import type { ForwarderConfig, ForwarderProtocol, InterfaceType, RecordData, RecordType } from "@/api/types"
 import { LOCALE, PCT } from "./format"
 import { t } from "./i18n"
 
@@ -26,7 +26,7 @@ export function humanDuration(seconds: number): string {
   return parts.join(" ")
 }
 
-export const recordTypes: RecordType[] = ["A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "CAA", "HTTPS", "SVCB"]
+export const recordTypes: RecordType[] = ["A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "CAA", "HTTPS", "SVCB", "TLSA", "SSHFP", "NAPTR", "URI", "DNAME"]
 
 export const recordTypeHelp: Record<RecordType, string> = {
   A: t("Adresse IPv4 d'un nom."),
@@ -40,6 +40,11 @@ export const recordTypeHelp: Record<RecordType, string> = {
   CAA: t("Autorités de certification qui peuvent créer un certificat pour ce nom."),
   HTTPS: t("Comment joindre un site web (protocoles, port, adresses) en une seule requête."),
   SVCB: t("Comme HTTPS, pour un autre service (ex. : DNS chiffré)."),
+  TLSA: t("Certificat attendu sur un service (DANE), vérifié grâce à DNSSEC."),
+  SSHFP: t("Empreinte de la clé d'un serveur SSH."),
+  NAPTR: t("Règle de réécriture vers un service (téléphonie SIP, ENUM)."),
+  URI: t("Adresse web complète d'un service."),
+  DNAME: t("Redirige tous les noms en dessous de celui-ci vers un autre domaine. Le nom lui-même n'est pas redirigé."),
 }
 
 /** Tags of a CAA record, with a short French explanation. */
@@ -52,7 +57,37 @@ export const caaTags = [
 /** Parameters of SVCB / HTTPS records accepted by the server. */
 export const svcParamKeys = ["mandatory", "alpn", "no-default-alpn", "port", "ipv4hint", "ech", "ipv6hint", "dohpath"]
 
-export const lookupTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "SOA", "CAA", "HTTPS", "SVCB"] as const
+/** Choices of the numbered fields of TLSA and SSHFP records. */
+export const numberedChoices: Partial<Record<keyof RecordData, { value: string; label: string }[]>> = {
+  usage: [
+    { value: "3", label: t("3 : ce certificat (DANE-EE)") },
+    { value: "2", label: t("2 : cette autorité (DANE-TA)") },
+    { value: "1", label: t("1 : ce certificat, et une autorité reconnue") },
+    { value: "0", label: t("0 : cette autorité, et une autorité reconnue") },
+  ],
+  selector: [
+    { value: "1", label: t("1 : la clé publique") },
+    { value: "0", label: t("0 : le certificat entier") },
+  ],
+  matchingType: [
+    { value: "1", label: "1 : SHA-256" },
+    { value: "2", label: "2 : SHA-512" },
+    { value: "0", label: t("0 : le contenu entier") },
+  ],
+  algorithm: [
+    { value: "4", label: "4 : Ed25519" },
+    { value: "3", label: "3 : ECDSA" },
+    { value: "1", label: "1 : RSA" },
+    { value: "6", label: "6 : Ed448" },
+    { value: "2", label: "2 : DSA" },
+  ],
+  fingerprintType: [
+    { value: "2", label: "2 : SHA-256" },
+    { value: "1", label: "1 : SHA-1" },
+  ],
+}
+
+export const lookupTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "SOA", "CAA", "HTTPS", "SVCB", "TLSA", "SSHFP", "NAPTR", "URI", "DNAME"] as const
 
 export const interfaceTypeLabel: Record<InterfaceType, string> = {
   physical: t("Physique"),

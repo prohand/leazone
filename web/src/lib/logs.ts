@@ -49,7 +49,7 @@ export function rcodeClass(rcode?: string): string {
   return "text-muted-foreground"
 }
 
-export const queryTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "PTR", "SRV", "NS", "SOA", "HTTPS", "SVCB", "CAA", "ANY"] as const
+export const queryTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "PTR", "SRV", "NS", "SOA", "HTTPS", "SVCB", "CAA", "TLSA", "SSHFP", "NAPTR", "URI", "DNAME", "ANY"] as const
 
 export const dhcpEvents: DhcpLogEvent[] = ["offer", "ack", "nak", "release", "decline", "expire", "ignored"]
 export const dhcpEventLabel: Record<DhcpLogEvent, string> = {

@@ -21,7 +21,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useDiscardGuard } from "@/components/unsaved-changes"
-import { caaTags, humanDuration, recordTypeHelp, recordTypes, svcParamKeys } from "@/lib/dns"
+import { caaTags, humanDuration, numberedChoices, recordTypeHelp, recordTypes, svcParamKeys } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
 import { isIPv4, isIPv6 } from "@/lib/net"
@@ -44,16 +44,36 @@ const fieldsByType: Record<RecordType, DataKey[]> = {
   CAA: ["flags", "tag", "value"],
   HTTPS: ["priority", "target", "params"],
   SVCB: ["priority", "target", "params"],
+  TLSA: ["usage", "selector", "matchingType", "certificate"],
+  SSHFP: ["algorithm", "fingerprintType", "fingerprint"],
+  NAPTR: ["order", "preference", "naptrFlags", "service", "regexp", "replacement"],
+  URI: ["priority", "weight", "uri"],
+  DNAME: ["target"],
 }
 // Types that can be limited to a view (dnsconf.ViewTypes).
 const viewTypes: RecordType[] = ["A", "AAAA", "CNAME"]
 const everyone = "all"
-const numeric: DataKey[] = ["preference", "priority", "weight", "port", "flags"]
+const numeric: DataKey[] = ["preference", "priority", "weight", "port", "flags", "usage", "selector", "matchingType", "algorithm", "fingerprintType", "order"]
 // Fields that may stay empty.
-const optional: DataKey[] = ["params"]
+const optional: DataKey[] = ["params", "naptrFlags", "service", "regexp", "replacement"]
 const allDataKeys: DataKey[] = [
   "ip", "target", "host", "preference", "exchange", "text", "strings", "priority", "weight", "port", "flags", "tag", "value", "params",
+  "usage", "selector", "matchingType", "certificate", "algorithm", "fingerprintType", "fingerprint", "order", "naptrFlags", "service", "regexp",
+  "replacement", "uri",
 ]
+const long: DataKey[] = ["params", "value", "certificate", "fingerprint", "regexp", "replacement", "uri"]
+// Fields side by side, by type.
+const columns: Partial<Record<RecordType, string>> = {
+  SRV: "sm:grid-cols-3",
+  TLSA: "sm:grid-cols-3",
+  SSHFP: "sm:grid-cols-2",
+  NAPTR: "sm:grid-cols-4",
+  URI: "sm:grid-cols-2",
+  MX: "sm:grid-cols-[8rem_1fr]",
+  HTTPS: "sm:grid-cols-[8rem_1fr]",
+  SVCB: "sm:grid-cols-[8rem_1fr]",
+  CAA: "sm:grid-cols-[10rem_1fr]",
+}
 
 function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?: string; help?: string } {
   switch (k) {
@@ -69,11 +89,13 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
           help: t("« . » = ce nom lui-même. En mode alias : le nom vers lequel renvoyer."),
         }
       if (type === "CNAME") return { label: t("Nom cible"), placeholder: "nas", help: t("Nom relatif à la zone, ou complet avec un point final (ex. : exemple.com.).") }
+      if (type === "DNAME") return { label: t("Domaine cible"), placeholder: t("nouveau.lan."), help: t("Nom relatif à la zone, ou complet avec un point final (ex. : exemple.com.).") }
       if (type === "PTR") return { label: t("Nom de la machine"), placeholder: t("nas.maison.lan."), help: t("Nom complet avec un point final.") }
       return { label: t("Serveur cible"), placeholder: t("sip.maison.lan."), help: t("Machine qui offre le service.") }
     case "host":
       return { label: t("Serveur DNS"), placeholder: t("ns1.maison.lan.") }
     case "preference":
+      if (type === "NAPTR") return { label: t("Préférence"), placeholder: "10" }
       return { label: t("Priorité"), placeholder: "10", help: t("Le plus petit nombre est essayé en premier.") }
     case "exchange":
       return { label: t("Serveur de messagerie"), placeholder: "mail", help: t("« . » avec la priorité 0 : ce nom ne reçoit pas de courrier.") }
@@ -109,6 +131,32 @@ function dataLabel(type: RecordType, k: DataKey): { label: string; placeholder?:
         placeholder: "alpn=h2,h3 port=443",
         help: t("Forme clé=valeur, séparés par des espaces. Clés : {list}.", { list: svcParamKeys.join(", ") }),
       }
+    case "usage":
+      return { label: t("Rôle") }
+    case "selector":
+      return { label: t("Partie comparée") }
+    case "matchingType":
+      return { label: t("Forme") }
+    case "certificate":
+      return { label: t("Données"), placeholder: "0b9f…", help: t("En hexadécimal : l'empreinte, ou le contenu entier. Le nom a la forme _443._tcp.www.") }
+    case "algorithm":
+      return { label: t("Type de clé") }
+    case "fingerprintType":
+      return { label: t("Type d'empreinte") }
+    case "fingerprint":
+      return { label: t("Empreinte"), placeholder: "0b9f…", help: t("En hexadécimal. Sur le serveur : ssh-keygen -r nom") }
+    case "order":
+      return { label: t("Ordre"), placeholder: "10" }
+    case "naptrFlags":
+      return { label: t("Drapeaux"), placeholder: "U" }
+    case "service":
+      return { label: t("Service"), placeholder: "E2U+sip" }
+    case "regexp":
+      return { label: t("Expression (facultatif)"), placeholder: "!^.*$!sip:info@maison.lan!" }
+    case "replacement":
+      return { label: t("Nom de remplacement"), placeholder: ".", help: t("Vide ou « . » si une expression est donnée : l'un ou l'autre.") }
+    case "uri":
+      return { label: t("Adresse web"), placeholder: "https://www.maison.lan/" }
   }
 }
 
@@ -116,6 +164,8 @@ function emptyForm(type: RecordType): Form {
   return {
     name: "", type, ttl: "", viewId: "", split: false, ip: "", target: "", host: "", preference: "", exchange: "", text: "", strings: "", priority: "", weight: "",
     port: "", flags: "0", tag: "issue", value: "", params: "",
+    usage: "3", selector: "1", matchingType: "1", certificate: "", algorithm: "4", fingerprintType: "2", fingerprint: "", order: "", naptrFlags: "",
+    service: "", regexp: "", replacement: "", uri: "",
   }
 }
 
@@ -315,20 +365,11 @@ export function RecordDialog({
           </div>
           <p className="-mt-2 text-xs text-muted-foreground">{recordTypeHelp[form.type]}</p>
 
-          <div
-            className={
-              form.type === "SRV"
-                ? "grid gap-4 sm:grid-cols-3"
-                : form.type === "MX" || form.type === "HTTPS" || form.type === "SVCB"
-                  ? "grid gap-4 sm:grid-cols-[8rem_1fr]"
-                  : form.type === "CAA"
-                    ? "grid gap-4 sm:grid-cols-[10rem_1fr]"
-                    : "space-y-4"
-            }
-          >
+          <div className={columns[form.type] ? `grid gap-4 ${columns[form.type]}` : "space-y-4"}>
             {fields.map((k) => {
               const meta = dataLabel(form.type, k)
-              const wide = (form.type === "SRV" && k === "target") || k === "params" || k === "value"
+              const wide = (form.type === "SRV" && k === "target") || long.includes(k)
+              const choices = numberedChoices[k]
               return (
                 <Field
                   key={`${form.type}-${k}`}
@@ -336,7 +377,7 @@ export function RecordDialog({
                   htmlFor={`rec-${k}`}
                   help={meta.help}
                   error={err(`data.${k}`) ?? (k === "text" ? err("data.strings") : undefined)}
-                  className={wide ? (form.type === "SRV" ? "sm:col-span-3" : "sm:col-span-2") : undefined}
+                  className={wide ? "col-span-full" : undefined}
                 >
                   {k === "flags" ? (
                     <Select value={form.flags} onValueChange={(v) => set("flags", v)}>
@@ -346,6 +387,19 @@ export function RecordDialog({
                       <SelectContent>
                         <SelectItem value="0">{t("0 (normal)")}</SelectItem>
                         <SelectItem value="128">{t("128 (critique)")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  ) : choices ? (
+                    <Select value={form[k]} onValueChange={(v) => set(k, v)}>
+                      <SelectTrigger id={`rec-${k}`} className="w-full">
+                        <SelectValue placeholder={t("Choisir")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {choices.map((c) => (
+                          <SelectItem key={c.value} value={c.value}>
+                            {c.label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   ) : k === "tag" ? (
@@ -361,10 +415,10 @@ export function RecordDialog({
                         ))}
                       </SelectContent>
                     </Select>
-                  ) : k === "text" || k === "strings" ? (
+                  ) : k === "text" || k === "strings" || k === "certificate" ? (
                     <Textarea
                       id={`rec-${k}`}
-                      rows={4}
+                      rows={k === "certificate" ? 3 : 4}
                       className="font-mono text-sm"
                       spellCheck={false}
                       value={form[k]}
