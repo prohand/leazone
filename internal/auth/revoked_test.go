@@ -17,7 +17,7 @@ func TestRevokedSessionsAreRemembered(t *testing.T) {
 	if _, err := s.SetSecurity(ctx, sec); err != nil {
 		t.Fatal(err)
 	}
-	u, err := s.CreateUser(ctx, "bob", RoleReadonly, "bob password 123")
+	u, err := s.CreateUser(ctx, "bob", RoleReadonly, "bob quiet river 47")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -124,6 +124,11 @@ type State struct {
 	Error   string    `json:"error,omitempty"`   // of the last try
 	Warning string    `json:"warning,omitempty"` // sent, but old copies not deleted
 	Fails   int       `json:"fails,omitempty"`   // in a row
+	// The copy Name read again and restored for a try.
+	CheckedAt  time.Time `json:"checkedAt,omitzero"`   // last answer
+	CheckError string    `json:"checkError,omitempty"` // why it could not be restored
+	CheckTried time.Time `json:"checkTried,omitzero"`  // last try, without answer included
+	SHA256     string    `json:"sha256,omitempty"`     // of the file sent
 }
 
 // ValidationError maps a field to its problem.
@@ -142,6 +147,7 @@ var (
 // Alerts is the part of the notifications used here.
 type Alerts interface {
 	BackupSent(ctx context.Context, id, name string, err error)
+	BackupChecked(ctx context.Context, id, name string, err error)
 	BackupSendStopped(id string)
 }
 
@@ -159,6 +165,9 @@ type Service struct {
 	Password func(context.Context) string
 	// Create makes an encrypted backup.
 	Create func(ctx context.Context, password string) ([]byte, error)
+	// Check tells whether a backup could be restored; it writes nothing (nil:
+	// the copies are only compared with what was sent).
+	Check  func(ctx context.Context, data []byte, password string) error
 	Alerts Alerts
 	Now    func() time.Time
 

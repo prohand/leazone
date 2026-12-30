@@ -102,6 +102,7 @@ func (n *Node) AfterWrite(ctx context.Context) {
 		}
 	}
 	if n.witnessM == "container" {
+		lastEpoch, seq = n.durable(ctx)
 		resp, err := n.witnessCall(ctx, "renew", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName, Epoch: epoch,
 			Seq: seq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
 		if err == nil && resp.Granted {
@@ -195,6 +196,7 @@ type View struct {
 	History     []proto.EpochStart `json:"history"`
 	Settings    Settings           `json:"settings"`
 	VIP         *VIPView           `json:"vip"`
+	Key         KeyView            `json:"key"`
 }
 
 // WitnessView describes the witness.
@@ -203,9 +205,12 @@ type WitnessView struct {
 	Address   string     `json:"address"`
 	Reachable bool       `json:"reachable"`
 	LastOK    *time.Time `json:"lastOk"`
-	Error     string     `json:"error"`
-	Epoch     uint64     `json:"epoch"`
-	Primary   string     `json:"primary"`
+	// Refused: it answers, but no longer confirms the role of this primary
+	// (disk full...): Error says why, and Reachable is false.
+	Refused bool   `json:"refused"`
+	Error   string `json:"error"`
+	Epoch   uint64 `json:"epoch"`
+	Primary string `json:"primary"`
 	// Protected: see proto.LeaseResponse. Null while the witness container
 	// has not answered this node (a secondary does not ask it anything).
 	Protected *bool  `json:"protected"`
@@ -242,7 +247,7 @@ func (n *Node) Status(ctx context.Context) View {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	v := View{Enabled: true, Role: n.role, Epoch: n.epoch, Seq: self.Seq, PrimaryURL: n.primaryURL, Writable: werr == nil,
-		Conflicts: pending, History: hist, Settings: n.Settings(), Gaps: []Gap{}}
+		Conflicts: pending, History: hist, Settings: n.Settings(), Gaps: []Gap{}, Key: n.keyView()}
 	if werr != nil {
 		v.ReadOnlyWhy = werr.Error()
 	}
@@ -284,7 +289,7 @@ func (n *Node) Status(ctx context.Context) View {
 	}
 	sort.SliceStable(v.Nodes, func(i, j int) bool { return v.Nodes[i].Name < v.Nodes[j].Name })
 	v.Witness = WitnessView{Mode: n.witnessM, Address: n.d.Config.Witness, Reachable: n.witness.reachable,
-		LastOK: tp(n.witness.lastOK), Error: n.witness.lastErr, Epoch: n.witness.state.Epoch, Primary: n.witness.state.PrimaryName,
+		LastOK: tp(n.witness.lastOK), Refused: n.witness.refusal != "", Error: n.witness.lastErr, Epoch: n.witness.state.Epoch, Primary: n.witness.state.PrimaryName,
 		Protected: n.witness.protected, Version: n.witness.state.Version}
 	if n.d.VIP != nil {
 		held, verr := n.d.VIP.Status()

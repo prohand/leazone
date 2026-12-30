@@ -51,6 +51,7 @@ func (s *Server) registerRoutes() {
 	s.handle("POST /me/recovery-codes", needStepUp(self), s.regenRecovery)
 	s.handle("GET /me/sessions", need(self), s.listSessions)
 	s.handle("DELETE /me/sessions/{id}", need(self), s.revokeSession)
+	s.handle("DELETE /me/sessions", need(self), s.revokeOtherSessions)
 	s.handle("GET /me/tokens", need(self), s.listTokens)
 	s.handle("POST /me/tokens", access{perm: self, stepUpMFA: true}, s.createToken)
 	s.handle("DELETE /me/tokens/{id}", need(self), s.revokeToken)
@@ -62,6 +63,10 @@ func (s *Server) registerRoutes() {
 	s.handle("DELETE /users/{id}", needStepUp(auth.PermAdmin), s.deleteUser)
 	s.handle("POST /users/{id}/reset-mfa", needStepUp(auth.PermAdmin), s.resetUserMFA)
 	s.handle("POST /users/{id}/reset-password", needStepUp(auth.PermAdmin), s.resetUserPassword)
+
+	s.handle("GET /access", need(auth.PermAdmin), s.wholeList(s.listAccess))
+	s.handle("DELETE /access/sessions/{id}", need(auth.PermAdmin), s.revokeAnySession)
+	s.handle("DELETE /access/tokens/{id}", need(auth.PermAdmin), s.revokeAnyToken)
 
 	// Settings (admin)
 	s.handle("GET /settings/security", need(auth.PermAdmin), s.getSecurity)

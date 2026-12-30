@@ -6,6 +6,7 @@ import { api } from "@/api/client"
 import { forwardersQuery, qk } from "@/api/queries"
 import type { Soa, Zone } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { useUndoToast } from "@/components/undo-toast"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -26,9 +27,10 @@ import { countLabel } from "@/lib/dhcp"
 import { humanDuration, inDomain } from "@/lib/dns"
 import { fieldError, formError } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
-import { isCidr } from "@/lib/net"
+import { isCidr, reverseZoneOf } from "@/lib/net"
 import { cn } from "@/lib/utils"
 import { LOCALE } from "@/lib/format"
+import { serverText } from "@/lib/server-text"
 import { DnsWarning } from "./local-zone-notice"
 
 // ---- SOA fields shared by "Nouvelle zone" and "Paramètres" ----
@@ -224,12 +226,14 @@ export function ZoneCreateDialog({
   }
 
   const reverse = isCidr(name.trim())
+  const zoneName = reverseZoneOf(name.trim()) ?? name
   // The zone will answer instead of these conditional forwarders.
   const forwarders = useQuery({ ...forwardersQuery, enabled: open }).data?.items ?? []
-  const hidden = [...new Set(forwarders.filter((f) => f.enabled !== false && inDomain(f.domain ?? "", name)).map((f) => f.domain ?? ""))]
+  const hidden = [...new Set(forwarders.filter((f) => f.enabled !== false && inDomain(f.domain ?? "", zoneName)).map((f) => f.domain ?? ""))]
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [name, ttl, soa] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
@@ -288,7 +292,7 @@ export function ZoneCreateDialog({
           />
           <FormError message={formError(create.error, known)} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={create.isPending || !name.trim()}>
@@ -355,8 +359,9 @@ export function ZoneSettingsDialog({
     save.mutate({ ttl: seconds, soa: s.soa ?? {} })
   }
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [ttl, soa] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
@@ -386,7 +391,7 @@ export function ZoneSettingsDialog({
           />
           <FormError message={formError(save.error, known)} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
@@ -477,8 +482,10 @@ export function ZoneImportDialog({
     setContent(text)
   }
 
+  // Once imported, the text is only a copy of what was sent.
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, dirty: result ? false : undefined, value: [content, replace] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t("Importer dans {name}", { name: zone.name ?? "" })}</DialogTitle>
@@ -503,7 +510,7 @@ export function ZoneImportDialog({
                 <p className="text-sm font-medium text-destructive">{t("Lignes en erreur")}</p>
                 <ul className="max-h-48 space-y-1 overflow-y-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
                   {(result.errors ?? []).map((e, i) => (
-                    <li key={i}>{e}</li>
+                    <li key={i}>{serverText(e)}</li>
                   ))}
                 </ul>
               </div>
@@ -556,7 +563,7 @@ export function ZoneImportDialog({
             )}
             <FormError message={run.error ? formError(run.error, []) : undefined} />
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
                 {t("Annuler")}
               </Button>
               <Button type="submit" disabled={run.isPending || !content.trim()}>

@@ -33,7 +33,10 @@ import { formatLatency } from "@/lib/dns"
 import { formatAgo, formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { serverText } from "@/lib/server-text"
+import { witnessState } from "@/lib/topology"
 import { ConflictsCard } from "./conflicts-card"
+import { ClusterKeyCard } from "./key-card"
 import { SettingsCard } from "./settings-card"
 import { TopologyCard } from "./topology"
 import { ClusterSetupCard, CreateClusterCard } from "./setup-card"
@@ -170,7 +173,7 @@ export default function ClusterPage() {
       </div>
 
       <div className="mt-4 grid gap-4 md:grid-cols-2">
-        <WitnessCard witness={view.witness} />
+        <WitnessCard witness={view.witness} role={self?.role} />
         {view.vip ? <VipCard vip={view.vip} /> : <GapsCard gaps={gaps} />}
       </div>
       {view.vip && (
@@ -198,8 +201,9 @@ export default function ClusterPage() {
         <SettingsCard view={view} isAdmin={isAdmin} />
       </div>
       {isAdmin && (
-        <div className="mt-4">
+        <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
           <ClusterSetupCard />
+          <ClusterKeyCard view={view} />
         </div>
       )}
 
@@ -309,7 +313,7 @@ function SummaryCard({ view }: { view: ClusterView }) {
           ) : (
             <span className="block text-sm font-medium text-warning">
               {t("lecture seule")}
-              {view.readOnlyReason && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{view.readOnlyReason}</span>}
+              {view.readOnlyReason && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{serverText(view.readOnlyReason)}</span>}
             </span>
           )}
         </Tile>
@@ -374,7 +378,7 @@ function NodeCard({ node: n, selfSeq }: { node: ClusterNode; selfSeq?: number })
         {n.error && (
           <p className="mt-3 flex items-start gap-1.5 text-sm text-destructive">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            <span className="min-w-0 break-words">{n.error}</span>
+            <span className="min-w-0 break-words">{serverText(n.error)}</span>
           </p>
         )}
       </CardContent>
@@ -390,8 +394,9 @@ const witnessMode: Record<string, string> = {
   none: t("aucun"),
 }
 
-function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
+function WitnessCard({ witness: w, role }: { witness?: ClusterWitness; role: ClusterNode["role"] }) {
   const mode = w?.mode ?? "none"
+  const state = witnessState(w, role)
   return (
     <Card className="gap-3" data-testid="witness-card">
       <CardHeader className="flex flex-row items-start justify-between gap-3">
@@ -410,9 +415,13 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
           <dl className="divide-y">
             <Row label={t("Adresse")}>{w?.address ? <span className="font-mono text-xs">{w.address}</span> : "—"}</Row>
             <Row label={t("Joignable")}>
-              <StatusDot tone={w?.reachable ? "ok" : "error"} label={w?.reachable ? t("oui") : t("non")} className="justify-end" />
+              <StatusDot
+                tone={state === "ok" ? "ok" : state === "down" ? "error" : "off"}
+                label={state === "ok" ? t("oui") : state === "unknown" ? t("Témoin suivi par le primaire") : w?.refused ? t("oui, mais en erreur") : t("non")}
+                className="justify-end"
+              />
             </Row>
-            <Row label={t("Dernière réponse")}>{formatAgo(w?.lastOk)}</Row>
+            <Row label={w?.refused ? t("Dernière réponse valable") : t("Dernière réponse")}>{formatAgo(w?.lastOk)}</Row>
             {mode === "container" && (w?.epoch ?? 0) > 0 && (
               <Row label={t("Connaît")}>
                 {t("mandat {n}", { n: w?.epoch ?? "" })}
@@ -424,7 +433,7 @@ function WitnessCard({ witness: w }: { witness?: ClusterWitness }) {
         {w?.error && (
           <p className="flex items-start gap-1.5 text-sm text-destructive">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            <span className="min-w-0 break-words">{w.error}</span>
+            <span className="min-w-0 break-words">{serverText(w.error)}</span>
           </p>
         )}
         {mode === "container" && w?.protected === false && (
@@ -476,7 +485,7 @@ function VipCard({ vip }: { vip: NonNullable<ClusterView["vip"]> }) {
         {vip.error && (
           <p className="flex items-start gap-1.5 text-sm text-destructive">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            <span className="min-w-0 break-words">{vip.error}</span>
+            <span className="min-w-0 break-words">{serverText(vip.error)}</span>
           </p>
         )}
       </CardContent>
@@ -514,7 +523,7 @@ function GapsCard({ gaps }: { gaps: ClusterGap[] }) {
                   <k.icon className={cn("mt-0.5 size-4 shrink-0", g.kind === "version" ? "text-destructive" : "text-warning")} aria-label={k.label} />
                   <span className="min-w-0">
                     <span className="font-medium">{t("{l} : ", { l: k.label })}</span>
-                    <span className="break-words">{g.detail}</span>
+                    <span className="break-words">{serverText(g.detail)}</span>
                   </span>
                 </li>
               )
@@ -567,7 +576,7 @@ function HistoryCard({ history, epoch }: { history: ClusterTerm[]; epoch?: numbe
                     {formatDateTime(h.at)}
                     {h.startSeq !== undefined && t(" · à partir de la version {n}", { n: h.startSeq })}
                   </div>
-                  {h.reason && <p className="mt-0.5 text-sm break-words">{h.reason}</p>}
+                  {h.reason && <p className="mt-0.5 text-sm break-words">{serverText(h.reason)}</p>}
                 </li>
               )
             })}

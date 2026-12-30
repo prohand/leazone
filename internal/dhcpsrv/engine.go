@@ -99,12 +99,14 @@ type Engine struct {
 	OnEvent func(Event)
 
 	version atomic.Uint64 // bumped on every lease change
-	ignored sync.Map      // MAC -> last "ignored" event time (rate limit)
+	logs    *LogLimit
+	ignored sync.Map // MAC -> last "ignored" event time (rate limit)
 
 	outbox map[outKey]Lease // last change of each address
 	hooks  HookQueue        // DNS registrations nobody waits for
 	checks checks           // addresses said to be free, checked before they are
 	moves  checks           // addresses left by a device, checked before its name follows it
+	olds   checks           // older leases of a client that takes another address of its network
 
 	mu      sync.Mutex
 	hlc     int64 // highest lease clock seen (local or from the peer)
@@ -118,6 +120,8 @@ type Engine struct {
 	index   map[string]*clientIndex // the clients of leases, by scope
 	gen     uint64                  // bumped when what may be handed out changes (see resetFree)
 	usage   usageCache
+	chosen  map[string][]chosen          // requests for another server, by scope (see others.go)
+	others  map[string]OtherServer       // other DHCP servers seen, by scope
 	gone    map[string]map[uint32]*Lease // leases of deleted scopes, until they end (the deletion may be undone)
 	pending map[string]map[uint32]bool   // addresses being ping-checked
 }
@@ -156,7 +160,8 @@ func NewEngine(ctx context.Context, db *store.DB, log *slog.Logger) (*Engine, er
 	e := &Engine{log: log, db: leaseDB{db: db}, Now: time.Now, scopes: map[string]*scopeRT{},
 		ifaces: map[int]netif.Interface{}, dhcpOn: map[string]bool{}, pending: map[string]map[uint32]bool{},
 		gone: map[string]map[uint32]*Lease{}, index: map[string]*clientIndex{}, outbox: map[outKey]Lease{},
-		Owns: func(string, uint32) bool { return true }, Serves: func(byte) bool { return true }}
+		Owns: func(string, uint32) bool { return true }, Serves: func(byte) bool { return true },
+		logs: NewLogLimit(log)}
 	var err error
 	if e.leases, err = e.db.load(ctx); err != nil {
 		return nil, err
@@ -216,7 +221,7 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	freed := freedNames(e.scopes, rt)
-	var refused []*Lease // may have the name they were refused
+	var changed, refused []*Lease // refused: may have the name they were refused
 	for id, s := range rt {
 		old := e.scopes[id]
 		if old == nil {
@@ -229,15 +234,14 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 			switch {
 			case l.State != StateBound:
 			case dns || old.reservedName(ip) != s.reservedName(ip):
-				e.queueBound(*l)
+				changed = append(changed, l)
 			case l.DNSName == "" && freed[l.Hostname]:
 				refused = append(refused, l)
 			}
 		}
 	}
-	for _, l := range refused { // once the device of the reservation left it
-		e.queueBound(*l)
-	}
+	e.queueInOrder(changed)
+	e.queueInOrder(refused) // once the device of the reservation left it
 	for id := range e.leases {
 		if rt[id] == nil {
 			e.dropLeases(id, e.scopes[id])
@@ -297,11 +301,31 @@ func (e *Engine) restoreLeases(id string) {
 	e.leases[id] = m
 	e.reindex(id)
 	e.version.Add(1)
+	var bound []*Lease
 	for _, l := range m {
 		e.w.put(l)
 		if l.State == StateBound {
-			e.queueBound(*l)
+			bound = append(bound, l)
 		}
+	}
+	e.queueInOrder(bound)
+}
+
+// queueInOrder registers bound leases in DNS in an order that is the same on
+// both nodes: when two devices want one name, they must give it to the same
+// one. Those that have a name go first, they keep it (e.mu held).
+func (e *Engine) queueInOrder(list []*Lease) {
+	slices.SortFunc(list, func(a, b *Lease) int {
+		if x, y := a.DNSName == "", b.DNSName == ""; x != y {
+			if y {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(a.IP.Compare(b.IP), cmp.Compare(a.ScopeID, b.ScopeID))
+	})
+	for _, l := range list {
+		e.queueBound(*l)
 	}
 }
 
@@ -330,6 +354,12 @@ func (e *Engine) queueBound(l Lease) {
 		if !bound || sc == nil {
 			return // whoever ended it removes the records
 		}
+		e.mu.Lock()
+		wait := e.nameWaits(&cur)
+		e.mu.Unlock()
+		if wait {
+			return // see setLease
+		}
 		name := e.Hooks.Bound(ctx, sc, cur)
 		if _, _, bound = e.boundNow(cur); !bound {
 			e.Hooks.Ended(ctx, sc, cur) // ended meanwhile
@@ -339,13 +369,30 @@ func (e *Engine) queueBound(l Lease) {
 	})
 }
 
+// nameWaits reports whether the DNS name of the client stays with another
+// lease that it has in the scope: that one may be in use, and the request for
+// this one written by another machine. The name follows when it ends (e.mu held).
+func (e *Engine) nameWaits(l *Lease) bool {
+	return l.DNSName == "" && slices.ContainsFunc(e.otherLeases(l), func(o *Lease) bool { return o.DNSName != "" })
+}
+
+// otherLeases returns the other leases in use of the client of l in its scope
+// (e.mu held).
+func (e *Engine) otherLeases(l *Lease) []*Lease {
+	now := e.Now()
+	return slices.DeleteFunc(e.clientLeases(l.ScopeID, l.MAC, l.ClientID), func(o *Lease) bool {
+		return o.IP == l.IP || o.State != StateBound || !o.Active(now)
+	})
+}
+
 // Register registers again in DNS, in the background, the bound leases for
 // which need is true: their records are gone although nothing changed for the
-// client. need is called with the engine locked.
+// client. need is called with the engine locked, in no particular order.
 func (e *Engine) Register(need func(sc *dhcpconf.Scope, l Lease) bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.Now()
+	var list []*Lease
 	for id, m := range e.leases {
 		s := e.scopes[id]
 		if s == nil {
@@ -353,10 +400,11 @@ func (e *Engine) Register(need func(sc *dhcpconf.Scope, l Lease) bool) {
 		}
 		for _, l := range m {
 			if l.State == StateBound && l.Active(now) && need(s.Scope, *l) {
-				e.queueBound(*l)
+				list = append(list, l)
 			}
 		}
 	}
+	e.queueInOrder(list)
 }
 
 // AfterHooks runs a job once the DNS registrations queued so far are done.
@@ -472,6 +520,12 @@ func (e *Engine) store(_ context.Context, l *Lease) {
 	var prev int64
 	if cur := e.leases[l.ScopeID][u]; cur != nil {
 		prev = cur.HLC
+		switch {
+		case l.State == StateReleased && cur.State == StateBound:
+			l.until = cur.Ends
+		case l.State != StateBound:
+			l.until = cur.until // offered again, then not taken
+		}
 	}
 	e.hlc = max(e.Now().UnixMilli(), e.hlc+1, prev+1)
 	l.HLC = e.hlc
@@ -527,6 +581,58 @@ func (e *Engine) ApplyRemote(ctx context.Context, list []Lease) {
 	e.WaitHooks(ctx)
 }
 
+// SameAnswer is how far apart two leases of a client may begin and still answer
+// the same request, read by both nodes (their clocks may differ).
+const SameAnswer = 10 * time.Second
+
+func isTrue(b *bool) bool { return b != nil && *b }
+
+// laterChange reports whether a is a more recent change than b.
+func laterChange(a, b *Lease) bool {
+	return a.HLC > b.HLC || a.HLC == b.HLC && a.Owner > b.Owner
+}
+
+// staysOver reports whether lease a stays although b, of the same client and
+// address, looks more recent. Both nodes may answer a client at once, and their
+// clocks do not tell which answer it took: what it was given wins over what it
+// was only offered, and the longer of two leases over the other. Both nodes
+// find the same answer, whichever of a and b they had.
+func staysOver(a, b *Lease, now time.Time) bool {
+	if a.State != StateBound || !a.Active(now) {
+		return false
+	}
+	switch b.State {
+	case StateOffered:
+		return true
+	case StateReleased:
+		// A node before 1.9.5 releases its offer when the client takes the
+		// other one, even for the same address. The release of a lease has the
+		// beginning of that lease, which this node knows.
+		return b.Owner != a.Owner && b.Starts.UnixMilli() != a.Starts.UnixMilli() && b.Ends.Sub(b.Starts) <= offerHold
+	case StateBound, StateExpired:
+		// The node that could not confirm the lease kept its old end (see
+		// shorten). One that began later is a renewal: it may be shorter.
+		return a.Ends.UnixMilli() > b.Ends.UnixMilli() && b.Starts.Before(a.Starts.Add(SameAnswer))
+	}
+	return false
+}
+
+// wins reports whether the lease r received from the peer replaces cur.
+func wins(r, cur *Lease, now time.Time) bool {
+	if r.HLC == cur.HLC && r.Owner == cur.Owner {
+		return false
+	}
+	if r.sameClient(cur.MAC, cur.ClientID) {
+		if staysOver(cur, r, now) {
+			return false
+		}
+		if staysOver(r, cur, now) {
+			return true
+		}
+	}
+	return laterChange(r, cur)
+}
+
 // MergeRemote is ApplyRemote without waiting for the DNS registration: it
 // goes on in the background, whatever becomes of ctx.
 func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
@@ -542,22 +648,51 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 			e.hlc = max(e.hlc, r.HLC)
 			u := dhcpconf.U32(r.IP)
 			cur := e.leaseAt(r.ScopeID, u)
-			if cur != nil && (cur.HLC > r.HLC || (cur.HLC == r.HLC && cur.Owner >= r.Owner)) {
+			if cur != nil && !wins(&r, cur, now) {
+				if laterChange(&r, cur) {
+					// The peer has the other one: send ours as a new change, that
+					// any version takes.
+					c := *cur
+					e.store(ctx, &c)
+				}
+				if r.NameFrom != "" { // sent again only for this
+					e.followPeer(r)
+				}
+				// Sent again only to say that it has its name.
+				if cur = e.leaseAt(r.ScopeID, u); isTrue(r.Named) && cur.HLC == r.HLC && cur.State == StateBound && cur.DNSName == "" && !e.nameMoved(*cur) {
+					cur.Named = r.Named
+					e.queueBound(*cur)
+				}
 				continue
 			}
+			again := cur != nil && !laterChange(&r, cur)
 			var old Lease
 			if cur != nil {
 				old = *cur
 			}
 			nl := r
+			nl.NameFrom = ""
 			if cur != nil && cur.sameClient(r.MAC, r.ClientID) && r.State == StateBound {
 				nl.DNSName, nl.via = cur.DNSName, cur.via // DNS names are derived locally
 			} else {
 				nl.DNSName = ""
 			}
-			e.setLease(&nl)
-			e.w.put(&nl)
+			if nl.DNSName != "" {
+				nl.Named = nil
+			}
+			if again {
+				e.store(ctx, &nl) // the peer may have taken ours meanwhile
+			} else {
+				e.setLease(&nl)
+				e.w.put(&nl)
+			}
+			if nl.DNSName != "" && r.Named != nil && !*r.Named {
+				e.outbox[outKey{nl.ScopeID, nl.IP}] = nl // the peer did not give it the name
+			}
 			e.remoteHooks(sc.Scope, old, nl, now)
+			if r.NameFrom != "" {
+				e.followPeer(r)
+			}
 		}
 	}()
 	e.persisted(ctx)
@@ -592,7 +727,14 @@ func (e *Engine) remoteHooks(sc *dhcpconf.Scope, was, l Lease, now time.Time) {
 func (e *Engine) setDNSName(ctx context.Context, l Lease, name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if cur := e.leaseAt(l.ScopeID, dhcpconf.U32(l.IP)); cur != nil && cur.sameClient(l.MAC, l.ClientID) && cur.DNSName != name {
+	if cur := e.leaseAt(l.ScopeID, dhcpconf.U32(l.IP)); cur != nil && cur.sameClient(l.MAC, l.ClientID) {
+		cur.Named = nil // only for the registration just done
+		if name == "" {
+			cur.NameFrom = ""
+		}
+		if cur.DNSName == name {
+			return
+		}
 		cur.DNSName = name
 		e.w.put(cur)
 	}
@@ -606,10 +748,19 @@ func (e *Engine) usable(s *scopeRT, ip uint32, mac, cid string, now time.Time) b
 	if e.pending[s.ID][ip] {
 		return false
 	}
-	if l := e.leaseAt(s.ID, ip); l != nil && l.Active(now) && !l.sameClient(mac, cid) {
+	l := e.leaseAt(s.ID, ip)
+	return l == nil || l.sameClient(mac, cid) || !l.Active(now) && !e.peerMayRenew(l, now)
+}
+
+// peerMayRenew reports whether a released lease goes on for the peer: it did not
+// get the release yet, and lets the client use the address until the end it
+// knows if it asks again (e.mu held).
+func (e *Engine) peerMayRenew(l *Lease, now time.Time) bool {
+	if e.Sync == nil || !now.Before(l.until) {
 		return false
 	}
-	return true
+	o, waiting := e.outbox[outKey{l.ScopeID, l.IP}]
+	return waiting && o.HLC == l.HLC && !OwnsAll(e.Owns)
 }
 
 // allocatable reports whether the configuration lets the client have ip:
@@ -644,7 +795,7 @@ func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now tim
 	if r := s.reservationFor(mac, cid); r != nil {
 		a, _ := netip.ParseAddr(r.IP)
 		if e.own[a] || e.fixed[a] {
-			e.log.Warn("DHCP: reserved address is one of this server or of the cluster, not offered", "ip", a, "reservedFor", mac, "scope", s.Name)
+			e.logSome(slog.LevelWarn, "DHCP: reserved address is one of this server or of the cluster, not offered", "ip", a, "reservedFor", mac, "scope", s.Name)
 			return netip.Addr{}, false
 		}
 		if l := e.leaseAt(s.ID, dhcpconf.U32(a)); l != nil && l.Active(now) && !l.sameClient(mac, cid) &&
@@ -652,10 +803,10 @@ func (e *Engine) pick(s *scopeRT, mac, cid string, requested netip.Addr, now tim
 			// The client gets no other address: it would have to move to its
 			// reservation later, and the conflict must be fixed anyway.
 			if l.State == StateDeclined {
-				e.log.Warn("DHCP: reserved address in conflict (declined or answering ping), not offered until the quarantine ends",
+				e.logSome(slog.LevelWarn, "DHCP: reserved address in conflict (declined or answering ping), not offered until the quarantine ends",
 					"ip", a, "reservedFor", mac, "scope", s.Name, "until", l.Ends)
 			} else {
-				e.log.Warn("DHCP: reserved address in use by another client", "ip", a, "reservedFor", mac, "heldBy", l.MAC, "scope", s.Name)
+				e.logSome(slog.LevelWarn, "DHCP: reserved address in use by another client", "ip", a, "reservedFor", mac, "heldBy", l.MAC, "scope", s.Name)
 			}
 			return netip.Addr{}, false
 		}
@@ -789,14 +940,19 @@ func (e *Engine) Holder(scopeID, key string) *Lease {
 	if kind == "mac" {
 		ips = x.mac[id]
 	}
+	var best *Lease
 	for ip := range ips {
 		l := e.leaseAt(scopeID, ip)
-		if l.State == StateBound && (kind == "id" || kind == "mac" && l.ClientID == "") && l.Active(now) {
-			c := *l
-			return &c
+		if l.State == StateBound && (kind == "id" || kind == "mac" && l.ClientID == "") && l.Active(now) &&
+			(best == nil || best.DNSName == "" && l.DNSName != "") { // the one that has the name first
+			best = l
 		}
 	}
-	return nil
+	if best == nil {
+		return nil
+	}
+	c := *best
+	return &c
 }
 
 // Release frees a lease from the UI. The client gets a NAK at renewal.

@@ -14,6 +14,7 @@ import { errorMessage, fieldError } from "@/lib/errors"
 import { t } from "@/lib/i18n"
 import { isIP, reverseName } from "@/lib/net"
 import { cn } from "@/lib/utils"
+import { serverText } from "@/lib/server-text"
 
 type LookupType = (typeof lookupTypes)[number]
 
@@ -57,7 +58,7 @@ export function LookupResultView({ result }: { result: LookupResult }) {
           className={cn(src === "blocked" && "border-warning/50 text-warning")}
         >
           {sourceLabel[src] ?? src}
-          {src === "forwarder" && result.forwarder ? ` · ${result.forwarder}` : ""}
+          {src === "forwarder" && result.forwarder ? ` · ${serverText(result.forwarder)}` : ""}
         </Badge>
         {result.latencyMs !== undefined && (
           <span className="text-muted-foreground tabular-nums">{formatLatency(result.latencyMs)}</span>

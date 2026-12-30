@@ -55,6 +55,11 @@ const (
 	EvUpdate    = "system.update"
 	EvDevice    = "dhcp.device"
 	EvDisk      = "system.disk"
+	EvLocked    = "security.locked"
+	EvAdmin     = "security.admin"
+	EvToken     = "security.token"
+	EvAudit     = "system.audit"
+	EvOtherDHCP = "dhcp.other"
 )
 
 // EventType describes an event offered in the UI.
@@ -73,11 +78,16 @@ var EventTypes = []EventType{
 	{EvPeer, "Autre nœud injoignable", "Ce nœud ne reçoit plus de nouvelles de l'autre nœud du cluster.", true},
 	{EvWitness, "Témoin injoignable", "Le primaire n'arrive plus à joindre le témoin.", true},
 	{EvScope, "Étendue DHCP presque pleine", "Le remplissage d'une étendue dépasse son seuil d'alerte.", true},
+	{EvOtherDHCP, "Autre serveur DHCP sur le réseau", "Un appareil a choisi un serveur DHCP qui n'est pas Leazone : box, routeur ou machine mal réglée.", true},
 	{EvForwarder, "Redirecteur DNS en panne", "Un redirecteur ne répond plus depuis 2 minutes.", true},
 	{EvTLS, "Certificat HTTPS bientôt expiré", "Le certificat expire dans moins de 14 jours.", true},
 	{EvBlocklist, "Liste de blocage pas à jour", "Le téléchargement d'une liste de blocage a échoué.", true},
-	{EvBackup, "Sauvegarde automatique en échec", "La sauvegarde quotidienne n'a pas pu être écrite.", true},
+	{EvBackup, "Sauvegarde automatique en échec", "La sauvegarde quotidienne n'a pas pu être écrite ou envoyée, ou une copie relue ne peut pas être restaurée.", true},
 	{EvDisk, "Disque presque plein", "Il reste trop peu de place sur le disque des données : les journaux DNS et DHCP sont suspendus.", true},
+	{EvLocked, "Connexion bloquée", "Trop de mots de passe ou de codes faux pour un compte ou depuis une adresse. Un message par heure au plus.", false},
+	{EvAdmin, "Nouvel administrateur", "Un compte vient de recevoir le rôle administrateur.", false},
+	{EvToken, "Jeton d'API bientôt expiré", "Un jeton d'API expire dans moins de 7 jours.", false},
+	{EvAudit, "Journal d'audit presque plein", "Le journal d'audit approche de sa taille maximale : les lignes les plus anciennes seront effacées.", true},
 	{EvDevice, "Nouvel appareil sur le réseau", "Un appareil jamais vu prend une adresse DHCP (pas ceux qui ont une réservation). Désactivé au départ : bavard sur un réseau invités.", false},
 	{EvUpdate, "Nouvelle version disponible", "Une nouvelle version de Leazone est publiée (vérification quotidienne).", false},
 }
@@ -262,6 +272,9 @@ type Settings struct {
 	Channels        []ChannelView   `json:"channels"`
 	Events          map[string]bool `json:"events"`
 	CooldownMinutes int             `json:"cooldownMinutes"`
+	// SecretChanged is set by Save: something that the view hides is new (a
+	// secret, the end of an address).
+	SecretChanged bool `json:"-"`
 }
 
 // Input is what the UI sends: the whole list of channels.
@@ -398,6 +411,8 @@ func (s *Service) Save(ctx context.Context, in Input) (Settings, error) {
 		switch {
 		case len(secret) > maxSecret || strings.ContainsAny(secret, "\r\n\x00"):
 			errs[p+"secret"] = "valeur secrète invalide"
+		case secret != "" && known && s.sameSecret(prev, secret):
+			st.SecretEnc = prev.SecretEnc
 		case secret != "":
 			st.SecretEnc = s.Box.Seal([]byte(secret), aad(f.ID))
 		case !chIn.ClearSecret && known && sameDestination(prev.ChannelFields, f):
@@ -427,7 +442,21 @@ func (s *Service) Save(ctx context.Context, in Input) (Settings, error) {
 	if err := s.DB.PutSetting(ctx, SettingsKey, c); err != nil {
 		return Settings{}, err
 	}
-	return view(c), nil
+	out := view(c)
+	for _, ch := range c.Channels {
+		prev, ok := old[ch.ID]
+		out.SecretChanged = out.SecretChanged || ok && (ch.SecretEnc != prev.SecretEnc || ch.URL != prev.URL || ch.Topic != prev.Topic)
+	}
+	return out, nil
+}
+
+// sameSecret tells whether secret is the one ch has already.
+func (s *Service) sameSecret(ch storedChannel, secret string) bool {
+	if ch.SecretEnc == "" {
+		return false
+	}
+	cur, err := s.Box.Open(ch.SecretEnc, aad(ch.ID))
+	return err == nil && string(cur) == secret
 }
 
 var (

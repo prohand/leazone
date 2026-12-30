@@ -8,8 +8,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/prohand/leazone/internal/cluster/proto"
+	"github.com/prohand/leazone/internal/dhcp6"
+	"github.com/prohand/leazone/internal/dhcpconf"
+	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/store"
 )
@@ -31,6 +35,8 @@ func GivesAccess(c proto.Change) bool {
 		return true // a deletion too: it may leave the account without a factor
 	case "sso_links", "tsig_keys":
 		return c.Op != "delete"
+	case "sso_refusals":
+		return c.Op == "delete" // the identity could get an account again
 	case "api_tokens":
 		row, err := decodeRow(c.Row)
 		return c.Op != "delete" && (err != nil || row["revoked_at"] == nil)
@@ -45,7 +51,10 @@ func GivesAccess(c proto.Change) bool {
 //     disabled when it is, and keeps the lower role; deleted since, it comes
 //     back disabled. Its sessions end when it changes;
 //   - of an API token, only the revocation is applied;
-//   - a zone keeps its current transfer rule; deleted since, it has none.
+//   - a refused SSO identity stays refused;
+//   - a zone keeps its current transfer rule; deleted since, it has none. Its
+//     serial goes on from the higher of the two, and it stays signed when it is;
+//   - a certificate in service replaces the one of the primary.
 func (s *Store) applyLost(ctx context.Context, tx *sql.Tx, c proto.Change) error {
 	t := s.byName[c.Table]
 	if t == nil {
@@ -71,14 +80,242 @@ func (s *Store) applyLost(ctx context.Context, tx *sql.Tx, c proto.Change) error
 		at, _ := intOf(row["revoked_at"])
 		_, err := tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, at, row["id"])
 		return err
-	case "zones":
-		transfer := ""
-		if err := tx.QueryRowContext(ctx, `SELECT transfer FROM zones WHERE id = ?`, row["id"]).Scan(&transfer); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	case "sso_refusals":
+		// Both nodes may have refused the identity, each with its own row: the
+		// one of the primary does.
+		n := 0
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sso_refusals WHERE issuer = ? AND subject = ? AND id <> ?`,
+			row["issuer"], row["subject"], row["id"]).Scan(&n); err != nil || n > 0 {
 			return err
 		}
-		row["transfer"] = transfer
+	case "zones":
+		if err := keepZone(ctx, tx, row); err != nil {
+			return err
+		}
+	case "certificates":
+		if at, _ := intOf(row["active"]); at != 0 {
+			// The change that put the other one out of service is another one,
+			// maybe not re-applied: only one is served.
+			if _, err := tx.ExecContext(ctx, `UPDATE certificates SET active = 0 WHERE id <> ? AND active <> 0`, row["id"]); err != nil {
+				return err
+			}
+		}
 	}
-	return s.upsert(ctx, tx, t, row)
+	err = s.upsert(ctx, tx, t, row)
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		return ErrTaken
+	}
+	return err
+}
+
+// keepZone: every change of a record is saved with the row of its zone, so a
+// lost row says nothing of what the primary did with the zone since.
+func keepZone(ctx context.Context, tx *sql.Tx, row map[string]any) error {
+	var transfer, nsec string
+	var serial, algorithm int64
+	var signed bool
+	// Signed and with its keys: a lost "stop signing" deletes the keys first, and
+	// then goes to its end.
+	err := tx.QueryRowContext(ctx, `SELECT transfer, serial, dnssec_algorithm, nsec_mode,
+		dnssec_enabled AND EXISTS (SELECT 1 FROM dnssec_keys WHERE zone_id = zones.id) FROM zones WHERE id = ?`, row["id"]).
+		Scan(&transfer, &serial, &algorithm, &nsec, &signed)
+	if errors.Is(err, sql.ErrNoRows) {
+		row["transfer"] = ""
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	row["transfer"] = transfer
+	// Servers that copy the zone ignore a serial that goes back.
+	if lost, ok := intOf(row["serial"]); !ok || int32(uint32(serial)-uint32(lost)) > 0 {
+		row["serial"] = serial
+	}
+	last, _ := intOf(row["serial"])
+	zones := dnsconf.Store{Now: time.Now}
+	row["serial"] = int64(zones.NextSerial(uint32(last)))
+	if signed {
+		// Unsigned while its DS is published, the zone would be refused by the
+		// resolvers that validate.
+		row["dnssec_enabled"], row["dnssec_algorithm"], row["nsec_mode"] = 1, algorithm, nsec
+	}
+	return nil
+}
+
+// ErrNoParent: what the change belongs to was deleted since.
+var ErrNoParent = errors.New("l'élément auquel il appartient (zone, étendue, compte...) n'existe plus : recréez-le, ou ignorez ce conflit")
+
+// ErrTaken: something created since has the same name or the same address.
+var ErrTaken = errors.New("un autre élément a déjà ce nom ou cette valeur : changez-le ou supprimez-le, ou ignorez ce conflit")
+
+// lostError tells which change of several was refused.
+type lostError struct {
+	c   proto.Change
+	err error
+}
+
+func (e *lostError) Error() string {
+	return fmt.Sprintf("%s %s (%s) : %v", e.c.Table, e.c.PK, e.c.Op, e.err)
+}
+
+func (e *lostError) Unwrap() error { return e.err }
+
+// applyLostAll applies lost changes in order. The journal has a record before
+// the row of its zone: parents are checked at the end, once a zone deleted
+// since is back. The error names the change that failed.
+func (s *Store) applyLostAll(ctx context.Context, tx *sql.Tx, changes []proto.Change, applied func(i int, err error) error) error {
+	if _, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys = ON`); err != nil {
+		return err
+	}
+	named := func(c proto.Change, err error) error { return &lostError{c, err} }
+	zones := map[string]bool{} // with a record changed
+	for i, c := range changes {
+		if c.Table == "records" {
+			// Read before: the record may move, or go away.
+			if err := zoneOf(ctx, tx, c.PK, zones); err != nil {
+				return err
+			}
+		}
+		if err := applied(i, s.applyLost(ctx, tx, c)); err != nil {
+			return named(c, err)
+		}
+	}
+	// Before the commit: its own error would name nothing.
+	orphans := map[string]map[string]bool{}
+	for _, c := range changes {
+		if c.Op == "delete" || s.byName[c.Table] == nil {
+			continue
+		}
+		if orphans[c.Table] == nil {
+			var err error
+			if orphans[c.Table], err = s.orphans(ctx, tx, s.byName[c.Table]); err != nil {
+				return err
+			}
+		}
+		if orphans[c.Table][c.PK] {
+			return named(c, ErrNoParent)
+		}
+	}
+	return checkLost(ctx, tx, changes, zones, named)
+}
+
+// zoneOf adds the zone of a record to zones, if the record exists.
+func zoneOf(ctx context.Context, tx *sql.Tx, id string, zones map[string]bool) error {
+	var zone string
+	err := tx.QueryRowContext(ctx, `SELECT zone_id FROM records WHERE id = ?`, id).Scan(&zone)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	zones[zone] = true
+	return err
+}
+
+// checkLost applies the rules of a normal change once every row is there, as an
+// undo does (history.undoing.finish): the primary went on without these rows,
+// and a row alone does not tell whether it can live with those made since.
+func checkLost(ctx context.Context, tx *sql.Tx, changes []proto.Change, zones map[string]bool, named func(proto.Change, error) error) error {
+	for _, c := range changes {
+		gone := false
+		if c.Op == "delete" {
+			if c.Table != "dns_views" {
+				continue
+			}
+			gone = true
+		}
+		var err error
+		switch c.Table {
+		case "records":
+			if err = zoneOf(ctx, tx, c.PK, zones); err != nil {
+				return err
+			}
+			// Made again by hand since: the one of the primary does.
+			if _, err = tx.ExecContext(ctx, `DELETE FROM records WHERE id = ? AND EXISTS (SELECT 1 FROM records o WHERE o.id <> records.id
+				AND o.source = 'manual' AND o.zone_id = records.zone_id AND o.name = records.name AND o.type = records.type
+				AND o.data = records.data AND o.view_id = records.view_id)`, c.PK); err != nil {
+				return err
+			}
+			err = dnsconf.CheckRecord(ctx, tx, c.PK)
+		case "dns_views":
+			if !gone {
+				err = dnsconf.CheckViews(ctx, tx)
+				break
+			}
+			var n int
+			if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM records WHERE view_id = ?
+				AND view_id NOT IN (SELECT id FROM dns_views)`, c.PK).Scan(&n); err == nil && n > 0 {
+				err = dnsconf.ErrConflict{Msg: fmt.Sprintf("cette vue est utilisée par %d enregistrement(s) : supprimez-les ou changez-les d'abord", n)}
+			}
+		case "zones":
+			var name string
+			if err = tx.QueryRowContext(ctx, `SELECT name FROM zones WHERE id = ?`, c.PK).Scan(&name); err == nil {
+				err = dnsconf.CheckZoneName(ctx, tx, name)
+			}
+		case "secondary_zones":
+			var name, key string
+			if err = tx.QueryRowContext(ctx, `SELECT name, tsig_key_id FROM secondary_zones WHERE id = ?`, c.PK).Scan(&name, &key); err == nil {
+				err = dnsconf.CheckSecondaryZone(ctx, tx, name, key)
+			}
+		case "dhcp_scopes", "dhcp6_scopes":
+			err = checkScope(ctx, tx, c.Table, c.PK)
+		case "dhcp_reservations", "dhcp6_reservations":
+			var scope string
+			if err = tx.QueryRowContext(ctx, `SELECT scope_id FROM `+c.Table+` WHERE id = ?`, c.PK).Scan(&scope); err == nil {
+				err = checkScope(ctx, tx, strings.TrimSuffix(c.Table, "_reservations")+"_scopes", scope)
+			}
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // deleted by a later change of the list
+		}
+		if err != nil {
+			return named(c, err)
+		}
+	}
+	// The servers that copy a zone only look at its serial.
+	st := dnsconf.Store{Now: time.Now}
+	for z := range zones {
+		if slices.ContainsFunc(changes, func(c proto.Change) bool { return c.Table == "zones" && c.PK == z }) {
+			continue // see keepZone
+		}
+		if err := st.TouchZone(ctx, tx, z); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkScope(ctx context.Context, tx *sql.Tx, table, id string) error {
+	if table == "dhcp6_scopes" {
+		return dhcp6.CheckScopes(ctx, tx, map[string]bool{id: true})
+	}
+	return dhcpconf.CheckScopes(ctx, tx, map[string]bool{id: true})
+}
+
+// applyOne is applyLostAll for one change: the error does not name it.
+func (s *Store) applyOne(ctx context.Context, tx *sql.Tx, c proto.Change) error {
+	err := s.applyLostAll(ctx, tx, []proto.Change{c}, func(_ int, err error) error { return err })
+	var le *lostError
+	if errors.As(err, &le) {
+		return le.err
+	}
+	return err
+}
+
+// orphans returns the keys of the rows of t whose parent does not exist.
+func (s *Store) orphans(ctx context.Context, tx *sql.Tx, t *table) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT t.%s FROM pragma_foreign_key_check('%s') f JOIN %s t ON t.rowid = f.rowid`, t.pk, t.name, t.name))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var pk string
+		if err := rows.Scan(&pk); err != nil {
+			return nil, err
+		}
+		out[pk] = true
+	}
+	return out, rows.Err()
 }
 
 // roleRank orders the roles from the least to the most powerful.
@@ -132,7 +369,7 @@ func (s *Store) Reapply(ctx context.Context, id string) error {
 		return err
 	}
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		if err := s.applyLost(ctx, tx, c); err != nil {
+		if err := s.applyOne(ctx, tx, c); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, id)
@@ -143,7 +380,7 @@ func (s *Store) Reapply(ctx context.Context, id string) error {
 // ApplyLocal applies a lost change of the other node as a local write
 // (journaled on the primary).
 func (s *Store) ApplyLocal(ctx context.Context, c proto.Change) error {
-	return s.db.Tx(ctx, func(tx *sql.Tx) error { return s.applyLost(ctx, tx, c) })
+	return s.db.Tx(ctx, func(tx *sql.Tx) error { return s.applyOne(ctx, tx, c) })
 }
 
 // ApplyLocalBatch applies lost changes of the other node in order as local
@@ -152,12 +389,12 @@ func (s *Store) ApplyLocal(ctx context.Context, c proto.Change) error {
 // pending, or does not know yet that they are (older version).
 func (s *Store) ApplyLocalBatch(ctx context.Context, changes []proto.Change) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range changes {
-			if err := s.applyLost(ctx, tx, c); err != nil && !errors.Is(err, ErrAccessChange) {
-				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
+		return s.applyLostAll(ctx, tx, changes, func(_ int, err error) error {
+			if errors.Is(err, ErrAccessChange) {
+				return nil
 			}
-		}
-		return nil
+			return err
+		})
 	})
 }
 
@@ -183,16 +420,17 @@ func (s *Store) ReapplyAll(ctx context.Context) (int, error) {
 	if list = Reappliable(list); len(list) == 0 {
 		return 0, nil
 	}
+	changes := make([]proto.Change, len(list))
+	for i, c := range list {
+		changes[i] = c.Change()
+	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		for _, c := range list {
-			if err := s.applyLost(ctx, tx, c.Change()); err != nil {
-				return fmt.Errorf("%s %s (%s) : %w", c.Table, c.PK, c.Op, err)
+		return s.applyLostAll(ctx, tx, changes, func(i int, err error) error {
+			if err == nil {
+				_, err = tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, list[i].ID)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE conflicts SET status = 'reapplied' WHERE id = ?`, c.ID); err != nil {
-				return err
-			}
-		}
-		return nil
+			return err
+		})
 	})
 	if err != nil {
 		return 0, err

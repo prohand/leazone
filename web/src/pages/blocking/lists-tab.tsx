@@ -17,6 +17,7 @@ import { safeUrl, usePermissions } from "@/hooks/use-cluster"
 import { fmtInt, formatLabel } from "@/lib/blocking"
 import { formatDateTime, formatRelative, LOCALE } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 import { ListDialog } from "./list-dialog"
 
 export function ListsTab() {
@@ -113,7 +114,7 @@ export function ListsTab() {
               </span>
               {l.error && (
                 <p className="text-xs whitespace-normal text-destructive" data-testid="list-error">
-                  {l.error}
+                  {serverText(l.error)}
                 </p>
               )}
             </div>

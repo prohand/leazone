@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Link, useNavigate, useParams } from "react-router"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query"
 import {
   ArrowLeft,
   BookmarkCheck,
@@ -37,6 +37,7 @@ import { useModules } from "@/lib/modules"
 import { useCustomTitle } from "@/lib/page-title"
 import { cn } from "@/lib/utils"
 import { t, tr } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 import { DeviceDialog, RandomMacBadge, TagList } from "@/pages/devices/device-dialog"
 import { WakeButton } from "./wake-button"
 
@@ -286,7 +287,9 @@ export default function ClientPage() {
             ) : !ip ? (
               <p className="text-sm text-muted-foreground">{t("IP inconnue : pas de requêtes à montrer.")}</p>
             ) : (
-              <BarList items={top} loading={dns.isPending} empty={t("Aucune requête récente de ce client.")} />
+              <Loaded query={dns}>
+                <BarList items={top} loading={dns.isPending} empty={t("Aucune requête récente de ce client.")} />
+              </Loaded>
             )}
           </CardContent>
         </Card>
@@ -298,7 +301,9 @@ export default function ClientPage() {
             <CardTitle className="text-base">{t("Dernières requêtes DNS")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <DnsMini items={dnsItems.slice(0, 15)} loading={!!ip && dns.isPending} />
+            <Loaded query={dns}>
+              <DnsMini items={dnsItems.slice(0, 15)} loading={!!ip && dns.isPending} />
+            </Loaded>
           </CardContent>
         </Card>
         <Card className="min-w-0">
@@ -313,7 +318,9 @@ export default function ClientPage() {
             )}
           </CardHeader>
           <CardContent>
-            <DhcpMini items={(dhcpLog.data?.items ?? []).slice(0, 15)} loading={!!logKey && dhcpLog.isPending} />
+            <Loaded query={dhcpLog}>
+              <DhcpMini items={(dhcpLog.data?.items ?? []).slice(0, 15)} loading={!!logKey && dhcpLog.isPending} />
+            </Loaded>
           </CardContent>
         </Card>
         {modules.blocking && ip && (
@@ -325,7 +332,9 @@ export default function ClientPage() {
               <CardDescription>{t("Sur ses 100 derniers blocages.")}</CardDescription>
             </CardHeader>
             <CardContent>
-              <BarList items={topBlocked} loading={blocked.isPending} empty={t("Rien de bloqué récemment.")} tone="warning" />
+              <Loaded query={blocked}>
+                <BarList items={topBlocked} loading={blocked.isPending} empty={t("Rien de bloqué récemment.")} tone="warning" />
+              </Loaded>
             </CardContent>
           </Card>
         )}
@@ -418,6 +427,12 @@ function Field({ label, value, mono, copy }: { label: string; value?: string | n
   )
 }
 
+/** Content of a card, or why it could not be loaded: an empty list would say that the client did nothing. */
+function Loaded({ query: q, children }: { query: UseQueryResult; children: React.ReactNode }) {
+  if (q.isLoadingError) return <LoadError error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+  return children
+}
+
 function BarList({ items, loading, empty, tone }: { items: [string, number][]; loading: boolean; empty: string; tone?: "warning" }) {
   if (loading) return <p className="text-sm text-muted-foreground">{t("Chargement…")}</p>
   if (items.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>
@@ -498,8 +513,8 @@ function DhcpMini({ items, loading }: { items: DhcpLogEntry[]; loading: boolean 
                 )}
               </TableCell>
               <TableCell className="font-mono text-xs">{e.ip}</TableCell>
-              <TableCell className="hidden max-w-40 truncate text-xs text-muted-foreground sm:table-cell" title={e.detail || e.scopeName}>
-                {e.detail || e.scopeName}
+              <TableCell className="hidden max-w-40 truncate text-xs text-muted-foreground sm:table-cell" title={serverText(e.detail) || e.scopeName}>
+                {serverText(e.detail) || e.scopeName}
               </TableCell>
             </TableRow>
           )

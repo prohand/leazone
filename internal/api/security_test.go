@@ -122,25 +122,36 @@ func TestEnrolledFactorAlwaysRequired(t *testing.T) {
 func TestPasskeyFailuresAreThrottled(t *testing.T) {
 	h := newHarness(t, nil)
 	c, _, _ := adminWithSecret(t, h)
-	bad := map[string]any{"ceremonyId": "inconnue", "credential": map[string]string{"id": "x"}}
+	addPasskey(t, c, newSoftAuthenticator(t, "https://"+testHost, testHost))
+	// An unknown or expired challenge guesses nothing: it locks nobody out.
+	for range 30 {
+		for _, path := range []string{"/api/v1/auth/step-up/passkey/finish", "/api/v1/me/passkeys/finish"} {
+			c.expect("POST", path, map[string]any{"ceremonyId": "inconnue", "name": "k", "credential": map[string]string{"id": "x"}}, 400, TBadRequest)
+		}
+	}
+	bad := func(begin string) map[string]any {
+		var b struct{ CeremonyID string }
+		c.do("POST", begin, nil, &b)
+		return map[string]any{"ceremonyId": b.CeremonyID, "name": "k", "credential": map[string]string{"id": "x"}}
+	}
 	limited := 0
 	for i := 0; i < 40; i++ {
 		var p problemResp
-		switch s := c.do("POST", "/api/v1/auth/step-up/passkey/finish", bad, &p); s {
-		case 400:
+		switch s := c.do("POST", "/api/v1/auth/step-up/passkey/finish", bad("/api/v1/auth/step-up/passkey/begin"), &p); s {
+		case 401:
 		case 429:
 			limited++
 		default:
 			t.Fatalf("attempt %d: HTTP %d", i, s)
 		}
-		c.do("POST", "/api/v1/me/passkeys/finish", bad, nil)
+		c.do("POST", "/api/v1/me/passkeys/finish", bad("/api/v1/me/passkeys/begin"), nil)
 	}
 	if limited == 0 {
 		t.Fatal("bad passkey answers never locked")
 	}
 	for _, action := range []string{"auth.stepup.failure", "passkey.add"} {
 		items, _, _ := h.audit.List(context.Background(), audit.Query{Action: action, Limit: 500})
-		if len(items) > 12 {
+		if len(items) == 0 || len(items) > 12 {
 			t.Fatalf("%s: %d audit entries for 40 attempts", action, len(items))
 		}
 	}

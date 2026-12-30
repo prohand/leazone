@@ -53,7 +53,7 @@ func TestReapplyGivesNoAccessBack(t *testing.T) {
 	exec(t, fdb, `INSERT INTO tsig_keys(id, name, algorithm, secret_enc, created_at, updated_at) VALUES ('k', 'k', 'hmac-sha256', 'x', 1, 1)`)
 	exec(t, fdb, `INSERT INTO zones(id, name, kind, ttl, soa_primary_ns, soa_admin_email, soa_refresh, soa_retry, soa_expire, soa_minimum, serial, created_at, updated_at, transfer)
 		VALUES ('z1', 'a.lan', 'primary', 77, 'ns', 'a', 1, 1, 1, 1, 1, 1, 1, '{"networks":["10.0.0.0/8"]}')`)
-	lost, err := former.ChangesAfter(ctx, 0, 1000)
+	lost, err := former.ChangesAfter(ctx, 0)
 	if err != nil || len(lost) == 0 {
 		t.Fatal(err)
 	}
@@ -132,5 +132,34 @@ func TestConflictsRedacted(t *testing.T) {
 	}
 	if got := (Conflict{Table: "users", Op: "delete"}).Redacted().Row; got != "" {
 		t.Errorf("deletion: %q", got)
+	}
+}
+
+// An identity refused on the primary stays refused: a lost change neither
+// forgets it, nor fails because the former primary refused it too.
+func TestReapplyKeepsSSORefusals(t *testing.T) {
+	ctx := context.Background()
+	const add = `INSERT INTO sso_refusals(id, issuer, subject, username, reason, created_at) VALUES (?, 'https://sso', ?, 'x', 'unlinked', 1)`
+	fdb, former := node(t)
+	exec(t, fdb, add, "r1", "same")
+	exec(t, fdb, add, "r2", "new")
+	exec(t, fdb, add, "r3", "forgotten")
+	exec(t, fdb, `DELETE FROM sso_refusals WHERE id = 'r3'`)
+	lost, err := former.ChangesAfter(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, s := node(t)
+	exec(t, db, add, "p1", "same")
+	exec(t, db, add, "r3", "forgotten")
+	lose(t, s, db, lost)
+	if _, err := s.ReapplyAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(db, `SELECT COUNT(DISTINCT subject) FROM sso_refusals`); n != 3 {
+		t.Fatalf("%d identities refused", n)
+	}
+	if n := count(db, `SELECT COUNT(*) FROM sso_refusals`); n != 3 {
+		t.Fatalf("%d rows", n)
 	}
 }

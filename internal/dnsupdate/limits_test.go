@@ -64,6 +64,9 @@ func TestKeyNSNeedsType(t *testing.T) {
 		{nil, nil, true}, {[]string{"k8s"}, nil, false}, {[]string{"k8s"}, []string{"NS"}, true}, {[]string{"k8s"}, []string{"A"}, false},
 	} {
 		k := &Key{Names: c.names, Types: c.types}
+		if c.types == nil && k.Allows("k8s", "DNAME") != c.want {
+			t.Errorf("names %v: DNAME allowed = %v", c.names, !c.want)
+		}
 		if k.Allows("k8s", "NS") != c.want {
 			t.Errorf("%+v: want %v", c, c.want)
 		}

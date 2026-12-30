@@ -15,7 +15,9 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
+	"golang.org/x/net/idna"
 	"gopkg.in/yaml.v3"
 )
 
@@ -40,6 +42,8 @@ type Config struct {
 	DNSPort int `yaml:"dns_port"`
 	// DHCPPort is the DHCP server port (67); clients are answered on DHCPPort+1.
 	DHCPPort int `yaml:"dhcp_port"`
+	// DoTPort is the port of DNS over TLS (853).
+	DoTPort int `yaml:"dot_port"`
 	// DHCP6Port is the DHCPv6 server port (547).
 	DHCP6Port int `yaml:"dhcp6_port"`
 
@@ -63,6 +67,10 @@ type Config struct {
 	// Secrets (never stored in the YAML file).
 	AdminPassword string `yaml:"-"`
 	ClusterKey    string `yaml:"-"`
+	// KeyChange is the change of the cluster key in progress (nil: none), and
+	// KeyChangedAt when the last one ended (zero: never).
+	KeyChange    *KeyChange `yaml:"-"`
+	KeyChangedAt time.Time  `yaml:"-"`
 	// WitnessKey is the only secret of the witness (leazone cluster
 	// witness-key prints it on a node). The nodes derive it themselves.
 	WitnessKey string `yaml:"-"`
@@ -82,6 +90,20 @@ type Config struct {
 	// dyn holds the public URL and proxies in effect: they can change
 	// while the node runs (web interface).
 	dyn atomic.Pointer[dynamic]
+}
+
+// KeyChange is a change of the cluster key that is not over: this node accepts
+// two keys, the one it shows (Config.ClusterKey) and Other.
+type KeyChange struct {
+	Other string `json:"other"`
+	// Phase: proto.KeyPrepared (Other is the new key) or proto.KeySwitched
+	// (Other is the old one).
+	Phase     string    `json:"phase"`
+	StartedAt time.Time `json:"startedAt"`
+	// The members that are left out: they will have to be installed again with
+	// the new key.
+	WithoutPeer    bool `json:"withoutPeer,omitempty"`
+	WithoutWitness bool `json:"withoutWitness,omitempty"`
 }
 
 type dynamic struct {
@@ -134,6 +156,7 @@ func Defaults() Config {
 		PreferredRole: "secondary",
 		DHCPPort:      67,
 		DHCP6Port:     547,
+		DoTPort:       853,
 		AdminUser:     "admin",
 	}
 }
@@ -207,6 +230,13 @@ func Load(getenv func(string) string) (*Config, error) {
 		}
 		c.DHCPPort = p
 	}
+	if v := getenv("LEAZONE_DOT_PORT"); v != "" {
+		p, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, fmt.Errorf("LEAZONE_DOT_PORT: port invalide %q", v)
+		}
+		c.DoTPort = p
+	}
 	if v := getenv("LEAZONE_DHCP6_PORT"); v != "" {
 		p, err := strconv.Atoi(v)
 		if err != nil || p < 1 || p > 65535 {
@@ -276,6 +306,9 @@ func (c *Config) validate() error {
 	}
 	if c.DHCPPort < 1 || c.DHCPPort > 65534 {
 		return fmt.Errorf("dhcp_port / LEAZONE_DHCP_PORT: invalid port %d (1 to 65534: clients are answered on the next port)", c.DHCPPort)
+	}
+	if c.DoTPort < 1 || c.DoTPort > 65535 {
+		return fmt.Errorf("dot_port / LEAZONE_DOT_PORT: invalid port %d (1 to 65535)", c.DoTPort)
 	}
 	if c.DHCP6Port < 1 || c.DHCP6Port > 65535 {
 		return fmt.Errorf("dhcp6_port / LEAZONE_DHCP6_PORT: invalid port %d (1 to 65535)", c.DHCP6Port)
@@ -428,7 +461,26 @@ func NormalizePublicURL(v string) (string, error) {
 		return "", fmt.Errorf("l'adresse doit ressembler à https://leazone.mondomaine.lan")
 	}
 	// Same form as the Origin header of the browsers: lower case, no default port.
-	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443"), nil
+	host := ASCIIHost(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if p := u.Port(); p != "" && p != "443" {
+		host += ":" + p
+	}
+	return "https://" + host, nil
+}
+
+// browserHost maps a host name as the browsers do before they send it.
+var browserHost = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.StrictDomainName(false))
+
+// ASCIIHost returns a host name as the browsers send it: lower case, a name
+// with accents in its "xn--" form.
+func ASCIIHost(h string) string {
+	if a, err := browserHost.ToASCII(h); err == nil {
+		return a
+	}
+	return strings.ToLower(h)
 }
 
 // ParsePrefixOrAddr accepts "10.0.0.0/8" or a single address "10.0.0.5".

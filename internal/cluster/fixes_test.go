@@ -3,17 +3,24 @@ package cluster
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/config"
+	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/store"
@@ -136,6 +143,31 @@ func TestOutboxKeptWhilePeerDown(t *testing.T) {
 	n.shipLeases(context.Background())
 	if got := n.d.DHCP.TakeOutbox(); len(got) != 1 {
 		t.Fatalf("outbox dropped while the peer is down: %v", got)
+	}
+}
+
+// A lease tells whether this node gave it its DNS name; a node before 1.9.5
+// says nothing.
+func TestLeaseUpdateNamed(t *testing.T) {
+	ip4, ip6 := netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("fd00::5")
+	for _, name := range []string{"", "pc.lan."} {
+		b4, _ := json.Marshal(toUpdate(dhcpsrv.Lease{ScopeID: "s", IP: ip4, DNSName: name}))
+		b6, _ := json.Marshal(toUpdate6(dhcp6.Lease{ScopeID: "s", IP: ip6, DNSName: name}))
+		var u4 proto.LeaseUpdate
+		var u6 proto.LeaseUpdate6
+		if json.Unmarshal(b4, &u4) != nil || json.Unmarshal(b6, &u6) != nil {
+			t.Fatal(string(b4), string(b6))
+		}
+		l4, _ := fromUpdate(u4)
+		l6, _ := fromUpdate6(u6)
+		if want := name != ""; l4.Named == nil || *l4.Named != want || l6.Named == nil || *l6.Named != want {
+			t.Fatalf("name %q: %s %s", name, b4, b6)
+		}
+	}
+	l4, _ := fromUpdate(proto.LeaseUpdate{ScopeID: "s", IP: "10.0.0.5"})
+	l6, _ := fromUpdate6(proto.LeaseUpdate6{ScopeID: "s", IP: "fd00::5"})
+	if l4.Named != nil || l6.Named != nil {
+		t.Fatal("an old node said something")
 	}
 }
 
@@ -514,4 +546,40 @@ func TestRejoinAfterStandalone(t *testing.T) {
 	}
 	h.stop(n1)
 	h.waitRole(n2, proto.RolePrimary, 5*time.Second)
+}
+
+// A heartbeat sent during a cut and delivered once the network is back does not
+// replace what the peer said since then, nor prove that it is there.
+func TestDelayedHeartbeatIgnored(t *testing.T) {
+	n := idleNode(t, nil)
+	started := time.Now().Add(-time.Hour)
+	beat := func(role proto.Role, epoch uint64, up time.Duration, started time.Time) {
+		t.Helper()
+		body, _ := json.Marshal(proto.NodeStatus{NodeID: "id-a", Addr: testPeer, Role: role, Epoch: epoch, StartedAt: started, UpNs: int64(up)})
+		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Subject: pkix.Name{CommonName: pki.NodePrefix + "id-a"}}}}
+		if _, code := n.hHeartbeat(r); code != http.StatusOK {
+			t.Fatalf("code %d", code)
+		}
+	}
+	p := n.peers[testPeer]
+	beat(proto.RolePrimary, 2, 20*time.Minute, started)
+	seen := time.Now().Add(-time.Minute)
+	p.lastIn = seen
+	beat(proto.RoleSecondary, 1, 19*time.Minute, started)
+	if p.status.Role != proto.RolePrimary || p.status.Epoch != 2 || !p.lastIn.Equal(seen) {
+		t.Fatalf("old message taken: %s, epoch %d", p.status.Role, p.status.Epoch)
+	}
+	beat(proto.RoleSecondary, 2, 21*time.Minute, started)
+	if p.status.Role != proto.RoleSecondary || p.lastIn.Equal(seen) {
+		t.Fatal("new message ignored")
+	}
+	beat(proto.RolePrimary, 3, time.Second, time.Now()) // restarted
+	if p.status.Epoch != 3 {
+		t.Fatal("message of a restarted node ignored")
+	}
+	beat(proto.RoleSecondary, 4, 0, p.status.StartedAt) // older version: no order given
+	if p.status.Epoch != 4 {
+		t.Fatal("message of an older version ignored")
+	}
 }

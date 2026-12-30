@@ -1,3 +1,5 @@
+import type { ClusterNode, ClusterWitness } from "@/api/types"
+
 /* Short texts of the cluster drawing (its boxes have a fixed size). */
 
 /** Cuts a text to `max` characters, "…" included. */
@@ -15,3 +17,13 @@ export const witnessTarget = (addr: string) =>
     .map((s) => s.trim())
     .filter(Boolean)
     .join(", ")
+
+/**
+ * State of the witness seen from this node. A healthy secondary does not contact a witness container: it has
+ * neither an answer nor an error to show, which is not a failure.
+ */
+export function witnessState(w: ClusterWitness | undefined, role: ClusterNode["role"]): "ok" | "down" | "unknown" {
+  if (!w || w.mode === "none") return "unknown"
+  if (w.reachable) return "ok"
+  return role === "primary" || w.lastOk || w.error ? "down" : "unknown"
+}

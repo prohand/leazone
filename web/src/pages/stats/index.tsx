@@ -11,8 +11,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { downloadCsv, fileDate } from "@/lib/csv"
 import { countLabel } from "@/lib/dhcp"
+import { errorMessage } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
 import { statsNode, statsNodes } from "@/lib/stats-nodes"
+import { serverText } from "@/lib/server-text"
 import { day } from "./common"
 import { DhcpStats } from "./dhcp-tab"
 import { DnsStats } from "./dns-tab"
@@ -113,7 +115,7 @@ export default function StatsPage() {
         <Alert variant="destructive" className="mb-4">
           <TriangleAlert />
           <AlertTitle>{t("Statistiques indisponibles")}</AlertTitle>
-          <AlertDescription>{q.error instanceof Error ? q.error.message : t("Erreur inconnue.")} {t("Nouvel essai dans une minute.")}</AlertDescription>
+          <AlertDescription>{errorMessage(q.error)} {t("Nouvel essai dans une minute.")}</AlertDescription>
         </Alert>
       )}
       {missing.length > 0 && (
@@ -121,7 +123,7 @@ export default function StatsPage() {
           <TriangleAlert className="text-warning" />
           <AlertTitle>{t("Statistiques incomplètes")}</AlertTitle>
           <AlertDescription>
-            {missing.map((n) => t("{a} : {e}", { a: n.name ?? "", e: n.error ?? "" })).join(" · ")}. {t("Les chiffres ci-dessous ne comptent pas ce nœud.")}
+            {missing.map((n) => t("{a} : {e}", { a: n.name ?? "", e: serverText(n.error ?? "") })).join(" · ")}. {t("Les chiffres ci-dessous ne comptent pas ce nœud.")}
           </AlertDescription>
         </Alert>
       )}

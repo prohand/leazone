@@ -347,3 +347,128 @@ func TestKernelRoute(t *testing.T) {
 		t.Fatal("sure of nothing")
 	}
 }
+
+func waitOlds(e *Engine) {
+	for busy := true; busy; time.Sleep(time.Millisecond) {
+		e.olds.mu.Lock()
+		busy = len(e.olds.busy) > 0
+		e.olds.mu.Unlock()
+	}
+	e.WaitHooks(context.Background())
+}
+
+// A request for another address in the name of a device in use takes it neither
+// its lease nor its name: refused when another machine sent it, and otherwise
+// the older lease only ends once nobody answers at its address.
+func TestOtherAddressKeepsLeaseInUse(t *testing.T) {
+	const neighbor = "02:00:00:00:00:66"
+	e, h, now := newEngine(t)
+	ctx := context.Background()
+	var evs events
+	e.OnEvent = evs.add
+	link := answering{m: map[string][]string{}}
+	e.Who, e.checks.wait = link.who, time.Millisecond
+	host := dhcpv4.WithOption(dhcpv4.OptHostName("nas"))
+	cid := dhcpv4.WithOption(dhcpv4.OptClientIdentifier([]byte{1, 2, 0, 0, 0, 0, 1}))
+	own, other := mac(1).String(), addr("10.0.10.149")
+	off := e.Handle(ctx, from(own, discover(mac(1), host, cid), netip.IPv4Unspecified()))
+	ip := ipOf(off.Msg.YourIPAddr)
+	if !isAck(e.Handle(ctx, from(own, request(mac(1), ip, addr("10.0.10.2"), host, cid), netip.IPv4Unspecified()))) {
+		t.Fatal("no lease")
+	}
+	link.set(ip, own)
+	*now = now.Add(10 * time.Minute)
+	ask := func(frames string) *Reply {
+		*now = now.Add(ignoredEvery)
+		r := e.Handle(ctx, from(frames, request(mac(1), other, netip.Addr{}, host), netip.IPv4Unspecified()))
+		waitOlds(e)
+		return r
+	}
+	kept := func(what string) {
+		t.Helper()
+		if l := leaseOf(e, ip); l.State != StateBound || l.DNSName != "nas.lan." || h.bound[own] != ip.String() {
+			t.Fatalf("%s: lease %+v, name at %s", what, l, h.bound[own])
+		}
+	}
+	if r := ask(neighbor); r == nil || r.Msg.MessageType() != dhcpv4.MessageTypeNak {
+		t.Fatalf("another machine: %v", r)
+	}
+	kept("another machine")
+	if ev := evs.last(); ev.Kind != "nak" || !strings.Contains(ev.Detail, "autre machine") {
+		t.Fatalf("event %+v", ev)
+	}
+	// With the MAC address of the device on the frame.
+	if !isAck(ask(own)) {
+		t.Fatal("refused")
+	}
+	kept("still in use")
+	if ev := evs.last(); ev.Kind != "ignored" || !strings.Contains(ev.Detail, ip.String()) {
+		t.Fatalf("event %+v", ev)
+	}
+	m := renew(mac(1), ip)
+	cid(m)
+	if !isAck(e.Handle(ctx, from(own, m, ip))) {
+		t.Fatal("the device cannot renew")
+	}
+	waitOlds(e)
+	kept("renewed")
+	// The device did move.
+	link.set(ip)
+	if !isAck(ask(own)) {
+		t.Fatal("refused")
+	}
+	if o, l := leaseOf(e, ip), leaseOf(e, other); o.State != StateReleased || l.State != StateBound || l.DNSName != "nas.lan." ||
+		h.bound[own] != other.String() {
+		t.Fatalf("moved: %+v, %+v, name at %s", o, l, h.bound[own])
+	}
+}
+
+// The peer leaves the name where it is as well, until it hears of the end of
+// the older lease.
+func TestPeerNameWaits(t *testing.T) {
+	e, h, now := newEngine(t)
+	ctx := context.Background()
+	a := Lease{ScopeID: firstScope(e, "eth0.10"), IP: addr("10.0.10.100"), MAC: mac(1).String(), Hostname: "nas", State: StateBound,
+		Starts: *now, Ends: now.Add(time.Hour), Owner: "peer", HLC: 1}
+	b := a
+	b.IP, b.HLC = addr("10.0.10.149"), 2
+	e.ApplyRemote(ctx, []Lease{a, b})
+	if h.bound[a.MAC] != a.IP.String() || leaseOf(e, b.IP).DNSName != "" {
+		t.Fatalf("name at %s", h.bound[a.MAC])
+	}
+	a.State, a.Ends, a.HLC = StateReleased, *now, 3
+	e.ApplyRemote(ctx, []Lease{a})
+	if h.bound[a.MAC] != b.IP.String() || leaseOf(e, b.IP).DNSName != "nas.lan." {
+		t.Fatalf("name at %s after the end", h.bound[a.MAC])
+	}
+}
+
+// A device whose address is no longer allowed gets another one, also through a
+// repeater that sends with its own MAC address.
+func TestMovedByConfigThroughRepeater(t *testing.T) {
+	const repeater = "02:00:00:00:00:77"
+	e, _, _ := newEngine(t)
+	ctx := context.Background()
+	link := answering{m: map[string][]string{}}
+	e.Who, e.checks.wait = link.who, time.Millisecond
+	ip, _ := dora(t, e, mac(1), 10)
+	scopes := scopesOf(e)
+	for _, s := range scopes {
+		if s.ID == firstScope(e, "eth0.10") {
+			s.RangeStart = "10.0.10.120"
+		}
+	}
+	setConfig(e, scopes)
+	off := e.Handle(ctx, from(repeater, discover(mac(1)), netip.IPv4Unspecified()))
+	if off == nil {
+		t.Fatal("no offer")
+	}
+	to := ipOf(off.Msg.YourIPAddr)
+	if to == ip || !isAck(e.Handle(ctx, from(repeater, request(mac(1), to, addr("10.0.10.2")), netip.IPv4Unspecified()))) {
+		t.Fatalf("stays at %s", to)
+	}
+	waitOlds(e)
+	if st := leaseOf(e, ip).State; st != StateReleased {
+		t.Fatalf("old lease %s", st)
+	}
+}

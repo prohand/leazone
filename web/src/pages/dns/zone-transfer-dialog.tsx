@@ -6,6 +6,7 @@ import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { Zone } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -49,8 +50,9 @@ export function ZoneTransferDialog({ zone, open, onOpenChange }: { zone: Zone; o
   }, [open])
 
   const nobody = !networks.trim() && chosen.length === 0
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [networks, notify, chosen] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form
           className="space-y-4"
@@ -123,7 +125,7 @@ export function ZoneTransferDialog({ zone, open, onOpenChange }: { zone: Zone; o
           </p>
           <FormError message={formError(save.error, ["networks", "keys", "notify"])} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending || keys.isPending}>

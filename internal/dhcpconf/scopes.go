@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prohand/leazone/internal/dnsconf"
 	"github.com/prohand/leazone/internal/ids"
@@ -155,7 +156,7 @@ func validate(in ScopeInput) (Scope, error) {
 	if in.DDNSEnabled != nil {
 		sc.DDNSEnabled = *in.DDNSEnabled
 	}
-	if sc.Name == "" || len(sc.Name) > 64 {
+	if sc.Name == "" || utf8.RuneCountInString(sc.Name) > 64 {
 		errs["name"] = "nom obligatoire (64 caractères max)"
 	}
 	if sc.VLANID != nil && (*sc.VLANID < 1 || *sc.VLANID > 4094) {
@@ -237,7 +238,7 @@ func validate(in ScopeInput) (Scope, error) {
 		sc.Interface = &v
 	}
 	if sc.Domain != "" {
-		if _, _, err := dnsconf.NormalizeZoneName(sc.Domain); err != nil {
+		if err := dnsconf.CheckDomain(sc.Domain); err != nil {
 			errs["domain"] = err.Error()
 		}
 	}
@@ -248,7 +249,7 @@ func validate(in ScopeInput) (Scope, error) {
 	if sc.DDNSEnabled {
 		if sc.DDNSDomain == "" {
 			errs["ddnsDomain"] = "indiquez le domaine pour l'enregistrement DNS automatique (ex : invites.lan)"
-		} else if _, _, err := dnsconf.NormalizeZoneName(sc.DDNSDomain); err != nil {
+		} else if err := dnsconf.CheckDomain(sc.DDNSDomain); err != nil {
 			errs["ddnsDomain"] = err.Error()
 		}
 	}

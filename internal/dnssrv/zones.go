@@ -135,9 +135,18 @@ type authResult struct {
 	msg        *dns.Msg
 	cnameOut   string // CNAME target outside local zones that still needs resolving
 	authorized bool
-	referral   bool // msg is a referral to a delegated sub-zone
-	delegated  bool // cnameOut is in a sub-zone delegated by a local zone
-	expired    bool // the name is in a secondary zone without usable content
+	referral   bool     // msg is a referral to a delegated sub-zone
+	ref        *dns.Msg // referral to the sub-zone of a local zone where cnameOut is, else nil
+	expired    bool     // the name is in a secondary zone without usable content
+}
+
+// end closes an answer whose alias leads to a delegated sub-zone that nobody
+// is asked about: like an answer without an alias, it says who to ask. Without
+// it, the client takes the target for a name without records.
+func (r *authResult) end() {
+	if r.ref != nil {
+		r.msg.Ns, r.msg.Extra = append(r.msg.Ns, r.ref.Ns...), append(r.msg.Extra, r.ref.Extra...)
+	}
 }
 
 // answer resolves qname/qtype inside the local zones. It follows CNAMEs
@@ -169,9 +178,9 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 				ref.Authoritative = false
 				return authResult{msg: ref, authorized: true, referral: true}
 			}
-			return authResult{msg: m, cnameOut: name, delegated: true, authorized: true}
+			return authResult{msg: m, cnameOut: name, ref: ref, authorized: true}
 		}
-		// A DNAME above the name (only in secondary zones) redirects it.
+		// A DNAME above the name redirects it.
 		if d := z.dname(name); d != nil {
 			target, ok := renamed(name, d)
 			m.Answer = append(m.Answer, copyRRs([]dns.RR{d}, "")...)
@@ -189,14 +198,17 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 		}
 		owner := name
 		sets, ok := z.rrs[name]
-		if !ok && !z.names[name] {
-			// Wildcard: "*.<closest encloser>".
-			if w, wok := z.wildcard(name); wok {
-				sets, ok = w, true
+		exists := z.names[name]
+		if !ok && !exists {
+			// Wildcard: "*.<closest encloser>". It may be an empty
+			// non-terminal ("a.*.zone" exists): no data then (RFC 4592 §2.2.2).
+			if w := z.wildcardOwner(name); w != "" {
+				sets, ok = z.rrs[w]
+				exists = true
 			}
 		}
 		if !ok {
-			if z.names[name] {
+			if exists {
 				m.Ns = append(m.Ns, z.negativeSOA())
 				return authResult{msg: m, authorized: true}
 			}
@@ -249,47 +261,52 @@ func (zs *zoneSet) answer(qname string, qtype uint16, minimalANY bool) authResul
 	return authResult{msg: m, authorized: true}
 }
 
-func (z *zoneData) wildcard(name string) (map[uint16][]dns.RR, bool) {
-	for n := name; n != z.name && n != "."; {
-		n = parentName(n)
-		if z.names[n] || n == z.name {
-			sets, ok := z.rrs["*."+n]
-			return sets, ok
+// cut returns the delegation or the DNAME that takes name away from the zone,
+// "" if none: the highest one, as the servers of the parent side know nothing
+// of what is below (RFC 1034 §4.3.2). The DS set of a delegation lives in the
+// parent zone.
+func (z *zoneData) cut(name string, qtype uint16) (owner string, typ uint16) {
+	for n := name; n != "."; n = parentName(n) {
+		switch {
+		case n != z.name && len(z.rrs[n][dns.TypeNS]) > 0 && !(n == name && qtype == dns.TypeDS):
+			owner, typ = n, dns.TypeNS
+		case n != name && len(z.rrs[n][dns.TypeDNAME]) > 0:
+			owner, typ = n, dns.TypeDNAME
+		}
+		if n == z.name {
+			break
 		}
 	}
-	return nil, false
+	return owner, typ
 }
 
 // referral returns a referral when name is at or below a delegation point.
 func (z *zoneData) referral(name string, qtype uint16) *dns.Msg {
-	for n := name; n != z.name && n != "."; n = parentName(n) {
-		// The DS set of a delegation lives in the parent zone.
-		if ns := z.rrs[n][dns.TypeNS]; len(ns) > 0 && !(n == name && qtype == dns.TypeDS) {
-			m := new(dns.Msg)
-			m.Ns = copyRRs(ns, "")
-			for _, rr := range ns {
-				host := strings.ToLower(rr.(*dns.NS).Ns)
-				if dns.IsSubDomain(z.name, host) {
-					m.Extra = append(m.Extra, copyRRs(z.rrs[host][dns.TypeA], "")...)
-					m.Extra = append(m.Extra, copyRRs(z.rrs[host][dns.TypeAAAA], "")...)
-				}
-			}
-			return m
+	owner, typ := z.cut(name, qtype)
+	if typ != dns.TypeNS {
+		return nil
+	}
+	m := new(dns.Msg)
+	ns := z.rrs[owner][dns.TypeNS]
+	m.Ns = copyRRs(ns, "")
+	for _, rr := range ns {
+		host := strings.ToLower(rr.(*dns.NS).Ns)
+		if dns.IsSubDomain(z.name, host) {
+			m.Extra = append(m.Extra, copyRRs(z.rrs[host][dns.TypeA], "")...)
+			m.Extra = append(m.Extra, copyRRs(z.rrs[host][dns.TypeAAAA], "")...)
 		}
 	}
-	return nil
+	return m
 }
 
-// dname returns the DNAME record of the closest ancestor of name, nil if none.
+// dname returns the DNAME record that redirects name, nil if none.
 func (z *zoneData) dname(name string) *dns.DNAME {
-	for n := name; n != z.name && n != "."; {
-		n = parentName(n)
-		if l := z.rrs[n][dns.TypeDNAME]; len(l) > 0 {
-			d, _ := l[0].(*dns.DNAME)
-			return d
-		}
+	owner, typ := z.cut(name, 0)
+	if typ != dns.TypeDNAME {
+		return nil
 	}
-	return nil
+	d, _ := z.rrs[owner][dns.TypeDNAME][0].(*dns.DNAME)
+	return d
 }
 
 // renamed applies a DNAME to a name below its owner (RFC 6672). It fails

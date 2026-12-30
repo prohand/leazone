@@ -242,7 +242,7 @@ func TestStaleCacheLimits(t *testing.T) {
 	c := newCache()
 	now := time.Unix(1e9, 0)
 	c.now = func() time.Time { return now }
-	c.configure(2, 0, 86400, 900, time.Hour)
+	c.configure(2, 0, 86400, 900, time.Hour, false)
 	q := func(n string) dns.Question { return dns.Question{Name: n, Qtype: dns.TypeA, Qclass: dns.ClassINET} }
 	put := func(n string, ttl uint32) {
 		m := new(dns.Msg)

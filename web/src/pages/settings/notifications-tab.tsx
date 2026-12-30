@@ -30,6 +30,7 @@ import { t, tr } from "@/lib/i18n"
 import { parsePort } from "@/lib/net"
 import { useSyncedForm } from "@/lib/synced-form"
 import { cn } from "@/lib/utils"
+import { serverText } from "@/lib/server-text"
 
 const MAX_CHANNELS = 10
 
@@ -188,7 +189,7 @@ function NotificationsForm({ view }: { view: NotifyView }) {
     meta: { silent: true },
     onSuccess: (r, c) => {
       if (r.ok) toast.success(t("Message de test envoyé par « {name} ».", { name: c.name }), { description: t("Vérifiez qu'il est bien arrivé.") })
-      else toast.error(t("Échec de l'envoi par « {name} »", { name: c.name }), { description: r.error })
+      else toast.error(t("Échec de l'envoi par « {name} »", { name: c.name }), { description: serverText(r.error) })
     },
     onError: (e) => toastError(e),
   })
@@ -289,8 +290,8 @@ function NotificationsForm({ view }: { view: NotifyView }) {
                     onCheckedChange={(v) => setForm((f) => ({ ...f, events: { ...f.events, [ev.type]: v === true } }))}
                   />
                   <Label htmlFor={id} className="flex flex-col items-start gap-0.5 font-normal">
-                    <span className="font-medium">{ev.title}</span>
-                    <span className="text-xs text-muted-foreground">{ev.help}</span>
+                    <span className="font-medium">{serverText(ev.title)}</span>
+                    <span className="text-xs text-muted-foreground">{serverText(ev.help)}</span>
                   </Label>
                 </div>
               )
@@ -356,7 +357,7 @@ function ChannelDeliveries({ s }: { s: NotifyChannelStatus }) {
   return (
     <div className={cn("space-y-0.5 text-xs", bad ? "text-warning" : "text-muted-foreground")} data-testid="notify-status">
       {s.lastError !== "" && s.lastErrorAt && (
-        <p className="break-words">{t("Dernier échec le {date} : {error}", { date: formatDateTime(s.lastErrorAt), error: s.lastError })}</p>
+        <p className="break-words">{t("Dernier échec le {date} : {error}", { date: formatDateTime(s.lastErrorAt), error: serverText(s.lastError) })}</p>
       )}
       {s.waiting > 0 && (
         <p>

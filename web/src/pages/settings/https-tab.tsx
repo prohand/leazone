@@ -15,9 +15,11 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { LoadError } from "@/components/form-field"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { fieldError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
+import { serverName } from "@/lib/server-text"
 
 const sourceLabel: Record<NonNullable<TlsInfo["source"]>, string> = {
   selfsigned: t("Auto-signé"),
@@ -76,7 +78,7 @@ function TlsDetails({ info }: { info: TlsInfo }) {
           </Badge>
         </dd>
         <dt className="text-muted-foreground">{t("Sujet")}</dt>
-        <dd className="break-all">{info.subject || "—"}</dd>
+        <dd className="break-all">{serverName(info.subject) || "—"}</dd>
         <dt className="text-muted-foreground">{t("Noms")}</dt>
         <dd className="flex flex-wrap gap-1.5">
           {info.dnsNames?.length
@@ -167,6 +169,7 @@ function ImportCard() {
   const qc = useQueryClient()
   const [cert, setCert] = React.useState("")
   const [key, setKey] = React.useState("")
+  useUnsavedChanges(cert.trim() !== "" || key.trim() !== "")
 
   const upload = useMutation({
     mutationFn: () => api.post("/settings/tls", { body: { certPem: cert.trim() + "\n", keyPem: key.trim() + "\n" } }),

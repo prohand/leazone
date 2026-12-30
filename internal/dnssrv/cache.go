@@ -25,7 +25,8 @@ type cache struct {
 	negMax uint32
 	// staleFor is how long an expired answer may still be served (0 = never).
 	staleFor time.Duration
-	bytes    int // size of the answers held
+	prefetch bool // see due
+	bytes    int  // size of the answers held
 	// gen changes at each flush: an answer asked for before is not kept.
 	gen    uint64
 	ll     *list.List
@@ -45,6 +46,7 @@ type cacheEntry struct {
 	// tried again.
 	retryAt time.Time
 	bogus   bool // validation refused it: never served once expired
+	renewed bool // its renewal before it expires was asked for
 }
 
 const (
@@ -55,6 +57,9 @@ const (
 	// bogusTTL is how long an answer that failed validation is kept: the
 	// next one may be good.
 	bogusTTL = 30 * time.Second
+	// prefetchMinLife is the shortest life of an entry renewed before it
+	// expires: a shorter one would be asked for almost without end.
+	prefetchMinLife = 30 * time.Second
 )
 
 // maxEntryBytes is the average memory allowed per entry: it stays bounded
@@ -157,11 +162,11 @@ func newCache() *cache {
 	return &cache{ll: list.New(), items: map[string]*list.Element{}, now: time.Now}
 }
 
-func (c *cache) configure(max int, minTTL, maxTTL, negMax uint32, staleFor time.Duration) {
+func (c *cache) configure(max int, minTTL, maxTTL, negMax uint32, staleFor time.Duration, prefetch bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.max, c.minTTL, c.maxTTL, c.negMax = max, minTTL, maxTTL, negMax
-	c.staleFor = staleFor
+	c.staleFor, c.prefetch = staleFor, prefetch
 	c.shrink()
 }
 
@@ -297,16 +302,27 @@ func (c *cache) setIf(gen uint64, q dns.Question, do, cd bool, h *heldMsg) {
 	c.shrink()
 }
 
-// get returns a copy of the cached answer with decremented TTLs, and the
-// answer held.
-func (c *cache) get(q dns.Question, do, cd bool) (*dns.Msg, *heldMsg) {
+// due tells, once for each entry, that it is in the last tenth of its life and
+// still asked for: renewed now, it never makes a client wait.
+func (e *cacheEntry) due(now time.Time) bool {
+	life := e.expires.Sub(e.stored)
+	if e.renewed || e.bogus || life < prefetchMinLife || e.expires.Sub(now) > life/10 {
+		return false
+	}
+	e.renewed = true
+	return true
+}
+
+// get returns a copy of the cached answer with decremented TTLs, the answer
+// held, and whether to renew it.
+func (c *cache) get(q dns.Question, do, cd bool) (m *dns.Msg, h *heldMsg, renew bool) {
 	key := cacheKey(q, do, cd)
 	c.mu.Lock()
 	el, ok := c.items[key]
 	if !ok {
 		c.mu.Unlock()
 		c.misses.Add(1)
-		return nil, nil
+		return nil, nil, false
 	}
 	e := el.Value.(*cacheEntry)
 	now := c.now()
@@ -316,16 +332,16 @@ func (c *cache) get(q dns.Question, do, cd bool) (*dns.Msg, *heldMsg) {
 		}
 		c.mu.Unlock()
 		c.misses.Add(1)
-		return nil, nil
+		return nil, nil, false
 	}
 	c.ll.MoveToFront(el)
-	h := e.msg
+	h, renew = e.msg, c.prefetch && e.due(now)
 	elapsed := uint32(now.Sub(e.stored) / time.Second)
 	remaining := uint32(e.expires.Sub(now) / time.Second)
 	minTTL, maxTTL := c.minTTL, c.maxTTL
 	c.mu.Unlock() // the copy grows with the answer: the others do not wait for it
 	c.hits.Add(1)
-	m := h.m.Copy()
+	m = h.m.Copy()
 	setTTLs(m, func(ttl uint32) uint32 {
 		if ttl = min(max(ttl, minTTL), maxTTL); ttl > elapsed {
 			ttl -= elapsed
@@ -334,7 +350,7 @@ func (c *cache) get(q dns.Question, do, cd bool) (*dns.Msg, *heldMsg) {
 		}
 		return min(ttl, remaining+1)
 	})
-	return m, h
+	return m, h, renew
 }
 
 // setTTLs changes the TTL of every record of m.
@@ -411,24 +427,43 @@ func (c *cache) remove(el *list.Element) {
 
 // flush removes everything (name == "") or name and its sub-names, with the
 // answers whose aliases lead there.
-func (c *cache) flush(name string) int {
+func (c *cache) flush(name string) int { return c.flushAll([]string{name}) }
+
+// flushAll is flush for several names, in one pass over the cache: thousands of
+// zones may be loaded at once, and the queries wait meanwhile.
+func (c *cache) flushAll(names []string) int {
+	if len(names) == 0 {
+		return 0
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	if name == "" {
+	if slices.Contains(names, "") {
 		n := c.ll.Len()
 		c.ll.Init()
 		c.bytes = 0
 		c.items = map[string]*list.Element{}
 		return n
 	}
-	name = strings.ToLower(dns.Fqdn(name))
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[dns.CanonicalName(name)] = true
+	}
+	under := func(name string) bool {
+		name = dns.CanonicalName(name)
+		for off, end := 0, false; !end; off, end = dns.NextLabel(name, off) {
+			if set[name[off:]] {
+				return true
+			}
+		}
+		return set["."]
+	}
 	n := 0
 	for _, el := range c.items {
 		e := el.Value.(*cacheEntry)
-		if dns.IsSubDomain(name, e.qname) || slices.ContainsFunc(e.msg.m.Answer, func(rr dns.RR) bool {
+		if under(e.qname) || slices.ContainsFunc(e.msg.m.Answer, func(rr dns.RR) bool {
 			c, ok := rr.(*dns.CNAME)
-			return ok && dns.IsSubDomain(name, c.Target)
+			return ok && under(c.Target)
 		}) {
 			c.remove(el)
 			n++

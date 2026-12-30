@@ -1,5 +1,307 @@
 # Changements
 
+## 1.13.0
+
+Nouveautés DNS, corrections du cluster et de l'import Technitium. La base ne change pas de version. **En HA, mettez à jour les
+deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire.
+- **En HA**, attendez que les deux nœuds soient à jour avant d'utiliser les nouveaux types d'enregistrements, les expressions
+  régulières, DNS64 ou « Le plus rapide d'abord » : l'ancienne version les ignore.
+- **Déjà passé de Technitium à Leazone ?** Si le nom d'un appareil reste sur une ancienne adresse, supprimez son enregistrement
+  manuel (A et PTR) : le DHCP reprend le nom au prochain renouvellement du bail.
+
+### Ce qui change pour vous
+
+- **Nouveaux types d'enregistrements** : TLSA, SSHFP, NAPTR, URI et DNAME, aussi à l'import d'une zone ou de Technitium.
+- **Cache plus rapide** : un nom encore demandé à la fin de sa durée de vie est renouvelé en arrière-plan. Activé par défaut,
+  réglable dans *Paramètres > DNS*.
+- **Redirecteurs** : au choix, l'ordre de la liste (comme avant) ou le plus rapide d'abord.
+- **DNS64** (désactivé par défaut) : pour un réseau d'appareils en IPv6 seul derrière une passerelle NAT64.
+- **Listes noire et blanche** : une règle entre deux `/` est une expression régulière. Ex. : `/^ads?[0-9]*\./`.
+- **Journaux** : bouton *Exporter CSV* pour les requêtes DNS et le DHCP, avec les filtres en cours (50 000 lignes au plus).
+- **Copies de zones** : Leazone envoie et demande les seules différences (IXFR) quand c'est possible, sinon la zone entière.
+
+### Corrections
+
+- **Cluster**
+  - Réappliquer un changement perdu suit les mêmes règles qu'un changement normal : pas de doublon, pas d'étendues qui se
+    chevauchent, et un message clair quand un nom est déjà pris.
+  - Réappliquer un enregistrement augmente le numéro de série de sa zone : les serveurs qui la copient le voient.
+  - Réappliquer un certificat HTTPS remplace celui en service. Avant, l'ancien pouvait rester servi.
+  - Un nœud ou un témoin démarré avec une mauvaise heure est accepté dès que son horloge est juste, sans redémarrage.
+- **Sauvegarde** : restaurer un fichier d'une ancienne version remet à leur valeur de départ les réglages qu'il ne connaît pas, sauf
+  ceux qui limitent un accès. Avant, un enregistrement pouvait rester limité à une vue supprimée, et n'être donné à personne.
+- **Import Technitium**
+  - Les noms écrits par le DHCP de Technitium ne deviennent plus des enregistrements manuels, que les baux ne pouvaient pas changer.
+  - Les zones DNS d'une étendue importée sont créées si besoin.
+  - La passerelle et les serveurs situés dans la plage deviennent des exclusions, comme le fait Technitium sans le dire.
+  - Les serveurs WINS et CAPWAP sont importés. Tous les réglages non repris sont nommés.
+- **DHCP**
+  - IPv6 : annuler la suppression d'une étendue rend leurs baux et leurs noms aux appareils. Avant, leurs adresses pouvaient être
+    données à d'autres.
+  - Un appareil qui demande une adresse pendant que le nœud prend l'IP virtuelle reçoit sa réponse du premier coup.
+  - Répartition entre les deux nœuds : un appareil à adresse fixe qui demande seulement ses options (INFORM) à un nœud reçoit une
+    réponse.
+  - Un réseau (`10.0.0.0/8`) n'est plus accepté à la place d'un nom de domaine.
+- **Audit** : plus de fausse alarme de chaîne interrompue après un démarrage avec une horloge en retard.
+- **Vues DNS** : un nom de 50 caractères est accepté, accents compris.
+- **Journal DHCP** : les étendues IPv6 sont dans le filtre, et le nom d'une étendue IPv6 ouvre bien ses baux.
+
+## 1.12.0
+
+Interface plus lisible et corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire.
+- **Passkeys et SSO avec une adresse à accents** (`https://réseau.exemple.fr`) : si la connexion ne marchait pas, enregistrez de
+  nouveau l'adresse publique dans *Paramètres > Général*.
+
+### Ce qui change pour vous
+
+- **Tableau de bord** : une ligne en haut dit si tout fonctionne (DNS, redirecteurs, DHCP, cluster, certificat) et mène à la page
+  concernée. Les chiffres clés ont une petite courbe de la dernière heure. « Bien démarrer » disparaît quand il ne reste que le
+  certificat à importer.
+- **Couleurs** : boutons et menu actif en bleu, fond légèrement teinté, thème sombre bleuté.
+- **Menu** : plus serré sur un écran bas, *Paramètres* reste visible.
+- **Baux et appareils** : barre du temps restant (orange quand l'appareil n'a pas renouvelé à temps) et état plus visible.
+- **Zones** : une couleur par type d'enregistrement.
+- **Téléphone** : les filtres des baux, des appareils et des journaux sont derrière un bouton, qui dit combien sont actifs.
+- **Export d'une zone** : les noms créés par le DHCP n'y sont plus. Réimportés, ils devenaient des enregistrements manuels que le
+  DHCP ne mettait plus à jour.
+- **Historique et audit** : les libellés qui manquaient sont là (DNS chiffré, adresses privées, DS publié).
+
+### Corrections
+
+- **DNS**
+  - Zone signée ici et déclarée chez le parent : la question DS est posée au parent. Un résolveur qui valide derrière Leazone
+    pouvait refuser toute la zone.
+  - Un enregistrement manuel peut être créé, importé ou ajouté par une mise à jour dynamique sur un nom déjà donné par le DHCP : il
+    passe avant.
+  - Listes de blocage : un commentaire `##` après un domaine ne fait plus ignorer la ligne.
+  - *Paramètres > DNS* par l'API : DoT et DoH ne sont plus coupés quand la demande ne les cite pas.
+- **DHCP**
+  - Avec une IP virtuelle, un renouvellement envoyé directement à l'adresse du nœud reçoit bien sa réponse.
+  - DHCPv6 derrière un relais : la réponse part vers le port 547, comme le veut la norme.
+  - Journal DHCP : un message sans effet n'est plus noté comme réussi, et une attribution rapide DHCPv6 est notée comme une
+    attribution.
+  - Un appareil au bail très long n'est plus retiré de la liste des appareils tant que son bail est actif.
+- **Cluster**
+  - Réappliquer un changement perdu ne fait plus reculer le numéro de série de la zone et ne retire plus sa signature.
+  - Réappliquer une zone supprimée avec ses enregistrements marche. Si l'élément parent n'existe plus, le message le dit.
+  - Un changement de clé fini par l'autre nœud est écrit dans l'audit.
+  - Sur un secondaire en bonne santé, la page Cluster ne montre plus le témoin comme en panne.
+- **Audit** : le remplacement d'un secret ou d'une adresse d'alerte est noté, même si rien d'autre ne change.
+- **Interface**
+  - *Statistiques* : plus de trait rouge « erreurs » quand il n'y en a aucune, et les valeurs de l'axe ne sont plus coupées.
+  - Fiche d'un client : un journal qui ne se charge pas affiche l'erreur, et non « aucune requête ».
+  - Restauration refusée : l'erreur est visible, la fenêtre de confirmation se ferme.
+  - *Utilisateurs* et *Sauvegarde* : les accès ouverts et les destinations se mettent à jour sans recharger la page.
+  - Les noms et commentaires avec des accents ont la longueur annoncée.
+  - En anglais, il ne reste plus d'erreur en français sur la vérification des mises à jour et les statistiques.
+
+## 1.11.0
+
+La clé du cluster se change depuis l'interface. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image
+du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire. Pour changer la clé, le témoin doit lui aussi être en 1.11.0.
+
+### Ce qui change pour vous
+
+- **Clé du cluster** : *Cluster > Clé du cluster > Changer la clé* crée une nouvelle clé et l'envoie à l'autre nœud et au témoin,
+  sans couper le DNS, le DHCP ni le rôle de primaire. L'ancienne clé et l'ancien code d'adhésion ne marchent plus à la fin.
+- Si un nœud ou le témoin est perdu, le changement peut se faire sans lui. Il devra ensuite recevoir la nouvelle clé (README,
+  « Changer la clé du cluster »).
+- Après un changement, la page Cluster rappelle de mettre la nouvelle clé dans le fichier du témoin.
+- **Audit** : le changement de clé, sa fin et son annulation y sont écrits.
+
+## 1.10.0
+
+Version de sécurité et d'améliorations. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- La base passe à la version 21. Un retour à une version plus ancienne révoque les jetons d'API limités à des adresses, à des noms
+  ou à des types.
+- Vérifiez le pare-feu : le port **TCP 7443** ne doit être ouvert qu'entre les nœuds et le témoin.
+- *Paramètres > Général* : si *Reverse proxies de confiance* contient tout un réseau, remplacez-le par l'adresse du proxy (la page
+  vous le signale).
+- Facultatif : activez *Paramètres > DNS > Refuser les adresses privées données par Internet*.
+
+### Ce qui change pour vous
+
+- **Mots de passe** : un mot courant, une suite de touches ou une répétition est refusé. Ceux déjà en place continuent de marcher.
+- **DNS chiffré** : Leazone peut répondre en DoT (port 853) et en DoH (`/dns-query`) aux réseaux autorisés. Désactivé au départ
+  (*Paramètres > DNS*), avec le certificat de l'interface.
+- **DNS** : nouveau réglage, désactivé au départ, qui retire les adresses privées des réponses venues d'Internet, avec des exceptions.
+- **Alertes** : connexion bloquée après trop d'échecs, nouvel administrateur, jeton d'API bientôt expiré, journal d'audit presque plein,
+  autre serveur DHCP sur le réseau.
+- **Jetons d'API** : ils peuvent être limités à des adresses IP et, pour les zones choisies, à certains noms et types
+  d'enregistrements. Créez-les une fois les deux nœuds à jour : une version plus ancienne les refuse.
+- **Accès ouverts** : *Utilisateurs* montre aux administrateurs les jetons et les sessions de tous les comptes, avec un bouton pour les
+  retirer. *Mon compte > Sessions* : bouton *Fermer toutes mes autres sessions*.
+- **Copies de sauvegarde** : une fois par semaine, la dernière copie de chaque destination est relue et essayée. Une alerte part si
+  elle ne peut pas être restaurée.
+- **Journal d'audit** : filtres par date, résultat et nœud.
+- **API** : recherche et pages (`q`, `limit`, `offset`) pour les enregistrements, les baux et les réservations.
+- **DHCP** : une même machine ne prend pas plus de la moitié des adresses d'une étendue sous d'autres adresses MAC (16 sont toujours
+  permises, les réservations ne comptent pas). Un appareil qui change d'adresse garde l'ancienne quelques secondes, le temps de
+  vérifier qu'elle est libre.
+- **Page de connexion** : le numéro de version n'est affiché qu'une fois connecté.
+- **Audit** : enregistrer sans rien changer n'ajoute plus de ligne. Un compte fait au plus 50 000 modifications par jour.
+
+### Sécurité
+
+- **DHCP (IPv4 et IPv6)** : le bail et le nom DNS d'un appareil sont mieux protégés contre les demandes faites en son nom.
+- **Cluster et témoin** : le port 7443 a des limites de connexions, avec des places gardées pour les nœuds connus. Les nœuds ne
+  suivent plus de redirection.
+- **Interface web** : les connexions qui n'envoient rien laissent leur place aux autres, et les grandes listes sont préparées
+  quelques-unes à la fois.
+- **SSO** : une identité refusée le reste, même quand un changement perdu est repris après une bascule.
+- **Listes de blocage** : la partie de l'adresse qui peut contenir une clé n'est montrée qu'aux administrateurs, et n'est plus écrite
+  dans l'audit ni dans les journaux.
+- **Journaux du conteneur** : les messages causés par des demandes DHCP sont limités.
+
+### Corrections
+
+- `X-Forwarded-For` accepte une adresse suivie d'un port, comme l'écrivent certains proxies.
+
+## 1.9.5
+
+Version de corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- **TXT à plusieurs chaînes** (imprimantes AirPrint, DNS-SD) déjà importés : les versions d'avant les avaient collées en une seule.
+  Importez-les de nouveau, ou modifiez-les avec *Plusieurs chaînes séparées*.
+- En HA, évitez de modifier un TXT à plusieurs chaînes sur un nœud encore en 1.9.4 : il les réunirait.
+
+### Ce qui change pour vous
+
+- **IP virtuelle** : `ip addr` l'affiche maintenant avec une durée de vie de quelques secondes, prolongée sans arrêt. C'est normal.
+- **Copies de zones** : un NOTIFY au plus toutes les 5 secondes par zone ; les changements rapprochés sont annoncés ensemble.
+- **API** : une valeur du mauvais type (texte à la place d'un nombre, nombre trop grand) répond 422 avec le nom du champ, au lieu de
+  400. Un NS sur `*` et une adresse AAAA avec un nom d'interface (`fe80::1%eth0`) sont refusés.
+- **DHCP en HA** : une adresse libérée pendant que les nœuds sont coupés l'un de l'autre reste réservée à son appareil jusqu'à ce que
+  l'autre nœud le sache, ou jusqu'à la fin prévue du bail. Gardez les deux nœuds à l'heure (NTP), à moins de 10 secondes d'écart.
+- **Interface** : le formulaire d'un redirecteur DoH montre son port et son nom TLS.
+
+### Corrections
+
+- **DHCP**
+  - En HA, un appareil avec réservation ne perd plus son bail quand les deux nœuds lui répondent (après une coupure de courant, par
+    exemple) : son renouvellement était refusé.
+  - En HA, quand les deux nœuds donnent des durées différentes au même appareil, ils gardent tous les deux la plus longue.
+  - Une adresse libérée pendant une coupure entre les nœuds n'est plus redonnée trop tôt, et un nœud isolé ne refuse plus un bail
+    qu'il ne connaît pas.
+  - Un paquet DHCP sans option de fin est accepté.
+- **Noms DNS des baux**
+  - Deux appareils du même nom : les deux nœuds donnent la même réponse, même après une coupure.
+  - Un appareil revenu sur son ancien VLAN a la même adresse DNS sur les deux nœuds.
+  - Un bail pris pendant que sa zone était supprimée reçoit son nom dès qu'elle revient.
+- **Cluster**
+  - Si Leazone s'arrête brutalement ou se bloque sur le primaire, l'hôte retire l'IP virtuelle tout seul : elle ne reste plus sur deux
+    machines à la fois.
+  - Avec un témoin par ping, un ordre de rebascule reçu en retard, après une coupure, est refusé, et les deux nœuds ne prennent plus le
+    rôle en même temps après deux pannes croisées.
+- **DNS**
+  - Un redirecteur DoH reprend en 6 secondes environ quand sa connexion est coupée sans prévenir, au lieu de 15 minutes.
+  - Un serveur secondaire qui copie beaucoup de zones, ou une zone qui change souvent, se met à jour en quelques secondes.
+  - Un TXT garde ses chaînes séparées partout : interface, API, import, export, mises à jour et copies.
+  - Les délégations imbriquées, les noms sous un DNAME et les zones signées avec une délégation répondent comme BIND.
+  - Zone secondaire : un nom sous `*` ne fait plus répondre « n'existe pas » à la place d'une réponse vide.
+- **Interface**
+  - Leazone demande avant de perdre une saisie non enregistrée, dans tous les formulaires.
+  - Au clavier, fermer une fenêtre ramène au bouton qui l'a ouverte.
+  - Désactiver une interface qui n'est plus sur le serveur n'affiche plus d'erreur.
+  - Enregistrer sans rien changer garde le nom TLS d'un redirecteur DoH, les espaces d'une option DHCP et la liste des relais.
+
+## 1.9.4
+
+Version de corrections. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien.
+
+### Corrections
+
+- **DNS** : en mode récursif, charger beaucoup de zones d'un coup (import, démarrage du cluster) ne ralentit plus les réponses.
+- **Cluster**
+  - Une sauvegarde restaurée pendant une synchronisation ne peut plus envoyer à l'autre nœud des données avec la mauvaise clé.
+  - Avec un témoin par ping, un primaire dont la base de données est bloquée rend son rôle plus tôt, bien avant que l'autre nœud le
+    prenne. Le nœud préféré attend deux battements de plus (2 secondes par défaut) avant de remplacer un nœud qui ne répond plus.
+  - Après une coupure du réseau, un ancien message arrivé en retard ne remplace plus l'état récent de l'autre nœud : un nœud pouvait
+    prendre le rôle trop tôt.
+  - Avec un témoin par ping, un primaire qui a rendu son rôle parce qu'il était trop lent écoute l'autre nœud avant de le reprendre.
+  - Avec un témoin par ping, un nœud coupé du réseau juste après avoir pris le rôle se met bien de côté.
+  - Quand un appareil change de VLAN, les deux nœuds donnent son nom à la même adresse, même si un seul peut vérifier l'ancienne.
+- **Import depuis Technitium** : un redirecteur sur `*.domaine` est importé pour `domaine`, au lieu d'être refusé. Si `domaine` a déjà
+  son propre redirecteur, l'import le dit et garde celui-là.
+
+## 1.9.3
+
+Version technique : Leazone fonctionne exactement comme en 1.9.2. **Depuis la 1.9.2, la mise à jour n'est pas nécessaire.**
+
+### À faire après la mise à jour
+
+- Rien.
+
+### Corrections
+
+- Un test du cluster pouvait échouer par hasard et bloquer la publication d'une version.
+
+## 1.9.2
+
+Version de corrections : les petits défauts connus de la 1.9.1, et ceux trouvés par une deuxième relecture du cluster. La base ne
+change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire.
+- **Aucun des deux nœuds ne devient primaire depuis une coupure de courant** : effacez la mémoire du témoin (README, « Clé du
+  témoin »). Avec cette version, cela n'arrive plus.
+
+### Ce qui change pour vous
+
+- **Cluster**
+  - Un primaire figé (disque ou base de données qui ne répond plus, machine en pause) rend son rôle et l'IP virtuelle.
+  - Le nœud préféré ne reprend son rôle que s'il joint le témoin.
+  - La page *Cluster* dit qu'un témoin en erreur répond, au lieu de le donner injoignable.
+- **DNS**
+  - Zones inverses : les noms avec « / » sont acceptés, pour une partie de réseau /24 (RFC 2317).
+  - Un enregistrement TXT peut être vide.
+- **Interface en anglais** : les messages d'erreur et les états envoyés par le serveur sont traduits.
+
+### Sécurité
+
+- « Passkey seulement » est refusé si aucune passkey d'administrateur ne marche à l'adresse actuelle de l'interface.
+
+### Corrections
+
+- **Cluster**
+  - Après une coupure de courant sur les deux nœuds, l'un d'eux redevient toujours primaire.
+  - Allonger le bail du témoin ne prolonge plus celui déjà accordé.
+  - Une rebascule n'est plus annulée par une décision prise au même moment.
+  - Des modifications faites ensemble arrivent ensemble sur l'autre nœud, quel que soit leur nombre.
+  - Une IP virtuelle que le système a refusé de retirer est retirée au tour suivant.
+- **DNS**
+  - Mode récursif : un serveur ancien, qui refuse EDNS, est interrogé de nouveau sans. Un alias public vers un sous-domaine
+    qu'une zone locale délègue à des serveurs publics a de nouveau une réponse.
+  - Un alias vers un sous-domaine délégué donne aussi les serveurs de ce sous-domaine.
+  - DNSSEC : la question NSEC sur un alias n'est plus refusée. Une nouvelle clé qui ne peut pas signer (cas très rare) n'est plus
+    donnée à une zone.
+  - L'avertissement « redirecteur non utilisé » s'affiche aussi quand vous tapez un réseau comme nom de zone.
+- **Sauvegardes** : une copie hors du serveur datée du futur ne fait plus effacer les vraies.
+- **Journaux** : une entrée d'audit datée du futur ne bloque plus le nettoyage de l'audit.
+- **Connexion** : une demande de passkey expirée ne compte plus comme un échec.
+
 ## 1.9.1
 
 Version de corrections : 45 points trouvés par une relecture de tout le code. La base ne change pas de version.

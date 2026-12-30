@@ -6,6 +6,7 @@ import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { SecondaryZone } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -62,8 +63,9 @@ export function SecondaryZoneDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a background refresh must not reset the form
   }, [open])
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [name, primaries, key] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <form
           className="space-y-4"
@@ -141,7 +143,7 @@ export function SecondaryZoneDialog({
           </p>
           <FormError message={formError(save.error, ["name", "primaries", "tsigKeyId"])} />
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending || !primaries.trim() || (!zone && !name.trim())}>

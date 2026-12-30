@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,6 +183,14 @@ func (h *harness) startWith(tn *testNode, preferred string, mod func(*config.Con
 		Peers: peers, Witness: h.witness, PreferredRole: preferred}
 	ctx, cancel := context.WithCancel(context.Background())
 	tn.cancel = cancel
+	// A node left running would slow down the next tests, and use what they
+	// replace.
+	h.t.Cleanup(func() {
+		if ctx.Err() == nil {
+			cancel()
+			time.Sleep(150 * time.Millisecond)
+		}
+	})
 	rs, err := repl.Open(ctx, tn.db)
 	if err != nil {
 		h.t.Fatal(err)
@@ -257,13 +266,17 @@ func (h *harness) waitSame(a, b *testNode, d time.Duration) {
 	h.t.Fatalf("configs of %s and %s differ", a.name, b.name)
 }
 
+// vlanSeq numbers the VLANs of write: a random number may be taken already.
+// Below the fixed ones of the tests (3900 and more).
+var vlanSeq atomic.Int64
+
 func write(t *testing.T, tn *testNode, id string) {
 	t.Helper()
 	if err := tn.node.Writable(); err != nil {
 		t.Fatalf("%s not writable: %v", tn.name, err)
 	}
 	if _, err := tn.db.Exec(`INSERT INTO vlans(id, vlan_id, name, created_at, updated_at) VALUES (?, ?, ?, 1, 1)`,
-		id, 100+len(id)+int(time.Now().UnixNano()%3000), id); err != nil {
+		id, 100+vlanSeq.Add(1)%3000, id); err != nil {
 		t.Fatal(err)
 	}
 	tn.node.AfterWrite(context.Background())

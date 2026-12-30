@@ -9,6 +9,7 @@ import { CopyButton } from "@/components/copy-button"
 import { Field, LoadError } from "@/components/form-field"
 import { RestartOverlay } from "@/components/restart-wait"
 import { BlockSpinner } from "@/components/spinner"
+import { useDiscardGuard, useUnsavedChanges } from "@/components/unsaved-changes"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -206,16 +207,19 @@ function ClusterForm({
   initial,
   submitLabel,
   onSubmit,
+  onChange,
   onCancel,
 }: {
   setup: ClusterSetup
   initial?: Form
   submitLabel: string
   onSubmit: (req: ClusterSetupRequest) => Promise<void>
+  /** In a dialog: what was typed, for the dialog to ask before it closes. On the page, the form asks itself. */
+  onChange?: (form: Form) => void
   onCancel?: () => void
 }) {
   const addrs = setup.addresses ?? []
-  const [form, setForm] = React.useState<Form>(
+  const [start] = React.useState<Form>(
     () =>
       initial ?? {
         nodeName: setup.hostname || "",
@@ -227,9 +231,17 @@ function ClusterForm({
         preferredRole: "primary",
       },
   )
+  const [form, setForm] = React.useState(start)
+  const [sent, setSent] = React.useState(false)
+  useUnsavedChanges(!onChange && !sent && JSON.stringify(form) !== JSON.stringify(start))
   const [errors, setErrors] = React.useState<Record<string, string>>({})
   const [busy, setBusy] = React.useState(false)
-  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm({ ...form, [k]: v })
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => {
+    const next = { ...form, [k]: v }
+    setForm(next)
+    setSent(false)
+    onChange?.(next)
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -242,6 +254,7 @@ function ClusterForm({
     setBusy(true)
     try {
       await onSubmit(toRequest(form))
+      setSent(true)
     } catch (err) {
       const f = (k: string) => fieldError(err, k) ?? ""
       setErrors({
@@ -414,21 +427,7 @@ export function ClusterSetupCard() {
   const [restarting, setRestarting] = React.useState(false)
   const [loading, setLoading] = React.useState(false)
 
-  if (!info.data) return null
-  const setup = info.data
-  const s = setup.settings
-
-  const showCodes = async () => {
-    setLoading(true)
-    try {
-      setCred(await api.get("/cluster/credentials"))
-    } catch (e) {
-      toastError(e)
-    } finally {
-      setLoading(false)
-    }
-  }
-
+  const s = info.data?.settings
   const initial: Form | undefined = s
     ? {
         nodeName: s.nodeName,
@@ -440,6 +439,30 @@ export function ClusterSetupCard() {
         preferredRole: s.preferredRole,
       }
     : undefined
+  const [edited, setEdited] = React.useState<Form | null>(null)
+  const closeEditing = (o: boolean) => {
+    setEdited(null)
+    setEditing(o)
+  }
+  const requestEditing = useDiscardGuard({
+    open: editing,
+    onOpenChange: closeEditing,
+    dirty: !!edited && JSON.stringify(edited) !== JSON.stringify(initial),
+  })
+
+  if (!info.data) return null
+  const setup = info.data
+
+  const showCodes = async () => {
+    setLoading(true)
+    try {
+      setCred(await api.get("/cluster/credentials"))
+    } catch (e) {
+      toastError(e)
+    } finally {
+      setLoading(false)
+    }
+  }
 
   return (
     <>
@@ -491,7 +514,7 @@ export function ClusterSetupCard() {
         </CardFooter>
       </Card>
 
-      <Dialog open={editing} onOpenChange={setEditing}>
+      <Dialog open={editing} onOpenChange={requestEditing}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("Modifier la haute disponibilité de ce nœud")}</DialogTitle>
@@ -504,10 +527,11 @@ export function ClusterSetupCard() {
               setup={setup}
               initial={initial}
               submitLabel={t("Enregistrer et redémarrer")}
-              onCancel={() => setEditing(false)}
+              onChange={setEdited}
+              onCancel={() => requestEditing(false)}
               onSubmit={async (req) => {
                 await api.put("/cluster/setup", { body: req })
-                setEditing(false)
+                closeEditing(false)
                 setRestarting(true)
               }}
             />

@@ -184,6 +184,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	go watcher.Run(ctx)
 	n.sys.Ifaces = watcher.Interfaces
 	engine := dnssrv.New(log, cfg.DNSPort)
+	engine.TLS, engine.DoTPort = tm.TLSConfig(), cfg.DoTPort
 	var node *cluster.Node
 	// The statistics sampler (another goroutine) reads the node once set.
 	var clusterNode atomic.Pointer[cluster.Node]
@@ -316,6 +317,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	names := &ddns.Updater{DNS: dm.Store, DHCP: dhcpConf, DHCP6: dhcpConf6, Reload: dm, Log: log}
 	names.Active, names.Shares = ddns.EngineHolders(dhcpEngine, dhcpEngine6)
 	names.Follow = ddns.EngineFollow(dhcpEngine)
+	names.Settle = ddns.EngineSettle(dhcpEngine, dhcpEngine6)
 	dhcpEngine.Hooks, dhcpEngine6.Hooks = names, ddns.V6{Updater: names}
 	restorer := &ddns.Restorer{Updater: names, V4: dhcpEngine, V6: dhcpEngine6}
 	dm.OnReload(restorer.Check)
@@ -407,6 +409,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 				n.audit.Record(ctx, audit.Entry{Actor: "cluster", Action: action, Target: target, Details: details})
 				n.notify.ClusterEvent(ctx, action, details) // role changes
 			}}
+		if !n.sys.KeyFixed() {
+			deps.SaveKeys = n.sys.SaveKeys
+		}
 		if p, ok := dhcpEngine.Pinger.(*dhcpsrv.ICMPPinger); ok && p != nil {
 			deps.Pinger = p
 		}
@@ -439,7 +444,11 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	n.backup = &backup.Service{DB: n.db, Repl: n.repl, Box: n.box, Node: cfg.NodeName,
 		WrapDEK: n.wrapDEK, OnRestore: n.history.Barrier}
 	n.offsite = &offsite.Service{DB: n.db, Box: n.box, Log: log, Node: cfg.NodeName, NodeID: nodeID, DataDir: cfg.DataDir,
-		Password: n.sys.BackupPassword, Create: n.backup.Create, Alerts: n.notify}
+		Password: n.sys.BackupPassword, Create: n.backup.Create, Alerts: n.notify,
+		Check: func(ctx context.Context, data []byte, password string) error {
+			_, err := n.backup.Restore(ctx, data, password, true)
+			return err
+		}}
 	if node != nil {
 		n.offsite.Primary = node.IsPrimary
 	}
@@ -496,7 +505,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger) (err error) 
 	go checker.Run(ctx)
 	go v6.Run(ctx, func(c context.Context) (dhcp6.Config, error) { return dhcp6.Load(c, n.db) })
 	go n.notify.Run(ctx, notify.SourcesOf(notify.Watched{DB: n.db, Cluster: node, DNS: dm, DHCP: dhcpEngine,
-		DHCPConf: dhcpConf, TLS: tm, Blocking: bm, Devices: known, Disk: qlog.Paused}))
+		DHCPConf: dhcpConf, TLS: tm, Blocking: bm, Devices: known, Disk: qlog.Paused, Auth: n.auth, Audit: n.audit}))
 	go n.housekeeping(ctx)
 	n.ready.Store(true)
 	log.Info("web interface ready", "listen", cfg.HTTPListen, "publicUrl", cfg.Public())

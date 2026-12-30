@@ -7,6 +7,7 @@ import { clusterSettingsQuery, qk } from "@/api/queries"
 import type { ClusterSettings, ClusterView } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
 import { ReadOnlyNote, WriteGuard } from "@/components/read-only"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -79,6 +80,8 @@ export function SettingsCard({ view, isAdmin }: { view: ClusterView; isAdmin: bo
   const [form, setForm] = React.useState<Form | null>(null)
   const [errors, setErrors] = React.useState<Record<string, string>>({})
   const [dirty, setDirty] = React.useState(false)
+
+  useUnsavedChanges(dirty && !!form && !!settings.data && JSON.stringify(form) !== JSON.stringify(toForm(settings.data)))
 
   // Load the stored values, unless the user is typing.
   React.useEffect(() => {

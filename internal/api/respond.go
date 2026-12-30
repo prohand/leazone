@@ -3,12 +3,15 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/dnsconf"
@@ -161,9 +164,60 @@ func decode(r *http.Request, v any) error {
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return clientError{http.StatusBadRequest, TBadRequest, "JSON invalide : " + err.Error()}
+		return decodeError(err)
 	}
 	return nil
+}
+
+// decodeError says what is wrong in a JSON body without the words of the Go
+// decoder: a value of the wrong type is the error of its field.
+func decodeError(err error) error {
+	var typ *json.UnmarshalTypeError
+	var syntax *json.SyntaxError
+	msg := "JSON invalide"
+	switch {
+	case errors.As(err, &typ) && typ.Field != "":
+		return auth.ErrValidation{typ.Field: wrongType(typ)}
+	case errors.As(err, &typ):
+		msg = "JSON invalide : un objet {…} est attendu"
+	case errors.As(err, &syntax):
+		msg = fmt.Sprintf("JSON invalide : erreur au caractère %d", syntax.Offset)
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		msg = "JSON invalide : corps vide, incomplet ou trop gros (1 Mo maximum)"
+	case errors.As(err, new(*time.ParseError)):
+		msg = "JSON invalide : date attendue (ex. : 2026-01-31T23:59:59Z)"
+	default:
+		// No type for it in encoding/json.
+		if f, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			msg = "JSON invalide : champ inconnu " + f
+		}
+	}
+	return clientError{http.StatusBadRequest, TBadRequest, msg}
+}
+
+func wrongType(e *json.UnmarshalTypeError) string {
+	if e.Type == nil {
+		return "valeur invalide"
+	}
+	switch e.Type.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if n, ok := strings.CutPrefix(e.Value, "number "); ok && !strings.ContainsAny(n, ".eE") {
+			return "nombre trop grand ou trop petit"
+		}
+		return "nombre entier attendu"
+	case reflect.Float32, reflect.Float64:
+		return "nombre attendu"
+	case reflect.Bool:
+		return "true ou false attendu"
+	case reflect.String:
+		return "texte attendu"
+	case reflect.Slice, reflect.Array:
+		return "liste attendue"
+	case reflect.Struct, reflect.Map:
+		return "objet {…} attendu"
+	}
+	return "valeur invalide"
 }
 
 // rawBody reads the body as bytes (WebAuthn responses are parsed by the library).

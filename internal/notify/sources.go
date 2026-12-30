@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prohand/leazone/internal/audit"
+	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/blocking"
 	"github.com/prohand/leazone/internal/cluster"
 	"github.com/prohand/leazone/internal/cluster/proto"
@@ -34,12 +36,21 @@ type Watched struct {
 	Devices *devices.Store
 	// Disk tells whether the disk of the data is nearly full, and the space
 	// left on it.
-	Disk func() (low bool, free int64)
+	Disk  func() (low bool, free int64)
+	Auth  *auth.Service
+	Audit *audit.Log
 }
 
 // SourcesOf builds the sources of the monitor from the components.
 func SourcesOf(w Watched) Sources {
 	src := Sources{Disk: w.Disk}
+	if w.Auth != nil {
+		src.Locked, src.Admins = w.Auth.LockedLogins, w.Auth.AdminNames
+		src.Tokens = func(ctx context.Context) ([]auth.ExpiringToken, error) { return w.Auth.ExpiringTokens(ctx, TokenWarn) }
+	}
+	if w.Audit != nil {
+		src.AuditSize = w.Audit.Size
+	}
 	if w.Cluster != nil {
 		src.Cluster = func() ClusterState {
 			h := w.Cluster.Health()
@@ -85,6 +96,35 @@ func SourcesOf(w Watched) Sources {
 				u := usage[sc.ID]
 				out = append(out, ScopeState{ID: sc.ID, Name: sc.Name, Network: sc.Network, Size: u.Size, Used: u.Used,
 					Threshold: sc.AlertThreshold})
+			}
+			return out, nil
+		}
+	}
+	if w.DHCP != nil && w.DHCPConf != nil {
+		src.OtherDHCP = func(ctx context.Context) ([]OtherDHCPState, error) {
+			scopes, err := w.DHCPConf.Scopes(ctx)
+			if err != nil {
+				return nil, err
+			}
+			synced := true
+			if w.Cluster != nil {
+				for _, p := range w.Cluster.Health().Peers {
+					synced = synced && p.Online
+				}
+			}
+			seen := map[string]dhcpsrv.OtherServer{}
+			for _, o := range w.DHCP.OtherServers(synced) {
+				seen[o.ScopeID] = o
+			}
+			var out []OtherDHCPState
+			for _, sc := range scopes {
+				st := OtherDHCPState{ScopeID: sc.ID, Scope: sc.Name}
+				if o, ok := seen[sc.ID]; ok {
+					st.Server, st.MAC, st.Given = o.Server.String(), o.MAC, o.Given.String()
+				}
+				if sc.Enabled {
+					out = append(out, st)
+				}
 			}
 			return out, nil
 		}

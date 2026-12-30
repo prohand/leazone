@@ -23,6 +23,7 @@ import { formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { roleLabel } from "@/lib/permissions"
 import { useSyncedForm } from "@/lib/synced-form"
+import { serverText } from "@/lib/server-text"
 
 const roles: Role[] = ["admin", "operator", "readonly"]
 
@@ -538,13 +539,13 @@ function TestResult({ result }: { result: { ok: boolean; error?: string; warning
       ) : (
         <p className="flex items-start gap-2 text-destructive">
           <XCircle className="mt-0.5 size-4 shrink-0" />
-          <span className="min-w-0 break-words first-letter:uppercase">{result.error}</span>
+          <span className="min-w-0 break-words first-letter:uppercase">{serverText(result.error)}</span>
         </p>
       )}
       {result.warnings.map((w) => (
         <p key={w} className="flex items-start gap-2 text-warning">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-          {w}
+          {serverText(w)}
         </p>
       ))}
     </div>

@@ -212,6 +212,11 @@ func (s *Server) listBlockLists(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if !managesConfig(r) {
+		for _, l := range ls {
+			l.URL = blocking.PublicURL(l.URL)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": ls})
 }
 
@@ -226,7 +231,7 @@ func (s *Server) createBlockList(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.record(r, "blocking.list.create", l.Name, audit.Success, map[string]any{"url": l.URL})
+	s.record(r, "blocking.list.create", l.Name, audit.Success, map[string]any{"url": blocking.PublicURL(l.URL)})
 	// Download it now (bounded), so the answer shows the entry count.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	defer cancel()
@@ -251,7 +256,7 @@ func (s *Server) updateBlockList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reloadBlocking(r)
-	s.record(r, "blocking.list.update", l.Name, audit.Success, map[string]any{"url": l.URL, "enabled": l.Enabled})
+	s.record(r, "blocking.list.update", l.Name, audit.Success, map[string]any{"url": blocking.PublicURL(l.URL), "enabled": l.Enabled})
 	writeJSON(w, http.StatusOK, l)
 }
 
@@ -535,6 +540,6 @@ func (s *Server) exportDNSSEC(w http.ResponseWriter, r *http.Request) {
 	}
 	s.record(r, "dnssec.export", z.Name, audit.Success, nil)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+strings.TrimSuffix(z.Name, ".")+`.keys.txt"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+fileName(strings.TrimSuffix(z.Name, "."))+`.keys.txt"`)
 	_, _ = w.Write([]byte(text))
 }

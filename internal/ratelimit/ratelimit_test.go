@@ -33,4 +33,8 @@ func TestLimiter(t *testing.T) {
 	if !l.Allow("d") || l.Len() != 1 {
 		t.Fatalf("purge: len %d", l.Len())
 	}
+	// Several tokens at once: all of them or none.
+	if !l.AllowN("e", 3) || l.AllowN("e", 2) || !l.AllowN("e", 1) {
+		t.Fatal("several tokens")
+	}
 }

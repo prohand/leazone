@@ -252,5 +252,7 @@ func TestForeignCertificateDoesNotBlockFailover(t *testing.T) {
 	h.startWith(n1, "primary", func(cfg *config.Config, _ *Deps) {
 		cfg.Peers = []string{"https://" + peerAddr}
 	})
-	h.waitRole(n1, proto.RolePrimary, 5*time.Second)
+	// About 2 s; the margin covers a loaded CI runner, where the calls to the
+	// witness (200 ms here) time out for a while.
+	h.waitRole(n1, proto.RolePrimary, 15*time.Second)
 }

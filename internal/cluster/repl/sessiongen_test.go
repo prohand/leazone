@@ -30,7 +30,7 @@ func follow(t *testing.T, a, b *Store) {
 	t.Helper()
 	ctx := context.Background()
 	_, seq, _ := b.Position(ctx)
-	ch, err := a.ChangesAfter(ctx, seq, 1000)
+	ch, err := a.ChangesAfter(ctx, seq)
 	if err == nil {
 		err = b.Apply(ctx, ch)
 	}
@@ -46,7 +46,7 @@ func follow(t *testing.T, a, b *Store) {
 // go on.
 func TestResetEndsSessionsOfACutNodeWhateverTheClocks(t *testing.T) {
 	ctx := context.Background()
-	const pw, newPW = "bob password 123", "another password 456"
+	const pw, newPW = "bob quiet river 47", "another password 456"
 	readonly, off, on := auth.RoleReadonly, true, false
 	resets := map[string]func(s *auth.Service, u *auth.User, keep string) error{
 		"password": func(s *auth.Service, u *auth.User, keep string) error { return s.SetPassword(ctx, u.ID, newPW, keep) },

@@ -87,7 +87,8 @@ function Addresses({ device: { ips, active } }: { device: Device }) {
 
 function StateBadge({ active }: { active: boolean }) {
   return active ? (
-    <Badge variant="outline" className="border-success/40 text-success">
+    <Badge variant="outline" className="border-transparent bg-success/10 text-success">
+      <span className="size-1.5 shrink-0 rounded-full bg-current" aria-hidden />
       {t("actif")}
     </Badge>
   ) : (
@@ -353,7 +354,8 @@ export default function DevicesPage() {
           searchPlaceholder={t("Nom, IP, MAC, fabricant, étiquette…")}
           initialSorting={[{ id: "lastSeen", desc: true }]}
           empty={items.length === 0 ? t("Aucun appareil vu pour le moment.") : t("Aucun appareil pour ces filtres.")}
-          toolbar={
+          activeFilters={[state, vlan, tag].filter(Boolean).length}
+          filters={
             <>
               <Select value={state || "all"} onValueChange={(v) => setParam("state", v === "all" ? undefined : v)}>
                 <SelectTrigger className="w-40" aria-label={t("Filtrer par état")}>

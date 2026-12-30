@@ -15,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { usePermissions } from "@/hooks/use-cluster"
 import { interfaceTypeLabel } from "@/lib/dns"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 
 /** IPv4 first, then IPv6; keep the server order inside a family. */
 function sortedAddresses(i: NetInterface) {
@@ -32,7 +33,7 @@ function Listener({ l }: { l: DnsListener }) {
         <span className="whitespace-nowrap text-muted-foreground uppercase">{l.protocol}</span>
         {ok && <span className="whitespace-nowrap text-success">{t("écoute")}</span>}
       </div>
-      {!ok && <p className="max-w-64 pl-4 whitespace-normal text-destructive">{l.error || t("erreur")}</p>}
+      {!ok && <p className="max-w-64 pl-4 whitespace-normal text-destructive">{serverText(l.error) || t("erreur")}</p>}
     </div>
   )
 }
@@ -91,7 +92,7 @@ export default function InterfacesPage() {
         })
       } else if (failed.length > 0) {
         toast.warning(t("DNS activé sur {name}, avec des erreurs", { name: v.name }), {
-          description: failed.map((l) => t("{a} : {e}", { a: `${l.address} ${l.protocol?.toUpperCase()}`, e: l.error || t("erreur") })).join("\n"),
+          description: failed.map((l) => t("{a} : {e}", { a: `${l.address} ${l.protocol?.toUpperCase()}`, e: serverText(l.error) || t("erreur") })).join("\n"),
         })
       } else {
         toast.success(t("DNS activé sur {name}.", { name: v.name }))

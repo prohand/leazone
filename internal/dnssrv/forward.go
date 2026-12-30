@@ -2,6 +2,7 @@ package dnssrv
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -29,6 +31,12 @@ const (
 	udpResend    = time.Second // without answer, a UDP query is sent once more
 	totalTimeout = 5 * time.Second
 	ednsSize     = 1232
+
+	// A DoH connection silent for dohPingAfter is checked, and closed without
+	// answer after dohPingWait: longer than a query waits, so that a slow link
+	// is not taken for a dead one.
+	dohPingAfter = 3 * time.Second
+	dohPingWait  = 3 * time.Second
 )
 
 // upstream is a live forwarder. Its configuration never changes once
@@ -51,6 +59,8 @@ type link struct {
 	lastErr     string
 	lastLatency time.Duration
 	lastCheck   time.Time
+	speed       time.Duration // average of measure (0 = not known)
+	lastMeasure time.Time
 
 	letters letterCase
 }
@@ -61,6 +71,7 @@ type Health struct {
 	Healthy       bool       `json:"healthy"`
 	LastError     string     `json:"lastError"`
 	LastLatencyMs float64    `json:"lastLatencyMs"`
+	SpeedMs       float64    `json:"speedMs"` // what the forwarders are sorted by in mode "fastest" (0 = not known)
 	LastCheckAt   *time.Time `json:"lastCheckAt"`
 }
 
@@ -70,6 +81,11 @@ func newUpstream(f dnsconf.Forwarder, roots *x509.CertPool) *upstream {
 		name := f.TLSServerName
 		if name == "" {
 			name = f.Address
+		}
+		// The interface of a link-local address (fe80::1%eth0) says how to reach
+		// the server: no certificate has it.
+		if ip, err := netip.ParseAddr(name); err == nil {
+			name = ip.WithZone("").String()
 		}
 		u.tlsConf = &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12, RootCAs: roots,
 			InsecureSkipVerify: !f.TLSVerify} //nolint:gosec // only when the admin disables verification explicitly
@@ -91,6 +107,11 @@ func newUpstream(f dnsconf.Forwarder, roots *x509.CertPool) *upstream {
 			MaxIdleConns:        8,
 			IdleConnTimeout:     90 * time.Second,
 			TLSHandshakeTimeout: tryTimeout,
+			// Without it, a connection that goes silent (a router that forgot
+			// it, a new WAN address) keeps every query for a quarter of an
+			// hour: a query given up does not close it, unlike in HTTP/1.1. A
+			// slow server still answers a ping.
+			HTTP2: &http.HTTP2Config{SendPingTimeout: dohPingAfter, PingTimeout: dohPingWait},
 		}
 		u.doh = &http.Client{Transport: tr, Timeout: tryTimeout + time.Second}
 	}
@@ -152,6 +173,7 @@ func (u *link) record(err error, latency time.Duration) {
 const (
 	probeDownEvery = 30 * time.Second // upstream in failure: retry soon
 	probeIdleEvery = 5 * time.Minute  // healthy but no recent traffic
+	measureEvery   = 30 * time.Second // forwarders sorted by their speed
 )
 
 // needsProbe reports whether the health of this upstream is stale.
@@ -166,6 +188,13 @@ func (u *link) needsProbe(now time.Time) bool {
 		return age >= probeDownEvery
 	}
 	return age >= probeIdleEvery
+}
+
+// needsMeasure is needsProbe for an upstream sorted by its speed.
+func (u *link) needsMeasure(now time.Time) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return now.Sub(u.lastMeasure) >= measureEvery-time.Second // the ticks of the caller are not exact
 }
 
 // probeQuery is the query used by tests and probes: ". NS", always answered.
@@ -200,7 +229,7 @@ func (u *upstream) health() Health {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	h := Health{ID: u.cfg.ID, Healthy: u.failures == 0, LastError: u.lastErr,
-		LastLatencyMs: float64(u.lastLatency.Microseconds()) / 1000}
+		LastLatencyMs: float64(u.lastLatency.Microseconds()) / 1000, SpeedMs: float64(u.speed.Microseconds()) / 1000}
 	if !u.lastCheck.IsZero() {
 		t := u.lastCheck
 		h.LastCheckAt = &t
@@ -375,7 +404,8 @@ func (u *upstream) exchangeDoH(ctx context.Context, q *dns.Msg) (*dns.Msg, error
 // just as the query goes out on it (idle timeout, request limit, restart),
 // and Go does not replay a POST by itself: a query lost on a reused
 // connection is sent once more, on a new connection. A failure on a new
-// connection is the server's: it is not retried.
+// connection is the server's: it is not retried. The other connections open are
+// as old: they are closed, not tried, also when there was no answer in time.
 func (u *upstream) postDoH(ctx context.Context, wire []byte) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.cfg.DoHURL, bytes.NewReader(wire))
@@ -389,6 +419,9 @@ func (u *upstream) postDoH(ctx context.Context, wire []byte) (*http.Response, er
 			GotConn: func(i httptrace.GotConnInfo) { reused.Store(i.Reused) },
 		}))
 		resp, err := u.doh.Do(req)
+		if err != nil && reused.Load() && !errors.Is(ctx.Err(), context.Canceled) {
+			u.doh.CloseIdleConnections() // those in use stay
+		}
 		if err == nil || attempt > 0 || !reused.Load() || ctx.Err() != nil {
 			return resp, err
 		}
@@ -430,10 +463,11 @@ type forwarders struct {
 	global      []*upstream
 	conditional map[string][]*upstream // domain FQDN -> ordered upstreams
 	all         map[string]*upstream   // by id
+	fastest     bool                   // the global ones are tried from the fastest to the slowest
 }
 
-func buildForwarders(list []*dnsconf.Forwarder, old *forwarders, roots *x509.CertPool) *forwarders {
-	f := &forwarders{conditional: map[string][]*upstream{}, all: map[string]*upstream{}}
+func buildForwarders(list []*dnsconf.Forwarder, old *forwarders, roots *x509.CertPool, fastest bool) *forwarders {
+	f := &forwarders{conditional: map[string][]*upstream{}, all: map[string]*upstream{}, fastest: fastest}
 	for _, c := range list {
 		var u *upstream
 		// Keep the live state (pool, health) of an unchanged forwarder; the
@@ -504,7 +538,66 @@ func (f *forwarders) pick(qname string) []*upstream {
 	if g := f.pickConditional(qname); len(g) > 0 {
 		return g
 	}
+	if f.fastest {
+		return bySpeed(f.global)
+	}
 	return f.global
+}
+
+// bySpeed sorts upstreams from the fastest to the slowest. Those not measured
+// yet come last, in their order.
+func bySpeed(ups []*upstream) []*upstream {
+	type timed struct {
+		u     *upstream
+		speed time.Duration
+	}
+	list := make([]timed, len(ups))
+	for i, u := range ups {
+		u.mu.Lock()
+		list[i] = timed{u, u.speed}
+		u.mu.Unlock()
+		if list[i].speed == 0 {
+			list[i].speed = time.Hour
+		}
+	}
+	slices.SortStableFunc(list, func(a, b timed) int { return cmp.Compare(a.speed, b.speed) })
+	out := make([]*upstream, len(ups))
+	for i, l := range list {
+		out[i] = l.u
+	}
+	return out
+}
+
+// measure updates the health and the speed of the upstream. The speed never
+// comes from the queries of the clients: they depend on the names asked, and
+// only go to the first upstream. The same question to all of them, twice, the
+// first one opening the connection if needed, compares like with like.
+func (u *upstream) measure(ctx context.Context) {
+	u.mu.Lock()
+	u.lastMeasure = time.Now()
+	u.mu.Unlock()
+	for i := range 2 {
+		start := time.Now()
+		r, err := u.exchange(ctx, probeQuery())
+		took := time.Since(start)
+		if ctx.Err() != nil {
+			return
+		}
+		err = probeErr(r, err)
+		u.record(err, took)
+		if err != nil {
+			return
+		}
+		if i == 1 {
+			u.mu.Lock()
+			if u.speed == 0 {
+				u.speed = took
+			} else { // smoothed: one slow answer does not change the order
+				u.speed = (3*u.speed + took) / 4
+			}
+			u.mu.Unlock()
+		}
+	}
 }
 
 // pickConditional returns the most specific conditional group for qname.

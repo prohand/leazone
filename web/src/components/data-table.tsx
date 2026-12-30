@@ -25,6 +25,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table"
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, CircleAlert, RefreshCw, Rows3, Rows4, Search } from "lucide-react"
+import { Filters } from "@/components/filters"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -174,6 +175,8 @@ export function DataTable<T extends object>({
   retrying,
   searchPlaceholder = t("Rechercher…"),
   toolbar,
+  filters,
+  activeFilters = 0,
   empty = t("Aucun élément."),
   emptyFiltered = t("Aucun résultat."),
   initialSorting = [],
@@ -201,6 +204,9 @@ export function DataTable<T extends object>({
   retrying?: boolean
   searchPlaceholder?: string
   toolbar?: React.ReactNode
+  /** Filters when there are several: behind one button on a phone, with the number of those set. */
+  filters?: React.ReactNode
+  activeFilters?: number
   empty?: React.ReactNode
   /** Shown instead of `empty` when the search finds nothing. */
   emptyFiltered?: React.ReactNode
@@ -297,8 +303,8 @@ export function DataTable<T extends object>({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative sm:max-w-xs sm:flex-1">
+      <div className={cn("flex gap-2 sm:flex-row sm:items-center", filters ? "flex-wrap items-center sm:flex-nowrap" : "flex-col")}>
+        <div className={cn("relative sm:max-w-xs sm:flex-1", filters && "min-w-0 flex-1")}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={globalFilter}
@@ -311,7 +317,8 @@ export function DataTable<T extends object>({
             data-table-search=""
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+        <div className={cn("flex flex-wrap items-center gap-2 sm:ml-auto", filters && "max-sm:contents")}>
+          {filters && <Filters active={activeFilters}>{filters}</Filters>}
           {toolbar}
           <Button
             variant="ghost"

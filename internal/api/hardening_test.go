@@ -375,6 +375,51 @@ func TestPasskeyOnlyNeedsAWorkingPasskey(t *testing.T) {
 	}
 }
 
+// The only passkey of the admin was registered under the previous name of the
+// server. "Passkeys only" is accepted under the new name, where it cannot work.
+func TestPasskeyOnlyAfterRename(t *testing.T) {
+	h := newHarness(t, nil)
+	first, secret, _ := adminWithSecret(t, h)
+	addPasskey(t, first, newSoftAuthenticator(t, "https://"+testHost, testHost))
+	const now = "https://nouveau.test"
+	c := h.client()
+	at := func(method, path string, body any) (int, string) {
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, now+path, strings.NewReader(string(b)))
+		req.Header.Set("Origin", now)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", c.csrf)
+		resp, err := c.hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		var st stateResp
+		if json.Unmarshal(out, &st) == nil && st.CSRFToken != "" {
+			c.csrf = st.CSRFToken
+		}
+		return resp.StatusCode, string(out)
+	}
+	if s, out := at("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": adminPass}); s != 200 {
+		t.Fatalf("login: %d %s", s, out)
+	}
+	h.clock = 31 * time.Second
+	if s, out := at("POST", "/api/v1/auth/mfa/totp", map[string]string{"code": totpCode(t, secret, time.Now().Add(h.clock))}); s != 200 {
+		t.Fatalf("totp: %d %s", s, out)
+	}
+	sec := h.auth.Security()
+	sec.MFAMethods = "passkey"
+	s, out := at("PUT", "/api/v1/settings/security", sec)
+	if s != 422 || !strings.Contains(out, "nouveau.test") {
+		t.Fatalf("passkeys only accepted: %d %s", s, out)
+	}
+	// Under the first name, it works.
+	if s := first.do("PUT", "/api/v1/settings/security", sec, nil); s != 200 {
+		t.Fatalf("under the name of the passkey: %d", s)
+	}
+}
+
 // Trusted proxies that would close the interface to the admin are refused.
 func TestTrustedProxiesKeepTheAdminIn(t *testing.T) {
 	h := newHarness(t, nil)

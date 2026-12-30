@@ -37,12 +37,15 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { WriteGuard } from "@/components/read-only"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { useWritable } from "@/hooks/use-cluster"
 import { useCurrentUser } from "@/hooks/use-session"
 import { fieldError, formError } from "@/lib/errors"
 import { formatDateTime, formatRelative } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { roleLabel } from "@/lib/permissions"
+
+import { OpenAccess } from "./users-access"
 
 const roles: Role[] = ["admin", "operator", "readonly"]
 
@@ -61,7 +64,11 @@ export default function UsersPage() {
   const [pending, setPending] = React.useState<Pending>(null)
   const [secret, setSecret] = React.useState<{ title: string; value: string } | null>(null)
 
-  const refresh = () => void qc.invalidateQueries({ queryKey: qk.users })
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: qk.users })
+    // Tokens and sessions of every account, on the same page: a change of role or a deletion removes some.
+    void qc.invalidateQueries({ queryKey: qk.access })
+  }
 
   const update = useMutation({
     mutationFn: (v: { id: string; role?: Role; disabled?: boolean }) =>
@@ -341,6 +348,7 @@ export default function UsersPage() {
           </Select>
         }
       />
+      <OpenAccess />
       <CreateUserDialog
         open={creating}
         onOpenChange={setCreating}
@@ -409,8 +417,9 @@ function CreateUserDialog({
   const usernameError = localError.username ?? fieldError(create.error, "username")
   const passwordError = localError.password ?? fieldError(create.error, "password")
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [username, role, password] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
@@ -464,7 +473,7 @@ function CreateUserDialog({
             <p className="text-sm text-destructive">{formError(create.error, ["username", "password"])}</p>
           )}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={create.isPending || !username.trim()}>

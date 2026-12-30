@@ -4,6 +4,7 @@ import { Info, Loader2, Lock, Search } from "lucide-react"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { AuditEntry } from "@/api/types"
+import { Filters } from "@/components/filters"
 import { EmptyState } from "@/components/empty-state"
 import { TableError } from "@/components/data-table"
 import { Badge } from "@/components/ui/badge"
@@ -13,11 +14,17 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useClusterView } from "@/hooks/use-cluster"
 import { useDebounced } from "@/hooks/use-debounced"
 import { useCurrentUser } from "@/hooks/use-session"
 import { formatDateTime } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
 import { can } from "@/lib/permissions"
+import { serverName, serverText } from "@/lib/server-text"
+
+/** Details holding a message of the server; the others are data, shown as they are. */
+const messageKeys = new Set(["error", "reason", "detail", "warning"])
+const translated = (key: string, v: unknown) => (typeof v === "string" && messageKeys.has(key) ? serverText(v) : v)
 
 /* Action prefixes written by the server (grep of the audit calls in internal/). */
 const actionFilters = [
@@ -61,6 +68,7 @@ export const actionLabel: Record<string, string> = {
   "auth.stepup.failure": "Échec de confirmation d'identité",
   "auth.recovery_code.used": "Code de secours utilisé",
   "session.revoke": "Session révoquée",
+  "session.revoke_others": t("Autres sessions fermées"),
   "user.create": "Utilisateur créé",
   "user.update": "Utilisateur modifié",
   "user.delete": "Utilisateur supprimé",
@@ -78,6 +86,7 @@ export const actionLabel: Record<string, string> = {
   "sso.allow": "Identité autorisée à demander un compte",
   "token.create": "Jeton d'API créé",
   "token.revoke": "Jeton d'API révoqué",
+  "token.refused": t("Jeton d'API refusé (adresse non autorisée)"),
   "settings.update": "Paramètres modifiés",
   "tls.import": "Certificat importé",
   "tls.acme.settings": "Réglages Let's Encrypt modifiés",
@@ -119,6 +128,7 @@ export const actionLabel: Record<string, string> = {
   "dnssec.disable": "DNSSEC désactivé",
   "dnssec.rollover": "Clés DNSSEC renouvelées",
   "dnssec.export": "Clés DNSSEC exportées",
+  "dnssec.ds-published": "DS déclaré publié",
   "dhcp.scope.create": "Étendue créée",
   "dhcp.scope.update": "Étendue modifiée",
   "dhcp.scope.delete": "Étendue supprimée",
@@ -184,21 +194,52 @@ export const actionLabel: Record<string, string> = {
   "cluster.leave": "Cluster quitté",
   "cluster.setup.update": "Configuration du cluster modifiée",
   "cluster.credentials.show": "Code d'adhésion affiché",
+  "cluster.key.change": t("Changement de la clé du cluster demandé"),
+  "cluster.key.change_without": t("Changement de la clé du cluster demandé sans un des membres"),
+  "cluster.key.changed": t("Clé du cluster changée"),
+  "cluster.key.cancel": t("Changement de la clé du cluster annulé"),
+  "cluster.key.dropped": t("Nouvelle clé du cluster abandonnée"),
 }
 
 export function AuditTab() {
   const user = useCurrentUser()
   const [q, setQ] = React.useState("")
   const [action, setAction] = React.useState("all")
+  const [result, setResult] = React.useState("all")
+  const [node, setNode] = React.useState("all")
+  const [from, setFrom] = React.useState("")
+  const [to, setTo] = React.useState("")
+  const cluster = useClusterView().data
+  const nodes = cluster?.enabled ? (cluster.nodes ?? []).filter((n) => n.id) : []
   const search = useDebounced(q.trim(), 300)
   const prefix = action === "all" ? "" : action
   const isAdmin = can(user?.role, "admin")
 
+  // Whole days, local time.
+  const start = from ? new Date(`${from}T00:00:00`) : null
+  const end = to ? new Date(`${to}T00:00:00`) : null
+  end?.setDate(end.getDate() + 1)
+  const filters = {
+    result: result === "all" ? "" : result,
+    node: node === "all" ? "" : node,
+    from: start?.toISOString() ?? "",
+    to: end?.toISOString() ?? "",
+  }
+
   const audit = useInfiniteQuery({
-    queryKey: qk.audit(search, prefix),
+    queryKey: qk.audit({ q: search, action: prefix, ...filters }),
     queryFn: ({ pageParam, signal }) =>
       api.get("/audit", {
-        query: { limit: 50, cursor: pageParam || undefined, q: search || undefined, action: prefix || undefined },
+        query: {
+          limit: 50,
+          cursor: pageParam || undefined,
+          q: search || undefined,
+          action: prefix || undefined,
+          result: (filters.result || undefined) as "success" | "failure" | undefined,
+          node: filters.node || undefined,
+          from: filters.from || undefined,
+          to: filters.to || undefined,
+        },
         signal,
       }),
     initialPageParam: "",
@@ -214,8 +255,8 @@ export function AuditTab() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative sm:max-w-xs sm:flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={q}
@@ -226,18 +267,51 @@ export function AuditTab() {
             data-table-search=""
           />
         </div>
-        <Select value={action} onValueChange={setAction}>
-          <SelectTrigger className="w-full sm:w-auto sm:min-w-56" aria-label={t("Filtrer par action")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="max-h-80">
-            {actionFilters.map((f) => (
-              <SelectItem key={f.value} value={f.value}>
-                {f.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Filters active={[action !== "all", result !== "all", node !== "all", from, to].filter(Boolean).length}>
+          <Select value={action} onValueChange={setAction}>
+            <SelectTrigger className="w-full sm:w-auto sm:min-w-56" aria-label={t("Filtrer par action")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="max-h-80">
+              {actionFilters.map((f) => (
+                <SelectItem key={f.value} value={f.value}>
+                  {f.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={result} onValueChange={setResult}>
+            <SelectTrigger className="w-full sm:w-auto" aria-label={t("Filtrer par résultat")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("Tous les résultats")}</SelectItem>
+              <SelectItem value="success">{t("Succès")}</SelectItem>
+              <SelectItem value="failure">{t("Échec")}</SelectItem>
+            </SelectContent>
+          </Select>
+          {nodes.length > 1 && (
+            <Select value={node} onValueChange={setNode}>
+              <SelectTrigger className="w-full sm:w-auto" aria-label={t("Filtrer par nœud")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("Tous les nœuds")}</SelectItem>
+                {nodes.map((n) => (
+                  <SelectItem key={n.id} value={n.id ?? ""}>
+                    {n.name || n.id}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <div className="col-span-2 grid grid-cols-[auto_1fr] items-center gap-2 text-sm text-muted-foreground sm:flex">
+            <label htmlFor="audit-from">{t("Du")}</label>
+            <Input id="audit-from" type="date" className="sm:w-auto" max={to || undefined} value={from} onChange={(e) => setFrom(e.target.value)} />
+            <label htmlFor="audit-to">{t("au")}</label>
+            <Input id="audit-to" type="date" className="sm:w-auto" min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />
+          </div>
+        </Filters>
       </div>
 
       <div className="rounded-lg border">
@@ -310,7 +384,7 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
   return (
     <TableRow>
       <TableCell label={t("Date")} className="whitespace-nowrap">{formatDateTime(e.ts)}</TableCell>
-      <TableCell label={t("Acteur")} className="font-medium">{e.actor || "—"}</TableCell>
+      <TableCell label={t("Acteur")} className="font-medium">{serverName(e.actor) || "—"}</TableCell>
       <TableCell label={t("Action")}>
         {e.action && actionLabel[e.action] ? (
           <div className="min-w-0">
@@ -342,7 +416,7 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
             </PopoverTrigger>
             <PopoverContent align="end" className="w-80">
               <pre className="max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">
-                {JSON.stringify(e.details, null, 2)}
+                {JSON.stringify(e.details, translated, 2)}
               </pre>
             </PopoverContent>
           </Popover>

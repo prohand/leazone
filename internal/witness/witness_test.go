@@ -182,6 +182,14 @@ func TestStateOfTheClusterOfTheKey(t *testing.T) {
 	fresh := proto.LeaseRequest{NodeID: "new", Name: "new", LastEpoch: u64(1), Seq: 10, LeaseMs: 6000}
 	renew := proto.LeaseRequest{NodeID: "a", Name: "node1", Epoch: 5, LastEpoch: u64(5), Seq: 500, LeaseMs: 6000}
 
+	// Nothing tells that the older file is about another cluster: refused, with
+	// what to do.
+	w := start(other)
+	w.expires = time.Now()
+	if r := w.Acquire(fresh); r.Granted || !strings.Contains(r.Reason, "effacez sa mémoire") {
+		t.Fatalf("older state, other cluster: %+v", r)
+	}
+
 	// The older file is adopted at the first renewal, whatever the key form.
 	if r := start(plain).Renew(renew); !r.Granted {
 		t.Fatalf("state of an older version lost: %+v", r)
@@ -191,6 +199,11 @@ func TestStateOfTheClusterOfTheKey(t *testing.T) {
 	}
 	if st := start(install).State(); st.Epoch != 5 || st.Committed != 500 {
 		t.Fatalf("state lost with the new form of the key: %+v", st)
+	}
+	w = start(install)
+	w.expires = time.Now()
+	if r := w.Acquire(fresh); r.Granted || strings.Contains(r.Reason, "effacez sa mémoire") {
+		t.Fatalf("node of this cluster that is behind: %+v", r)
 	}
 	// A wrong key for a while changes nothing: no node reaches the witness.
 	if st := start(other).State(); st.Epoch != 0 {

@@ -30,13 +30,17 @@ function detect(): Lang {
  * modules load: they must be there before (top-level await). Without them
  * (download failed), the interface starts in French.
  */
-const en: Record<string, string> | undefined =
+const locale =
   detect() === "en"
     ? await import("@/locales/en").then(
-        (m) => m.en,
+        (m) => m,
         () => undefined,
       )
     : undefined
+const en: Record<string, string> | undefined = locale?.en
+
+/** English texts of the server (lib/server-text); undefined in French. */
+export const serverTexts = locale && { messages: locale.server, names: locale.serverNames }
 
 /** Language of this page load. */
 export const lang: Lang = en ? "en" : "fr"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Lease } from "@/api/types"
-import { checkOptionValue, countLabel, formatPercent, intToIp, ipToInt, leaseMatches, normalizeClientId, normalizeMac, ownDdnsDomain, parseNet4, suggestRange, withFreeIp } from "./dhcp"
+import { checkOptionValue, countLabel, formatPercent, intToIp, ipToInt, leaseLeft, leaseMatches, normalizeClientId, normalizeMac, ownDdnsDomain, parseNet4, suggestRange, withFreeIp } from "./dhcp"
 import { formatLatency } from "./dns"
 
 describe("DHCP", () => {
@@ -67,6 +67,22 @@ describe("textes et recherche DHCP", () => {
     // The node column only exists in a cluster.
     expect(leaseMatches(l, "n2", false)).toBe(false)
     expect(leaseMatches(l, "n2", true)).toBe(true)
+  })
+})
+
+describe("temps restant d'un bail", () => {
+  const start = "2026-01-01T00:00:00Z"
+  const end = "2026-01-02T00:00:00Z"
+  it("de 100 % à 0 %", () => {
+    expect(leaseLeft(start, end, Date.parse(start))).toBe(100)
+    expect(leaseLeft(start, end, Date.parse("2026-01-01T18:00:00Z"))).toBe(25)
+    expect(leaseLeft(start, end, Date.parse("2026-01-03T00:00:00Z"))).toBe(0)
+    // Clock of the browser late.
+    expect(leaseLeft(start, end, Date.parse("2025-12-31T00:00:00Z"))).toBe(100)
+  })
+  it("sans dates utilisables", () => {
+    expect(leaseLeft(undefined, end)).toBeNull()
+    expect(leaseLeft(end, start)).toBeNull()
   })
 })
 

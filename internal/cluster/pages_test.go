@@ -175,7 +175,7 @@ func TestWitnessAnswerBounded(t *testing.T) {
 	if r, err := n.witnessCall(context.Background(), "renew", req); err != nil || len(r.Reason) > 1000 {
 		t.Fatalf("reason of %d bytes, %v", len(r.Reason), err)
 	}
-	if tr := func() *http.Transport { m := idleNode(t, nil); return m.wclient.Transport.(*http.Transport) }(); !tr.DisableCompression {
+	if tr := func() *http.Transport { m := idleNode(t, nil); return m.keys.Load().witness }(); !tr.DisableCompression {
 		t.Fatal("compressed answers of the witness accepted")
 	}
 	// An epoch that no election can follow is not taken.
@@ -226,6 +226,9 @@ func TestEarlyAlertIsNotALivingPeer(t *testing.T) {
 func TestFailbackWithSlowWrite(t *testing.T) {
 	n := idleNode(t, nil)
 	ctx := context.Background()
+	n.client.Transport = rtFunc(func(*http.Request) (*http.Response, error) { // it reaches the witness
+		return jsonResp(proto.WitnessCheck{OK: true}), nil
+	})
 	if err := n.becomePrimary(ctx, 1, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +246,15 @@ func TestFailbackWithSlowWrite(t *testing.T) {
 		t.Fatalf("%v after %v", err, time.Since(start))
 	}
 	done()
+	// Nor for a target that does not answer.
+	n.client.Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	start = time.Now()
+	if err := n.failback(ctx, 200*time.Millisecond); err == nil || time.Since(start) > time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
 	if done, err = n.BeginWrite(); err != nil || !n.IsPrimary() {
 		t.Fatalf("not a primary as before: %v", err)
 	}

@@ -42,9 +42,9 @@ func (s *Server) registerDNSRoutes() {
 	s.handle("DELETE /dns/zones/{id}", needStepUp(cfg), s.deleteZone)
 	// Gives the whole content of a zone to other machines.
 	s.handle("PUT /dns/zones/{id}/transfer", needStepUp(cfg), s.putZoneTransfer)
-	s.handle("GET /dns/zones/{id}/export", need(auth.PermRead).inZone(zoneParam), s.exportZone)
+	s.handle("GET /dns/zones/{id}/export", need(auth.PermRead).inZone(zoneParam), s.wholeList(s.exportZone))
 	s.handle("POST /dns/zones/{id}/import", need(rec).inZone(zoneParam), s.importZone)
-	s.handle("GET /dns/zones/{id}/records", need(auth.PermRead).inZone(zoneParam), s.listRecords)
+	s.handle("GET /dns/zones/{id}/records", need(auth.PermRead).inZone(zoneParam), s.wholeList(s.listRecords))
 	s.handle("POST /dns/zones/{id}/records", need(rec).inZone(zoneParam), s.createRecord)
 	s.handle("PUT /dns/zones/{id}/records/{rid}", need(rec).inZone(zoneParam), s.updateRecord)
 	s.handle("DELETE /dns/zones/{id}/records/{rid}", need(rec).inZone(zoneParam), s.deleteRecord)
@@ -55,7 +55,7 @@ func (s *Server) registerDNSRoutes() {
 	s.handle("PUT /dns/secondary-zones/{id}", need(cfg), s.updateSecondaryZone)
 	s.handle("DELETE /dns/secondary-zones/{id}", needStepUp(cfg), s.deleteSecondaryZone)
 	s.handle("POST /dns/secondary-zones/{id}/refresh", need(auth.PermRecordsWrite), s.refreshSecondaryZone)
-	s.handle("GET /dns/secondary-zones/{id}/records", need(auth.PermRead), s.listSecondaryRecords)
+	s.handle("GET /dns/secondary-zones/{id}/records", need(auth.PermRead), s.wholeList(s.listSecondaryRecords))
 
 	adm := auth.PermAdmin
 	s.handle("GET /dns/tsig-keys", need(adm), s.listTSIGKeys)
@@ -174,6 +174,12 @@ func (s *Server) patchInterface(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	before, err := s.dns.Store.InterfaceSettings(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	_, saved := before[name]
 	if _, err := s.dns.Store.SetInterface(r.Context(), name, in.DNSEnabled, in.DHCPEnabled); err != nil {
 		s.fail(w, r, err)
 		return
@@ -191,6 +197,12 @@ func (s *Server) patchInterface(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, it)
 			return
 		}
+	}
+	if saved {
+		// It had left the host, and nothing is saved about it any more: gone
+		// from the list, but the change was made.
+		writeJSON(w, http.StatusOK, netInterface{Name: name, Type: netif.TypeOther, Addresses: []netAddress{}, DNSListeners: []dnssrv.ListenerStatus{}})
+		return
 	}
 	s.fail(w, r, errNotFoundIface)
 }
@@ -214,8 +226,12 @@ func (s *Server) putDNSSettings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	// Fields added after 1.6: a client that does not know them keeps them.
-	in := dnsconf.Settings{ServeStale: before.ServeStale, StaleMaxAge: before.StaleMaxAge}
+	// Fields added later: a client that does not know them keeps them. The list
+	// is a copy: decoding writes in the one it is given.
+	in := dnsconf.Settings{ServeStale: before.ServeStale, StaleMaxAge: before.StaleMaxAge,
+		RebindProtection: before.RebindProtection, RebindExceptions: slices.Clone(before.RebindExceptions),
+		DoT: before.DoT, DoH: before.DoH, Prefetch: before.Prefetch, ForwarderMode: before.ForwarderMode,
+		DNS64: before.DNS64, DNS64Prefix: before.DNS64Prefix, DNS64Networks: slices.Clone(before.DNS64Networks)}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
@@ -246,7 +262,7 @@ func (s *Server) dnsStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"port":       s.dns.Engine.Port(),
 		"listeners":  ls,
-		"cache":      map[string]any{"entries": st.CacheEntries, "hits": st.CacheHits, "misses": st.CacheMisses, "stale": st.Stale},
+		"cache":      map[string]any{"entries": st.CacheEntries, "hits": st.CacheHits, "misses": st.CacheMisses, "stale": st.Stale, "prefetched": st.Prefetched},
 		"forwarders": fw,
 	})
 }
@@ -455,7 +471,7 @@ func (s *Server) exportZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+z.Name+`.zone"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+fileName(z.Name)+`.zone"`)
 	_, _ = w.Write([]byte(text))
 }
 
@@ -466,6 +482,10 @@ func (s *Server) importZone(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decode(r, &in); err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if p := current(r); p != nil && p.Token != nil && p.Token.LimitsRecords() {
+		s.fail(w, r, forbidden("Ce jeton est limité à certains enregistrements : il ne peut pas importer une zone."))
 		return
 	}
 	leave, err := importGate.enter(r.Context(), "")
@@ -494,15 +514,16 @@ func (s *Server) listRecords(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if recs == nil {
-		recs = []*dnsconf.Record{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": recs})
+	writePage(s, w, r, recs, func(x *dnsconf.Record) string { return x.FQDN + " " + x.Type + " " + x.Value })
 }
 
 func (s *Server) createRecord(w http.ResponseWriter, r *http.Request) {
 	var in dnsconf.RecordInput
 	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.recordInputAllowed(r, in); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -514,6 +535,22 @@ func (s *Server) createRecord(w http.ResponseWriter, r *http.Request) {
 	s.reloadDNS(r)
 	s.record(r, "dns.record.create", rec.FQDN, audit.Success, s.recordDetails(r, rec))
 	writeJSON(w, http.StatusCreated, rec)
+}
+
+// recordInputAllowed is recordAllowed for a record to write.
+func (s *Server) recordInputAllowed(r *http.Request, in dnsconf.RecordInput) error {
+	if p := current(r); p == nil || p.Token == nil || !p.Token.LimitsRecords() {
+		return nil
+	}
+	z, err := s.dns.Store.Zone(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	name, err := dnsconf.RelativeName(in.Name, z.Name)
+	if err != nil {
+		return auth.ErrValidation{"name": err.Error()}
+	}
+	return recordAllowed(r, name, strings.TrimSpace(in.Type))
 }
 
 // recordDetails are the audit details of a record change.
@@ -534,10 +571,22 @@ func (s *Server) updateRecord(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	old, _ := s.dns.Store.Record(r.Context(), r.PathValue("id"), r.PathValue("rid"))
+	old, oldErr := s.dns.Store.Record(r.Context(), r.PathValue("id"), r.PathValue("rid"))
+	err := s.recordInputAllowed(r, in)
+	if err == nil && oldErr == nil {
+		err = recordAllowed(r, old.Name, old.Type)
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	rec, err := s.dns.Store.UpdateRecord(r.Context(), r.PathValue("id"), r.PathValue("rid"), in)
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if old != nil && old.FQDN == rec.FQDN && old.Type == rec.Type && old.ViewID == rec.ViewID && sameJSON(old.TTL, rec.TTL) && sameJSON(old.Data, rec.Data) {
+		writeJSON(w, http.StatusOK, rec) // nothing changed: nothing to load nor to note
 		return
 	}
 	s.reloadDNS(r)
@@ -552,6 +601,10 @@ func (s *Server) updateRecord(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request) {
 	old, err := s.dns.Store.Record(r.Context(), r.PathValue("id"), r.PathValue("rid"))
 	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := recordAllowed(r, old.Name, old.Type); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -679,3 +732,6 @@ func fwdLabel(f *dnsconf.Forwarder) string {
 	}
 	return f.Protocol + "://" + f.Address
 }
+
+// fileName makes a file name of a zone name: a reverse zone may have a "/".
+func fileName(zone string) string { return strings.ReplaceAll(zone, "/", "-") }

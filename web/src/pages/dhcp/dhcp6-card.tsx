@@ -7,6 +7,7 @@ import type { Dhcp6Settings } from "@/api/types"
 import { Field, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { StatusDot } from "@/components/status-dot"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -18,6 +19,7 @@ import { formatRelative } from "@/lib/format"
 import { countLabel, fmtInt } from "@/lib/dhcp"
 import { t, tr } from "@/lib/i18n"
 import { useSyncedForm } from "@/lib/synced-form"
+import { serverText } from "@/lib/server-text"
 
 /** "a, b c" -> ["a", "b", "c"] */
 const splitList = (v: string) => v.split(/[\s,;]+/).filter(Boolean)
@@ -51,6 +53,8 @@ export function Dhcp6Card() {
   const view = useQuery(dhcp6Query)
   const ifaces = useQuery(interfacesQuery)
   const [form, setForm] = useSyncedForm<Form>(view.data && toForm(view.data.settings))
+  const dirty = !!form && !!view.data && JSON.stringify(form) !== JSON.stringify(toForm(view.data.settings))
+  useUnsavedChanges(dirty)
 
   const save = useMutation({
     mutationFn: (f: Form) =>
@@ -84,7 +88,6 @@ export function Dhcp6Card() {
     )
   if (!form || !view.data) return null
   const st = view.data.status
-  const dirty = JSON.stringify(form) !== JSON.stringify(toForm(view.data.settings))
   const names = new Set([
     ...(ifaces.data?.items ?? []).filter((i) => i.type !== "loopback" && i.present !== false).map((i) => i.name ?? ""),
     ...form.interfaces,
@@ -130,12 +133,12 @@ export function Dhcp6Card() {
                 {t("Dernière demande : {d}", { d: st.lastRequest ? formatRelative(st.lastRequest) : t("aucune") })}
               </span>
             </div>
-            {st.error && <p className="text-destructive">{st.error}</p>}
+            {st.error && <p className="text-destructive">{serverText(st.error)}</p>}
             {(st.interfaces ?? [])
               .filter((i) => i.error)
               .map((i) => (
                 <p key={i.name} className="text-destructive">
-                  {tr(`${i.name} : ${i.error}`, `${i.name}: ${i.error}`)}
+                  {tr(`${i.name} : ${i.error}`, `${i.name}: ${serverText(i.error)}`)}
                 </p>
               ))}
           </div>

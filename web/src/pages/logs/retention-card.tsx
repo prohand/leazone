@@ -8,6 +8,7 @@ import type { LogSettings } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Field, FormError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -192,8 +193,9 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
     save.mutate({ dnsQueries: form.dnsQueries, dhcpEvents: form.dhcpEvents, retentionDays: days, maxSizeMb: mb })
   }
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: form })
   return (
-    <Dialog open={open} onOpenChange={(o) => !save.isPending && onOpenChange(o)}>
+    <Dialog open={open} onOpenChange={(o) => !save.isPending && requestOpenChange(o)}>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="space-y-5" noValidate>
           <DialogHeader>
@@ -236,7 +238,7 @@ function SettingsDialog({ open, onOpenChange, initial }: { open: boolean; onOpen
           </div>
           <FormError message={formError(save.error, ["dnsQueries", "dhcpEvents", "retentionDays", "maxSizeMb"])} />
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={save.isPending}>
+            <Button type="button" variant="outline" onClick={() => requestOpenChange(false)} disabled={save.isPending}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending}>

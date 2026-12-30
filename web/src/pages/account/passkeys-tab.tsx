@@ -11,6 +11,7 @@ import { LoadError } from "@/components/form-field"
 import { PasskeyRegister } from "@/components/passkey-register"
 import { RecoveryCodesDialog } from "@/components/recovery-codes-dialog"
 import { BlockSpinner } from "@/components/spinner"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -144,8 +145,9 @@ function RenameDialog({ passkey, onClose, onDone }: { passkey: Passkey | null; o
       onClose()
     },
   })
+  const requestOpenChange = useDiscardGuard({ open: !!passkey, onOpenChange: (o) => !o && onClose(), value: name })
   return (
-    <Dialog open={!!passkey} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={!!passkey} onOpenChange={requestOpenChange}>
       <DialogContent className="sm:max-w-sm">
         <form
           onSubmit={(e) => {
@@ -162,7 +164,7 @@ function RenameDialog({ passkey, onClose, onDone }: { passkey: Passkey | null; o
             <Input id="rename-passkey" value={name} maxLength={64} autoFocus onChange={(e) => setName(e.target.value)} />
           </div>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={!name.trim() || rename.isPending}>

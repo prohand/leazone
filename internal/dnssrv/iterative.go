@@ -603,7 +603,7 @@ func (it *iterator) ask(ctx context.Context, b *run, zone string, servers []neti
 			return nil, false, err
 		}
 		b.dead[zoneServer{zone, a}] = true // until it gives a usable answer
-		r, err := it.askServer(ctx, zone, a, part, q.Name, do)
+		r, err := it.askServer(ctx, b, zone, a, part, q.Name, do)
 		if err == nil {
 			delete(b.dead, zoneServer{zone, a})
 			return r, part == q, nil
@@ -641,7 +641,7 @@ func (b badAnswer) Error() string        { return string(b) }
 func (b badAnswer) Is(target error) bool { return target == errBadAnswer }
 
 // askServer sends q to one server of zone; name is the whole name to resolve.
-func (it *iterator) askServer(ctx context.Context, zone string, a netip.Addr, q dns.Question, name string, do bool) (*dns.Msg, error) {
+func (it *iterator) askServer(ctx context.Context, b *run, zone string, a netip.Addr, q dns.Question, name string, do bool) (*dns.Msg, error) {
 	m := new(dns.Msg)
 	m.SetQuestion(q.Name, q.Qtype)
 	m.Question[0].Qclass = q.Qclass
@@ -650,6 +650,11 @@ func (it *iterator) askServer(ctx context.Context, zone string, a netip.Addr, q 
 	ctx, cancel := context.WithTimeout(ctx, iterTryTimeout)
 	defer cancel()
 	r, err := it.exchange(ctx, m, netip.AddrPortFrom(a, it.port))
+	if err == nil && r.Id == m.Id && notUnderstood(r) && r.IsEdns0() == nil && b.take() == nil {
+		// A server older than EDNS (RFC 6891 §7), maybe the only one of its zone.
+		m = withoutEDNS(m)
+		r, err = it.exchange(ctx, m, netip.AddrPortFrom(a, it.port))
+	}
 	switch {
 	case err != nil:
 		return nil, err

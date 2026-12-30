@@ -78,7 +78,7 @@ func TestFailoverDuringSnapshot(t *testing.T) {
 		ctx := context.Background()
 		snap, _ := n.d.Repl.Snapshot(ctx)
 		snap.Epoch, snap.Seq = 1, 50
-		key, _ := secrets.NewBox(n.kek)
+		key, _ := secrets.NewBox(n.keys.Load().active.kek)
 		snap.DEK = key.Seal(n.d.Box.Key(), "cluster-dek")
 		asked, answer := make(chan struct{}), make(chan struct{})
 		n.client.Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
@@ -173,6 +173,9 @@ func TestFailbackWithinLease(t *testing.T) {
 	n.settings.Store(&st)
 	n.wclient.Transport = rtFunc(func(*http.Request) (*http.Response, error) {
 		return jsonResp(proto.LeaseResponse{Granted: true, Epoch: 1, PrimaryID: "id-b"}), nil
+	})
+	n.client.Transport = rtFunc(func(*http.Request) (*http.Response, error) { // it reaches the witness
+		return jsonResp(proto.WitnessCheck{OK: true}), nil
 	})
 	if err := n.becomePrimary(ctx, 1, "test"); err != nil {
 		t.Fatal(err)

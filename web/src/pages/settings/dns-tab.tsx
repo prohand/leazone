@@ -11,6 +11,7 @@ import { StatusDot } from "@/components/status-dot"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
@@ -24,9 +25,11 @@ import { DnsViewsCard } from "./dns-views-card"
 import { TsigKeysCard } from "./tsig-keys-card"
 import { LOCALE } from "@/lib/format"
 import { useSyncedForm } from "@/lib/synced-form"
+import { serverText } from "@/lib/server-text"
 
+type ForwarderMode = NonNullable<DnsSettings["forwarderMode"]>
 type NumKey = "cacheSize" | "cacheMinTtl" | "cacheMaxTtl" | "cacheNegativeMaxTtl" | "staleMaxAge"
-type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean; serveStale: boolean }
+type Form = Record<NumKey, string> & { recursionNetworks: string; extraListenAddresses: string; recursive: boolean; serveStale: boolean; rebindProtection: boolean; rebindExceptions: string; dot: boolean; doh: boolean; prefetch: boolean; forwarderMode: ForwarderMode; dns64: boolean; dns64Prefix: string; dns64Networks: string }
 
 const limits: Record<NumKey, [number, number]> = {
   cacheSize: [0, 1_000_000],
@@ -47,6 +50,15 @@ function toForm(s: DnsSettings): Form {
     recursive: s.recursive ?? false,
     serveStale: s.serveStale ?? true,
     staleMaxAge: String(s.staleMaxAge ?? 86400),
+    rebindProtection: s.rebindProtection ?? false,
+    dot: s.dot ?? false,
+    doh: s.doh ?? false,
+    rebindExceptions: (s.rebindExceptions ?? []).join("\n"),
+    prefetch: s.prefetch ?? true,
+    forwarderMode: s.forwarderMode ?? "order",
+    dns64: s.dns64 ?? false,
+    dns64Prefix: s.dns64Prefix ?? "64:ff9b::/96",
+    dns64Networks: (s.dns64Networks ?? []).join("\n"),
   }
 }
 
@@ -97,10 +109,11 @@ function DnsStatusCard() {
           <LoadError error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-5">
+            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
               <Stat label={t("Entrées en cache")} value={fmt.format(s?.cache?.entries ?? 0)} />
               <Stat label={t("Trouvées en cache")} value={fmt.format(s?.cache?.hits ?? 0)} />
               <Stat label={t("Absentes du cache")} value={fmt.format(s?.cache?.misses ?? 0)} />
+              <Stat label={t("Renouvelées à l'avance")} value={fmt.format(s?.cache?.prefetched ?? 0)} />
               <Stat label={t("Réponses périmées servies")} value={fmt.format(s?.cache?.stale ?? 0)} />
               <Stat label={t("Taux de cache")} value={rate === null ? "—" : percent(rate)} />
             </div>
@@ -119,7 +132,7 @@ function DnsStatusCard() {
                       <span className="text-xs text-muted-foreground uppercase">{l.protocol}</span>
                       {l.interface && <span className="text-xs text-muted-foreground">{l.interface}</span>}
                       <span className={l.state === "listening" ? "ml-auto text-xs text-success" : "ml-auto text-xs text-destructive"}>
-                        {l.state === "listening" ? t("écoute") : l.error || t("erreur")}
+                        {l.state === "listening" ? t("écoute") : serverText(l.error) || t("erreur")}
                       </span>
                     </li>
                   ))}
@@ -202,9 +215,13 @@ function DnsSettingsForm() {
     const addrs = lines(form.extraListenAddresses)
     const badIp = addrs.filter((a) => !isIP(a))
     if (badIp.length) errs.extraListenAddresses = t("Adresse non valide : {list}.", { list: badIp.join(", ") })
+    const networks64 = lines(form.dns64Networks)
+    const bad64 = networks64.filter((n) => !isCidr(n))
+    if (bad64.length) errs.dns64Networks = t("Réseau non valide : {list} (format attendu : 192.168.1.0/24).", { list: bad64.join(", ") })
+    if (form.dns64 && !(isCidr(form.dns64Prefix.trim()) && form.dns64Prefix.includes(":"))) errs.dns64Prefix = t("Préfixe non valide (ex. : 64:ff9b::/96).")
     setErrors(errs)
     if (Object.keys(errs).length) return
-    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive, serveStale: form.serveStale })
+    save.mutate({ ...nums, recursionNetworks: networks, extraListenAddresses: addrs, recursive: form.recursive, serveStale: form.serveStale, rebindProtection: form.rebindProtection, dot: form.dot, doh: form.doh, rebindExceptions: lines(form.rebindExceptions), prefetch: form.prefetch, forwarderMode: form.forwarderMode, dns64: form.dns64, dns64Prefix: form.dns64Prefix.trim(), dns64Networks: networks64 })
   }
 
   const cacheOff = form.cacheSize.trim() === "0"
@@ -258,6 +275,18 @@ function DnsSettingsForm() {
             </Field>
           </div>
 
+          <div className="flex items-start gap-3">
+            <Switch id="dns-prefetch" checked={form.prefetch} onCheckedChange={(v) => set("prefetch", v)} className="mt-0.5" />
+            <div className="space-y-1">
+              <label htmlFor="dns-prefetch" className="text-sm font-medium">
+                {t("Renouveler le cache avant expiration")}
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {t("Un nom encore demandé à la fin de sa durée de vie est redemandé en arrière-plan : la réponse suivante est immédiate.")}
+              </p>
+            </div>
+          </div>
+
           <div className="space-y-4">
             <div className="flex items-start gap-3">
               <Switch id="dns-stale" checked={form.serveStale} onCheckedChange={(v) => set("serveStale", v)} className="mt-0.5" />
@@ -290,6 +319,29 @@ function DnsSettingsForm() {
             )}
           </div>
 
+          <Field
+            label={t("Ordre des redirecteurs globaux")}
+            htmlFor="dns-forwarder-mode"
+            help={
+              form.forwarderMode === "fastest"
+                ? t(
+                    "Leazone mesure chaque redirecteur toutes les 30 secondes et utilise le plus rapide. S'il ne répond pas, il passe au suivant. Les redirecteurs conditionnels gardent leur ordre.",
+                  )
+                : t("Le premier de la liste est utilisé ; les suivants ne servent que s'il ne répond pas.")
+            }
+            error={errors.forwarderMode}
+          >
+            <Select value={form.forwarderMode} onValueChange={(v) => set("forwarderMode", v as ForwarderMode)}>
+              <SelectTrigger id="dns-forwarder-mode" className="w-full sm:max-w-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="order">{t("L'ordre de la liste")}</SelectItem>
+                <SelectItem value="fastest">{t("Le plus rapide d'abord")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+
           <div className="flex items-start gap-3">
             <Switch id="dns-recursive" checked={form.recursive} onCheckedChange={(v) => set("recursive", v)} className="mt-0.5" />
             <div className="space-y-1">
@@ -302,6 +354,115 @@ function DnsSettingsForm() {
                 )}
               </p>
             </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Switch id="dns-dot" checked={form.dot} onCheckedChange={(v) => set("dot", v)} className="mt-0.5" />
+            <div className="space-y-1">
+              <label htmlFor="dns-dot" className="text-sm font-medium">
+                {t("DNS chiffré par TLS (DoT, port 853)")}
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {t("Pour le « DNS privé » d'Android, par exemple. Réservé aux réseaux autorisés ci-dessous. Il faut un certificat HTTPS reconnu par les appareils.")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <Switch id="dns-doh" checked={form.doh} onCheckedChange={(v) => set("doh", v)} className="mt-0.5" />
+            <div className="space-y-1">
+              <label htmlFor="dns-doh" className="text-sm font-medium">
+                {t("DNS chiffré par HTTPS (DoH)")}
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {t("Adresse à donner aux navigateurs : {url}. Mêmes réseaux et même certificat que ci-dessus.", { url: `${window.location.origin}/dns-query` })}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <Switch id="dns-rebind" checked={form.rebindProtection} onCheckedChange={(v) => set("rebindProtection", v)} className="mt-0.5" />
+              <div className="space-y-1">
+                <label htmlFor="dns-rebind" className="text-sm font-medium">
+                  {t("Refuser les adresses privées données par Internet")}
+                </label>
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    "Un nom d'Internet ne peut plus mener à un appareil du réseau local. Vos zones et les redirecteurs conditionnels ne sont pas concernés.",
+                  )}
+                </p>
+              </div>
+            </div>
+            {(form.rebindProtection || errors.rebindExceptions) && (
+              <Field
+                label={t("Domaines qui gardent leurs adresses privées")}
+                htmlFor="dns-rebind-ok"
+                help={t("Un domaine par ligne, sous-domaines compris. Ex. : plex.direct, ou votre domaine public s'il a des adresses internes.")}
+                error={errors.rebindExceptions}
+              >
+                <Textarea
+                  id="dns-rebind-ok"
+                  rows={3}
+                  className="font-mono text-sm"
+                  spellCheck={false}
+                  placeholder="plex.direct"
+                  value={form.rebindExceptions}
+                  onChange={(e) => set("rebindExceptions", e.target.value)}
+                />
+              </Field>
+            )}
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <Switch id="dns-64" checked={form.dns64} onCheckedChange={(v) => set("dns64", v)} className="mt-0.5" />
+              <div className="space-y-1">
+                <label htmlFor="dns-64" className="text-sm font-medium">
+                  {t("DNS64 : donner des adresses IPv6 aux serveurs en IPv4")}
+                </label>
+                <p className="text-sm text-muted-foreground">
+                  {t("Pour un réseau d'appareils en IPv6 seul. Il faut aussi une passerelle NAT64 (souvent le routeur) qui utilise le même préfixe.")}
+                </p>
+              </div>
+            </div>
+            {(form.dns64 || errors.dns64Prefix || errors.dns64Networks) && (
+              <>
+                <Field
+                  label={t("Préfixe de la passerelle NAT64")}
+                  htmlFor="dns-64-prefix"
+                  help={t(
+                    "Le même que sur la passerelle. 64:ff9b::/96 ne mène qu'à Internet : pour joindre aussi vos appareils en IPv4 privé, utilisez un préfixe à vous.",
+                  )}
+                  error={errors.dns64Prefix}
+                >
+                  <Input
+                    id="dns-64-prefix"
+                    className="font-mono sm:max-w-sm"
+                    spellCheck={false}
+                    placeholder="64:ff9b::/96"
+                    value={form.dns64Prefix}
+                    onChange={(e) => set("dns64Prefix", e.target.value)}
+                  />
+                </Field>
+                <Field
+                  label={t("Réseaux concernés (facultatif)")}
+                  htmlFor="dns-64-networks"
+                  help={t("Un réseau par ligne : ceux des appareils en IPv6 seul. Vide = tous les clients.")}
+                  error={errors.dns64Networks}
+                >
+                  <Textarea
+                    id="dns-64-networks"
+                    rows={3}
+                    className="font-mono text-sm"
+                    spellCheck={false}
+                    placeholder="fd00:64::/64"
+                    value={form.dns64Networks}
+                    onChange={(e) => set("dns64Networks", e.target.value)}
+                  />
+                </Field>
+              </>
+            )}
           </div>
 
           <Field

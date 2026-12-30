@@ -249,14 +249,20 @@ func (s *Server) passkeyOnlyLockOut(r *http.Request, in auth.SecuritySettings) (
 	if p := current(r); p.Session != nil && p.Session.Via == auth.ViaSSOMFA {
 		return "", nil // the second factor of the provider is still accepted
 	}
-	ok, err := s.auth.AdminHasPasskey(r.Context())
+	old, _ := s.rp(r)
+	all, usable, err := s.auth.AdminPasskeys(r.Context(), rp.ID, old.ID == rp.ID)
 	if err != nil {
 		return "", err
 	}
-	if !ok {
+	if all == 0 {
 		return "aucun administrateur actif n'a de passkey : ajoutez-en une d'abord dans Mon compte", nil
 	}
-	if old, _ := s.rp(r); old.ID != rp.ID {
+	switch {
+	case usable > 0:
+	case old.ID == rp.ID:
+		return "les passkeys existantes ont été créées pour un autre nom de ce serveur et ne marchent pas avec " + rp.ID +
+			" : recréez votre passkey à cette adresse, puis choisissez « passkey seulement »", nil
+	default:
 		return "les passkeys existantes ne marcheront plus avec ce nouveau domaine (RP ID) : enregistrez d'abord le domaine, " +
 			"recréez votre passkey, puis choisissez « passkey seulement »", nil
 	}
@@ -364,7 +370,25 @@ func (s *Server) issueACME(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	items, next, err := s.audit.List(r.Context(), audit.Query{Limit: limit, Cursor: q.Get("cursor"), Q: q.Get("q"), Action: q.Get("action")})
+	query := audit.Query{Limit: limit, Cursor: q.Get("cursor"), Q: q.Get("q"), Action: q.Get("action"), Node: q.Get("node"), Result: q.Get("result")}
+	errs := auth.ErrValidation{}
+	for name, at := range map[string]*time.Time{"from": &query.From, "to": &query.To} {
+		if v := q.Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				errs[name] = "date invalide (format attendu : 2026-01-31T00:00:00Z)"
+			}
+			*at = t
+		}
+	}
+	if v := query.Result; v != "" && v != audit.Success && v != audit.Failure {
+		errs["result"] = "valeur attendue : success ou failure"
+	}
+	if len(errs) > 0 {
+		s.fail(w, r, errs)
+		return
+	}
+	items, next, err := s.audit.List(r.Context(), query)
 	if errors.Is(err, audit.ErrBadCursor) {
 		err = auth.ErrValidation{"cursor": err.Error()}
 	}

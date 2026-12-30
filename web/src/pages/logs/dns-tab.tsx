@@ -5,6 +5,7 @@ import { Ban, CircleCheck, Filter, MonitorSmartphone, MoreHorizontal, Radio, Tex
 import { api, type ApiResponse } from "@/api/client"
 import { logSettingsQuery, qk } from "@/api/queries"
 import type { DnsLogEntry } from "@/api/types"
+import { Filters } from "@/components/filters"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { TableError } from "@/components/data-table"
 import { LoadError } from "@/components/form-field"
@@ -30,7 +31,7 @@ import { dnsSourceClass, dnsSourceLabel, dnsSources, periodRange, queryTypes, rc
 import { useModules } from "@/lib/modules"
 import { isIPOrCidr } from "@/lib/net"
 import { cn } from "@/lib/utils"
-import { LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
+import { csvTime, ExportButton, LoadMore, PeriodFilter, TimeCell, UrlSelect, UrlTextFilter, useLogParams, usePeriod } from "./shared"
 import { LOCALE } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
 
@@ -57,23 +58,24 @@ export function DnsTab() {
   // Checked here too: the server refuses it (422), and the filter box says why.
   const clientOk = !filters.client || isIPOrCidr(filters.client)
 
+  const read = (before: number | undefined, limit: number, signal?: AbortSignal) =>
+    api.get("/logs/dns", {
+      query: {
+        q: filters.q || undefined,
+        client: filters.client || undefined,
+        type: filters.type || undefined,
+        rcode: filters.rcode || undefined,
+        source: (filters.source || undefined) as DnsLogEntry["source"],
+        cname: filters.cname || undefined,
+        ...periodRange(period, from, to),
+        before,
+        limit,
+      },
+      signal,
+    })
   const logs = useInfiniteQuery({
     queryKey: key,
-    queryFn: ({ pageParam, signal }) =>
-      api.get("/logs/dns", {
-        query: {
-          q: filters.q || undefined,
-          client: filters.client || undefined,
-          type: filters.type || undefined,
-          rcode: filters.rcode || undefined,
-          source: (filters.source || undefined) as DnsLogEntry["source"],
-          cname: filters.cname || undefined,
-          ...periodRange(period, from, to),
-          before: pageParam,
-          limit: 100,
-        },
-        signal,
-      }),
+    queryFn: ({ pageParam, signal }) => read(pageParam, 100, signal),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     placeholderData: keepPreviousData,
@@ -102,49 +104,60 @@ export function DnsTab() {
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("Nom (ex. : google)")} label={t("Filtrer par nom")} className="col-span-2 sm:w-56" mono />
-        <UrlTextFilter
-          name="client"
-          params={params}
-          setParam={setParam}
-          placeholder={t("Client (IP ou réseau)")}
-          label={t("Filtrer par client")}
-          className="col-span-2 sm:w-60"
-          mono
-          validate={validClient}
-        />
-        <UrlSelect name="type" params={params} setParam={setParam} label={t("Type demandé")} allLabel={t("Tous types demandés")} options={queryTypes.map((t) => ({ value: t, label: t }))} />
-        <UrlSelect
-          name="rcode"
-          params={params}
-          setParam={setParam}
-          label={t("Réponse")}
-          allLabel={t("Toutes réponses")}
-          options={rcodes.map((r) => ({ value: r, label: r }))}
-        />
-        <UrlSelect
-          name="source"
-          params={params}
-          setParam={setParam}
-          label={t("Source")}
-          allLabel={t("Toutes sources")}
-          options={dnsSources.map((s) => ({ value: s, label: dnsSourceLabel[s] }))}
-        />
-        <PeriodFilter params={params} setParam={setParam} />
-        <div className="col-span-2 flex items-center gap-2">
-          <Switch id="dns-cname" checked={filters.cname} onCheckedChange={(v) => setParam({ cname: v ? "1" : undefined })} />
-          <Label htmlFor="dns-cname" className="font-normal whitespace-nowrap">
-            {t("Alias (CNAME)")}
-          </Label>
-          <HelpTip label={t("Aide : filtre Alias (CNAME)")}>{cnameHelp}</HelpTip>
-        </div>
-        <div className="flex items-center gap-2 sm:ml-auto">
+      <div className="flex flex-wrap items-center gap-2">
+        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("Nom (ex. : google)")} label={t("Filtrer par nom")} className="min-w-0 flex-1 sm:w-56 sm:flex-none" mono />
+        <Filters active={[filters.client, filters.type, filters.rcode, filters.source, filters.cname, period !== "1h"].filter(Boolean).length}>
+          <UrlTextFilter
+            name="client"
+            params={params}
+            setParam={setParam}
+            placeholder={t("Client (IP ou réseau)")}
+            label={t("Filtrer par client")}
+            className="col-span-2 sm:w-60"
+            mono
+            validate={validClient}
+          />
+          <UrlSelect name="type" params={params} setParam={setParam} label={t("Type demandé")} allLabel={t("Tous types demandés")} options={queryTypes.map((t) => ({ value: t, label: t }))} />
+          <UrlSelect
+            name="rcode"
+            params={params}
+            setParam={setParam}
+            label={t("Réponse")}
+            allLabel={t("Toutes réponses")}
+            options={rcodes.map((r) => ({ value: r, label: r }))}
+          />
+          <UrlSelect
+            name="source"
+            params={params}
+            setParam={setParam}
+            label={t("Source")}
+            allLabel={t("Toutes sources")}
+            options={dnsSources.map((s) => ({ value: s, label: dnsSourceLabel[s] }))}
+          />
+          <PeriodFilter params={params} setParam={setParam} />
+          <div className="col-span-2 flex items-center gap-2">
+            <Switch id="dns-cname" checked={filters.cname} onCheckedChange={(v) => setParam({ cname: v ? "1" : undefined })} />
+            <Label htmlFor="dns-cname" className="font-normal whitespace-nowrap">
+              {t("Alias (CNAME)")}
+            </Label>
+            <HelpTip label={t("Aide : filtre Alias (CNAME)")}>{cnameHelp}</HelpTip>
+          </div>
+        </Filters>
+        <div className="order-last flex w-full items-center gap-2 sm:order-none sm:ml-auto sm:w-auto">
           <Switch id="dns-live" checked={live} onCheckedChange={(v) => setParam({ live: v ? "1" : undefined })} />
           <Label htmlFor="dns-live" className="font-normal whitespace-nowrap">
             {t("Suivre en direct")}
           </Label>
           {live && <Radio className="size-4 animate-pulse text-success motion-reduce:animate-none" aria-hidden />}
+          <div className="ml-auto sm:ml-2">
+            <ExportButton
+              name="leazone-journal-dns"
+              header={[tr("Heure", "Time"), t("Client"), t("Nom du client"), t("Nom"), t("Type demandé"), t("Réponse"), t("Source"), t("Latence (ms)"), t("Première réponse")]}
+              read={read}
+              row={(e) => [csvTime(e.time), e.client, e.clientName, e.name, e.type, e.rcode, e.source && (dnsSourceLabel[e.source] ?? e.source), e.latencyMs, e.answer]}
+              disabled={!clientOk || rows.length === 0}
+            />
+          </div>
         </div>
       </div>
 

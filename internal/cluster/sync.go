@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +21,8 @@ import (
 
 	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/cluster/proto"
+	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/connlimit"
 	"github.com/prohand/leazone/internal/dhcpsrv"
 	"github.com/prohand/leazone/internal/secrets"
 )
@@ -47,8 +50,13 @@ const (
 // and the full exchange: ctx bounds them (60 s). It returns the header of
 // the answer (see page).
 func (n *Node) doLong(ctx context.Context, method, url string, in, out any) (http.Header, error) {
-	return n.doWith(ctx, &http.Client{Transport: n.client.Transport}, maxAnswer, method, url, in, out)
+	return n.doWith(ctx, &http.Client{Transport: n.client.Transport, CheckRedirect: noRedirect}, maxAnswer, method, url, in, out)
 }
+
+// noRedirect: neither a node nor the witness redirects. Following one would
+// send what the other nodes hold, or a request signed with the certificate of
+// this node, to the address given by the one that answers.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // doWith reads an answer of at most limit bytes: a longer one is an error.
 func (n *Node) doWith(ctx context.Context, c *http.Client, limit int64, method, url string, in, out any) (http.Header, error) {
@@ -145,6 +153,7 @@ func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseReques
 		n.witness.state = proto.WitnessState{Epoch: resp.Epoch, PrimaryID: resp.PrimaryID, PrimaryName: resp.PrimaryName,
 			Committed: resp.Committed, LeaseActive: true, Version: clip(resp.Version), Time: time.Now()}
 		n.witness.protected = &resp.Protected
+		n.witness.key, n.witness.nextKey, n.witness.keyFileOld = clip(resp.Key), clip(resp.NextKey), resp.KeyFileOld
 	}
 	n.mu.Unlock()
 	return resp, err
@@ -180,9 +189,11 @@ func (n *Node) serve(ctx context.Context) error {
 	j("POST /cluster/v1/leases6", n.hLeases6)
 	j("GET /cluster/v1/leases6", n.hAllLeases6)
 	j("POST /cluster/v1/handoff", n.hHandoff)
+	j("GET /cluster/v1/witness", n.hWitness)
 	j("POST /cluster/v1/reapply", n.hReapply)
 	j("POST /cluster/v1/reapply-batch", n.hReapplyBatch)
 	j("GET /cluster/v1/stats", n.hStats)
+	j("POST /cluster/v1/key", n.hKey)
 	j("POST /cluster/v1/resync", func(*http.Request) (any, int) {
 		n.mu.Lock()
 		n.forceResync = true
@@ -193,7 +204,7 @@ func (n *Node) serve(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("port de cluster %s : %w", n.d.Config.ClusterListen, err)
 	}
-	srv := &http.Server{Handler: mux, TLSConfig: n.ca.ServerConfig(n.cert, pki.AnyNode), ReadHeaderTimeout: 5 * time.Second,
+	srv := &http.Server{Handler: n.currentKey(mux), TLSConfig: pki.Switching(func() *tls.Config { return n.keys.Load().server }), ReadHeaderTimeout: 5 * time.Second,
 		// Refused handshakes (other cluster key or version) are expected
 		// during an update: debug level only.
 		ErrorLog: slog.NewLogLogger(n.log().Handler(), slog.LevelDebug)}
@@ -203,8 +214,9 @@ func (n *Node) serve(ctx context.Context) error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
+	limited := connlimit.Cluster(srv, ln)
 	go func() {
-		if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.ServeTLS(limited, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			n.log().Error("cluster server", "err", err)
 		}
 	}()
@@ -239,12 +251,17 @@ func (n *Node) hHeartbeat(r *http.Request) (any, int) {
 		return errIdentity, http.StatusForbidden
 	}
 	self := n.selfStatus(r.Context())
+	if r.Context().Err() != nil {
+		// Too late (database that does not answer): for the peer, this node
+		// is down, so it must not count it for the quorum.
+		return self, http.StatusServiceUnavailable
+	}
 	n.mu.Lock()
 	p := n.peers[st.Addr]
 	if p == nil {
 		p = n.peerByID(st.NodeID)
 	}
-	if p != nil {
+	if p != nil && !p.outdated(st) { // an old one does not tell that the peer is there
 		p.lastIn = time.Now()
 		n.peerStatus(p, self, st)
 	}
@@ -316,13 +333,20 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 	// Long poll: wait up to 1 s for something new.
 	deadline := time.Now().Add(time.Second)
 	for {
-		ch, err := n.d.Repl.ChangesAfter(ctx, after, 500)
+		ch, err := n.d.Repl.ChangesAfter(ctx, after)
+		if errors.Is(err, repl.ErrTooManyChanges) {
+			resp.Snapshot, resp.Reason = true, "trop de modifications à la fois"
+			return resp, http.StatusOK
+		}
 		if err != nil {
 			return map[string]string{"error": err.Error()}, http.StatusInternalServerError
 		}
 		if len(ch) > 0 || time.Now().After(deadline) || ctx.Err() != nil {
 			resp.Changes = ch
 			resp.Epoch, resp.Seq = n.position(ctx)
+			// Read after the rows: a backup restored during the wait changes
+			// both, and rows of the new key must not come with the old one.
+			resp.DEK = dekFingerprint(n.d.Box.Key())
 			return resp, http.StatusOK
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -330,14 +354,38 @@ func (n *Node) hChanges(r *http.Request) (any, int) {
 }
 
 func (n *Node) hSnapshot(r *http.Request) (any, int) {
-	snap, err := n.d.Repl.Snapshot(r.Context())
+	var snap *proto.Snapshot
+	key, err := n.withKey(func() (err error) {
+		snap, err = n.d.Repl.Snapshot(r.Context())
+		return err
+	})
 	if err != nil {
 		return map[string]string{"error": err.Error()}, http.StatusInternalServerError
 	}
-	wrap, _ := secrets.NewBox(n.kek)
-	snap.DEK = wrap.Seal(n.d.Box.Key(), "cluster-dek")
+	wrap, _ := secrets.NewBox(n.keys.Load().active.kek)
+	snap.DEK = wrap.Seal(key, "cluster-dek")
 	snap.Epochs, _ = n.d.Repl.Epochs(r.Context())
 	return snap, http.StatusOK
+}
+
+// errKeyChanging: the data key kept changing while the rows were read.
+var errKeyChanging = errors.New("la clé de données vient de changer (restauration) : nouvel essai")
+
+// withKey runs read and returns the data key of the rows it read: again when a
+// backup restored meanwhile changed the key.
+func (n *Node) withKey(read func() error) ([]byte, error) {
+	key := n.d.Box.Key()
+	for range 3 {
+		if err := read(); err != nil {
+			return nil, err
+		}
+		now := n.d.Box.Key()
+		if bytes.Equal(now, key) {
+			return key, nil
+		}
+		key = now
+	}
+	return nil, errKeyChanging // the follower asks again
 }
 
 // ---- config replication (follower side) ----
@@ -492,8 +540,7 @@ func (n *Node) pullSnapshot(ctx context.Context, p pullTarget, diverged bool, re
 	if len(snap.Tables["users"]) == 0 && n.hasConfig(ctx) {
 		return errEmptyPrimary
 	}
-	unwrap, _ := secrets.NewBox(n.kek)
-	dek, err := unwrap.Open(snap.DEK, "cluster-dek")
+	dek, err := n.keys.Load().unwrap(snap.DEK)
 	if err != nil {
 		return fmt.Errorf("clé de données du cluster illisible (clé de cluster différente ?) : %w", err)
 	}
@@ -585,7 +632,12 @@ func (n *Node) hFullState(r *http.Request) (any, int) {
 func toUpdate(l dhcpsrv.Lease) proto.LeaseUpdate {
 	return proto.LeaseUpdate{ScopeID: l.ScopeID, IP: l.IP.String(), MAC: l.MAC, ClientID: l.ClientID, Hostname: l.Hostname,
 		State: l.State, Starts: l.Starts, Ends: l.Ends, CircuitID: l.CircuitID, RemoteID: l.RemoteID, GIAddr: l.GIAddr,
-		Owner: l.Owner, HLC: l.HLC}
+		Owner: l.Owner, HLC: l.HLC, NameFrom: l.NameFrom, Named: named(l.DNSName)}
+}
+
+func named(dnsName string) *bool {
+	b := dnsName != ""
+	return &b
 }
 
 func fromUpdate(u proto.LeaseUpdate) (dhcpsrv.Lease, bool) {
@@ -594,7 +646,8 @@ func fromUpdate(u proto.LeaseUpdate) (dhcpsrv.Lease, bool) {
 		return dhcpsrv.Lease{}, false // DHCPv4 leases only
 	}
 	return dhcpsrv.Lease{ScopeID: u.ScopeID, IP: ip, MAC: u.MAC, ClientID: u.ClientID, Hostname: u.Hostname, State: u.State,
-		Starts: u.Starts, Ends: u.Ends, CircuitID: u.CircuitID, RemoteID: u.RemoteID, GIAddr: u.GIAddr, Owner: u.Owner, HLC: u.HLC}, true
+		Starts: u.Starts, Ends: u.Ends, CircuitID: u.CircuitID, RemoteID: u.RemoteID, GIAddr: u.GIAddr, Owner: u.Owner, HLC: u.HLC,
+		NameFrom: u.NameFrom, Named: u.Named}, true
 }
 
 func (n *Node) hLeases(r *http.Request) (any, int) {
@@ -792,6 +845,20 @@ func (n *Node) stateExchange(ctx context.Context, p *peer) error {
 
 // ---- planned switchover ----
 
+// hWitness tells the primary whether the witness answers this node (see
+// reachesWitness).
+func (n *Node) hWitness(r *http.Request) (any, int) {
+	if n.witnessM != "container" {
+		return proto.WitnessCheck{Error: "aucun témoin réglé"}, http.StatusOK
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), n.interval())
+	defer cancel()
+	if _, err := n.doWith(ctx, n.wclient, maxWitness, http.MethodGet, n.d.Config.Witness+"/witness/v1/state", nil, nil); err != nil {
+		return proto.WitnessCheck{Error: err.Error()}, http.StatusOK
+	}
+	return proto.WitnessCheck{OK: true}, http.StatusOK
+}
+
 func (n *Node) hHandoff(r *http.Request) (any, int) {
 	var h proto.Handoff
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&h); err != nil {
@@ -800,7 +867,7 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 	if !callerIs(r, h.FromID) {
 		return errIdentity, http.StatusForbidden
 	}
-	lastEpoch, seq := n.position(r.Context())
+	lastEpoch, seq := n.durable(r.Context())
 	if seq != h.Seq {
 		return map[string]string{"error": "pas à jour"}, http.StatusConflict
 	}
@@ -816,9 +883,9 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 		// The witness must have given us the role (lease transferred by the
 		// old primary, epoch h.Epoch): renewing it proves it. Otherwise the
 		// message is refused and the normal election decides.
-		sent := time.Now()
+		sent, ms := time.Now(), int64(n.Settings().LeaseMs)
 		resp, err := n.witnessCall(r.Context(), "renew", proto.LeaseRequest{NodeID: n.d.NodeID, Name: n.d.Config.NodeName,
-			Epoch: h.Epoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: int64(n.Settings().LeaseMs)})
+			Epoch: h.Epoch, Seq: seq, LastEpoch: &lastEpoch, LeaseMs: ms})
 		if err != nil {
 			return map[string]string{"error": "le témoin ne confirme pas le rôle : " + err.Error()}, http.StatusServiceUnavailable
 		}
@@ -826,13 +893,40 @@ func (n *Node) hHandoff(r *http.Request) (any, int) {
 			return map[string]string{"error": "le témoin n'a pas donné le rôle à ce nœud : " + resp.Reason}, http.StatusConflict
 		}
 		n.mu.Lock()
-		n.witness.lastOK, n.witness.reachable, n.witness.lastErr = sent, true, ""
+		n.leaseGranted(sent, ms)
 		n.mu.Unlock()
+	} else if msg := n.staleHandoff(r.Context(), h); msg != "" {
+		return map[string]string{"error": msg}, http.StatusConflict
 	}
 	if err := n.becomePrimary(context.WithoutCancel(r.Context()), h.Epoch, "retour du primaire d'origine"); err != nil {
 		return map[string]string{"error": err.Error()}, http.StatusInternalServerError
 	}
 	return map[string]bool{"ok": true}, http.StatusOK
+}
+
+// staleHandoff tells why the role given by h is refused, "" if it is not.
+// Without a witness that keeps the roles, a message sent before a cut and
+// delivered after it would make a second primary: the sender took the role
+// again meanwhile.
+func (n *Node) staleHandoff(ctx context.Context, h proto.Handoff) string {
+	known, err := n.d.Repl.MaxEpoch(ctx)
+	if err != nil {
+		return "base de données indisponible"
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if h.Epoch <= max(known, n.epoch) {
+		return "rebascule dépassée : un nœud a pris le rôle depuis"
+	}
+	if p := n.livePrimary(); p != nil && p.status.NodeID != h.FromID {
+		return "un autre nœud est primaire"
+	}
+	for _, p := range n.peers {
+		if p.status.NodeID == h.FromID && p.alive(n.deadAfter()) {
+			return ""
+		}
+	}
+	return "rebascule dépassée : le nœud qui donne le rôle ne répondait plus"
 }
 
 // dekFingerprint identifies a data key without revealing it.

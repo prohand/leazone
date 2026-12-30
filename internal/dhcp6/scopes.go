@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prohand/leazone/internal/dhcpconf"
 	"github.com/prohand/leazone/internal/dnsconf"
@@ -160,7 +161,7 @@ func normalizeScope(in ScopeInput) (Scope, error) {
 	sc := Scope{Name: strings.TrimSpace(in.Name), Enabled: in.Enabled == nil || *in.Enabled, Exclusions: []dhcpconf.Range{},
 		Preferred: in.Preferred, Valid: in.Valid, DNSServers: []string{}, RapidCommit: in.RapidCommit,
 		DDNSEnabled: in.DDNSEnabled == nil || *in.DDNSEnabled}
-	if sc.Name == "" || len(sc.Name) > 64 {
+	if sc.Name == "" || utf8.RuneCountInString(sc.Name) > 64 {
 		errs["name"] = "nom obligatoire (64 caractères max)"
 	}
 	p, err := netip.ParsePrefix(strings.TrimSpace(in.Network))
@@ -238,7 +239,7 @@ func normalizeScope(in ScopeInput) (Scope, error) {
 	domain := func(field, v string) string {
 		v = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(v), "."))
 		if v != "" {
-			if _, _, err := dnsconf.NormalizeZoneName(v); err != nil {
+			if err := dnsconf.CheckDomain(v); err != nil {
 				errs[field] = err.Error()
 			}
 		}

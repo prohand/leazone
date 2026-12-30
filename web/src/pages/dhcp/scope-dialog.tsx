@@ -142,7 +142,7 @@ function leaseTimeOf(f: Form, scope: Scope | null): number {
   return Math.round(Number(f.leaseValue.replace(",", ".")) * unitSeconds[f.leaseUnit])
 }
 
-function toForm(s: Scope): Form {
+export function toForm(s: Scope): Form {
   return {
     name: s.name ?? "",
     vlanId: s.vlanId != null ? String(s.vlanId) : "",
@@ -189,7 +189,7 @@ function clean(f: Form): Form {
   }
 }
 
-function toInput(f: Form, scope: Scope | null): ScopeInput {
+export function toInput(f: Form, scope: Scope | null): ScopeInput {
   return {
     name: f.name.trim(),
     vlanId: f.vlanId.trim() ? Number(f.vlanId) : null,
@@ -210,7 +210,8 @@ function toInput(f: Form, scope: Scope | null): ScopeInput {
     knownClientsOnly: f.knownOnly,
     interface: f.direct && f.interface ? f.interface : null,
     relay: f.relay,
-    relayAgents: f.relay ? f.relayAgents : [],
+    // Hidden without the relay: those saved stay, for when it comes back.
+    relayAgents: f.relay ? f.relayAgents : (scope?.relayAgents ?? []),
     ddnsEnabled: f.ddnsEnabled,
     ddnsDomain: f.ddnsDomain.trim().replace(/\.$/, ""),
     pingCheck: f.pingCheck,
@@ -287,7 +288,7 @@ function validate(f: Form): Record<string, string> {
   }
   f.dnsServers.forEach((v, i) => !isIPv4(v) && (e[`dnsServers[${i}]`] = t("Adresse IPv4 non valide.")))
   f.ntpServers.forEach((v, i) => !isIPv4(v) && (e[`ntpServers[${i}]`] = t("Adresse IPv4 non valide.")))
-  f.relayAgents.forEach((v, i) => !isIPv4(v) && (e[`relayAgents[${i}]`] = t("Adresse IPv4 non valide.")))
+  if (f.relay) f.relayAgents.forEach((v, i) => !isIPv4(v) && (e[`relayAgents[${i}]`] = t("Adresse IPv4 non valide.")))
   if (f.domain.trim() && !isDomainName(f.domain.trim())) e.domain = t("Nom de domaine non valide.")
   checkOptionRows("options", f.options, e)
   checkBoot("", f.nextServer, f.bootFile, e)

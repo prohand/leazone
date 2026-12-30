@@ -5,6 +5,7 @@ package technitium
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -354,7 +356,7 @@ func (im *Importer) Run(ctx context.Context, o Options) (*Report, error) {
 	if on(o.Zones) || on(o.Forwarders) {
 		// From here on, a failure is a line of the report, like the ones of a
 		// zone or a scope: the rest of the import may be written already.
-		if err := im.zones(ctx, c, rep, on(o.Zones), on(o.Forwarders)); err != nil {
+		if err := im.zones(ctx, c, rep, on(o.Zones), on(o.Forwarders), on(o.DHCP)); err != nil {
 			kind := "zone"
 			if !on(o.Zones) {
 				kind = "forwarder"
@@ -382,7 +384,7 @@ type tZone struct {
 	Disabled bool   `json:"disabled"`
 }
 
-func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fwd bool) error {
+func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fwd, dhcp bool) error {
 	var list struct {
 		Zones limited[tZone] `json:"zones"`
 	}
@@ -390,6 +392,10 @@ func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fw
 		return err
 	}
 	sort.Slice(list.Zones, func(i, j int) bool { return list.Zones[i].Name < list.Zones[j].Name })
+	leased, err := im.leaseNames(ctx, dhcp)
+	if err != nil {
+		return err
+	}
 	for _, z := range list.Zones {
 		if z.Internal {
 			continue
@@ -400,7 +406,7 @@ func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fw
 		switch z.Type {
 		case "Primary":
 			if zones {
-				im.primaryZone(ctx, c, rep, z)
+				im.primaryZone(ctx, c, rep, z, leased)
 			}
 		case "Forwarder":
 			if fwd {
@@ -415,11 +421,33 @@ func (im *Importer) zones(ctx context.Context, c *client, rep *Report, zones, fw
 	return nil
 }
 
+// viaScope is the comment Technitium writes on the records of its DHCP leases.
+var viaScope = regexp.MustCompile(`^Via '(.*)' DHCP scope$`)
+
+// leaseNames tells the records that Technitium wrote for a lease of a scope
+// that Leazone serves, or will after this import. Imported, they would be
+// records made by hand: they would keep the name at its old address, and the
+// leases of Leazone could not change them.
+func (im *Importer) leaseNames(ctx context.Context, dhcp bool) (func(tRecord) bool, error) {
+	scopes, err := im.DHCP.Scopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(r tRecord) bool {
+		m := viaScope.FindStringSubmatch(r.Comments)
+		if m == nil || (r.Type != "A" && r.Type != "PTR") {
+			return false
+		}
+		return dhcp || slices.ContainsFunc(scopes, func(s *dhcpconf.Scope) bool { return s.Name == m[1] })
+	}, nil
+}
+
 // tRecord is a record as /api/zones/records/get lists it.
 type tRecord struct {
 	Name     string          `json:"name"`
 	Type     string          `json:"type"`
 	Disabled bool            `json:"disabled"`
+	Comments string          `json:"comments"`
 	RData    json.RawMessage `json:"rData"` // read on demand: most records do not need it
 }
 
@@ -471,11 +499,37 @@ func (r tRecord) key() string {
 			target = "."
 		}
 		val = r.str("svcPriority") + " " + target
+	case "DNAME", "TLSA", "SSHFP", "NAPTR", "URI":
+		var parts []string
+		for _, f := range moreFields[r.Type] {
+			v := r.str(f)
+			if v == "" && f == "replacement" {
+				v = "."
+			} else if v == "" && f != "services" {
+				return anyValue(r.Name, r.Type)
+			}
+			parts = append(parts, v)
+		}
+		val = strings.Join(parts, " ")
 	default:
 		return ""
 	}
 	return recordKey(r.Name, r.Type, val)
 }
+
+// moreFields are the fields that tell apart the records of a name.
+var moreFields = map[string][]string{
+	"DNAME": {"dname"},
+	"TLSA":  {"certificateAssociationData"},
+	"SSHFP": {"fingerprint"},
+	"NAPTR": {"order", "preference", "services", "replacement"},
+	"URI":   {"priority", "weight", "uri"},
+}
+
+// anyValue is the key of every record of a name and type: that of a disabled
+// record whose value cannot be read. Importing too few records is better than
+// making a disabled one answer.
+func anyValue(name, typ string) string { return recordKey(name, typ, "\x00") }
 
 func recordKey(name, typ, val string) string {
 	norm := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".")) }
@@ -521,6 +575,16 @@ func rrKey(rr dns.RR) string {
 		return recordKey(name, "SVCB", fmt.Sprintf("%d %s", v.Priority, v.Target))
 	case *dns.HTTPS:
 		return recordKey(name, "HTTPS", fmt.Sprintf("%d %s", v.Priority, v.Target))
+	case *dns.DNAME:
+		return recordKey(name, "DNAME", v.Target)
+	case *dns.TLSA:
+		return recordKey(name, "TLSA", v.Certificate)
+	case *dns.SSHFP:
+		return recordKey(name, "SSHFP", v.FingerPrint)
+	case *dns.NAPTR:
+		return recordKey(name, "NAPTR", fmt.Sprintf("%d %d %s %s", v.Order, v.Preference, v.Service, v.Replacement))
+	case *dns.URI:
+		return recordKey(name, "URI", fmt.Sprintf("%d %d %s", v.Priority, v.Weight, v.Target))
 	}
 	return ""
 }
@@ -553,10 +617,18 @@ func unescapeTXT(s string) string {
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
-func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z tZone) {
-	if _, err := im.DNS.ZoneByName(ctx, z.Name); err == nil {
-		rep.add("zone", z.Name, "skip", "la zone existe déjà dans Leazone")
-		return
+func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z tZone, leased func(tRecord) bool) {
+	// A zone created with a scope, without any record made by hand yet, does
+	// not stand in the way: the scopes may be imported before the zones.
+	existing, err := im.DNS.ZoneByName(ctx, z.Name)
+	if err == nil {
+		recs, rerr := im.DNS.Records(ctx, existing.ID)
+		if rerr != nil || !existing.Auto || slices.ContainsFunc(recs, func(r *dnsconf.Record) bool { return r.Source == "manual" }) {
+			rep.add("zone", z.Name, "skip", "la zone existe déjà dans Leazone")
+			return
+		}
+	} else {
+		existing = nil
 	}
 	// Leazone has no disabled zone: importing it would make it answer.
 	if z.Disabled {
@@ -582,10 +654,14 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		return
 	}
 	off := map[string]bool{}
-	nOff := 0
+	nOff, nLeased := 0, 0
 	for _, r := range recs.Records {
-		if r.Disabled {
-			nOff++
+		if lease := leased(r); r.Disabled || lease {
+			if r.Disabled {
+				nOff++
+			} else {
+				nLeased++
+			}
 			if k := r.key(); k != "" {
 				off[k] = true
 			}
@@ -594,7 +670,7 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 	var kept []dns.RR
 	var content []string // without the SOA, not imported, whose serial may change
 	for _, rr := range rrs {
-		if k := rrKey(rr); k != "" && off[k] {
+		if k := rrKey(rr); k != "" && (off[k] || off[anyValue(rr.Header().Name, dns.Type(rr.Header().Rrtype).String())]) {
 			continue
 		}
 		kept = append(kept, rr)
@@ -621,6 +697,9 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 	if nOff > 0 {
 		note += fmt.Sprintf(", %d enregistrements désactivés dans Technitium non importés", nOff)
 	}
+	if nLeased > 0 {
+		note += fmt.Sprintf(", %d noms de baux DHCP non importés (chaque appareil retrouve le sien avec son bail Leazone)", nLeased)
+	}
 	slices.Sort(content)
 	if !rep.plan("zone", strings.ToLower(z.Name), content) {
 		rep.add("zone", z.Name, "error", changed)
@@ -631,10 +710,12 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 		rep.refused(refused)
 		return
 	}
-	created, err := im.DNS.CreateZone(ctx, dnsconf.ZoneInput{Name: z.Name})
-	if err != nil {
-		rep.add("zone", z.Name, "error", err.Error())
-		return
+	created := existing
+	if created == nil {
+		if created, err = im.DNS.CreateZone(ctx, dnsconf.ZoneInput{Name: z.Name}); err != nil {
+			rep.add("zone", z.Name, "error", err.Error())
+			return
+		}
 	}
 	lines := make([]string, len(taken))
 	for i, rr := range taken {
@@ -644,6 +725,10 @@ func (im *Importer) primaryZone(ctx context.Context, c *client, rep *Report, z t
 	if err != nil {
 		// No empty zone left behind: it would answer with authority for
 		// the domain, and a new attempt would skip it as existing.
+		if existing != nil {
+			rep.add("zone", z.Name, "error", humanErr(err))
+			return
+		}
 		if derr := im.DNS.DeleteZone(ctx, created.ID); derr != nil {
 			rep.add("zone", z.Name, "error", humanErr(err)+" (et la zone vide créée n'a pas pu être supprimée : "+derr.Error()+")")
 			return
@@ -759,6 +844,13 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 	for _, f := range existing {
 		taken[f.Domain] = true
 	}
+	// Domains whose own name has a server, see the wildcards below.
+	named := map[string]bool{}
+	for _, r := range recs.Records {
+		if r.Type == "FWD" && !r.Disabled {
+			named[fwdDomain(z, r)] = true
+		}
+	}
 	found := false
 	told := map[string]bool{}
 	var others []string // records served by the zone itself
@@ -779,7 +871,17 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 		found = true
 		// The record may be on a name under the zone: its server only knows
 		// that part.
-		domain := strings.ToLower(strings.TrimSuffix(name, "."))
+		domain := fwdDomain(z, r)
+		if parent, ok := strings.CutPrefix(domain, "*."); ok {
+			// A forwarder of Leazone is for a domain and all the names under
+			// it: the wildcard is its domain, unless that one has a server of
+			// its own, which would then share its queries with this one.
+			if named[parent] {
+				rep.add("forwarder", name, "skip", fmt.Sprintf("le domaine %s a déjà son propre redirecteur : dans Leazone, il sert aussi tous ses sous-domaines", parent))
+				continue
+			}
+			domain = parent
+		}
 		if taken[domain] {
 			if !told[domain] {
 				rep.add("forwarder", name, "skip", "des redirecteurs existent déjà pour ce domaine dans Leazone")
@@ -817,6 +919,11 @@ func (im *Importer) forwarderZone(ctx context.Context, c *client, rep *Report, z
 		rep.add("forwarder", z.Name, "skip", fmt.Sprintf("autres enregistrements de cette zone non importés (%d), à recréer dans une zone DNS : ", n)+
 			strings.Join(others, ", ")+more)
 	}
+}
+
+// fwdDomain is the name of a record of a forwarder zone, "*." included.
+func fwdDomain(z tZone, r tRecord) string {
+	return strings.ToLower(strings.TrimSuffix(cmp.Or(r.Name, z.Name), "."))
 }
 
 func (im *Importer) createForwarder(ctx context.Context, rep *Report, label string, in dnsconf.ForwarderInput) {
@@ -882,6 +989,10 @@ type tScope struct {
 	UseThisDNSServer bool     `json:"useThisDnsServer"`
 	DNSServers       []string `json:"dnsServers"`
 	NTPServers       []string `json:"ntpServers"`
+	NTPServerNames   []string `json:"ntpServerDomainNames"`
+	WINSServers      []string `json:"winsServers"`
+	CAPWAPAddresses  []string `json:"capwapAcIpAddresses"`
+	BlockRandomMAC   bool     `json:"blockLocallyAdministeredMacAddresses"`
 	GenericOptions   limited[struct {
 		Code  int    `json:"code"`
 		Value string `json:"value"`
@@ -967,6 +1078,9 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 	notes := []string{}
 	if in.KnownOnly {
 		notes = append(notes, "clients réservés seulement")
+	}
+	if kept := protect(&in, t); len(kept) > 0 {
+		notes = append(notes, "adresses gardées hors de la plage (passerelle ou serveur) : "+strings.Join(kept, " "))
 	}
 	extra, lost := extraOptions(t)
 	for _, o := range extra {
@@ -1058,6 +1172,15 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		return
 	}
 	rep.add("scope", t.Name, "create", detail)
+	// As for a scope created by hand: without them, the leases have no name.
+	if _, err := im.DNS.EnsureReverseZones(ctx, prefix); err != nil {
+		rep.add("zone", prefix.String(), "error", humanErr(err))
+	}
+	if sc.DDNSEnabled {
+		if _, err := im.DNS.EnsureZone(ctx, sc.DDNSDomain); err != nil {
+			rep.add("zone", sc.DDNSDomain, "error", humanErr(err))
+		}
+	}
 	for _, r := range t.ReservedLeases {
 		if im.ours(r.Address) {
 			rep.add("reservation", r.Address, "error", "ip : "+dhcpconf.HostAddressRefused)
@@ -1075,6 +1198,39 @@ func (im *Importer) scope(ctx context.Context, rep *Report, t tScope) {
 		}
 		rep.add("reservation", r.Address, "create", "étendue "+t.Name+", MAC "+r.HardwareAddress)
 	}
+}
+
+// protect excludes from the range the addresses that Technitium never leases,
+// even without an exclusion: the router and the servers it gives to the
+// clients. It returns them. A reservation protects its address already.
+func protect(in *dhcpconf.ScopeInput, t tScope) (kept []string) {
+	start, err1 := netip.ParseAddr(in.RangeStart)
+	end, err2 := netip.ParseAddr(in.RangeEnd)
+	if err1 != nil || err2 != nil {
+		return nil // refused later
+	}
+	within := func(a netip.Addr, from, to string) bool {
+		f, err1 := netip.ParseAddr(from)
+		l, err2 := netip.ParseAddr(to)
+		return err1 == nil && err2 == nil && !a.Less(f) && !l.Less(a)
+	}
+	for _, s := range slices.Concat([]string{t.RouterAddress}, t.DNSServers, t.WINSServers, t.NTPServers) {
+		a, err := netip.ParseAddr(strings.TrimSpace(s))
+		if err != nil || !a.Is4() || a.Less(start) || end.Less(a) ||
+			slices.ContainsFunc(in.Exclusions, func(e dhcpconf.Range) bool { return within(a, e.Start, e.End) }) {
+			continue
+		}
+		reserved := false
+		for _, r := range t.ReservedLeases {
+			reserved = reserved || strings.TrimSpace(r.Address) == a.String()
+		}
+		if reserved && s != t.RouterAddress { // a reservation of the router is refused
+			continue
+		}
+		in.Exclusions = append(in.Exclusions, dhcpconf.Range{Start: a.String(), End: a.String()})
+		kept = append(kept, a.String())
+	}
+	return kept
 }
 
 // ours reports whether an address is one of this server or of the cluster.
@@ -1112,7 +1268,7 @@ func previewReservation(prefix netip.Prefix, gateway, mac, ip string, seen map[s
 
 // extraOptions converts the scope settings of Technitium that Leazone has
 // as custom options (search list 119, classless routes 121, PXE 66/67,
-// TFTP servers 150), and names those it cannot represent.
+// WINS servers 44, CAPWAP controllers 138, TFTP servers 150), and names those it cannot represent.
 func extraOptions(t tScope) (opts []dhcpconf.Option, lost []string) {
 	if len(t.DomainSearchList) > 0 {
 		if h, err := searchListHex(t.DomainSearchList); err == nil {
@@ -1163,6 +1319,18 @@ func extraOptions(t tScope) (opts []dhcpconf.Option, lost []string) {
 	}
 	if len(t.TFTPServerAddresses) > 0 {
 		opts = append(opts, dhcpconf.Option{Code: 150, Type: "ips", Value: strings.Join(t.TFTPServerAddresses, ",")})
+	}
+	if len(t.WINSServers) > 0 {
+		opts = append(opts, dhcpconf.Option{Code: 44, Type: "ips", Value: strings.Join(t.WINSServers, ",")})
+	}
+	if len(t.CAPWAPAddresses) > 0 {
+		opts = append(opts, dhcpconf.Option{Code: 138, Type: "ips", Value: strings.Join(t.CAPWAPAddresses, ",")})
+	}
+	if len(t.NTPServerNames) > 0 {
+		lost = append(lost, "serveurs NTP donnés par leur nom ("+strings.Join(t.NTPServerNames, " ")+")")
+	}
+	if t.BlockRandomMAC {
+		lost = append(lost, "refus des adresses MAC aléatoires (ces appareils recevront une adresse)")
 	}
 	if len(t.VendorInfo) > 0 {
 		lost = append(lost, "informations constructeur (option 43 par classe de fournisseur)")

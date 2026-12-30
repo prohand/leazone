@@ -6,6 +6,7 @@ import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import type { ReservationImportResult, Scope } from "@/api/types"
 import { Field, FormError } from "@/components/form-field"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -16,6 +17,7 @@ import { countLabel } from "@/lib/dhcp"
 import { errorMessage, fieldError } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { serverText } from "@/lib/server-text"
 
 /** Request body limit of the server is 1 MiB (JSON included). */
 const MAX_FILE = 900 * 1024
@@ -119,8 +121,9 @@ export function ReservationImportDialog({
   const changes = (preview?.created ?? 0) + (preview?.updated ?? 0)
   const csvError = fieldError(run.error, "csv")
 
+  const requestOpenChange = useDiscardGuard({ open, onOpenChange, value: [text, scopeId] })
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[92svh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("Importer des réservations")}</DialogTitle>
@@ -234,7 +237,7 @@ export function ReservationImportDialog({
                             <Badge variant="outline" className={a.className}>
                               {a.label}
                             </Badge>
-                            {l.error && <span className="mt-1 block text-destructive">{l.error}</span>}
+                            {l.error && <span className="mt-1 block text-destructive">{serverText(l.error)}</span>}
                           </TableCell>
                         </TableRow>
                       )
@@ -251,7 +254,7 @@ export function ReservationImportDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="ghost" onClick={() => requestOpenChange(false)}>
             {t("Annuler")}
           </Button>
           {preview && (preview.errors ?? 0) === 0 && changes > 0 ? (

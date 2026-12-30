@@ -23,6 +23,9 @@ type Restorer struct {
 
 	mu             sync.Mutex
 	running, again bool
+
+	// zones of the last check, name -> id (only used by the check itself).
+	zones map[string]string
 }
 
 // Check compares the leases with the DNS records, in the background: call it
@@ -41,12 +44,15 @@ func (r *Restorer) Check() {
 }
 
 func (r *Restorer) check(ctx context.Context) {
-	if err := r.register(ctx); err != nil {
+	back, err := r.register(ctx)
+	if err != nil {
 		r.Log.Warn("DDNS check", "err", err)
 	}
-	// After what was just queued in both engines.
-	r.V4.AfterHooks(func(context.Context) {
-		r.V6.AfterHooks(func(context.Context) {
+	// After what was just queued in both engines: the leases that had a name
+	// keep it.
+	r.afterBoth(func() {
+		r.registerNew(back)
+		r.afterBoth(func() {
 			r.mu.Lock()
 			again := r.again
 			r.running, r.again = false, false
@@ -58,14 +64,41 @@ func (r *Restorer) check(ctx context.Context) {
 	})
 }
 
+// afterBoth runs a job once the registrations queued so far in both engines
+// are done.
+func (r *Restorer) afterBoth(job func()) {
+	r.V4.AfterHooks(func(context.Context) {
+		r.V6.AfterHooks(func(context.Context) { job() })
+	})
+}
+
+// registerNew registers the leases taken while the zone of their names was not
+// there: they were given none. zones: those that were not there at the last
+// check, the others have nothing to give.
+func (r *Restorer) registerNew(zones map[string]bool) {
+	if len(zones) == 0 {
+		return
+	}
+	r.V4.Register(func(sc *dhcpconf.Scope, l dhcpsrv.Lease) bool {
+		return sc.DDNSEnabled && l.DNSName == "" && zones[zoneName(sc.DDNSDomain)]
+	})
+	r.V6.Register(func(sc *dhcp6.Scope, l dhcp6.Lease) bool {
+		return sc.DDNSEnabled && l.DNSName == "" && zones[zoneName(sc.DDNSDomain)]
+	})
+}
+
+// zoneName is the name of the zone of a DNS domain.
+func zoneName(domain string) string { return strings.ToLower(strings.TrimSuffix(domain, ".")) }
+
 // register registers again the leases that have a name without its records.
 // Nothing is read or written for the others. A lease whose zone is not there
 // keeps its name for when it comes back: another device with the same name
-// does not take it meanwhile.
-func (r *Restorer) register(ctx context.Context) error {
+// does not take it meanwhile. It returns the zones that were not there at the
+// last check.
+func (r *Restorer) register(ctx context.Context) (back map[string]bool, err error) {
 	list, err := r.DNS.Zones(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	zones := map[string]string{} // name -> id
 	for _, z := range list {
@@ -73,14 +106,21 @@ func (r *Restorer) register(ctx context.Context) error {
 	}
 	have, err := r.DNS.AllDHCPNames(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	held, err := r.heldByReservation(ctx, have)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	back = map[string]bool{}
+	for name, id := range zones {
+		if r.zones[name] != id {
+			back[name] = true
+		}
+	}
+	r.zones = zones
 	lost := func(owner, domain, name string, ip netip.Addr) bool {
-		z := zones[strings.ToLower(strings.TrimSuffix(domain, "."))]
+		z := zones[zoneName(domain)]
 		if name == "" || z == "" {
 			return false
 		}
@@ -89,7 +129,7 @@ func (r *Restorer) register(ctx context.Context) error {
 			// Two reservations may have the same name (the two network cards
 			// of a laptop). Each one takes it from the other: registering this
 			// one now would do so at every check, that is after every reload.
-			return !held(owner, ip, z, strings.TrimSuffix(name, "."+strings.ToLower(strings.TrimSuffix(domain, "."))+"."))
+			return !held(owner, ip, z, strings.TrimSuffix(name, "."+zoneName(domain)+"."))
 		}
 		if h.IP != ip.String() {
 			return false // of a newer lease of the client
@@ -107,7 +147,7 @@ func (r *Restorer) register(ctx context.Context) error {
 	r.V6.Register(func(sc *dhcp6.Scope, l dhcp6.Lease) bool {
 		return sc.DDNSEnabled && lost(Owner6(l), sc.DDNSDomain, l.DNSName, l.IP)
 	})
-	return nil
+	return back, nil
 }
 
 // heldByReservation returns a function that tells whether the name of a lease

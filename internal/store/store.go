@@ -69,6 +69,20 @@ func Open(path string) (*DB, error) {
 	return &DB{DB: db, Path: path}, nil
 }
 
+// SyncWAL puts the last commits on the disk. With synchronous(NORMAL), SQLite
+// does it only at its checkpoints: a power cut may lose the last seconds, never
+// damage the file.
+func (db *DB) SyncWAL() error {
+	f, err := os.OpenFile(db.Path+"-wal", os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // everything is in the database file
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
+}
+
 // Migration is one numbered schema change.
 type Migration struct {
 	Version int

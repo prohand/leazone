@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { LoadError } from "@/components/form-field"
 import { formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 import { cn } from "@/lib/utils"
 
 const opLabel: Record<string, string> = { upsert: t("ajout / modification"), delete: t("suppression") }
@@ -26,7 +27,8 @@ const statusLabel: Record<string, { label: string; className: string }> = {
 function pretty(row?: string): string {
   if (!row) return ""
   try {
-    return JSON.stringify(JSON.parse(row), null, 2)
+    // The server hides the secrets of the row: a fixed text, the only one that is not data.
+    return JSON.stringify(JSON.parse(row), (_, v: unknown) => (v === "(masqué)" ? serverText("(masqué)") : v), 2)
   } catch {
     return row
   }

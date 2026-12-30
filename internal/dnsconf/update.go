@@ -168,12 +168,25 @@ type upSet struct {
 	all    []*upRec
 	byName map[string][]*upRec
 	live   int // not deleted
+	tree   dnameTree
 }
 
 func (u *upSet) add(r *upRec) {
 	u.all = append(u.all, r)
 	u.byName[r.name] = append(u.byName[r.name], r)
 	u.live++
+	if r.source == "manual" {
+		u.tree.change(r.name, r.typ, 1)
+	}
+}
+
+// manual calls each with the name of every manual record left.
+func (u *upSet) manual(each func(string)) {
+	for _, r := range u.all {
+		if !r.deleted && r.source == "manual" {
+			each(r.name)
+		}
+	}
 }
 
 func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) (*upSet, error) {
@@ -197,7 +210,11 @@ func loadUpRecs(ctx context.Context, tx *sql.Tx, zoneID string) (*upSet, error) 
 			return nil, err
 		}
 		// Re-encode: the comparison key must not depend on how the row
-		// was written (an older version, a restore).
+		// was written (an older version, a restore), nor hold what the wire
+		// does not: an IPv6 address stored with an interface.
+		if r.typ == "AAAA" {
+			r.data.IP, _, _ = strings.Cut(r.data.IP, "%")
+		}
 		b, _ := json.Marshal(r.data)
 		r.key = string(b)
 		out.add(r)
@@ -240,6 +257,9 @@ func readRR(rr dns.RR, z *Zone) (RecordInput, RecordData, string, bool) {
 		return in, RecordData{}, "", false
 	}
 	_, data, errs := normalize(in, z.Name)
+	// The name was read by the caller. The rest is about the names a type may
+	// have: a record stored before the rule can still be named and deleted.
+	delete(errs, "name")
 	if len(errs) > 0 {
 		return in, RecordData{}, "", false
 	}
@@ -410,6 +430,7 @@ func applyOp(op upOp, set *upSet, allowed UpdateAllowed) error {
 		}
 		r.deleted = true
 		set.live--
+		set.tree.change(r.name, r.typ, -1)
 		return nil
 	}
 	switch op.kind {
@@ -420,23 +441,24 @@ func applyOp(op upOp, set *upSet, allowed UpdateAllowed) error {
 		here := live(set, op.name, "")
 		for _, r := range here {
 			// CNAME rules: an add that conflicts with a CNAME is ignored,
-			// a CNAME replaces the CNAME of the name.
-			if op.typ == "CNAME" && r.typ != "CNAME" || op.typ != "CNAME" && r.typ == "CNAME" {
+			// a CNAME replaces the CNAME of the name. The records of the DHCP
+			// do not count: a manual one goes before them (see hideDHCP).
+			if r.source == "manual" && (op.typ == "CNAME" && r.typ != "CNAME" || op.typ != "CNAME" && r.typ == "CNAME") {
 				return nil
 			}
 		}
 		for _, r := range here {
-			if r.typ != op.typ {
+			if r.typ != op.typ || r.source != "manual" {
 				continue
 			}
 			if r.key == op.key {
-				// Same record: the TTL is updated (manual records only).
-				if r.source == "manual" && !apexNS && !sameTTL(r.ttl, op.in.TTL) {
+				// Same record: the TTL is updated.
+				if !apexNS && !sameTTL(r.ttl, op.in.TTL) {
 					r.ttl, r.ttlSet = op.in.TTL, true
 				}
 				return nil
 			}
-			if op.typ == "CNAME" {
+			if op.typ == "CNAME" || op.typ == "DNAME" { // one only for a name
 				if err := del(r); err != nil {
 					return err
 				}
@@ -444,6 +466,12 @@ func applyOp(op upOp, set *upSet, allowed UpdateAllowed) error {
 		}
 		if apexNS {
 			return refusal{dns.RcodeRefused, "les NS de la zone ne se changent que dans Leazone"}
+		}
+		if op.name != "@" && (op.typ == "DNAME" && len(live(set, op.name, "NS")) > 0 || op.typ == "NS" && len(live(set, op.name, "DNAME")) > 0) {
+			return refusal{dns.RcodeRefused, "un DNAME ne peut pas coexister avec un NS du même nom : " + op.name}
+		}
+		if err := set.tree.check(op.name, op.typ, set.manual); err != nil {
+			return refusal{dns.RcodeRefused, op.name + " : " + err.Error()}
 		}
 		if set.live >= MaxZoneRecords {
 			return refusal{dns.RcodeRefused, errZoneFull.Msg}

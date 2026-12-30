@@ -68,6 +68,12 @@ export function cleanDomain(input: string, { multiLabel = false }: { multiLabel?
   return DOMAIN.test(v) ? v : null
 }
 
+/** Regular expression typed between slashes ("/^ads[0-9]+\\./"): the server checks it. */
+export function cleanRule(input: string): string | null {
+  const v = input.trim()
+  return v.startsWith("/") ? v : cleanDomain(v)
+}
+
 /** Pause (minutes > 0) or resume (0) blocking, with a toast. */
 export function usePauseBlocking() {
   const qc = useQueryClient()

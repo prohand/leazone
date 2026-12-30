@@ -279,6 +279,11 @@ func (l *Log) record(ctx context.Context, e Entry) error {
 		// One chain per node: entries replicated from the other node have
 		// their own chain. Copies of purged entries sent back by the other
 		// node (ts <= MaxTS) are not part of the chain any more.
+		// A clock not set yet (start without a battery) must not put a new
+		// entry among them: the next one would not follow it.
+		if e.TS.UnixMilli() <= a.MaxTS {
+			e.TS = time.UnixMilli(a.MaxTS + 1).UTC()
+		}
 		var prev string
 		err = tx.QueryRowContext(ctx, `SELECT hash FROM audit_log WHERE node_id = ? AND ts > ? ORDER BY seq DESC LIMIT 1`,
 			e.NodeID, a.MaxTS).Scan(&prev)
@@ -404,6 +409,10 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
+
+// aheadMargin is how far in the future an entry must be dated to be taken for
+// the work of a wrong clock, not of a small difference between the nodes.
+const aheadMargin = 24 * time.Hour
 
 // anchor is the start of a node chain after a purge: the last purged entry.
 type anchor struct {
@@ -681,6 +690,10 @@ type Query struct {
 	Cursor string // seq of the last item of the previous page
 	Q      string
 	Action string // prefix
+	Node   string // node_id
+	Result string // success or failure
+	From   time.Time
+	To     time.Time // not included
 }
 
 // ErrBadCursor means that a page cursor was not made by List.
@@ -705,6 +718,18 @@ func (l *Log) List(ctx context.Context, q Query) ([]Entry, string, error) {
 	if q.Action != "" {
 		where = append(where, "action LIKE ? ESCAPE '\\'")
 		args = append(args, escapeLike(q.Action)+"%")
+	}
+	if q.Node != "" {
+		where, args = append(where, "node_id = ?"), append(args, q.Node)
+	}
+	if q.Result != "" {
+		where, args = append(where, "result = ?"), append(args, q.Result)
+	}
+	if !q.From.IsZero() {
+		where, args = append(where, "ts >= ?"), append(args, q.From.UnixMilli())
+	}
+	if !q.To.IsZero() {
+		where, args = append(where, "ts < ?"), append(args, q.To.UnixMilli())
 	}
 	if q.Q != "" {
 		where = append(where, "(actor LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR target LIKE ? ESCAPE '\\' OR ip LIKE ? ESCAPE '\\')")
@@ -1080,6 +1105,13 @@ func (l *Log) logHeads(ctx context.Context) {
 
 // ---- retention ----
 
+// Size returns the number of entries and the most that are kept.
+func (l *Log) Size(ctx context.Context) (n, most int, err error) {
+	// The numbers follow each other: no need to count up to a million rows.
+	err = l.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq) - MIN(seq) + 1, 0) FROM audit_log`).Scan(&n)
+	return n, maxEntries, err
+}
+
 // Purge deletes the entries older than retention, in chain order. For each
 // node, the last purged entry becomes the anchor of the remaining chain.
 // Deletions are local: the other node purges its own copy (deletes of
@@ -1140,11 +1172,28 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 		}
 		na := a
 		var del []int64
-		done := false // an entry to keep was reached
+		// Entries dated in the future (the clock was wrong when they were
+		// written) are as old as the next one: else they would hold back all
+		// the chain until that date.
+		limit := l.Now().Add(aheadMargin).UnixMilli()
+		var ahead []row
+		var gone []string // ids of those deleted
+		done := false     // an entry to keep was reached
 		w := newWalker(a.Hash, func(r row) {
-			if done = done || r.ts >= cutoff; done {
+			if done {
 				return
 			}
+			if r.ts >= max(limit, cutoff) {
+				ahead = append(ahead, r)
+				return
+			}
+			if done = r.ts >= cutoff; done {
+				return
+			}
+			for _, f := range ahead {
+				del, gone = append(del, f.seq), append(gone, f.id)
+			}
+			ahead = nil
 			del = append(del, r.seq)
 			na.ID, na.Hash, na.TS = r.id, r.hash, r.ts
 			na.MaxTS = max(na.MaxTS, r.ts)
@@ -1162,6 +1211,14 @@ func (l *Log) purgeNode(ctx context.Context, node string, cutoff int64) (int, er
 		}
 		if len(del) == 0 {
 			return nil
+		}
+		// MaxTS cannot tell the copies of these from the new entries: they are
+		// refused by their id (see repl.ApplyState).
+		for _, id := range gone {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO state_tombstones(tbl, pk, at) VALUES ('audit_log', ?, ?)
+				ON CONFLICT(tbl, pk) DO NOTHING`, id, l.Now().UnixMilli()); err != nil {
+				return err
+			}
 		}
 		// Not replicated: the other node numbers its entries differently.
 		if _, err := tx.ExecContext(ctx, `UPDATE repl_state SET applying = 1 WHERE id = 1`); err != nil {

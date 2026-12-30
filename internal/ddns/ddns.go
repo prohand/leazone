@@ -39,6 +39,10 @@ type Updater struct {
 	// of the same address family, holds: they may be one device that changed
 	// network (nil: nothing is done). It must not block.
 	Follow func(other, owner string)
+	// Settle is called when owner is refused a name that others (the leases of
+	// one device) have here, while the peer gave it to owner: both nodes must
+	// keep the same one (nil: nothing is done). It must not block.
+	Settle func(others []string, owner string)
 }
 
 // V6 registers the DHCPv6 leases.
@@ -62,6 +66,8 @@ type named struct {
 	// reserved: host name of the reservation of this address when it is for
 	// this client, else "".
 	reserved string
+	// byPeer: the other node gave the name to this lease.
+	byPeer bool
 }
 
 func (l named) typ() string {
@@ -91,6 +97,66 @@ func EngineFollow(v4 *dhcpsrv.Engine) func(other, owner string) {
 		fs, fk, _ := strings.Cut(other, "|")
 		ts, tk, _ := strings.Cut(owner, "|")
 		v4.NameFollows(fs, fk, ts, tk)
+	}
+}
+
+// EngineSettle returns the Settle function of a node. Each node may have given
+// a name to another device while they were cut from each other, or heard of the
+// two devices in another order.
+func EngineSettle(v4 *dhcpsrv.Engine, v6 *dhcp6.Engine) func(others []string, owner string) {
+	type engine interface {
+		PassName(scope, key string, next func())
+		NameAgain(scope, key string)
+		TellName(scope, key string)
+	}
+	// of returns the engine and the key of an owner, the node that gave its
+	// lease, and the MAC address of an IPv4 device.
+	of := func(owner string) (e engine, scope, key, node, mac string) {
+		scope, key, _ = strings.Cut(strings.TrimPrefix(owner, v6Prefix), "|")
+		if isV6(owner) {
+			if l := v6.Holder(scope, key); l != nil {
+				return v6, scope, key, l.Owner, ""
+			}
+		} else if l := v4.Holder(scope, key); l != nil {
+			return v4, scope, key, l.Owner, l.MAC
+		}
+		return nil, "", "", "", ""
+	}
+	return func(others []string, owner string) {
+		hw, sw, kw, nw, mw := of(owner)
+		if hw == nil {
+			return
+		}
+		keep := false
+		next := func() { hw.NameAgain(sw, kw) }
+		var tell []func()
+		for _, other := range others {
+			ho, so, ko, no, mo := of(other)
+			if ho == nil {
+				continue
+			}
+			if mo != "" && mo == mw {
+				return // one device that changed network: see Follow
+			}
+			// A node that gave both leases knew them both: its choice holds, the
+			// name is not taken from the device that had it first. Else any rule
+			// does, if it is the same on both nodes: IPv4 first, as in plan.
+			if no == nw {
+				keep = keep || no == v4.NodeID
+			} else {
+				keep = keep || !isV6(other) && isV6(owner) || isV6(other) == isV6(owner) && other < owner
+			}
+			tell = append(tell, func() { ho.TellName(so, ko) })
+			after := next
+			next = func() { ho.PassName(so, ko, after) }
+		}
+		if !keep {
+			next()
+			return
+		}
+		for _, f := range tell {
+			f()
+		}
 	}
 }
 
@@ -159,7 +225,7 @@ func ForbiddenName(host string) bool { return forbiddenNames[strings.ToLower(hos
 // When the records of the lease are already the ones wanted (a renewal, the
 // same client re-binding), nothing is written and DNS is not reloaded.
 func (u *Updater) Bound(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease) string {
-	x := named{owner: Owner(sc.ID, l), scopeID: sc.ID, ip: l.IP, mac: l.MAC, hostname: l.Hostname}
+	x := named{owner: Owner(sc.ID, l), scopeID: sc.ID, ip: l.IP, mac: l.MAC, hostname: l.Hostname, byPeer: l.Named != nil && *l.Named}
 	if sc.DDNSEnabled {
 		x.domain = sc.DDNSDomain
 	}
@@ -174,7 +240,7 @@ func (u *Updater) Bound(ctx context.Context, sc *dhcpconf.Scope, l dhcpsrv.Lease
 
 // Bound registers a DHCPv6 lease.
 func (u V6) Bound(ctx context.Context, sc *dhcp6.Scope, l dhcp6.Lease) string {
-	x := named{owner: Owner6(l), scopeID: sc.ID, ip: l.IP, mac: l.DeviceMAC(), hostname: l.Hostname}
+	x := named{owner: Owner6(l), scopeID: sc.ID, ip: l.IP, mac: l.DeviceMAC(), hostname: l.Hostname, byPeer: l.Named != nil && *l.Named}
 	if sc.DDNSEnabled {
 		x.domain = sc.DDNSDomain
 	}
@@ -271,6 +337,9 @@ func (u *Updater) plan(ctx context.Context, l named) (string, []dnsconf.DHCPReco
 			if u.Follow != nil && isV6(o.Owner) == isV6(owner) {
 				u.Follow(o.Owner, owner)
 			}
+			if u.Settle != nil && l.byPeer {
+				u.Settle(u.others(owners, owner), owner)
+			}
 			return "", nil
 		}
 	}
@@ -298,6 +367,17 @@ func (u *Updater) plan(ctx context.Context, l named) (string, []dnsconf.DHCPReco
 		want = append(want, dnsconf.DHCPRecord{ZoneID: rz.ID, Name: rel, Type: "PTR", TTL: ttl, Data: dnsconf.RecordData{Target: fqdn}})
 	}
 	return fqdn, want
+}
+
+// others lists the active leases, except owner, among those that have a name.
+func (u *Updater) others(owners []dnsconf.RecordOwner, owner string) []string {
+	var out []string
+	for _, o := range owners {
+		if o.Owner != owner && !slices.Contains(out, o.Owner) && u.Active(o.Owner) {
+			out = append(out, o.Owner)
+		}
+	}
+	return out
 }
 
 // reservedName reports whether host is the name of a reservation in a scope

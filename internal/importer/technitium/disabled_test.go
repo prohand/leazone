@@ -84,7 +84,7 @@ func TestDisabledObjects(t *testing.T) {
 func TestDisabledTXTEscaped(t *testing.T) {
 	export := "$ORIGIN example.org.\n$TTL 3600\n" +
 		`a IN TXT "say \"hi\" c:\\dir\009tab"` + "\n" +
-		`b IN TXT "keep \"me\""` + "\n"
+		`b IN TXT "keep \"me\"" "v=1"` + "\n"
 	im, url := newImporter(t, func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		switch r.URL.Path {
@@ -97,7 +97,7 @@ func TestDisabledTXTEscaped(t *testing.T) {
 		case "/api/zones/records/get":
 			w.Write([]byte(`{"status":"ok","response":{"records":[
 				{"name":"a.example.org","type":"TXT","disabled":true,"rData":{"text":"say \"hi\" c:\\dir\ttab"}},
-				{"name":"b.example.org","type":"TXT","disabled":false,"rData":{"text":"keep \"me\""}}]}}`))
+				{"name":"b.example.org","type":"TXT","disabled":false,"rData":{"text":"keep \"me\"v=1"}}]}}`))
 		default:
 			w.Write([]byte(`{"status":"ok","response":{}}`))
 		}
@@ -116,5 +116,8 @@ func TestDisabledTXTEscaped(t *testing.T) {
 			t.Logf("%+v", r)
 		}
 		t.Fatalf("records: %d", len(recs))
+	}
+	if want := `"keep \"me\"" "v=1"`; recs[0].Value != want { // its strings are kept
+		t.Fatalf("value %s, want %s", recs[0].Value, want)
 	}
 }

@@ -229,6 +229,14 @@ export const leaseSearch = {
   relay: (l: Lease) => `${l.giaddr ?? ""} ${l.circuitId ?? ""} ${l.remoteId ?? ""}`,
 }
 
+/** Part of a lease that is left, in % (a renewal starts it again); null without dates. */
+export function leaseLeft(starts: string | undefined, ends: string | undefined, now = Date.now()): number | null {
+  const s = Date.parse(starts ?? "")
+  const e = Date.parse(ends ?? "")
+  if (!(e > s)) return null
+  return Math.max(0, Math.min(100, ((e - now) / (e - s)) * 100))
+}
+
 /** Same rows as the search of the leases table (used by its CSV export). */
 export const leaseMatches = (l: Lease, search: string, inCluster: boolean) =>
   matchesSearch([l.ip, ...Object.values(leaseSearch).map((f) => f(l)), inCluster ? l.servedBy : ""], search)

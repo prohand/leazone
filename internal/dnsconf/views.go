@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/ids"
@@ -102,7 +103,7 @@ func checkView(in *ViewInput, others []*View) error {
 	switch {
 	case in.Name == "":
 		errs["name"] = "nom obligatoire (ex. : VPN)"
-	case len(in.Name) > 50 || strings.ContainsFunc(in.Name, func(r rune) bool { return r < ' ' || r == '"' || r == 0x7f }):
+	case utf8.RuneCountInString(in.Name) > 50 || strings.ContainsFunc(in.Name, func(r rune) bool { return r < ' ' || r == '"' || r == 0x7f }):
 		errs["name"] = "50 caractères maximum, sans guillemet"
 	}
 	nets := []string{}

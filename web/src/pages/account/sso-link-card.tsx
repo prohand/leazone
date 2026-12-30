@@ -13,6 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { formatDate } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { ssoMessage } from "@/lib/sso"
+import { serverText } from "@/lib/server-text"
 
 /** Links the account to the one of the identity provider. Hidden when single sign-on is off and nothing is linked. */
 export function SsoLinkCard() {
@@ -92,7 +93,7 @@ export function SsoLinkCard() {
                 {link.isPending || link.isSuccess ? <Loader2 className="animate-spin" /> : <Link2 />}
                 {t("Lier mon compte")}
               </Button>
-              {!sso.available && <p className="text-xs break-words text-muted-foreground">{sso.unavailableReason}</p>}
+              {!sso.available && <p className="text-xs break-words text-muted-foreground">{serverText(sso.unavailableReason)}</p>}
             </>
           )
         )}

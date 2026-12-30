@@ -146,17 +146,34 @@ func (z *zoneData) delegations() map[string]bool {
 	return d
 }
 
-// occluded reports whether name is strictly below a delegation point.
-func occluded(name, apex string, dels map[string]bool) bool {
-	for n := parentName(name); n != apex && dns.IsSubDomain(apex, n); n = parentName(n) {
-		if dels[n] {
-			return true
+// redirections returns the names that hide those below them: delegation
+// points and owners of a DNAME.
+func (z *zoneData) redirections() map[string]bool {
+	d := z.delegations()
+	for owner, sets := range z.rrs {
+		if len(sets[dns.TypeDNAME]) > 0 {
+			d[owner] = true
 		}
-		if n == "." {
-			break
+	}
+	return d
+}
+
+// occluded reports whether name is strictly below one of cuts.
+func occluded(name, apex string, cuts map[string]bool) bool {
+	for n := name; n != apex && n != "."; {
+		n = parentName(n)
+		if cuts[n] {
+			return true
 		}
 	}
 	return false
+}
+
+// ownedBy reports whether the zone answers for the type t of one of its
+// names: at a delegation point it only does for the NS and DS sets, the rest
+// is glue, which the denial chain must not list (RFC 4035 §2.3, RFC 5155 §7.1).
+func ownedBy(t uint16, delegated bool) bool {
+	return !delegated || t == dns.TypeNS || t == dns.TypeDS
 }
 
 // sign adds the DNSKEY (and NSEC3PARAM) sets, builds the denial chain and
@@ -192,10 +209,10 @@ func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *si
 		z.add(&dns.NSEC3PARAM{Hdr: dns.RR_Header{Name: z.name, Rrtype: dns.TypeNSEC3PARAM, Class: dns.ClassINET, Ttl: 0},
 			Hash: dns.SHA1, Iterations: nsec3Iter})
 	}
-	dels := z.delegations()
+	dels, cuts := z.delegations(), z.redirections()
 	var auth []string // authoritative owners
 	for owner := range z.rrs {
-		if !occluded(owner, z.name, dels) {
+		if !occluded(owner, z.name, cuts) {
 			auth = append(auth, owner)
 		}
 	}
@@ -244,7 +261,9 @@ func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *si
 		for i, owner := range auth {
 			types := []uint16{dns.TypeNSEC, dns.TypeRRSIG}
 			for t := range z.rrs[owner] {
-				types = append(types, t)
+				if ownedBy(t, dels[owner]) {
+					types = append(types, t)
+				}
 			}
 			slices.Sort(types)
 			n := &dns.NSEC{Hdr: dns.RR_Header{Name: owner, Rrtype: dns.TypeNSEC, Class: dns.ClassINET, Ttl: sz.negTTL},
@@ -259,7 +278,7 @@ func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *si
 			names[owner] = true
 		}
 		for n := range z.names { // empty non-terminals
-			if !occluded(n, z.name, dels) {
+			if !occluded(n, z.name, cuts) {
 				names[n] = true
 			}
 		}
@@ -275,6 +294,9 @@ func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *si
 			var types []uint16
 			signed := false
 			for t := range z.rrs[n] {
+				if !ownedBy(t, dels[n]) {
+					continue
+				}
 				types = append(types, t)
 				if !dels[n] || t == dns.TypeDS {
 					signed = true
@@ -389,11 +411,12 @@ func (z *zoneData) closestEncloser(name string) (ce, next string) {
 	}
 }
 
-// wildcardOwner returns the wildcard that synthesizes name, if any.
+// wildcardOwner returns the wildcard that stands for a name that does not
+// exist, "" if none. It may have no record itself (empty non-terminal).
 func (z *zoneData) wildcardOwner(name string) string {
 	ce, _ := z.closestEncloser(name)
 	w := "*." + ce
-	if _, ok := z.rrs[w]; ok {
+	if z.names[w] {
 		return w
 	}
 	return ""
@@ -531,7 +554,7 @@ func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 			extra = append(extra, copyRRs(sigs, "")...)
 			continue
 		}
-		if w := p.z.wildcardOwner(k.owner); w != "" {
+		if w := p.z.wildcardOwner(k.owner); len(p.z.rrs[w]) > 0 {
 			// Synthesized from a wildcard: its signatures, plus proof that
 			// the exact name does not exist.
 			extra = append(extra, copyRRs(p.z.sec.sigs[w][k.t], k.owner)...)
@@ -547,8 +570,8 @@ func (zs *zoneSet) addDNSSEC(m *dns.Msg, qname string, qtype uint16) {
 	}
 	m.Answer = append(m.Answer, extra...)
 
-	// Referral: DS set, or proof that there is none.
-	if !m.Authoritative {
+	// Referral, maybe after aliases: DS set, or proof that there is none.
+	if slices.ContainsFunc(m.Ns, func(rr dns.RR) bool { return rr.Header().Rrtype == dns.TypeNS }) {
 		for _, rr := range m.Ns {
 			if rr.Header().Rrtype != dns.TypeNS {
 				continue

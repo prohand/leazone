@@ -112,11 +112,54 @@ func TestForwarderZoneSubdomain(t *testing.T) {
 	}
 }
 
+// A FWD record on "*.x" is for x: Leazone forwards a domain with all the names
+// under it. Not when x has a server of its own, which would share its queries.
+func TestForwarderZoneWildcard(t *testing.T) {
+	im, url := newImporter(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/zones/list":
+			w.Write([]byte(`{"status":"ok","response":{"zones":[{"name":"corp.example","type":"Forwarder"}]}}`))
+		case "/api/zones/records/get":
+			w.Write([]byte(`{"status":"ok","response":{"records":[
+				{"name":"*.corp.example","type":"FWD","rData":{"protocol":"Udp","forwarder":"192.0.2.1"}},
+				{"name":"corp.example","type":"FWD","disabled":true,"rData":{"protocol":"Udp","forwarder":"192.0.2.4"}},
+				{"name":"*.paris.corp.example","type":"FWD","rData":{"protocol":"Udp","forwarder":"192.0.2.2"}},
+				{"name":"paris.corp.example","type":"FWD","rData":{"protocol":"Udp","forwarder":"192.0.2.3"}}]}}`))
+		default:
+			w.Write([]byte(`{"status":"ok","response":{}}`))
+		}
+	})
+	ctx := context.Background()
+	for _, dry := range []*bool{yes(), no()} {
+		rep, err := im.Run(ctx, Options{URL: url, Token: "t", DryRun: dry, DHCP: no()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := lines(rep); rep.Created != 3 || rep.Errors != 0 ||
+			!strings.Contains(got, "skip forwarder *.paris.corp.example : le domaine paris.corp.example a déjà son propre redirecteur") {
+			t.Fatalf("dry=%v:\n%s", *dry, got)
+		}
+	}
+	list, err := im.DNS.Forwarders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range list {
+		if f.Enabled {
+			got[f.Address] = f.Domain
+		}
+	}
+	if len(got) != 2 || got["192.0.2.1"] != "corp.example" || got["192.0.2.3"] != "paris.corp.example" {
+		t.Fatalf("forwarders: %v", got)
+	}
+}
+
 // The preview and the import give the same numbers, and name each record left
 // out with the reason.
 func TestRefusedRecordsNamed(t *testing.T) {
 	export := "$ORIGIN example.org.\n@ 3600 IN SOA ns1 admin 1 900 300 604800 900\n@ 3600 IN NS ns1\n@ 3600 IN MX 0 .\nns1 3600 IN A 10.0.0.1\n" +
-		"e 3600 IN TXT \"\"\n1/25 3600 IN PTR a.example.\nx 3600 IN SSHFP 1 1 00112233445566778899aabbccddeeff00112233\n"
+		"e 3600 IN TXT \"\"\n1/25 3600 IN PTR a.example.\nx 3600 IN LOC 51 30 12.748 N 0 7 39.611 W 0.00m\n"
 	im, url := newImporter(t, fakeAPI(export, nil))
 	for _, dry := range []*bool{yes(), no()} {
 		rep, err := im.Run(context.Background(), Options{URL: url, Token: "t", DryRun: dry, Forwarders: no(), DHCP: no()})
@@ -124,18 +167,18 @@ func TestRefusedRecordsNamed(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := lines(rep)
-		for _, want := range []string{"create zone example.org : 3 enregistrements", ", 1 non pris en charge (types SSHFP)",
-			"error zone e.example.org. TXT : enregistrement non importé : texte obligatoire", "error zone 1/25.example.org. PTR : "} {
+		for _, want := range []string{"create zone example.org : 4 enregistrements", ", 1 non pris en charge (types LOC)",
+			"error zone 1/25.example.org. PTR : "} {
 			if !strings.Contains(got, want) {
 				t.Errorf("dry=%v: no %q in\n%s", *dry, want, got)
 			}
 		}
-		if len(rep.Items) != 3 {
+		if len(rep.Items) != 2 {
 			t.Errorf("dry=%v:\n%s", *dry, got)
 		}
 	}
 	z, err := im.DNS.ZoneByName(context.Background(), "example.org")
-	if err != nil || z.RecordCount != 3 {
+	if err != nil || z.RecordCount != 4 {
 		t.Fatalf("zone: %+v %v", z, err)
 	}
 }

@@ -19,6 +19,7 @@ import { fieldError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { useSyncedForm } from "@/lib/synced-form"
+import { serverText } from "@/lib/server-text"
 
 const STEPS: { code: NonNullable<AcmeStatus["step"]>; title: string }[] = [
   { code: "account", title: t("Connexion au compte Let's Encrypt") },
@@ -116,7 +117,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
   React.useEffect(() => {
     if (wasRunning.current && !running) {
       if (status.lastError) {
-        toast.error(t("Certificat Let's Encrypt non obtenu"), { description: status.lastError })
+        toast.error(t("Certificat Let's Encrypt non obtenu"), { description: serverText(status.lastError) })
       } else {
         toast.success(t("Certificat Let's Encrypt obtenu."), {
           description: t("Rechargez la page pour utiliser le nouveau certificat."),
@@ -202,12 +203,12 @@ function AcmeForm({ view }: { view: AcmeView }) {
               <SelectContent>
                 {providers.map((p) => (
                   <SelectItem key={p.name} value={p.name ?? ""}>
-                    {p.title}
+                    {serverText(p.title)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            {provider?.help && <p className="text-xs text-muted-foreground">{provider.help}</p>}
+            {provider?.help && <p className="text-xs text-muted-foreground">{serverText(provider.help)}</p>}
             {fieldError(err, "provider") && <p className="text-sm text-destructive">{fieldError(err, "provider")}</p>}
           </div>
           <div className="space-y-2">
@@ -232,7 +233,7 @@ function AcmeForm({ view }: { view: AcmeView }) {
               const error = fieldError(err, `credentials.${name}`)
               return (
                 <div key={name} className="space-y-2">
-                  <Label htmlFor={id}>{f.title}</Label>
+                  <Label htmlFor={id}>{serverText(f.title)}</Label>
                   {f.choices?.length ? (
                     <Select
                       value={form.credentials[name] ?? ""}
@@ -412,7 +413,7 @@ function Progress({ status }: { status: AcmeStatus }) {
                 )}
                 <span className={done || here ? "" : "text-muted-foreground"}>
                   {s.title}
-                  {here && status.stepInfo && <span className="text-muted-foreground"> · {status.stepInfo}</span>}
+                  {here && status.stepInfo && <span className="text-muted-foreground"> · {serverText(status.stepInfo)}</span>}
                   {here && running && left !== null && left > 0 && (
                     <span className="text-muted-foreground"> {t("· encore {n} s au plus", { n: left })}</span>
                   )}
@@ -422,7 +423,7 @@ function Progress({ status }: { status: AcmeStatus }) {
           })}
         </ol>
       )}
-      {failed && <p className="text-sm break-words text-destructive">{status.lastError}</p>}
+      {failed && <p className="text-sm break-words text-destructive">{serverText(status.lastError)}</p>}
       {status.lastSuccess && (
         <p className="text-xs text-muted-foreground">{t("Dernier certificat obtenu le {d}.", { d: formatDateTime(status.lastSuccess) })}</p>
       )}

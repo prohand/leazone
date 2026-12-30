@@ -8,6 +8,7 @@ import type { BackupDestination, BackupDestinationInput } from "@/api/types"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
+import { useDiscardGuard } from "@/components/unsaved-changes"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -25,6 +26,7 @@ import { fieldError, formError, toastError } from "@/lib/errors"
 import { formatDate, formatDateTime } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { formatSize } from "@/lib/logs"
+import { serverText } from "@/lib/server-text"
 
 type Kind = BackupDestination["type"]
 
@@ -67,7 +69,7 @@ export function BackupDestinationsCard() {
     onSuccess: (r, d) => {
       if (r.ok) toast.success(t("« {name} » fonctionne depuis ce nœud.", { name: d.name }))
       else if (r.hostKey) toast.error(t("La clé du serveur a changé"), { description: t("Rien n'a été envoyé. Vérifiez le serveur, puis ouvrez la destination pour confirmer sa nouvelle clé.") })
-      else toast.error(t("Échec du test de « {name} »", { name: d.name }), { description: r.error })
+      else toast.error(t("Échec du test de « {name} »", { name: d.name }), { description: serverText(r.error) })
     },
     onError: (e) => toastError(e),
   })
@@ -232,10 +234,15 @@ function LastResult({ d }: { d: BackupDestination }) {
       {s.error && (
         <p className="flex items-start gap-1.5 text-destructive">
           <CircleAlert className="mt-0.5 size-4 shrink-0" />
-          <span className="min-w-0 break-words">{t("Échec le {date} : {error}", { date: formatDateTime(s.triedAt), error: s.error })}</span>
+          <span className="min-w-0 break-words">{t("Échec le {date} : {error}", { date: formatDateTime(s.triedAt), error: serverText(s.error) })}</span>
         </p>
       )}
-      {s.warning && <p className="text-xs text-warning">{s.warning}</p>}
+      {s.warning && <p className="text-xs text-warning">{serverText(s.warning)}</p>}
+      {s.checkError ? (
+        <p className="text-xs break-words text-destructive">{t("Copie inutilisable : {error}", { error: serverText(s.checkError) })}</p>
+      ) : (
+        s.checkedAt && <p className="text-xs text-muted-foreground">{t("Relue et vérifiée le {date}", { date: formatDateTime(s.checkedAt) })}</p>
+      )}
     </div>
   )
 }
@@ -338,8 +345,9 @@ function DestinationDialog({ item, onClose }: { item: BackupDestination | null; 
     />
   )
 
+  const requestOpenChange = useDiscardGuard({ open: true, onOpenChange: (o) => !o && onClose(), value: form })
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={requestOpenChange}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-xl">
         <form
           className="space-y-4"
@@ -499,7 +507,7 @@ function DestinationDialog({ item, onClose }: { item: BackupDestination | null; 
                 <AlertDescription>{t("Test réussi : écriture, liste, lecture et suppression.")}</AlertDescription>
               </Alert>
             )}
-            {result && !result.ok && !result.hostKey && <FormError message={result.error} />}
+            {result && !result.ok && !result.hostKey && <FormError message={serverText(result.error)} />}
             {result?.hostKey && (
               <Alert className="has-[>svg]:grid-cols-[calc(var(--spacing)*4)_minmax(0,1fr)]" variant={result.changed ? "destructive" : undefined} data-testid="host-key">
                 <KeyRound />
@@ -535,7 +543,7 @@ function DestinationDialog({ item, onClose }: { item: BackupDestination | null; 
             <Button type="button" variant="outline" className="sm:mr-auto" disabled={test.isPending || save.isPending} onClick={() => test.mutate(form)}>
               {test.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />} {t("Tester")}
             </Button>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={() => requestOpenChange(false)}>
               {t("Annuler")}
             </Button>
             <Button type="submit" disabled={save.isPending || test.isPending}>

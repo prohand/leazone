@@ -8,6 +8,7 @@ import type { ImportItem, ImportReport, TechnitiumImportInput } from "@/api/type
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { SwitchRow } from "@/components/dhcp"
 import { Field, FormError } from "@/components/form-field"
+import { useUnsavedChanges } from "@/components/unsaved-changes"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -20,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { fieldError, formError } from "@/lib/errors"
 import { t, tr } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { serverName, serverNotes } from "@/lib/server-text"
 
 type Form = {
   url: string
@@ -89,6 +91,8 @@ export function ImportTab() {
   // Inputs the last preview was made with: "Importer" needs a fresh preview.
   const [previewOf, setPreviewOf] = React.useState<string | null>(null)
   const [confirming, setConfirming] = React.useState(false)
+  // After the import, what is left in the form has served.
+  useUnsavedChanges(!(report && !report.dryRun) && !!(form.url || form.token || form.password))
 
   const run = useMutation({
     mutationFn: (body: TechnitiumImportInput) => api.post("/import/technitium", { body }),
@@ -340,13 +344,13 @@ function ReportCard({ report }: { report: ImportReport }) {
                   <TableBody>
                     {group.map((i, n) => (
                       <TableRow key={`${i.name}-${n}`}>
-                        <TableCell className="font-mono text-xs">{i.name}</TableCell>
+                        <TableCell className="font-mono text-xs">{serverName(i.name)}</TableCell>
                         <TableCell>
                           <Badge variant="outline" className={actionClass[i.action ?? "skip"]}>
                             {actionLabel(i.action ?? "skip", dry)}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-sm whitespace-normal text-muted-foreground">{i.detail || "—"}</TableCell>
+                        <TableCell className="text-sm whitespace-normal text-muted-foreground">{serverNotes(i.detail ?? "") || "—"}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

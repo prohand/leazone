@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/config"
@@ -567,11 +568,44 @@ func (m *Manager) UpdateCluster(ctx context.Context, in ClusterRequest) error {
 		return err
 	}
 	c.Key, c.Port = n.Cluster.Key, n.Cluster.Port
+	c.KeyChange, c.KeyChangedAt = n.Cluster.KeyChange, n.Cluster.KeyChangedAt
 	if err := m.checkWebPort(n, c); err != nil {
 		return errOf("address", err.Error())
 	}
 	n.Cluster = c
 	return m.saveNode(ctx, n)
+}
+
+// SaveKeys stores the cluster key of this node and the change in progress (nil:
+// none), see cluster.Deps. The node already uses them, or will once this
+// returns.
+func (m *Manager) SaveKeys(ctx context.Context, key string, change *config.KeyChange, changedAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mode, err := m.Mode(ctx)
+	if err != nil {
+		return err
+	}
+	if mode != ModeUI {
+		return m.errMode(mode)
+	}
+	n, err := m.Node(ctx)
+	if err != nil {
+		return err
+	}
+	n.Cluster.Key, n.Cluster.KeyChange, n.Cluster.KeyChangedAt = m.Master.Seal([]byte(key), "cluster-key"), nil, changedAt
+	if change != nil {
+		c := *change
+		c.Other = m.Master.Seal([]byte(change.Other), "cluster-key")
+		n.Cluster.KeyChange = &c
+	}
+	return m.saveNode(ctx, n)
+}
+
+// KeyFixed tells whether the cluster key comes from the environment.
+func (m *Manager) KeyFixed() bool {
+	_, fixed := m.Cfg.Fixed[config.FixedCluster]
+	return fixed
 }
 
 // LeaveCluster makes this node a single node again (after a restart). Its

@@ -34,19 +34,19 @@ func (s *Server) registerDHCPRoutes() {
 	s.handle("DELETE /dhcp/scopes/{id}", needStepUp(cfg), s.deleteScope)
 	s.handle("GET /dhcp/scopes/{id}/next-free-ip", need(auth.PermRead), s.nextFreeIP)
 
-	s.handle("GET /dhcp/reservations", need(auth.PermRead), s.listReservations)
+	s.handle("GET /dhcp/reservations", need(auth.PermRead), s.wholeList(s.listReservations))
 	s.handle("POST /dhcp/reservations", need(lw), s.createReservation)
 	s.handle("POST /dhcp/reservations/import", need(lw), s.importReservations)
 	s.handle("PUT /dhcp/reservations/{id}", need(lw), s.updateReservation)
 	s.handle("DELETE /dhcp/reservations/{id}", need(lw), s.deleteReservation)
 
-	s.handle("GET /dhcp/leases", need(auth.PermRead), s.listLeases)
-	s.handle("GET /dhcp/devices", need(auth.PermRead), s.listDevices)
-	s.handle("GET /devices", need(auth.PermRead), s.listInventory)
-	s.handle("GET /devices/{id}", need(auth.PermRead), s.getInventoryItem)
+	s.handle("GET /dhcp/leases", need(auth.PermRead), s.wholeList(s.listLeases))
+	s.handle("GET /dhcp/devices", need(auth.PermRead), s.wholeList(s.listDevices))
+	s.handle("GET /devices", need(auth.PermRead), s.wholeList(s.listInventory))
+	s.handle("GET /devices/{id}", need(auth.PermRead), s.wholeList(s.getInventoryItem))
 	s.handle("PUT /devices/{id}", need(lw), s.putDevice)
 	s.handle("DELETE /devices/{id}", need(lw), s.forgetDevice)
-	s.handle("GET /dhcp/devices/{mac}", need(auth.PermRead), s.getDevice)
+	s.handle("GET /dhcp/devices/{mac}", need(auth.PermRead), s.wholeList(s.getDevice))
 	s.handle("DELETE /dhcp/leases/{scope}/{ip}", need(lw), s.releaseLease)
 	s.handle("POST /dhcp/leases/{scope}/{ip}/reserve", need(lw), s.reserveLease)
 	s.handle("POST /dhcp/wake", need(lw), s.wake)
@@ -368,10 +368,9 @@ func (s *Server) listReservations(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if list == nil {
-		list = []*dhcpconf.Reservation{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": list})
+	writePage(s, w, r, list, func(x *dhcpconf.Reservation) string {
+		return x.IP + " " + x.MAC + " " + x.ClientID + " " + x.Hostname + " " + x.Description
+	})
 }
 
 func (s *Server) createReservation(w http.ResponseWriter, r *http.Request) {
@@ -655,7 +654,7 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, lr)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	writePage(s, w, r, out, nil) // searched above
 }
 
 func (s *Server) releaseLease(w http.ResponseWriter, r *http.Request) {

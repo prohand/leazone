@@ -61,6 +61,8 @@ var StateTables = []string{"sessions", "webauthn_usage", "totp_usage", "recovery
 type column struct {
 	name string
 	blob bool
+	// def is the SQL of the value of a row that does not give one ("" = it must).
+	def string
 }
 
 type table struct {
@@ -133,19 +135,22 @@ func Open(ctx context.Context, db *store.DB) (*Store, error) {
 }
 
 func (s *Store) inspect(ctx context.Context, name string) (*table, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name, type, pk FROM pragma_table_info(?) ORDER BY cid`, name)
+	rows, err := s.db.QueryContext(ctx, `SELECT name, type, pk, "notnull", COALESCE(dflt_value, '') FROM pragma_table_info(?) ORDER BY cid`, name)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	t := &table{name: name}
 	for rows.Next() {
-		var n, typ string
-		var pk int
-		if err := rows.Scan(&n, &typ, &pk); err != nil {
+		var n, typ, def string
+		var pk, notNull int
+		if err := rows.Scan(&n, &typ, &pk, &notNull, &def); err != nil {
 			return nil, err
 		}
-		t.cols = append(t.cols, column{name: n, blob: strings.EqualFold(typ, "BLOB")})
+		if def == "" && notNull == 0 {
+			def = "NULL"
+		}
+		t.cols = append(t.cols, column{name: n, blob: strings.EqualFold(typ, "BLOB"), def: def})
 		if pk == 1 {
 			t.pk = n
 		}
@@ -433,9 +438,26 @@ func (s *Store) Oldest(ctx context.Context) uint64 {
 	return uint64(v.Int64)
 }
 
-// ChangesAfter returns up to limit journal entries after seq.
-func (s *Store) ChangesAfter(ctx context.Context, seq uint64, limit int) ([]proto.Change, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, epoch, tbl, pk, op, COALESCE(row, '') FROM changelog WHERE seq > ? ORDER BY seq LIMIT ?`, seq, limit)
+// Limits of one answer of ChangesAfter.
+const (
+	maxChanges      = 20000   // about what the journal keeps (Trim)
+	maxChangesBytes = 8 << 20 // the follower waits 5 s, but 60 s for a snapshot
+)
+
+// ErrTooManyChanges: the changes asked for do not fit in one answer.
+var ErrTooManyChanges = errors.New("replication: too many changes for one answer")
+
+// ChangesAfter returns the journal entries after seq, all of them: the journal
+// does not mark where a transaction ends, and one applied in two parts leaves
+// a configuration that never existed (a zone deleted and created again loses
+// its records in between). The caller sends a snapshot on ErrTooManyChanges.
+func (s *Store) ChangesAfter(ctx context.Context, seq uint64) ([]proto.Change, error) {
+	return s.changesAfter(ctx, seq, maxChanges, maxChangesBytes)
+}
+
+func (s *Store) changesAfter(ctx context.Context, seq uint64, limit, size int) ([]proto.Change, error) {
+	// One statement: it sees whole transactions only.
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, epoch, tbl, pk, op, COALESCE(row, '') FROM changelog WHERE seq > ? ORDER BY seq LIMIT ?`, seq, limit+1)
 	if err != nil {
 		return nil, err
 	}
@@ -445,6 +467,9 @@ func (s *Store) ChangesAfter(ctx context.Context, seq uint64, limit int) ([]prot
 		var c proto.Change
 		if err := rows.Scan(&c.Seq, &c.Epoch, &c.Table, &c.PK, &c.Op, &c.Row); err != nil {
 			return nil, err
+		}
+		if size -= len(c.Row); size < 0 || len(out) == limit {
+			return nil, ErrTooManyChanges
 		}
 		out = append(out, c)
 	}
@@ -1171,8 +1196,13 @@ var unionTables = map[string]bool{"totp_usage": true, "recovery_usage": true, "t
 var rowTime = map[string]string{"login_guard": "updated_at", "webauthn_usage": "last_used_at",
 	"user_activity": "last_login_at"}
 
-// tombstoneKeep is how long deletions are remembered for a full exchange.
-const tombstoneKeep = 30 * 24 * time.Hour
+// tombstoneKeep is how long deletions are remembered for a full exchange;
+// auditTombstoneKeep, those of the audit log (see audit.purgeNode): one that
+// comes back breaks a chain for good.
+const (
+	tombstoneKeep      = 30 * 24 * time.Hour
+	auditTombstoneKeep = 400 * 24 * time.Hour
+)
 
 // StatePage returns state rows for a full exchange (after a (re)join), of
 // about size bytes at most once encoded (at least one row), from the cursor of
@@ -1193,7 +1223,9 @@ func (s *Store) StatePage(ctx context.Context, cursor string, size int) (out []p
 	order = append(order, tombstones, "audit_log", "history")
 	from, at := 0, int64(0)
 	if cursor == "" {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < ?`, time.Now().Add(-tombstoneKeep).UnixMilli()); err != nil {
+		now := time.Now()
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM state_tombstones WHERE at < CASE tbl WHEN 'audit_log' THEN ? ELSE ? END`,
+			now.Add(-auditTombstoneKeep).UnixMilli(), now.Add(-tombstoneKeep).UnixMilli()); err != nil {
 			return nil, "", err
 		}
 	} else {
@@ -1499,11 +1531,15 @@ func (s *Store) ApplyState(ctx context.Context, rows []proto.StateRow) error {
 				}
 			}
 			if t.name == "audit_log" {
-				// Append-only: keep the local numbering, ignore known entries.
+				// Append-only: keep the local numbering, ignore known entries
+				// and those purged by their id.
 				delete(row, "seq")
-				var n int
-				_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE id = ?`, row["id"]).Scan(&n)
-				if n > 0 {
+				var known bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log WHERE id = ?1)
+					OR EXISTS (SELECT 1 FROM state_tombstones WHERE tbl = 'audit_log' AND pk = ?1)`, row["id"]).Scan(&known); err != nil {
+					return err
+				}
+				if known {
 					continue
 				}
 				if err := s.insertNoPK(ctx, tx, t, row); err != nil {
@@ -1779,6 +1815,9 @@ func (s *Store) restore(ctx context.Context, tables map[string][]map[string]any,
 				if err := s.freeUnique(ctx, tx, t, r, done); err != nil {
 					return fmt.Errorf("%s: %w", t.name, err)
 				}
+				if err := resetMissing(ctx, tx, t, r); err != nil {
+					return fmt.Errorf("%s: %w", t.name, err)
+				}
 				if err := s.upsert(ctx, tx, t, r); err != nil {
 					return fmt.Errorf("%s: %w", t.name, err)
 				}
@@ -1801,6 +1840,38 @@ func (s *Store) restore(ctx context.Context, tables map[string][]map[string]any,
 	if errors.Is(err, errRollback) {
 		return nil
 	}
+	return err
+}
+
+// keptByRestore are the columns that keep their current value when the backup,
+// made by an earlier version, does not have them: their default would widen an
+// access, or let sessions ended since come back.
+var keptByRestore = map[string][]string{
+	"users":      {"sessions_gen", "sessions_kept"},
+	"api_tokens": {"zones", "created_via", "limits"},
+	"zones":      {"transfer"},
+	"tsig_keys":  {"usage"},
+}
+
+// resetMissing gives their default to the columns of a row kept in place that
+// the backup does not have. Left as they are, they would mix two
+// configurations: a record of the backup limited to a view created since, that
+// the restore removes, would be given to nobody.
+func resetMissing(ctx context.Context, tx *sql.Tx, t *table, row map[string]any) error {
+	var sets []string
+	for _, c := range t.cols {
+		if _, ok := row[c.name]; !ok && c.def != "" && !t.local[c.name] && !slices.Contains(keptByRestore[t.name], c.name) {
+			sets = append(sets, c.name+" = "+c.def)
+		}
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	pk, err := t.pkArg(row[t.pk])
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET %s WHERE %s = ?`, t.name, strings.Join(sets, ", "), t.pk), pk)
 	return err
 }
 

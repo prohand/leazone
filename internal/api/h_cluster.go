@@ -96,6 +96,8 @@ func (s *Server) registerClusterRoutes() {
 	s.handle("POST /cluster/resync", need(adm), s.clusterResync)
 	s.handle("POST /cluster/failback", needStepUp(adm), s.clusterFailback)
 	s.handle("POST /cluster/promote", needStepUp(adm), s.clusterPromote)
+	s.handle("POST /cluster/key", needStepUp(adm), s.changeClusterKey)
+	s.handle("DELETE /cluster/key", needStepUp(adm), s.cancelClusterKey)
 	s.handle("GET /cluster/conflicts", need(adm), s.listConflicts)
 	// A conflict row is written back as is, in any replicated table (users,
 	// tokens, second factors, security policy): step-up, like reapply-all.
@@ -172,6 +174,30 @@ func (s *Server) clusterFailback(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) clusterPromote(w http.ResponseWriter, r *http.Request) {
 	s.clusterOp(w, r, "cluster.promote", func(ctx context.Context) error { return s.cluster.Promote(ctx) })
+}
+
+// changeClusterKey starts a change of the cluster key. The answer comes at once:
+// the state of the cluster tells how far it is.
+func (s *Server) changeClusterKey(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WithoutPeer    bool `json:"withoutPeer"`
+		WithoutWitness bool `json:"withoutWitness"`
+	}
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	action := "cluster.key.change"
+	if in.WithoutPeer || in.WithoutWitness {
+		action = "cluster.key.change_without"
+	}
+	s.clusterOp(w, r, action, func(ctx context.Context) error {
+		return s.cluster.ChangeKey(ctx, in.WithoutPeer, in.WithoutWitness)
+	})
+}
+
+func (s *Server) cancelClusterKey(w http.ResponseWriter, r *http.Request) {
+	s.clusterOp(w, r, "cluster.key.cancel", func(ctx context.Context) error { return s.cluster.CancelKeyChange(ctx) })
 }
 
 func (s *Server) listConflicts(w http.ResponseWriter, r *http.Request) {

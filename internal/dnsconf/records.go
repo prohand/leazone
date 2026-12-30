@@ -18,7 +18,8 @@ import (
 )
 
 // Supported record types (SOA is managed through the zone).
-var RecordTypes = []string{"A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "CAA", "HTTPS", "SVCB"}
+var RecordTypes = []string{"A", "AAAA", "CNAME", "MX", "TXT", "SRV", "PTR", "NS", "CAA", "HTTPS", "SVCB",
+	"TLSA", "SSHFP", "NAPTR", "URI", "DNAME"}
 
 // RecordData holds the type-specific fields (see api/openapi.yaml).
 type RecordData struct {
@@ -28,6 +29,7 @@ type RecordData struct {
 	Preference uint16 `json:"preference,omitempty"`
 	Exchange   string `json:"exchange,omitempty"`
 	Text       string `json:"text,omitempty"`
+	Strings    string `json:"strings,omitempty"` // TXT, when Text is not enough (txt.go)
 	Priority   uint16 `json:"priority,omitempty"`
 	Weight     uint16 `json:"weight,omitempty"`
 	Port       uint16 `json:"port,omitempty"`
@@ -39,6 +41,23 @@ type RecordData struct {
 	// form, sorted by key, e.g. "alpn=h2,h3 port=8443". A string keeps
 	// RecordData comparable.
 	Params string `json:"params,omitempty"`
+	// TLSA (Certificate in hexadecimal: the content or its hash)
+	Usage        uint8  `json:"usage,omitempty"`
+	Selector     uint8  `json:"selector,omitempty"`
+	MatchingType uint8  `json:"matchingType,omitempty"`
+	Certificate  string `json:"certificate,omitempty"`
+	// SSHFP
+	Algorithm       uint8  `json:"algorithm,omitempty"`
+	FingerprintType uint8  `json:"fingerprintType,omitempty"`
+	Fingerprint     string `json:"fingerprint,omitempty"`
+	// NAPTR (with Preference)
+	Order       uint16 `json:"order,omitempty"`
+	NaptrFlags  string `json:"naptrFlags,omitempty"`
+	Service     string `json:"service,omitempty"`
+	Regexp      string `json:"regexp,omitempty"`
+	Replacement string `json:"replacement,omitempty"`
+	// URI (with Priority and Weight)
+	URI string `json:"uri,omitempty"`
 }
 
 // Record is a resource record of a zone.
@@ -98,6 +117,8 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 			errs["data.ip"] = "une adresse IPv4 est attendue"
 		case in.Type == "AAAA" && (!ip.Is6() || ip.Is4In6()):
 			errs["data.ip"] = "une adresse IPv6 est attendue"
+		case ip.Zone() != "": // means something on one machine only, and cannot be sent
+			errs["data.ip"] = "adresse IPv6 sans « % » ni nom d'interface attendue"
 		}
 		out.IP = ip.String()
 	case "CNAME", "PTR":
@@ -107,6 +128,11 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 		}
 	case "NS":
 		out.Host = host("host", d.Host)
+		// RFC 4592 §4.2: a delegation of "any name" has no defined meaning,
+		// and BIND refuses to load the whole zone.
+		if strings.HasPrefix(name, "*") {
+			errs["name"] = "un NS est interdit sur un nom qui commence par *"
+		}
 	case "MX":
 		out.Preference = d.Preference
 		if strings.TrimSpace(d.Exchange) == "." { // RFC 7505: the domain gets no mail
@@ -118,12 +144,7 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 			out.Exchange = host("exchange", d.Exchange)
 		}
 	case "TXT":
-		if d.Text == "" {
-			errs["data.text"] = "texte obligatoire"
-		} else if len(d.Text) > 4000 {
-			errs["data.text"] = "4000 caractères maximum"
-		}
-		out.Text = d.Text
+		out = checkTXT(d, errs)
 	case "SRV":
 		out.Priority, out.Weight, out.Port = d.Priority, d.Weight, d.Port
 		if d.Target == "." {
@@ -138,6 +159,16 @@ func normalize(in RecordInput, zone string) (string, RecordData, Validation) {
 		out = checkCAA(d, errs)
 	case "SVCB", "HTTPS":
 		out = checkSVCB(d, zone, errs)
+	case "TLSA":
+		out = checkTLSA(d, errs)
+	case "SSHFP":
+		out = checkSSHFP(d, errs)
+	case "NAPTR":
+		out = checkNAPTR(d, zone, errs)
+	case "URI":
+		out = checkURI(d, errs)
+	case "DNAME":
+		out = checkDNAME(d, name, zone, errs)
 	default:
 		errs["type"] = "type non supporté (" + strings.Join(RecordTypes, ", ") + ")"
 	}
@@ -178,7 +209,7 @@ func ToRR(name, zone, typ string, ttl uint32, d RecordData) (dns.RR, error) {
 		return &dns.MX{Hdr: hdr, Preference: d.Preference, Mx: d.Exchange}, nil
 	case "TXT":
 		hdr.Rrtype = dns.TypeTXT
-		return &dns.TXT{Hdr: hdr, Txt: splitTXT(d.Text)}, nil
+		return &dns.TXT{Hdr: hdr, Txt: wireTXT(txtParts(d))}, nil
 	case "SRV":
 		hdr.Rrtype = dns.TypeSRV
 		return &dns.SRV{Hdr: hdr, Priority: d.Priority, Weight: d.Weight, Port: d.Port, Target: d.Target}, nil
@@ -200,20 +231,20 @@ func ToRR(name, zone, typ string, ttl uint32, d RecordData) (dns.RR, error) {
 		}
 		return &dns.HTTPS{SVCB: rr}, nil
 	}
+	if rr := moreRR(hdr, typ, d); rr != nil {
+		return rr, nil
+	}
 	return nil, fmt.Errorf("unsupported type %s", typ)
 }
 
-// splitTXT cuts a long text into 255-byte character-strings. The text is
-// stored as typed (raw bytes); dns.TXT holds the presentation form, where
-// backslash and quote are escaped: the cut is made on the raw bytes, then
-// each part is escaped.
-func splitTXT(s string) []string {
-	var out []string
-	for len(s) > 255 {
-		out = append(out, escapeTXT(s[:255]))
-		s = s[255:]
+// wireTXT gives strings (raw bytes) to dns.TXT, which holds the presentation
+// form, where backslash and quote are escaped.
+func wireTXT(parts []string) []string {
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		out[i] = escapeTXT(p)
 	}
-	return append(out, escapeTXT(s))
+	return out
 }
 
 // escapeTXT renders raw bytes as a TXT character-string in presentation
@@ -332,7 +363,7 @@ type sibling struct{ typ, data, view string }
 // name (nil: it can): CNAME exclusivity and no exact duplicate, among the
 // records a same client gets: those of the view (or the default ones), and
 // the default records of the types a view does not replace.
-func (old sibling) conflict(typ, data, view string) error {
+func (old sibling) conflict(name, typ, data, view string) error {
 	if old.view != view && (old.view == "" && slices.Contains(ViewTypes, old.typ) || view == "" && slices.Contains(ViewTypes, typ) || old.view != "" && view != "") {
 		return nil // never given together
 	}
@@ -341,6 +372,10 @@ func (old sibling) conflict(typ, data, view string) error {
 		return ErrConflict{"un CNAME ne peut pas coexister avec un autre enregistrement du même nom"}
 	case typ == "CNAME":
 		return ErrConflict{"il ne peut y avoir qu'un seul CNAME pour un nom"}
+	case old.typ == "DNAME" && typ == "DNAME":
+		return ErrConflict{"il ne peut y avoir qu'un seul DNAME pour un nom"}
+	case name != "@" && (old.typ == "DNAME" && typ == "NS" || old.typ == "NS" && typ == "DNAME"): // RFC 6672 §2.4
+		return ErrConflict{"un DNAME ne peut pas coexister avec un NS du même nom"}
 	case old.view == view && old.typ == typ && old.data == data:
 		return ErrConflict{"cet enregistrement existe déjà"}
 	case old.typ == "MX" && typ == "MX" && (old.data == nullMX || data == nullMX):
@@ -353,9 +388,9 @@ func (old sibling) conflict(typ, data, view string) error {
 const nullMX = `{"exchange":"."}`
 
 // checkConsistency checks a record against the others of its name in the
-// database.
+// database. Those of the DHCP do not count: it goes before them (see hideDHCP).
 func checkConsistency(ctx context.Context, tx *sql.Tx, zoneID, name, typ string, data RecordData, view, exceptID string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT type, data, view_id FROM records WHERE zone_id = ? AND name = ? AND id != ?`, zoneID, name, exceptID)
+	rows, err := tx.QueryContext(ctx, `SELECT type, data, view_id FROM records WHERE zone_id = ? AND name = ? AND id != ? AND source = 'manual'`, zoneID, name, exceptID)
 	if err != nil {
 		return err
 	}
@@ -366,11 +401,14 @@ func checkConsistency(ctx context.Context, tx *sql.Tx, zoneID, name, typ string,
 		if err := rows.Scan(&o.typ, &o.data, &o.view); err != nil {
 			return err
 		}
-		if err := o.conflict(typ, string(want), view); err != nil {
+		if err := o.conflict(name, typ, string(want), view); err != nil {
 			return err
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return checkDNAMETree(ctx, tx, zoneID, name, typ, exceptID)
 }
 
 // Limits on what a zone may hold: every change loads and serves all of it,
@@ -495,6 +533,9 @@ func (s *Store) UpdateRecord(ctx context.Context, zoneID, id string, in RecordIn
 		return nil, ErrReadOnly
 	}
 	z, _ := s.Zone(ctx, zoneID)
+	if old.Type == "TXT" && strings.EqualFold(strings.TrimSpace(in.Type), "TXT") {
+		in.Data = changeTXT(old.Data, in.Data)
+	}
 	name, data, errs := normalize(in, z.Name)
 	if len(errs) > 0 {
 		return nil, errs
@@ -693,23 +734,27 @@ type newRecord struct {
 type recordIndex struct {
 	byName map[string][]sibling
 	total  int
+	tree   dnameTree
 }
 
 func loadIndex(ctx context.Context, tx *sql.Tx, zoneID string) (*recordIndex, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name, type, data, view_id FROM records WHERE zone_id = ?`, zoneID)
+	rows, err := tx.QueryContext(ctx, `SELECT name, type, data, view_id, source FROM records WHERE zone_id = ?`, zoneID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	x := &recordIndex{byName: map[string][]sibling{}}
 	for rows.Next() {
-		var name string
+		var name, source string
 		var o sibling
-		if err := rows.Scan(&name, &o.typ, &o.data, &o.view); err != nil {
+		if err := rows.Scan(&name, &o.typ, &o.data, &o.view, &source); err != nil {
 			return nil, err
 		}
-		x.byName[name] = append(x.byName[name], o)
 		x.total++
+		if source == "manual" { // as in checkConsistency
+			x.byName[name] = append(x.byName[name], o)
+			x.tree.change(name, o.typ, 1)
+		}
 	}
 	return x, rows.Err()
 }
@@ -724,10 +769,20 @@ func (x *recordIndex) add(n newRecord) error {
 		return errNameFull
 	}
 	for _, o := range same {
-		if err := o.conflict(n.typ, n.data, n.view); err != nil {
+		if err := o.conflict(n.name, n.typ, n.data, n.view); err != nil {
 			return err
 		}
 	}
+	if err := x.tree.check(n.name, n.typ, func(each func(string)) {
+		for name, l := range x.byName {
+			for range l {
+				each(name)
+			}
+		}
+	}); err != nil {
+		return err
+	}
+	x.tree.change(n.name, n.typ, 1)
 	x.byName[n.name] = append(same, sibling{n.typ, n.data, n.view})
 	x.total++
 	return nil
@@ -1018,7 +1073,7 @@ func fromRR(rr dns.RR, z *Zone) (RecordInput, bool) {
 		for _, t := range v.Txt {
 			parts = append(parts, unescapeTXT(t)) // the stored text is raw
 		}
-		in.Type, in.Data.Text = "TXT", strings.Join(parts, "")
+		in.Type, in.Data = "TXT", txtData(parts)
 	case *dns.SRV:
 		in.Type = "SRV"
 		in.Data.Priority, in.Data.Weight, in.Data.Port, in.Data.Target = v.Priority, v.Weight, v.Port, v.Target
@@ -1029,7 +1084,7 @@ func fromRR(rr dns.RR, z *Zone) (RecordInput, bool) {
 	case *dns.HTTPS:
 		in.Type, in.Data.Priority, in.Data.Target, in.Data.Params = "HTTPS", v.Priority, v.Target, svcParams(v.Value)
 	default:
-		return in, false
+		return in, fromMoreRR(rr, &in)
 	}
 	return in, true
 }
@@ -1058,6 +1113,11 @@ func (s *Store) Export(ctx context.Context, zoneID string) (string, error) {
 		s.Now().UTC().Format(time.RFC3339), dns.Fqdn(z.Name), z.TTL)
 	b.WriteString(SOARecord(z).String() + "\n")
 	for _, r := range recs {
+		if r.Source == "dhcp" {
+			// Imported again, the name of a lease would become a manual
+			// record, that the DHCP never changes.
+			continue
+		}
 		ttl := z.TTL
 		if r.TTL != nil {
 			ttl = *r.TTL

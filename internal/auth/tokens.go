@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prohand/leazone/internal/ids"
 	"github.com/prohand/leazone/internal/store"
@@ -25,6 +26,7 @@ type APIToken struct {
 	// Zones limits the token to the records of these DNS zones (ids);
 	// nil = not limited.
 	Zones      []string
+	Limits     *TokenLimits // nil: none
 	CreatedAt  time.Time
 	ExpiresAt  *time.Time
 	LastUsedAt *time.Time
@@ -42,7 +44,7 @@ var ErrBadToken = errors.New("jeton invalide, expiré ou révoqué")
 
 // CreateToken issues a new token and returns its plain value once.
 func (s *Service) CreateToken(ctx context.Context, userID, name, scope string, expires *time.Time) (string, *APIToken, error) {
-	return s.CreateZoneToken(ctx, userID, name, scope, expires, nil)
+	return s.CreateLimitedToken(ctx, userID, name, scope, expires, nil, nil)
 }
 
 // CreateZoneToken is CreateToken for a token limited to the records of some
@@ -50,9 +52,14 @@ func (s *Service) CreateToken(ctx context.Context, userID, name, scope string, e
 // the zones exist. With a session in ctx (WithSession), the token remembers
 // whether the SSO provider opened it.
 func (s *Service) CreateZoneToken(ctx context.Context, userID, name, scope string, expires *time.Time, zones []string) (string, *APIToken, error) {
+	return s.CreateLimitedToken(ctx, userID, name, scope, expires, zones, nil)
+}
+
+// CreateLimitedToken is CreateZoneToken with more limits (nil: none).
+func (s *Service) CreateLimitedToken(ctx context.Context, userID, name, scope string, expires *time.Time, zones []string, limits *TokenLimits) (string, *APIToken, error) {
 	name = strings.TrimSpace(name)
 	errs := map[string]string{}
-	if name == "" || len(name) > 64 {
+	if name == "" || utf8.RuneCountInString(name) > 64 {
 		errs["name"] = "nom obligatoire (64 caractères max)"
 	}
 	if scope != "read" && scope != "write" {
@@ -69,12 +76,20 @@ func (s *Service) CreateZoneToken(ctx context.Context, userID, name, scope strin
 	if len(zones) > 100 {
 		errs["zones"] = "100 zones maximum"
 	}
+	limits.check(zones, errs)
 	if len(errs) > 0 {
 		return "", nil, ErrValidation(errs)
 	}
+	var lim sql.NullString
+	if limits.empty() {
+		limits = nil
+	} else {
+		b, _ := json.Marshal(limits)
+		lim = sql.NullString{String: string(b), Valid: true}
+	}
 	prefix := ids.Random(5) // 8 chars
 	secret := ids.Random(20)
-	t := &APIToken{ID: ids.New(), UserID: userID, Name: name, Prefix: prefix, Scope: scope, Zones: zones, CreatedAt: s.Now(), ExpiresAt: expires}
+	t := &APIToken{ID: ids.New(), UserID: userID, Name: name, Prefix: prefix, Scope: scope, Zones: zones, Limits: limits, CreatedAt: s.Now(), ExpiresAt: expires}
 	var exp, zj any
 	if expires != nil {
 		exp = expires.UnixMilli()
@@ -105,8 +120,8 @@ func (s *Service) CreateZoneToken(ctx context.Context, userID, name, scope strin
 			userID, now, maxOldTokens); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(id, user_id, name, prefix, secret_hash, scope, created_at, expires_at, zones, created_via)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, userID, name, prefix, hashToken(secret), scope, now, exp, zj, via)
+		_, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(id, user_id, name, prefix, secret_hash, scope, created_at, expires_at, zones, created_via, limits)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, userID, name, prefix, tokenHash(secret, lim), scope, now, exp, zj, via, lim)
 		return err
 	})
 	if err != nil {
@@ -125,21 +140,24 @@ func (s *Service) AuthenticateToken(ctx context.Context, plain string) (*User, *
 	var hash string
 	var created int64
 	var exp, used sql.NullInt64
-	var zones sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, name, prefix, secret_hash, scope, created_at, expires_at, last_used_at, zones
+	var zones, limits sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT id, user_id, name, prefix, secret_hash, scope, created_at, expires_at, last_used_at, zones, limits
 		FROM api_tokens WHERE prefix = ? AND revoked_at IS NULL`, parts[1]).
-		Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &hash, &t.Scope, &created, &exp, &used, &zones)
+		Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &hash, &t.Scope, &created, &exp, &used, &zones, &limits)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrBadToken
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	if subtle.ConstantTimeCompare([]byte(hashToken(parts[2])), []byte(hash)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(tokenHash(parts[2], limits)), []byte(hash)) != 1 {
 		return nil, nil, ErrBadToken
 	}
 	if t.Zones, err = tokenZones(zones); err != nil {
 		return nil, nil, ErrBadToken // unreadable limit: refused, never widened
+	}
+	if t.Limits, err = tokenLimits(limits); err != nil {
+		return nil, nil, ErrBadToken
 	}
 	now := s.Now()
 	if exp.Valid && now.After(time.UnixMilli(exp.Int64)) {
@@ -176,8 +194,15 @@ func (s *Service) AuthenticateToken(ctx context.Context, plain string) (*User, *
 
 // ListTokens lists the non-revoked tokens of a user.
 func (s *Service) ListTokens(ctx context.Context, userID string) ([]*APIToken, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, name, prefix, scope, created_at, expires_at, last_used_at, zones
-		FROM api_tokens WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`, userID)
+	return s.tokens(ctx, `user_id = ?`, userID)
+}
+
+// AllTokens lists the non-revoked tokens of every account.
+func (s *Service) AllTokens(ctx context.Context) ([]*APIToken, error) { return s.tokens(ctx, `1 = 1`) }
+
+func (s *Service) tokens(ctx context.Context, where string, args ...any) ([]*APIToken, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, user_id, name, prefix, scope, created_at, expires_at, last_used_at, zones, limits
+		FROM api_tokens WHERE `+where+` AND revoked_at IS NULL ORDER BY created_at DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -187,11 +212,14 @@ func (s *Service) ListTokens(ctx context.Context, userID string) ([]*APIToken, e
 		var t APIToken
 		var created int64
 		var exp, used sql.NullInt64
-		var zones sql.NullString
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Scope, &created, &exp, &used, &zones); err != nil {
+		var zones, limits sql.NullString
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Scope, &created, &exp, &used, &zones, &limits); err != nil {
 			return nil, err
 		}
 		if t.Zones, err = tokenZones(zones); err != nil {
+			return nil, err
+		}
+		if t.Limits, err = tokenLimits(limits); err != nil {
 			return nil, err
 		}
 		t.CreatedAt = time.UnixMilli(created)

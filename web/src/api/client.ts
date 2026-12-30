@@ -2,6 +2,7 @@ import type { paths } from "./schema"
 import { LOCALE } from "@/lib/format"
 import { isGatewayDown, reportReachable, reportUnreachable } from "./connectivity"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 
 /*
  * Small typed fetch wrapper around the Leazone REST API.
@@ -249,15 +250,15 @@ async function parseError(res: Response): Promise<ApiError> {
   return new ApiError({
     type: typeof body.type === "string" ? body.type : undefined,
     status: typeof body.status === "number" ? body.status : res.status,
-    title: typeof body.title === "string" ? body.title : undefined,
-    detail: typeof body.detail === "string" ? capitalizeMessage(body.detail) : undefined,
+    title: typeof body.title === "string" ? serverText(body.title) : undefined,
+    detail: typeof body.detail === "string" ? capitalizeMessage(serverText(body.detail)) : undefined,
     retryAfter,
     errors:
       body.errors && typeof body.errors === "object"
         ? Object.fromEntries(
             Object.entries(body.errors as Record<string, unknown>).map(([k, v]) => [
               k,
-              typeof v === "string" ? capitalizeMessage(v) : String(v),
+              typeof v === "string" ? capitalizeMessage(serverText(v)) : String(v),
             ]),
           )
         : undefined,

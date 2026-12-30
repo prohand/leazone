@@ -154,6 +154,7 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
@@ -205,6 +206,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
@@ -254,7 +256,9 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 401: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
             };
         };
@@ -366,7 +370,9 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 401: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -443,6 +449,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -483,7 +491,9 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 401: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
             };
         };
@@ -525,6 +535,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -601,6 +613,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -644,6 +658,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -689,6 +705,8 @@ export interface paths {
                         "application/json": components["schemas"]["SessionState"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -734,7 +752,9 @@ export interface paths {
                         "application/json": components["schemas"]["SsoBegin"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 502: components["responses"]["Problem"];
             };
         };
@@ -824,8 +844,10 @@ export interface paths {
                         "application/json": components["schemas"]["SsoBegin"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 403: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 502: components["responses"]["Problem"];
             };
         };
@@ -904,6 +926,9 @@ export interface paths {
                     };
                     content?: never;
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1042,6 +1067,7 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1084,6 +1110,9 @@ export interface paths {
                         "application/json": components["schemas"]["MfaEnrollResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1168,6 +1197,9 @@ export interface paths {
                         "application/json": components["schemas"]["Passkey"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         trace?: never;
@@ -1221,6 +1253,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -1262,6 +1295,7 @@ export interface paths {
                     };
                 };
                 403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1302,6 +1336,9 @@ export interface paths {
                         "application/json": components["schemas"]["MfaEnrollResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1362,6 +1399,7 @@ export interface paths {
                         };
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1402,7 +1440,26 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
+        /** Revoke every own session except this one (primary only) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -1481,7 +1538,9 @@ export interface paths {
          * Create an API token, secret returned once (step-up required as for POST /me/passkeys/begin)
          * @description With `zones`, the token is limited to those DNS zones: it can only list them
          *     (GET /dns/zones), read them and their records, export, import and change their
-         *     records. Every other route answers 403, whatever the owner's role.
+         *     records. Every other route answers 403, whatever the owner's role. `names` and `types`
+         *     also limit the records it may write, and forbid the import. With `networks`, the token is
+         *     refused (401) from any other address.
          */
         post: {
             parameters: {
@@ -1500,6 +1559,12 @@ export interface paths {
                         expiresAt?: string | null;
                         /** @description Zone ids the token is limited to; null or absent = not limited. An empty list is refused. */
                         zones?: string[] | null;
+                        /** @description IP addresses or CIDR the token may be used from; empty = anywhere */
+                        networks?: string[];
+                        /** @description With zones: names of the records it may write, relative to the zone, * for any characters (_acme-challenge*); empty = all */
+                        names?: string[];
+                        /** @description With zones: types of the records it may write (TXT); empty = all */
+                        types?: string[];
                     };
                 };
             };
@@ -1516,7 +1581,10 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1556,6 +1624,132 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every open session and usable API token of all the accounts (admin) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            sessions?: (components["schemas"]["Session"] & {
+                                userId?: string;
+                                username?: string;
+                            })[];
+                            tokens?: (components["schemas"]["ApiToken"] & {
+                                userId?: string;
+                                username?: string;
+                            })[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke a session of any account (admin) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke an API token of any account (admin, primary only) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Revoked */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -1624,6 +1818,9 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1663,6 +1860,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -1695,6 +1893,9 @@ export interface paths {
                         "application/json": components["schemas"]["User"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         trace?: never;
@@ -1729,6 +1930,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1810,6 +2012,7 @@ export interface paths {
                         };
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -1879,6 +2082,8 @@ export interface paths {
                         "application/json": components["schemas"]["GeneralSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -1915,6 +2120,7 @@ export interface paths {
             };
             responses: {
                 200: components["responses"]["Restarting"];
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2076,6 +2282,9 @@ export interface paths {
                         "application/json": components["schemas"]["SecuritySettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -2139,6 +2348,8 @@ export interface paths {
                         "application/json": components["schemas"]["SsoSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2181,6 +2392,7 @@ export interface paths {
                     content?: never;
                 };
                 404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -2230,6 +2442,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2295,6 +2508,9 @@ export interface paths {
                         "application/json": components["schemas"]["TlsInfo"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2357,6 +2573,9 @@ export interface paths {
                         "application/json": components["schemas"]["AcmeView"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -2397,6 +2616,7 @@ export interface paths {
                         "application/json": components["schemas"]["AcmeView"];
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2459,6 +2679,8 @@ export interface paths {
                         "application/json": components["schemas"]["NotifyView"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2510,6 +2732,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -2538,6 +2761,13 @@ export interface paths {
                     q?: string;
                     /** @description Action prefix, e.g. auth. */
                     action?: string;
+                    result?: "success" | "failure";
+                    /** @description nodeId of the entries */
+                    node?: string;
+                    /** @description First instant */
+                    from?: string;
+                    /** @description End, not included */
+                    to?: string;
                 };
                 header?: never;
                 path?: never;
@@ -2698,6 +2928,9 @@ export interface paths {
                         "application/json": components["schemas"]["HistoryUndoResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2745,6 +2978,9 @@ export interface paths {
                         "application/json": components["schemas"]["HistoryUndoResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2835,6 +3071,10 @@ export interface paths {
                         "application/json": components["schemas"]["NetInterface"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         trace?: never;
@@ -2890,6 +3130,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnsSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -2972,6 +3215,8 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3018,6 +3263,8 @@ export interface paths {
                         "application/json": components["schemas"]["LookupResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
                 429: components["responses"]["Problem"];
             };
         };
@@ -3081,6 +3328,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnsView"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3124,6 +3374,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnsView"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3146,6 +3399,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -3207,6 +3461,9 @@ export interface paths {
                         "application/json": components["schemas"]["Zone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3268,6 +3525,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -3300,6 +3558,9 @@ export interface paths {
                         "application/json": components["schemas"]["Zone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         trace?: never;
@@ -3391,6 +3652,9 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3411,7 +3675,14 @@ export interface paths {
         /** Records of a zone */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Search in the name, the type and the value */
+                    q?: string;
+                    /** @description Lines to skip */
+                    offset?: number;
+                    /** @description Lines at most; 0 or absent: all */
+                    limit?: number;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -3428,6 +3699,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             items?: components["schemas"]["Record"][];
+                            /** @description Lines that match, those not returned included */
+                            total?: number;
                         };
                     };
                 };
@@ -3459,6 +3732,9 @@ export interface paths {
                         "application/json": components["schemas"]["Record"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3504,6 +3780,9 @@ export interface paths {
                         "application/json": components["schemas"]["Record"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3527,6 +3806,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -3548,8 +3828,8 @@ export interface paths {
          * Choose who may copy a zone (AXFR) and who is told of its changes (config.write, step-up required)
          * @description By default nobody may copy a zone. A request must come from one of `networks` and be
          *     signed with one of `keys` when both are given. The copy holds what a client without
-         *     view gets, DHCP records included; a signed zone goes out signed. TCP only, an IXFR
-         *     gets the whole zone. NOTIFY is sent by the primary node of a cluster.
+         *     view gets, DHCP records included; a signed zone goes out signed. TCP only. An IXFR
+         *     gets the differences when this node sent the version of the client itself, else the whole zone. NOTIFY is sent by the primary node of a cluster.
          */
         put: {
             parameters: {
@@ -3575,6 +3855,9 @@ export interface paths {
                         "application/json": components["schemas"]["Zone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3638,6 +3921,9 @@ export interface paths {
                         "application/json": components["schemas"]["SecondaryZone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3703,6 +3989,9 @@ export interface paths {
                         "application/json": components["schemas"]["SecondaryZone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3725,6 +4014,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -3888,7 +4178,10 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 403: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -3932,6 +4225,9 @@ export interface paths {
                         "application/json": components["schemas"]["TsigKey"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -3954,6 +4250,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4015,6 +4312,9 @@ export interface paths {
                         "application/json": components["schemas"]["Forwarder"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4055,6 +4355,8 @@ export interface paths {
                         "application/json": components["schemas"]["ForwarderTest"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4098,6 +4400,9 @@ export interface paths {
                         "application/json": components["schemas"]["Forwarder"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -4120,6 +4425,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4223,6 +4529,9 @@ export interface paths {
                         "application/json": components["schemas"]["Vlan"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4266,6 +4575,9 @@ export interface paths {
                         "application/json": components["schemas"]["Vlan"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -4288,6 +4600,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4385,6 +4698,9 @@ export interface paths {
                         "application/json": components["schemas"]["Scope"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4450,6 +4766,9 @@ export interface paths {
                         "application/json": components["schemas"]["Scope"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -4472,6 +4791,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4535,6 +4855,12 @@ export interface paths {
             parameters: {
                 query?: {
                     scope?: string;
+                    /** @description Search in the IP, the MAC, the client id, the name and the description */
+                    q?: string;
+                    /** @description Lines to skip */
+                    offset?: number;
+                    /** @description Lines at most; 0 or absent: all */
+                    limit?: number;
                 };
                 header?: never;
                 path?: never;
@@ -4550,6 +4876,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             items?: components["schemas"]["Reservation"][];
+                            /** @description Lines that match, those not returned included */
+                            total?: number;
                         };
                     };
                 };
@@ -4579,6 +4907,9 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4627,6 +4958,9 @@ export interface paths {
                         "application/json": components["schemas"]["ReservationImportResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4673,6 +5007,9 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -4695,6 +5032,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -4721,6 +5059,10 @@ export interface paths {
                     q?: string;
                     /** @description Include released/expired */
                     all?: boolean;
+                    /** @description Lines to skip */
+                    offset?: number;
+                    /** @description Lines at most; 0 or absent: all */
+                    limit?: number;
                 };
                 header?: never;
                 path?: never;
@@ -4736,6 +5078,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             items?: components["schemas"]["Lease"][];
+                            /** @description Lines that match, those not returned included */
+                            total?: number;
                         };
                     };
                 };
@@ -4826,6 +5170,7 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation"];
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -4885,6 +5230,8 @@ export interface paths {
                         "application/json": components["schemas"]["DHCP6View"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -4949,6 +5296,8 @@ export interface paths {
                         "application/json": components["schemas"]["Scope6"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5016,7 +5365,9 @@ export interface paths {
                         "application/json": components["schemas"]["Scope6"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5041,6 +5392,7 @@ export interface paths {
                     content?: never;
                 };
                 404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -5105,6 +5457,7 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation6"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
@@ -5150,6 +5503,7 @@ export interface paths {
                         "application/json": components["schemas"]["Reservation6"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 404: components["responses"]["Problem"];
                 409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
@@ -5176,6 +5530,7 @@ export interface paths {
                     content?: never;
                 };
                 404: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -5501,6 +5856,8 @@ export interface paths {
                         "application/json": components["schemas"]["DeviceLabel"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5580,6 +5937,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
                 404: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
                 502: components["responses"]["Problem"];
@@ -5627,6 +5985,9 @@ export interface paths {
                         "application/json": components["schemas"]["ImportReport"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -5714,6 +6075,7 @@ export interface paths {
             };
             responses: {
                 200: components["responses"]["Restarting"];
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5740,6 +6102,7 @@ export interface paths {
                         "application/json": components["schemas"]["ClusterCredentials"];
                     };
                 };
+                400: components["responses"]["Problem"];
                 422: components["responses"]["Problem"];
             };
         };
@@ -5850,6 +6213,9 @@ export interface paths {
                         "application/json": components["schemas"]["ClusterSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -5962,6 +6328,84 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the cluster key (admin, step-up, on the primary)
+         * @description Creates a new key and gives it to the other node and to the witness. The answer comes at once: `key` in the state of the cluster tells how far the change is. Refused (409) when a member cannot take part, unless it is left out: it must then be installed again with the new key (GET /cluster/credentials). While a change is in progress, goes on without that member.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Leave out the other node, which must not answer any more
+                         * @default false
+                         */
+                        withoutPeer?: boolean;
+                        /**
+                         * @description Leave out the witness. Not together with withoutPeer
+                         * @default false
+                         */
+                        withoutWitness?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Started */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClusterView"];
+                    };
+                };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        /** Cancel the change of the cluster key while the new one is not in use yet (admin, step-up, on the primary) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cancelled */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ClusterView"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -6208,6 +6652,9 @@ export interface paths {
                         "application/json": components["schemas"]["Modules"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6304,6 +6751,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockingSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6347,6 +6797,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockingStatus"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6441,6 +6894,8 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6503,6 +6958,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockList"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6546,6 +7004,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockList"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6568,6 +7029,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -6608,7 +7070,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Add a domain to the blacklist or whitelist (config.write). The whitelist wins. */
+        /** Add a domain or a regular expression to the blacklist or whitelist (config.write). The whitelist wins. */
         post: {
             parameters: {
                 query?: never;
@@ -6619,7 +7081,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @description Blocks/allows the domain and its sub-domains */
+                        /** @description Blocks/allows the domain and its sub-domains. Between slashes (/^ads[0-9]+[.]/), a regular expression (RE2) looked for in the whole name asked, in lower case, without its final dot: 200 characters, 100 expressions at most. */
                         domain: string;
                         /** @enum {string} */
                         kind: "allow" | "deny";
@@ -6637,6 +7099,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockRule"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6676,6 +7141,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -6737,6 +7203,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockPolicy"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6819,6 +7288,9 @@ export interface paths {
                         "application/json": components["schemas"]["ServiceSet"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6863,6 +7335,9 @@ export interface paths {
                         "application/json": components["schemas"]["ServiceRule"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -6906,6 +7381,9 @@ export interface paths {
                         "application/json": components["schemas"]["ServiceRule"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6928,6 +7406,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -6970,6 +7449,9 @@ export interface paths {
                         "application/json": components["schemas"]["BlockPolicy"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -6992,6 +7474,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -7125,6 +7608,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnssecZone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7165,6 +7651,7 @@ export interface paths {
                         "application/json": components["schemas"]["DnssecZone"];
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7212,6 +7699,9 @@ export interface paths {
                         "application/json": components["schemas"]["DnssecZone"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7252,6 +7742,7 @@ export interface paths {
                         "application/json": components["schemas"]["DnssecZone"];
                     };
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7581,6 +8072,9 @@ export interface paths {
                         "application/json": components["schemas"]["LogSettings"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -7696,6 +8190,8 @@ export interface paths {
                         "application/yaml": string;
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7758,6 +8254,9 @@ export interface paths {
                         "application/json": components["schemas"]["RestoreResult"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7824,6 +8323,9 @@ export interface paths {
                         "application/json": components["schemas"]["BackupDestination"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7870,6 +8372,9 @@ export interface paths {
                         "application/json": components["schemas"]["BackupDestination"];
                     };
                 };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         post?: never;
@@ -7892,6 +8397,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         options?: never;
@@ -7946,6 +8452,8 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -7987,6 +8495,7 @@ export interface paths {
                     };
                     content?: never;
                 };
+                409: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -8187,6 +8696,7 @@ export interface components {
         SystemInfo: {
             /** @example Leazone */
             product?: string;
+            /** @description Only when logged in */
             version?: string;
             /** @description WebAuthn RP ID; empty when passkeys are unavailable (IP access) */
             rpId?: string;
@@ -8377,6 +8887,12 @@ export interface components {
             scope?: "read" | "write";
             /** @description Zone ids the token is limited to (null = every zone) */
             zones?: string[] | null;
+            /** @description Networks it may be used from (empty: anywhere) */
+            networks?: string[];
+            /** @description Names of the records it may write (empty: all) */
+            names?: string[];
+            /** @description Types of the records it may write (empty: all) */
+            types?: string[];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -8632,7 +9148,7 @@ export interface components {
         };
         NotifyEventType: {
             /** @enum {string} */
-            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.disk" | "system.update" | "dhcp.device";
+            type: "cluster.failover" | "cluster.role" | "cluster.peer" | "cluster.witness" | "dhcp.scope" | "dhcp.other" | "dns.forwarder" | "tls.expiry" | "blocking.update" | "backup.failed" | "system.disk" | "security.locked" | "security.admin" | "security.token" | "system.audit" | "system.update" | "dhcp.device";
             title: string;
             help: string;
             /** @description A second message tells when the problem is over */
@@ -8774,8 +9290,11 @@ export interface components {
         DnsListener: {
             /** @example 192.168.20.1:53 */
             address?: string;
-            /** @enum {string} */
-            protocol?: "udp" | "tcp";
+            /**
+             * @description dot: DNS over TLS
+             * @enum {string}
+             */
+            protocol?: "udp" | "tcp" | "dot";
             interface?: string;
             /** @enum {string} */
             state?: "listening" | "error";
@@ -8818,6 +9337,30 @@ export interface components {
             serveStale?: boolean;
             /** @description Longest time (seconds) after its expiry that an entry may be served. Default 86400. Omitted: unchanged. */
             staleMaxAge?: number;
+            /** @description Take the private addresses out of the answers of the global forwarders and of the root servers (DNS rebinding). Default false. Omitted: unchanged. */
+            rebindProtection?: boolean;
+            /** @description DNS over TLS on port 853, for the recursion networks. Default false. Omitted: unchanged. */
+            dot?: boolean;
+            /** @description DNS over HTTPS at /dns-query on the port of the interface, for the recursion networks. Default false. Omitted: unchanged. */
+            doh?: boolean;
+            /** @description Renew in the background a cache entry asked for in the last tenth of its life. Default true. Omitted: unchanged. */
+            prefetch?: boolean;
+            /**
+             * @description Order in which the global forwarders are tried: that of the list, or the fastest first. Default order. Omitted: unchanged.
+             * @enum {string}
+             */
+            forwarderMode?: "order" | "fastest";
+            /** @description Make IPv6 addresses from the IPv4 ones of the names without IPv6 (DNS64, RFC 6147). Default false. Omitted: unchanged. */
+            dns64?: boolean;
+            /**
+             * @description Prefix of the NAT64 gateway: /32, /40, /48, /56, /64 or /96. Default 64:ff9b::/96, never used for private IPv4 addresses. Omitted: unchanged.
+             * @example 64:ff9b::/96
+             */
+            dns64Prefix?: string;
+            /** @description Clients concerned by dns64; empty = all. Omitted: unchanged. */
+            dns64Networks?: string[];
+            /** @description Domains that may give private addresses with rebindProtection, sub-domains included. Omitted: unchanged. */
+            rebindExceptions?: string[];
         };
         DnsStatus: {
             port?: number;
@@ -8828,12 +9371,16 @@ export interface components {
                 misses?: number;
                 /** @description Answers given from an expired entry */
                 stale?: number;
+                /** @description Entries renewed before they expired */
+                prefetched?: number;
             };
             forwarders?: {
                 id?: string;
                 healthy?: boolean;
                 lastError?: string;
                 lastLatencyMs?: number;
+                /** @description Average of the measures in the mode fastest, 0 = not measured */
+                speedMs?: number;
                 /** Format: date-time */
                 lastCheckAt?: string | null;
             }[];
@@ -8965,7 +9512,7 @@ export interface components {
             soa?: components["schemas"]["Soa"];
         };
         /** @enum {string} */
-        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS" | "CAA" | "HTTPS" | "SVCB";
+        RecordType: "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "SRV" | "PTR" | "NS" | "CAA" | "HTTPS" | "SVCB" | "TLSA" | "SSHFP" | "NAPTR" | "URI" | "DNAME";
         Record: {
             id?: string;
             /**
@@ -9027,13 +9574,26 @@ export interface components {
          *       CNAME / PTR: { target }
          *       NS: { host }
          *       MX: { preference, exchange }
-         *       TXT: { text }  (long text is split in 255-byte strings automatically)
+         *       TXT: { text } or { strings }
+         *         text: all the strings joined; alone, it is split every 255 bytes.
+         *         strings: the strings one by one, as in a zone file: "a=1" "b=2" (\" \\ and \DDD inside).
+         *         Only given when they are not the automatic split of text. To change a record, send
+         *         one of the two. When both are sent, the one that changed is read; an update with
+         *         the same text and no strings keeps the strings. One string with the whole text
+         *         goes back to the automatic split.
          *       SRV: { priority, weight, port, target }
          *       CAA: { flags (0 or 128), tag (issue, issuewild, iodef), value }
          *       SVCB / HTTPS: { priority (0 = alias mode), target ("." = the owner name), params }
          *         params: "key=value" separated by spaces, keys mandatory, alpn, no-default-alpn
          *         (no value), port, ipv4hint, ech (base64), ipv6hint, dohpath; e.g. "alpn=h2,h3 port=8443".
          *         No params in alias mode.
+         *       TLSA: { usage (0-3), selector (0-1), matchingType (0-2), certificate (hexadecimal) }
+         *       SSHFP: { algorithm (1-4 or 6), fingerprintType (1 or 2), fingerprint (hexadecimal) }
+         *       NAPTR: { order, preference, naptrFlags, service, regexp, replacement }
+         *         regexp or replacement ("." = none), never both.
+         *       URI: { priority, weight, uri }
+         *       DNAME: { target }
+         *         Redirects every name below its own: a record there is refused.
          *     Host names may be relative to the zone (mail) or absolute (mail.maison.lan.).
          */
         RecordData: {
@@ -9043,6 +9603,8 @@ export interface components {
             preference?: number;
             exchange?: string;
             text?: string;
+            /** @example "txtvers=1" "rp=ipp/print" */
+            strings?: string;
             priority?: number;
             weight?: number;
             port?: number;
@@ -9053,6 +9615,26 @@ export interface components {
             value?: string;
             /** @example alpn=h2,h3 port=8443 */
             params?: string;
+            usage?: number;
+            selector?: number;
+            matchingType?: number;
+            /** @description Hexadecimal: the content, or its hash */
+            certificate?: string;
+            algorithm?: number;
+            fingerprintType?: number;
+            /** @description Hexadecimal */
+            fingerprint?: string;
+            order?: number;
+            /** @example U */
+            naptrFlags?: string;
+            /** @example E2U+sip */
+            service?: string;
+            /** @example !^.*$!sip:info@maison.lan! */
+            regexp?: string;
+            /** @example . */
+            replacement?: string;
+            /** @example https://www.maison.lan/ */
+            uri?: string;
         };
         /** @enum {string} */
         TsigAlgorithm: "hmac-sha256" | "hmac-sha512";
@@ -9114,11 +9696,11 @@ export interface components {
             /** @description Empty = global forwarder; otherwise conditional for this domain and its sub-domains */
             domain?: string;
             protocol: components["schemas"]["ForwarderProtocol"];
-            /** @description IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address) */
+            /** @description IP address (required for udp/tcp/dot; for doh: bootstrap IP, ignored if the URL host is an IP, which is then the address). A link-local address needs its interface: fe80::1%eth0 */
             address?: string;
-            /** @description Default 53 (udp/tcp), 853 (dot), 443 (doh) */
+            /** @description Default 53 (udp/tcp), 853 (dot), the port of the URL or 443 (doh) */
             port?: number;
-            /** @description Name checked in the certificate (dot), e.g. dns.quad9.net */
+            /** @description Name checked in the certificate (dot, doh), e.g. dns.quad9.net. Default for doh: the host of the URL */
             tlsServerName?: string;
             /** @default true */
             tlsVerify?: boolean;
@@ -9139,6 +9721,8 @@ export interface components {
                 healthy?: boolean;
                 lastError?: string;
                 lastLatencyMs?: number;
+                /** @description Average of the measures in the mode fastest, 0 = not measured */
+                speedMs?: number;
                 /** Format: date-time */
                 lastCheckAt?: string | null;
             };
@@ -9654,6 +10238,8 @@ export interface components {
                 mode?: "container" | "ping" | "none";
                 address?: string;
                 reachable?: boolean;
+                /** @description The witness answers, but no longer confirms the role of this primary (disk full...): error says why, and reachable is false */
+                refused?: boolean;
                 /** Format: date-time */
                 lastOk?: string | null;
                 error?: string;
@@ -9688,6 +10274,29 @@ export interface components {
                 heldHere?: boolean;
                 error?: string;
             } | null;
+            /** @description The cluster key of this node (never the key itself). Absent on a single node */
+            key?: {
+                /** @description Set by the environment: cannot be changed here */
+                fixed?: boolean;
+                /**
+                 * @description Change in progress: prepared (can be cancelled), then switched. Both keys are accepted until the end
+                 * @enum {string}
+                 */
+                phase?: "" | "prepared" | "switched";
+                /** Format: date-time */
+                startedAt?: string | null;
+                withoutPeer?: boolean;
+                withoutWitness?: boolean;
+                /** @description What holds the change back, empty when nothing does */
+                waiting?: string;
+                /**
+                 * Format: date-time
+                 * @description End of the last change
+                 */
+                changedAt?: string | null;
+                /** @description The witness uses the new key, but the file it was installed with still has the old one (known by the primary only) */
+                witnessFileOld?: boolean;
+            };
         };
         Conflict: {
             id?: string;
@@ -10314,6 +10923,13 @@ export interface components {
                 warning?: string;
                 /** @description Failures in a row; tried again after 15 minutes, then up to 2 hours */
                 fails?: number;
+                /**
+                 * Format: date-time
+                 * @description Last time the last copy was read again and restored for a try (once a week)
+                 */
+                checkedAt?: string;
+                /** @description Why that copy could not be restored */
+                checkError?: string;
             };
         };
         BackupCopy: {

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 import { Kpi, when } from "./common"
 import { LOCALE, PCT } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { serverText } from "@/lib/server-text"
 
 /* High availability over the period: role of each node, peers and witness reachable, leases served, failovers. */
 
@@ -186,7 +187,7 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
                     <div className="text-xs text-muted-foreground">
                       {when(f.at)} · {t("mandat {n}", { n: f.epoch ?? "" })}
                     </div>
-                    {f.reason && <p className="mt-0.5 text-sm break-words">{f.reason}</p>}
+                    {f.reason && <p className="mt-0.5 text-sm break-words">{serverText(f.reason)}</p>}
                   </li>
                 ))}
               </ol>
