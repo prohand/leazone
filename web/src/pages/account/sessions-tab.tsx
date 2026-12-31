@@ -44,7 +44,7 @@ export function SessionsTab() {
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
-          <CardTitle>{t("Sessions ouvertes")}</CardTitle>
+          <CardTitle icon={MonitorSmartphone}>{t("Sessions ouvertes")}</CardTitle>
           <CardDescription>{t("Fermez les sessions que vous ne reconnaissez pas.")}</CardDescription>
         </div>
         {items.length > 1 && (

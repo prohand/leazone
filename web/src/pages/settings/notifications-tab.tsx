@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Bell, Loader2, Mail, Plus, ScrollText, Send, Smartphone, Trash2, Webhook } from "lucide-react"
+import { Bell, ListChecks, Loader2, Mail, Plus, ScrollText, Send, Smartphone, Trash2, Webhook } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
@@ -231,8 +231,8 @@ function NotificationsForm({ view }: { view: NotifyView }) {
     <form data-testid="notify-form" onSubmit={submit} noValidate className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Bell className="size-5" /> {t("Canaux d'envoi")}
+          <CardTitle icon={Bell}>
+            {t("Canaux d'envoi")}
           </CardTitle>
           <CardDescription>
             {t("Où Leazone prévient les administrateurs quand quelque chose ne va pas. Plusieurs canaux peuvent être actifs en même temps. En haute disponibilité, ces réglages sont partagés par les deux nœuds.")}
@@ -286,7 +286,7 @@ function NotificationsForm({ view }: { view: NotifyView }) {
 
       <Card>
         <CardHeader>
-          <CardTitle>{t("Événements")}</CardTitle>
+          <CardTitle icon={ListChecks}>{t("Événements")}</CardTitle>
           <CardDescription>
             {t("Choisissez ce qui doit être envoyé. Quand le problème disparaît, un second message le dit (si l'événement s'y prête).")}
           </CardDescription>

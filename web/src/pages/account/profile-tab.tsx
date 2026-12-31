@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { Loader2 } from "lucide-react"
+import { Loader2, Lock, UserRound } from "lucide-react"
 import { toast } from "sonner"
 import { api, isApiError } from "@/api/client"
 import { meQuery } from "@/api/queries"
@@ -22,7 +22,7 @@ export function ProfileTab() {
     <div className="grid gap-6 lg:grid-cols-2">
       <Card>
         <CardHeader>
-          <CardTitle>{t("Profil")}</CardTitle>
+          <CardTitle icon={UserRound}>{t("Profil")}</CardTitle>
           <CardDescription>{t("Informations de votre compte.")}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -86,7 +86,7 @@ function PasswordCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("Changer le mot de passe")}</CardTitle>
+        <CardTitle icon={Lock}>{t("Changer le mot de passe")}</CardTitle>
         <CardDescription>{t("Au moins 12 caractères. Une phrase facile à retenir est une bonne idée.")}</CardDescription>
       </CardHeader>
       <CardContent>

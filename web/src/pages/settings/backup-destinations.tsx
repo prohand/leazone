@@ -1,6 +1,19 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { CircleAlert, CircleCheck, CloudUpload, FileDown, FlaskConical, KeyRound, Loader2, Pencil, Plus, Send, Trash2, TriangleAlert } from "lucide-react"
+import {
+  CircleAlert,
+  CircleCheck,
+  CloudUpload,
+  FileDown,
+  FlaskConical,
+  KeyRound,
+  Loader2,
+  Pencil,
+  Plus,
+  Send,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react"
 import { toast } from "sonner"
 import { api, requestFile } from "@/api/client"
 import { backupDestinationsQuery, qk } from "@/api/queries"
@@ -85,8 +98,8 @@ export function BackupDestinationsCard() {
   return (
     <Card data-testid="backup-destinations">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <CloudUpload className="size-5 text-muted-foreground" /> {t("Copies hors du serveur")}
+        <CardTitle icon={CloudUpload}>
+          {t("Copies hors du serveur")}
         </CardTitle>
         <CardDescription>
           {t("La sauvegarde automatique du jour, déjà chiffrée, est aussi envoyée ici. En cluster, seul le primaire envoie. Après un échec, Leazone réessaie plus tard et prévient par les notifications.")}

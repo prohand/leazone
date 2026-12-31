@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { FileKey, Loader2, ShieldAlert, Upload } from "lucide-react"
+import { BadgeCheck, FileKey, FileUp, Loader2, ShieldAlert, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
@@ -39,7 +39,7 @@ export function HttpsTab() {
     <div className="space-y-6">
       <Card data-testid="cert-current">
         <CardHeader>
-          <CardTitle>{t("Certificat actuel")}</CardTitle>
+          <CardTitle icon={BadgeCheck}>{t("Certificat actuel")}</CardTitle>
           <CardDescription>{t("Certificat présenté par Leazone sur le port HTTPS.")}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -187,7 +187,7 @@ function ImportCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("Importer un certificat")}</CardTitle>
+        <CardTitle icon={FileUp}>{t("Importer un certificat")}</CardTitle>
         <CardDescription>
           {t("Format PEM. Le certificat est copié sur l'autre nœud en cas de haute disponibilité.")}
         </CardDescription>

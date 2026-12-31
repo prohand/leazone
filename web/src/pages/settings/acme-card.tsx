@@ -78,8 +78,8 @@ export function AcmeCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ShieldCheck className="size-5" /> Let's Encrypt
+        <CardTitle icon={ShieldCheck}>
+          Let's Encrypt
         </CardTitle>
         <CardDescription>
           {t("Certificat reconnu par tous les navigateurs, obtenu avec le défi DNS : Leazone pose un enregistrement TXT chez votre fournisseur DNS. Le serveur n'a pas besoin d'être joignable depuis Internet. Renouvellement automatique 30 jours avant l'échéance.")}

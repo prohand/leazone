@@ -1,4 +1,5 @@
 import { useSearchParams } from "react-router"
+import { Fingerprint, KeyRound, LifeBuoy, MonitorSmartphone, Smartphone, UserRound } from "lucide-react"
 import { PageHeader } from "@/components/page-header"
 import { WriteGuard } from "@/components/read-only"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -12,12 +13,12 @@ import { TotpTab } from "./totp-tab"
 
 // `local`: changes stay on this node (allowed on a read-only cluster secondary).
 const tabs = [
-  { value: "profile", label: t("Profil"), Component: ProfileTab, local: false },
-  { value: "passkeys", label: t("Passkeys"), Component: PasskeysTab, local: false },
-  { value: "totp", label: "TOTP", Component: TotpTab, local: false },
-  { value: "recovery", label: t("Codes de secours"), Component: RecoveryTab, local: false },
-  { value: "sessions", label: t("Sessions"), Component: SessionsTab, local: true },
-  { value: "tokens", label: t("Jetons d'API"), Component: TokensTab, local: false },
+  { value: "profile", icon: UserRound, label: t("Profil"), Component: ProfileTab, local: false },
+  { value: "passkeys", icon: Fingerprint, label: t("Passkeys"), Component: PasskeysTab, local: false },
+  { value: "totp", icon: Smartphone, label: "TOTP", Component: TotpTab, local: false },
+  { value: "recovery", icon: LifeBuoy, label: t("Codes de secours"), Component: RecoveryTab, local: false },
+  { value: "sessions", icon: MonitorSmartphone, label: t("Sessions"), Component: SessionsTab, local: true },
+  { value: "tokens", icon: KeyRound, label: t("Jetons d'API"), Component: TokensTab, local: false },
 ] as const
 
 export default function AccountPage() {
@@ -31,7 +32,7 @@ export default function AccountPage() {
           <TabsList>
             {tabs.map((t) => (
               <TabsTrigger key={t.value} value={t.value}>
-                {t.label}
+                <t.icon /> {t.label}
               </TabsTrigger>
             ))}
           </TabsList>

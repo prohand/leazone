@@ -6,22 +6,22 @@ import { t } from "@/lib/i18n"
 
 /*
  * DNS queries of the last hour, one point per minute: overlaid areas
- * (10 % wash + 2 px line) for all queries, answers from the cache and blocked
+ * (wash that fades down + 2 px line) for all queries, answers from the cache and blocked
  * queries. Hand-written SVG (no chart library), sized in real pixels from a
  * ResizeObserver so the text never scales. Crosshair + tooltip on hover and
  * with the arrow keys; the values are also in a table under the chart.
  */
 
 type Key = "queries" | "cached" | "blocked"
-type Series = { key: Key; label: string; stroke: string; fill: string; swatch: string }
+type Series = { key: Key; label: string; stroke: string; fill: string; stop: string; swatch: string }
 
 const ALL: Series[] = [
-  { key: "queries", label: t("Requêtes"), stroke: "stroke-series-1", fill: "fill-series-1", swatch: "bg-series-1" },
-  { key: "blocked", label: t("Bloquées"), stroke: "stroke-series-2", fill: "fill-series-2", swatch: "bg-series-2" },
-  { key: "cached", label: t("Depuis le cache"), stroke: "stroke-series-3", fill: "fill-series-3", swatch: "bg-series-3" },
+  { key: "queries", label: t("Requêtes"), stroke: "stroke-series-1", fill: "fill-series-1", stop: "[stop-color:var(--series-1)]", swatch: "bg-series-1" },
+  { key: "blocked", label: t("Bloquées"), stroke: "stroke-series-2", fill: "fill-series-2", stop: "[stop-color:var(--series-2)]", swatch: "bg-series-2" },
+  { key: "cached", label: t("Depuis le cache"), stroke: "stroke-series-3", fill: "fill-series-3", stop: "[stop-color:var(--series-3)]", swatch: "bg-series-3" },
 ]
 
-const HEIGHT = 220
+const HEIGHT = 250
 const M = { top: 12, right: 12, bottom: 24, left: 40 }
 
 /** Rounded max and tick step for a 0-based axis (about 4 ticks). */
@@ -50,6 +50,7 @@ function useWidth(ref: React.RefObject<HTMLDivElement | null>) {
 export function QueryChart({ points, showBlocked }: { points: SeriesPoint[]; showBlocked: boolean }) {
   const series = showBlocked ? ALL : ALL.filter((s) => s.key !== "blocked")
   const boxRef = React.useRef<HTMLDivElement>(null)
+  const gradId = React.useId()
   const width = useWidth(boxRef)
   const [hover, setHover] = React.useState<number | null>(null)
 
@@ -147,10 +148,18 @@ export function QueryChart({ points, showBlocked }: { points: SeriesPoint[]; sho
                 {hhmm.format(new Date(points[i].t ?? ""))}
               </text>
             ))}
+            <defs>
+              {series.map((s) => (
+                <linearGradient key={s.key} id={`${gradId}-${s.key}`} x1={0} y1={0} x2={0} y2={1}>
+                  <stop offset="0%" className={s.stop} stopOpacity={0.28} />
+                  <stop offset="100%" className={s.stop} stopOpacity={0.02} />
+                </linearGradient>
+              ))}
+            </defs>
             {n > 1 &&
               series.map((s) => (
                 <g key={s.key} data-series={s.key}>
-                  <path d={area(s.key)} className={s.fill} fillOpacity={0.1} />
+                  <path d={area(s.key)} fill={`url(#${gradId}-${s.key})`} />
                   <path d={line(s.key)} className={s.stroke} fill="none" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
                 </g>
               ))}

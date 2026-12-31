@@ -48,8 +48,8 @@ export function HistoryCard() {
     <Card data-testid="history-card">
       <form onSubmit={submit} noValidate className="contents">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <History className="size-5 text-muted-foreground" /> {t("Historique des modifications")}
+          <CardTitle icon={History}>
+            {t("Historique des modifications")}
           </CardTitle>
           <CardDescription>
             {t("Chaque modification de la configuration est gardée pour pouvoir l'annuler. L'historique n'est pas dans les sauvegardes.")}

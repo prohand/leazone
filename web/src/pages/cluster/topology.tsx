@@ -1,3 +1,4 @@
+import { Workflow } from "lucide-react"
 import type { ClusterNode, ClusterView } from "@/api/types"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { LOCALE } from "@/lib/format"
@@ -113,7 +114,7 @@ export function TopologyCard({ view }: { view: ClusterView }) {
   return (
     <Card className="my-4 gap-2" data-testid="cluster-topology">
       <CardHeader>
-        <CardTitle className="text-base">{t("Schéma du cluster")}</CardTitle>
+        <CardTitle icon={Workflow} className="text-base">{t("Schéma du cluster")}</CardTitle>
         <CardDescription>{t("Vu depuis ce nœud. Trait plein vert : lien OK ; rouge pointillé : coupé ; gris pointillé : inconnu d'ici.")}</CardDescription>
       </CardHeader>
       <CardContent>

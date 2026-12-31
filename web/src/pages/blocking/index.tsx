@@ -1,5 +1,6 @@
 import * as React from "react"
 import { useSearchParams } from "react-router"
+import { AppWindow, Ban, CircleCheck, Crosshair, ListChecks, SlidersHorizontal } from "lucide-react"
 import { PageHeader } from "@/components/page-header"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { t } from "@/lib/i18n"
@@ -12,12 +13,12 @@ import { SettingsTab } from "./settings-tab"
 import { StatusCard, TopBlockedCard } from "./status"
 
 const tabs = [
-  { value: "lists", label: t("Listes") },
-  { value: "deny", label: t("Liste noire") },
-  { value: "allow", label: t("Liste blanche") },
-  { value: "services", label: t("Services") },
-  { value: "policies", label: t("Où bloquer") },
-  { value: "settings", label: t("Réglages") },
+  { value: "lists", icon: ListChecks, label: t("Listes") },
+  { value: "deny", icon: Ban, label: t("Liste noire") },
+  { value: "allow", icon: CircleCheck, label: t("Liste blanche") },
+  { value: "services", icon: AppWindow, label: t("Services") },
+  { value: "policies", icon: Crosshair, label: t("Où bloquer") },
+  { value: "settings", icon: SlidersHorizontal, label: t("Réglages") },
 ] as const
 type Tab = (typeof tabs)[number]["value"]
 
@@ -60,7 +61,7 @@ export default function BlockingPage() {
             <TabsList>
               {tabs.map((x) => (
                 <TabsTrigger key={x.value} value={x.value}>
-                  {x.label}
+                  <x.icon /> {x.label}
                 </TabsTrigger>
               ))}
             </TabsList>

@@ -1,5 +1,6 @@
 import type * as React from "react"
 import { Link } from "react-router"
+import { type LucideIcon } from "lucide-react"
 import type { TopCount } from "@/api/types"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -79,8 +80,10 @@ export function Kpi({
   tone,
   loading,
   delta,
+  icon: Icon,
 }: {
   title: string
+  icon?: LucideIcon
   value: string
   hint?: React.ReactNode
   tone?: "warning" | "alert"
@@ -89,7 +92,10 @@ export function Kpi({
 }) {
   return (
     <div className="min-w-0 p-4 sm:px-5" data-testid={`stat-${title}`}>
-      <p className="text-sm text-muted-foreground">{title}</p>
+      <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+        {Icon && <Icon className="size-4 shrink-0 text-brand" aria-hidden />}
+        {title}
+      </p>
       {loading ? (
         <Skeleton className="my-1 h-8 w-20" />
       ) : (
@@ -116,7 +122,9 @@ export function TopList({
   barClass = "bg-series-1",
   empty = t("Rien sur cette période."),
   testId,
+  icon,
 }: {
+  icon?: LucideIcon
   title: string
   description?: string
   items?: TopCount[]
@@ -133,7 +141,9 @@ export function TopList({
   return (
     <Card className="min-w-0 gap-3" data-testid={testId}>
       <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
+        <CardTitle icon={icon} className="text-base">
+          {title}
+        </CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
       <CardContent>

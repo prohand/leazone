@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Clock, Info, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
+import { Clock, Globe, Info, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { blockServicesQuery, qk } from "@/api/queries"
@@ -211,7 +211,7 @@ export function ServicesTab() {
     <div className="space-y-6">
       <Card className="gap-4">
         <CardHeader>
-          <CardTitle>{t("Partout, à toute heure")}</CardTitle>
+          <CardTitle icon={Globe}>{t("Partout, à toute heure")}</CardTitle>
           <CardDescription>
             {t("Un clic bloque le service pour tous les appareils, un second clic le rouvre. Pour une partie du réseau ou certaines heures, ajoutez une règle plus bas.")}
           </CardDescription>

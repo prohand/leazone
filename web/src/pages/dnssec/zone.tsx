@@ -6,6 +6,7 @@ import {
   ChevronDown,
   CircleCheck,
   Download,
+  FileKey,
   Globe,
   KeyRound,
   Loader2,
@@ -13,7 +14,9 @@ import {
   PowerOff,
   RefreshCw,
   ShieldCheck,
+  ShieldOff,
   TriangleAlert,
+  Wrench,
 } from "lucide-react"
 import { toast } from "sonner"
 import { api, isApiError, ProblemType } from "@/api/client"
@@ -163,7 +166,7 @@ export default function DnssecZonePage() {
       {!z.enabled ? (
         <Card className="max-w-2xl" data-testid="not-signed">
           <CardHeader>
-            <CardTitle>{t("Cette zone n'est pas signée")}</CardTitle>
+            <CardTitle icon={ShieldOff}>{t("Cette zone n'est pas signée")}</CardTitle>
             <CardDescription>
               {t("Leazone crée les clés, signe la zone et la re-signe à chaque changement. Les clés sont copiées (chiffrées) sur l'autre nœud. Vous donnerez ensuite un enregistrement DS à votre registrar.")}
             </CardDescription>
@@ -201,7 +204,7 @@ export default function DnssecZonePage() {
 
           <Card data-testid="ds-card">
             <CardHeader>
-              <CardTitle>{t("Enregistrement DS")}</CardTitle>
+              <CardTitle icon={FileKey}>{t("Enregistrement DS")}</CardTitle>
               <CardDescription>
                 {t("À donner à votre registrar (bureau d'enregistrement). Tant que le DS n'est pas publié, la zone reste valide mais non sécurisée.")}
               </CardDescription>
@@ -224,7 +227,7 @@ export default function DnssecZonePage() {
 
           <Card className="gap-4">
             <CardHeader>
-              <CardTitle>{t("Clés")}</CardTitle>
+              <CardTitle icon={KeyRound}>{t("Clés")}</CardTitle>
               <CardDescription>
                 {t("La KSK signe les clés et correspond au DS. La ZSK signe les enregistrements et change toute seule régulièrement.")}
               </CardDescription>
@@ -236,7 +239,7 @@ export default function DnssecZonePage() {
 
           <Card className="gap-4">
             <CardHeader>
-              <CardTitle>{t("Actions")}</CardTitle>
+              <CardTitle icon={Wrench}>{t("Actions")}</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2">
               {canConfig && (

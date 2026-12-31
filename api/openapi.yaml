@@ -2063,6 +2063,7 @@ paths:
         - { name: state, in: query, schema: { type: string, enum: [offered, bound, released, expired, declined] } }
         - { name: q, in: query, schema: { type: string }, description: "Search IP, MAC, hostname, circuit-id" }
         - { name: all, in: query, schema: { type: boolean }, description: "Include released/expired" }
+        - { name: sort, in: query, schema: { type: string, enum: [recent] }, description: "recent: last given or renewed first. Absent: by scope, then address" }
         - { name: offset, in: query, schema: { type: integer, minimum: 0 }, description: "Lines to skip" }
         - { name: limit, in: query, schema: { type: integer, minimum: 0 }, description: "Lines at most; 0 or absent: all" }
       responses:

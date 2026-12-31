@@ -6,14 +6,16 @@ import {
   CircleCheck,
   Crown,
   FileDiff,
+  GitCompareArrows,
+  History,
   Layers,
+  type LucideIcon,
   Network,
   Radar,
   RefreshCw,
   Server,
   Tag,
   TriangleAlert,
-  type LucideIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
@@ -269,7 +271,7 @@ function StandaloneCard() {
           <Server className="size-5 text-muted-foreground" />
         </div>
         <div className="space-y-1.5">
-          <CardTitle>{t("Nœud seul (haute disponibilité non configurée)")}</CardTitle>
+          <CardTitle icon={Server}>{t("Nœud seul (haute disponibilité non configurée)")}</CardTitle>
           <CardDescription>
             {t("Avec deux nœuds et un témoin, le DNS et le DHCP continuent de fonctionner si un serveur tombe. Un administrateur peut créer le cluster depuis cette page.")}
           </CardDescription>
@@ -401,8 +403,8 @@ function WitnessCard({ witness: w, role }: { witness?: ClusterWitness; role: Clu
     <Card className="gap-3" data-testid="witness-card">
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <div className="space-y-1">
-          <CardTitle className="flex items-center gap-2">
-            <Radar className="size-4 text-muted-foreground" /> {t("Témoin")}
+          <CardTitle icon={Radar}>
+            {t("Témoin")}
           </CardTitle>
           <CardDescription>{t("Arbitre qui décide quel nœud est primaire.")}</CardDescription>
         </div>
@@ -465,8 +467,8 @@ function VipCard({ vip }: { vip: NonNullable<ClusterView["vip"]> }) {
   return (
     <Card className="gap-3" data-testid="vip-card">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Network className="size-4 text-muted-foreground" /> {t("IP virtuelle")}
+        <CardTitle icon={Network}>
+          {t("IP virtuelle")}
         </CardTitle>
         <CardDescription>{t("Adresse unique qui suit le nœud primaire.")}</CardDescription>
       </CardHeader>
@@ -506,7 +508,7 @@ function GapsCard({ gaps }: { gaps: ClusterGap[] }) {
   return (
     <Card className="gap-3" data-testid="gaps-card">
       <CardHeader>
-        <CardTitle>{t("Écarts détectés")}</CardTitle>
+        <CardTitle icon={GitCompareArrows}>{t("Écarts détectés")}</CardTitle>
         <CardDescription>{t("Différences entre les nœuds (configuration, VLAN, versions).")}</CardDescription>
       </CardHeader>
       <CardContent>
@@ -543,7 +545,7 @@ function HistoryCard({ history, epoch }: { history: ClusterTerm[]; epoch?: numbe
   return (
     <Card className="gap-3" data-testid="history-card">
       <CardHeader>
-        <CardTitle>{t("Historique des bascules")}</CardTitle>
+        <CardTitle icon={History}>{t("Historique des bascules")}</CardTitle>
         <CardDescription>{t("Chaque mandat commence quand un nœud devient primaire. Le plus récent en haut.")}</CardDescription>
       </CardHeader>
       <CardContent>

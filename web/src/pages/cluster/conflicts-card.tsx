@@ -90,8 +90,7 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
     <Card className="gap-3 border-warning/50" data-testid="conflicts-card">
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
         <div className="space-y-1.5">
-          <CardTitle className="flex items-center gap-2">
-            <TriangleAlert className="size-4 text-warning" />
+          <CardTitle icon={TriangleAlert} iconClass="text-warning">
             {t("Conflits")}
             {pending > 0 && (
               <Badge variant="outline" className="border-warning/50 text-warning">

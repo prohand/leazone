@@ -37,7 +37,7 @@ export function UpdateCard({ settings }: { settings: GeneralSettings }) {
   return (
     <Card data-testid="update-card">
       <CardHeader>
-        <CardTitle>{t("Mises à jour")}</CardTitle>
+        <CardTitle icon={RefreshCw}>{t("Mises à jour")}</CardTitle>
         <CardDescription>
           {t("Une fois par jour, Leazone regarde sur GitHub si une nouvelle version est publiée. Rien n'est installé : vous mettez à jour l'image comme d'habitude.")}
         </CardDescription>

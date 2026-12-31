@@ -58,8 +58,8 @@ export function ClusterKeyCard({ view }: { view: ClusterView }) {
   return (
     <Card data-testid="cluster-key">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <KeyRound className="size-4 text-muted-foreground" /> {t("Clé du cluster")}
+        <CardTitle icon={KeyRound}>
+          {t("Clé du cluster")}
         </CardTitle>
         <CardDescription>
           {key.fixed

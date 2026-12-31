@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2, RotateCcw } from "lucide-react"
+import { Loader2, RotateCcw, Server, Settings } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { generalSettingsQuery, qk } from "@/api/queries"
@@ -105,7 +105,7 @@ function SharedCard({ settings }: { settings: GeneralSettings }) {
     <form onSubmit={submit} noValidate>
       <Card data-testid="general-settings">
         <CardHeader>
-          <CardTitle>{t("Général")}</CardTitle>
+          <CardTitle icon={Settings}>{t("Général")}</CardTitle>
           <CardDescription>{t("Communs à tous les nœuds d'un cluster. Appliqués tout de suite, sans redémarrage.")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -241,7 +241,7 @@ function NodeCard({ settings }: { settings: GeneralSettings }) {
     <>
       <Card data-testid="node-settings">
         <CardHeader>
-          <CardTitle>{t("Ce serveur ({name})", { name: settings.nodeName })}</CardTitle>
+          <CardTitle icon={Server}>{t("Ce serveur ({name})", { name: settings.nodeName })}</CardTitle>
           <CardDescription>{t("Réglages de ce nœud seulement. Leazone redémarre pour les appliquer (quelques secondes de coupure DNS et DHCP).")}</CardDescription>
         </CardHeader>
         <CardContent>

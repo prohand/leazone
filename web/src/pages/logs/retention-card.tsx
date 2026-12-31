@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Eraser, Loader2, Settings2, TriangleAlert } from "lucide-react"
+import { CalendarClock, Eraser, Loader2, Settings2, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { logSettingsQuery, logStatusQuery, qk } from "@/api/queries"
@@ -56,7 +56,7 @@ export function RetentionCard() {
     <Card className="mb-4 gap-4" data-testid="retention-card">
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
-          <CardTitle>{t("Conservation")}</CardTitle>
+          <CardTitle icon={CalendarClock}>{t("Conservation")}</CardTitle>
           <CardDescription>
             {t("Journaux propres à chaque nœud (non synchronisés).")}{" "}
             {cfg && (

@@ -10,12 +10,20 @@ import { t } from "./i18n"
 export const dashboardBlocks = [
   { id: "kpis", label: t("Chiffres clés") },
   { id: "chart", label: t("Requêtes DNS (dernière heure)") },
+  { id: "dhcp", label: t("Étendues DHCP") },
+  { id: "types", label: t("Types de requêtes (24 h)") },
+  { id: "forwarders", label: t("Redirecteurs") },
+  { id: "leases", label: t("Derniers baux") },
+  { id: "cluster", label: t("Haute disponibilité") },
+  { id: "blocked", label: t("Blocage") },
   { id: "tops", label: t("Classements (domaines, clients, bloqués)") },
-  { id: "types", label: t("Types de requêtes et redirecteurs") },
-  { id: "dhcp", label: t("Étendues DHCP, cluster et blocage") },
 ] as const
 
 export type BlockId = (typeof dashboardBlocks)[number]["id"]
+
+// Blocks that were part of another one in an older version: hidden with it in a layout stored then.
+const splitFrom: Partial<Record<BlockId, BlockId>> = { forwarders: "types", cluster: "dhcp", blocked: "dhcp" }
+
 export type DashboardLayout = { order: BlockId[]; hidden: BlockId[] }
 
 const KEY = "leazone.dashboard.layout"
@@ -35,7 +43,12 @@ export function normalizeLayout(raw: unknown): DashboardLayout {
     const prev = ids.slice(0, i).reverse().find((p) => order.includes(p))
     order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, id)
   })
-  const hidden = (Array.isArray(r.hidden) ? r.hidden : []).filter(isId).filter((v, i, a) => a.indexOf(v) === i)
+  const stored = (Array.isArray(r.hidden) ? r.hidden : []).filter(isId).filter((v, i, a) => a.indexOf(v) === i)
+  const known: unknown[] = Array.isArray(r.order) ? r.order : ids
+  const hidden = ids.filter((id) => {
+    const from = splitFrom[id]
+    return stored.includes(id) || (!!from && !known.includes(id) && stored.includes(from))
+  })
   return { order, hidden }
 }
 

@@ -5059,6 +5059,8 @@ export interface paths {
                     q?: string;
                     /** @description Include released/expired */
                     all?: boolean;
+                    /** @description recent: last given or renewed first. Absent: by scope, then address */
+                    sort?: "recent";
                     /** @description Lines to skip */
                     offset?: number;
                     /** @description Lines at most; 0 or absent: all */

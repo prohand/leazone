@@ -1,6 +1,6 @@
 import { Link } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowRight, Loader2 } from "lucide-react"
+import { ArrowRight, Boxes, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { modulesQuery, qk } from "@/api/queries"
@@ -86,7 +86,7 @@ export function ModulesTab() {
   return (
     <Card data-testid="modules-card">
       <CardHeader>
-        <CardTitle>{t("Modules")}</CardTitle>
+        <CardTitle icon={Boxes}>{t("Modules")}</CardTitle>
         <CardDescription>
           {t("Fonctions facultatives. Elles s'activent et se désactivent sans redémarrer le serveur.")}
         </CardDescription>

@@ -1,6 +1,20 @@
 import { Link } from "react-router"
 import { useQuery } from "@tanstack/react-query"
-import { Check, CirclePause, Loader2, Play, ShieldBan, ShieldCheck } from "lucide-react"
+import {
+  Ban,
+  Check,
+  CirclePause,
+  Globe,
+  ListChecks,
+  ListFilter,
+  Loader2,
+  type LucideIcon,
+  Percent,
+  Play,
+  SearchCheck,
+  ShieldBan,
+  ShieldCheck,
+} from "lucide-react"
 import { blockingStatusQuery, blockRulesQuery } from "@/api/queries"
 import type { BlockingStatus } from "@/api/types"
 import { LoadError } from "@/components/form-field"
@@ -27,11 +41,14 @@ export function blockingState(s?: BlockingStatus): { label: string; tone: "ok" |
   return { label: t("Actif"), tone: "ok" }
 }
 
-function Stat({ label, value, className }: { label: string; value: string; className?: string }) {
+function Stat({ label, value, className, icon: Icon }: { label: string; value: string; className?: string; icon: LucideIcon }) {
   return (
     <div className="p-3">
       <div className={cn("text-xl font-bold tabular-nums", className)}>{value}</div>
-      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Icon className="size-3.5 shrink-0 text-brand" aria-hidden />
+        {label}
+      </div>
     </div>
   )
 }
@@ -120,12 +137,12 @@ export function StatusCard() {
           )}
         </div>
         <div className="ruled-grid grid-cols-2 rounded-lg sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
-          <Stat label={t("Requêtes vérifiées")} value={s ? fmtInt.format(s.queries ?? 0) : "—"} />
-          <Stat label={t("Requêtes bloquées")} value={s ? fmtInt.format(s.blocked ?? 0) : "—"} />
-          <Stat label={t("Part bloquée")} value={blockedPercent(s)} className={(s?.blocked ?? 0) > 0 ? "text-destructive" : undefined} />
-          {(s?.rewritten ?? 0) > 0 && <Stat label={t("Recherches filtrées")} value={fmtInt.format(s?.rewritten ?? 0)} />}
-          <Stat label={t("Domaines chargés")} value={s ? fmtInt.format(s.domains ?? 0) : "—"} />
-          <Stat label={t("Listes")} value={s ? fmtInt.format(s.lists ?? 0) : "—"} />
+          <Stat icon={SearchCheck} label={t("Requêtes vérifiées")} value={s ? fmtInt.format(s.queries ?? 0) : "—"} />
+          <Stat icon={Ban} label={t("Requêtes bloquées")} value={s ? fmtInt.format(s.blocked ?? 0) : "—"} />
+          <Stat icon={Percent} label={t("Part bloquée")} value={blockedPercent(s)} className={(s?.blocked ?? 0) > 0 ? "text-destructive" : undefined} />
+          {(s?.rewritten ?? 0) > 0 && <Stat icon={ListFilter} label={t("Recherches filtrées")} value={fmtInt.format(s?.rewritten ?? 0)} />}
+          <Stat icon={Globe} label={t("Domaines chargés")} value={s ? fmtInt.format(s.domains ?? 0) : "—"} />
+          <Stat icon={ListChecks} label={t("Listes")} value={s ? fmtInt.format(s.lists ?? 0) : "—"} />
         </div>
         <p className="text-xs text-muted-foreground">{t("Compteurs de ce nœud depuis son démarrage. Mis à jour toutes les 5 s.")}</p>
       </CardContent>
@@ -146,7 +163,7 @@ export function TopBlockedCard() {
   return (
     <Card className="gap-4">
       <CardHeader>
-        <CardTitle>{t("Les plus bloqués")}</CardTitle>
+        <CardTitle icon={ShieldBan}>{t("Les plus bloqués")}</CardTitle>
         <CardDescription>{t("Si un site utile ne marche plus, autorisez son domaine.")}</CardDescription>
       </CardHeader>
       <CardContent>

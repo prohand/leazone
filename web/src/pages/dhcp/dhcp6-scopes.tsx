@@ -1,7 +1,7 @@
 import * as React from "react"
 import { Link, useNavigate } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BookmarkCheck, Loader2, MoreHorizontal, Pencil, Plus, Timer, Trash2, TriangleAlert } from "lucide-react"
+import { BookmarkCheck, Loader2, MoreHorizontal, Network, Pencil, Plus, Timer, Trash2, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { dhcp6Query, qk, scopes6Query } from "@/api/queries"
@@ -91,7 +91,7 @@ export function Dhcp6Scopes() {
     <Card className="mt-6" data-testid="dhcp6-scopes">
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="min-w-60 flex-1 space-y-1.5">
-          <CardTitle>{t("Étendues IPv6 (DHCPv6 avec adresses)")}</CardTitle>
+          <CardTitle icon={Network}>{t("Étendues IPv6 (DHCPv6 avec adresses)")}</CardTitle>
           <CardDescription>
             {t(
               "Leazone donne lui-même les adresses IPv6 d'une plage. Le routeur doit mettre le drapeau « M » (managed) dans ses annonces (RA). Android ne sait pas demander d'adresse en DHCPv6 : gardez le SLAAC pour lui.",

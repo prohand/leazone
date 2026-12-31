@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation } from "@tanstack/react-query"
-import { Ban, CircleCheck, CornerDownRight, FlaskConical, Info, Loader2 } from "lucide-react"
+import { Ban, CircleCheck, CornerDownRight, FlaskConical, Info, Loader2, SearchCheck } from "lucide-react"
 import { api } from "@/api/client"
 import { Field, FormError } from "@/components/form-field"
 import { Button } from "@/components/ui/button"
@@ -50,7 +50,7 @@ export function CheckCard({ focus }: { focus?: boolean }) {
   return (
     <Card ref={cardRef} className="gap-4" data-testid="check-card">
       <CardHeader>
-        <CardTitle>{t("Tester un domaine")}</CardTitle>
+        <CardTitle icon={SearchCheck}>{t("Tester un domaine")}</CardTitle>
         <CardDescription>{t("Savoir si un nom est bloqué, et pourquoi.")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

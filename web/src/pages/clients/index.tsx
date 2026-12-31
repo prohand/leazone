@@ -6,11 +6,15 @@ import {
   BookmarkCheck,
   BookmarkPlus,
   CircleHelp,
+  Globe,
   History,
   MonitorSmartphone,
+  Network,
   Pencil,
+  ScrollText,
   SearchCode,
   ShieldBan,
+  Timer,
   Unplug,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -224,8 +228,8 @@ export default function ClientPage() {
       <div className="grid gap-4 lg:grid-cols-5">
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <MonitorSmartphone className="size-4" /> {t("Appareil")}
+            <CardTitle icon={MonitorSmartphone} className="text-base">
+              {t("Appareil")}
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -268,7 +272,7 @@ export default function ClientPage() {
         <Card className="lg:col-span-3">
           <CardHeader className="flex flex-row items-start justify-between gap-2">
             <div className="space-y-1.5">
-              <CardTitle className="text-base">{t("Domaines les plus demandés")}</CardTitle>
+              <CardTitle icon={Globe} className="text-base">{t("Domaines les plus demandés")}</CardTitle>
               <CardDescription>
                 {t("Sur ses {n} dernières requêtes DNS (ce nœud).", { n: fmtInt.format(dnsItems.length) })}
               </CardDescription>
@@ -298,7 +302,7 @@ export default function ClientPage() {
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Card className="min-w-0">
           <CardHeader>
-            <CardTitle className="text-base">{t("Dernières requêtes DNS")}</CardTitle>
+            <CardTitle icon={ScrollText} className="text-base">{t("Dernières requêtes DNS")}</CardTitle>
           </CardHeader>
           <CardContent>
             <Loaded query={dns}>
@@ -308,7 +312,7 @@ export default function ClientPage() {
         </Card>
         <Card className="min-w-0">
           <CardHeader className="flex flex-row items-start justify-between gap-2">
-            <CardTitle className="text-base">{t("Historique DHCP")}</CardTitle>
+            <CardTitle icon={History} className="text-base">{t("Historique DHCP")}</CardTitle>
             {logKey && (
               <Button asChild variant="ghost" size="sm">
                 <Link to={`/logs?tab=dhcp&q=${encodeURIComponent(logKey)}`}>
@@ -326,8 +330,8 @@ export default function ClientPage() {
         {modules.blocking && ip && (
           <Card className="min-w-0">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <ShieldBan className="size-4" /> {t("Domaines bloqués")}
+              <CardTitle icon={ShieldBan} className="text-base">
+                {t("Domaines bloqués")}
               </CardTitle>
               <CardDescription>{t("Sur ses 100 derniers blocages.")}</CardDescription>
             </CardHeader>
@@ -341,7 +345,7 @@ export default function ClientPage() {
         {mine6.length > 0 && (
           <Card className="min-w-0" data-testid="client-leases6">
             <CardHeader className="flex flex-row items-start justify-between gap-2">
-              <CardTitle className="text-base">{t("Adresses IPv6 (DHCPv6)")}</CardTitle>
+              <CardTitle icon={Network} className="text-base">{t("Adresses IPv6 (DHCPv6)")}</CardTitle>
               <Button asChild variant="ghost" size="sm">
                 <Link to="/dhcp/leases?v=6">{t("Voir les baux IPv6")}</Link>
               </Button>
@@ -367,7 +371,7 @@ export default function ClientPage() {
         {mine.length > 1 && (
           <Card className="min-w-0">
             <CardHeader>
-              <CardTitle className="text-base">{t("Autres baux (24 h)")}</CardTitle>
+              <CardTitle icon={Timer} className="text-base">{t("Autres baux (24 h)")}</CardTitle>
             </CardHeader>
             <CardContent>
               <Table>

@@ -1,4 +1,5 @@
 import * as React from "react"
+import type { LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 function Card({ className, ...props }: React.ComponentProps<"div">) {
@@ -27,13 +28,23 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
+/** `icon` goes before the text, in the brand colour, or in the colour of the state it shows (`iconClass`). */
+function CardTitle({
+  className,
+  icon: Icon,
+  iconClass,
+  children,
+  ...props
+}: React.ComponentProps<"div"> & { icon?: LucideIcon; iconClass?: string }) {
   return (
     <div
       data-slot="card-title"
-      className={cn("leading-tight font-semibold", className)}
+      className={cn("leading-tight font-semibold", Icon && "flex items-center gap-2", className)}
       {...props}
-    />
+    >
+      {Icon && <Icon className={cn("size-[1.125rem] shrink-0 text-brand", iconClass)} aria-hidden />}
+      {children}
+    </div>
   )
 }
 

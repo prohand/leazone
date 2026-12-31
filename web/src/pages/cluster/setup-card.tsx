@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { KeyRound, Loader2, LogOut, Network, Pencil, Power, TriangleAlert } from "lucide-react"
+import { CircleCheck, KeyRound, Loader2, LogOut, Network, Pencil, Power, SlidersHorizontal, TriangleAlert } from "lucide-react"
 import { api } from "@/api/client"
 import { clusterSetupQuery, qk } from "@/api/queries"
 import type { ClusterCredentials, ClusterSetup, ClusterSetupRequest } from "@/api/types"
@@ -137,7 +137,7 @@ function PendingClusterCard() {
     <>
       <Card data-testid="cluster-pending">
         <CardHeader>
-          <CardTitle>{t("Cluster prêt, pas encore actif")}</CardTitle>
+          <CardTitle icon={CircleCheck}>{t("Cluster prêt, pas encore actif")}</CardTitle>
           <CardDescription>{t("Il démarre au prochain redémarrage de ce serveur.")}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -477,7 +477,7 @@ export function ClusterSetupCard() {
     <>
       <Card data-testid="cluster-setup">
         <CardHeader>
-          <CardTitle>{t("Réglages de ce nœud")}</CardTitle>
+          <CardTitle icon={SlidersHorizontal}>{t("Réglages de ce nœud")}</CardTitle>
           <CardDescription>
             {setup.mode === "env" ? (
               <>

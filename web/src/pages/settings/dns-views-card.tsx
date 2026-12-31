@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2, Network, Plus } from "lucide-react"
+import { Loader2, Network, Plus, Split } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { dnsViewsQuery, qk } from "@/api/queries"
@@ -38,7 +38,7 @@ export function DnsViewsCard() {
     <Card data-testid="dns-views-card">
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
-          <CardTitle>{t("Vues : réponses selon le réseau")}</CardTitle>
+          <CardTitle icon={Split}>{t("Vues : réponses selon le réseau")}</CardTitle>
           <CardDescription>
             {t(
               "Une vue regroupe des réseaux (ex. : VPN). Dans une zone, un enregistrement A, AAAA ou CNAME peut être réservé à une vue : ses clients le reçoivent à la place de la réponse normale. Un client appartient à une seule vue, celle du réseau le plus précis.",

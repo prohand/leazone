@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { CheckCircle2, Loader2, PlugZap, Plus, Trash2, TriangleAlert, XCircle } from "lucide-react"
+import { CheckCircle2, Loader2, LogIn, PlugZap, Plus, Trash2, TriangleAlert, Users, XCircle } from "lucide-react"
 import { Link } from "react-router"
 import { toast } from "sonner"
 import { api } from "@/api/client"
@@ -78,7 +78,7 @@ function RefusedCard({ view }: { view: SsoSettings }) {
   return (
     <Card data-testid="sso-refused">
       <CardHeader>
-        <CardTitle>{t("Identités sans compte automatique")}</CardTitle>
+        <CardTitle icon={Users}>{t("Identités sans compte automatique")}</CardTitle>
         <CardDescription>
           {t("Leazone ne leur crée pas de compte à la connexion : le premier nom demandé était déjà pris, ou l'identité a été dissociée de son compte. « Autoriser » leur permet d'en demander un à nouveau. Lier l'identité depuis « Mon compte » suffit aussi.")}
         </CardDescription>
@@ -208,7 +208,7 @@ function SsoForm({ view }: { view: SsoSettings }) {
     >
       <Card data-testid="sso-card">
         <CardHeader>
-          <CardTitle>{t("Connexion unique (SSO)")}</CardTitle>
+          <CardTitle icon={LogIn}>{t("Connexion unique (SSO)")}</CardTitle>
           <CardDescription>
             {t("Se connecter à Leazone avec un fournisseur d'identité OpenID Connect : Authentik, Keycloak, Entra ID, Google Workspace… Les mots de passe et les passkeys de Leazone marchent toujours.")}
           </CardDescription>

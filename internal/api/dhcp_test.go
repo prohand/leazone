@@ -533,3 +533,36 @@ func TestScopeKeptKeepsItsNames(t *testing.T) {
 		t.Fatal("DNS names left without their scope")
 	}
 }
+
+func TestLeasesSortRecent(t *testing.T) {
+	h := newHarness(t, nil)
+	addVLANIface(h)
+	c := adminClient(t, h)
+	in := map[string]any{"name": "Invités", "vlanId": 20, "network": "10.20.0.0/24", "rangeStart": "10.20.0.100",
+		"rangeEnd": "10.20.0.199", "gateway": "10.20.0.1", "dnsServers": []string{"10.20.0.2"}, "interface": "eth0.20",
+		"ddnsDomain": "invites.lan"}
+	if s := c.do("POST", "/api/v1/dhcp/scopes", in, nil); s != 201 {
+		t.Fatalf("create scope: %d", s)
+	}
+	if s := c.do("PATCH", "/api/v1/interfaces/eth0.20", map[string]any{"dhcpEnabled": true}, nil); s != 200 {
+		t.Fatalf("enable DHCP: %d", s)
+	}
+	macs := []net.HardwareAddr{{2, 0, 0, 0, 0, 1}, {2, 0, 0, 0, 0, 2}, {2, 0, 0, 0, 0, 3}}
+	for _, m := range macs {
+		lease(t, h, m, "")
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Whoever renews comes back first, whatever its address.
+	for _, m := range macs {
+		time.Sleep(5 * time.Millisecond)
+		want := lease(t, h, m, "").String()
+		var l struct {
+			Items []struct{ IP string }
+			Total int
+		}
+		c.do("GET", "/api/v1/dhcp/leases?sort=recent&limit=1", nil, &l)
+		if len(l.Items) != 1 || l.Items[0].IP != want || l.Total != 3 {
+			t.Fatalf("after %s: %+v", want, l)
+		}
+	}
+}

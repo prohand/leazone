@@ -1,3 +1,18 @@
+import {
+  ChartArea,
+  ChartLine,
+  ChartPie,
+  Forward,
+  Gauge,
+  Globe,
+  MonitorSmartphone,
+  SearchX,
+  Shapes,
+  ShieldBan,
+  TrendingUp,
+  TriangleAlert,
+  Zap,
+} from "lucide-react"
 import type { Stats } from "@/api/types"
 import { Donut, TimeChart, colorClass, type ChartColor, type ChartSeries } from "@/components/time-chart"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -37,6 +52,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
     <div className="space-y-6">
       <div className="ruled-grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6" data-testid="dns-kpis">
         <Kpi
+          icon={Globe}
           title={t("Requêtes")}
           value={fmtCompact.format(q)}
           hint={hours > 0 ? t("{r} /s en moyenne", { r: formatRate(q / hours) }) : undefined}
@@ -44,6 +60,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
+          icon={TrendingUp}
           title={t("Pic horaire")}
           value={d?.peakAt ? `${formatRate(d.peakQps ?? 0)} /s` : "—"}
           hint={d?.peakAt ? t("heure du {d}", { d: when(d.peakAt) }) : t("pas de données")}
@@ -51,6 +68,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
+          icon={Zap}
           title={t("Taux de cache")}
           value={share(d?.cached, q)}
           hint={q ? t("local {l} · redirecteurs {f}", { l: share(d?.local, q), f: share(d?.forwarded, q) }) : undefined}
@@ -58,6 +76,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
+          icon={SearchX}
           title="NXDOMAIN"
           value={share(d?.nxdomain, q)}
           hint={countLabel(d?.nxdomain ?? 0, t("nom inexistant"), t("noms inexistants"))}
@@ -66,6 +85,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
+          icon={TriangleAlert}
           title={t("Échecs")}
           value={share(d?.failed, q)}
           hint={`${fmtInt.format(d?.servfail ?? 0)} SERVFAIL`}
@@ -74,6 +94,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
+          icon={Gauge}
           title={t("Temps de réponse")}
           value={ms(d?.latencyP50Ms)}
           hint={d?.latencyP95Ms ? t("médiane · 95 % sous {v}", { v: ms(d.latencyP95Ms) }) : t("médiane")}
@@ -84,7 +105,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
 
       <Card className="gap-4" data-testid="dns-origin-chart">
         <CardHeader>
-          <CardTitle>{t("Requêtes par origine de la réponse")}</CardTitle>
+          <CardTitle icon={ChartArea}>{t("Requêtes par origine de la réponse")}</CardTitle>
           <CardDescription>
             {bucket >= 86400
               ? t("Une valeur par jour. Survol ou flèches du clavier pour le détail.")
@@ -109,7 +130,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="min-w-0 gap-4" data-testid="dns-rcodes">
           <CardHeader>
-            <CardTitle className="text-base">{t("Codes de réponse")}</CardTitle>
+            <CardTitle icon={ChartPie} className="text-base">{t("Codes de réponse")}</CardTitle>
             <CardDescription>{t("Sur la période")}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap items-center gap-6">
@@ -132,7 +153,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         </Card>
         <Card className="min-w-0 gap-4" data-testid="dns-types">
           <CardHeader>
-            <CardTitle className="text-base">{t("Types de requêtes")}</CardTitle>
+            <CardTitle icon={Shapes} className="text-base">{t("Types de requêtes")}</CardTitle>
             <CardDescription>{t("Sur la période")}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -145,7 +166,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         </Card>
         <Card className="min-w-0 gap-4" data-testid="dns-latency">
           <CardHeader>
-            <CardTitle className="text-base">{t("Temps de réponse")}</CardTitle>
+            <CardTitle icon={Gauge} className="text-base">{t("Temps de réponse")}</CardTitle>
             <CardDescription>{t("Médiane et 95 % des réponses, toutes origines")}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -176,7 +197,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="min-w-0 gap-4" data-testid="dns-types-chart">
           <CardHeader>
-            <CardTitle className="text-base">{t("Requêtes par type")}</CardTitle>
+            <CardTitle icon={ChartLine} className="text-base">{t("Requêtes par type")}</CardTitle>
             <CardDescription>
               {bucket >= 86400 ? t("Les types les plus fréquents, une valeur par jour.") : t("Les types les plus fréquents, une valeur par heure.")}
             </CardDescription>
@@ -185,7 +206,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         </Card>
         <Card className="min-w-0 gap-4" data-testid="dns-forwarders">
           <CardHeader>
-            <CardTitle className="text-base">{t("Redirecteurs")}</CardTitle>
+            <CardTitle icon={Forward} className="text-base">{t("Redirecteurs")}</CardTitle>
             <CardDescription>{t("Relevé chaque minute : disponibilité et temps de la dernière réponse.")}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -197,6 +218,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
       <div className={cn("grid gap-4", hasBlocked ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
         <TopList
           testId="stats-top-domains"
+          icon={Globe}
           title={t("Top domaines")}
           items={d?.topDomains}
           total={q}
@@ -204,6 +226,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         />
         <TopList
           testId="stats-top-clients"
+          icon={MonitorSmartphone}
           title={t("Top clients")}
           description={t("Avec le nom du bail DHCP actif")}
           items={d?.topClients}
@@ -215,6 +238,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
         {hasBlocked && (
           <TopList
             testId="stats-top-blocked"
+            icon={ShieldBan}
             title={t("Top bloqués")}
             items={d?.topBlocked}
             total={d?.blocked ?? 0}

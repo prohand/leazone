@@ -796,8 +796,13 @@ Option séparée (*Paramètres > Modules*). Leazone vérifie lui-même la chaîn
 Mis à jour en direct (toutes les 2 s) : requêtes/s, taux de cache, temps de réponse (médiane et 95 %), part de
 NXDOMAIN, top domaines, top clients (avec le nom de leur bail DHCP), domaines bloqués, types de requêtes, état et
 latence de chaque redirecteur, remplissage de chaque étendue DHCP, état de la HA (pair, témoin, dernière synchro,
-baux servis par chaque nœud). Ce sont les chiffres **du nœud affiché**. Les chiffres sur 24 h survivent à un
-redémarrage.
+baux servis par chaque nœud), derniers baux et dernières requêtes bloquées. Ce sont les chiffres **du nœud affiché**.
+Les chiffres sur 24 h survivent à un redémarrage.
+
+- **▲ ▼** : écart avec les 24 h d'avant, affiché dès que le nœud a deux jours complets de statistiques.
+- *Personnaliser* : cacher ou déplacer chaque bloc (gardé dans le navigateur).
+- L'icône d'un appareil (téléphone, TV, imprimante…) est **devinée d'après son nom** : c'est une aide visuelle, pas une
+  information vérifiée.
 
 La ligne du haut dit si tout fonctionne : DNS, redirecteurs, DHCP, cluster et certificat, avec un lien vers la page à ouvrir.
 

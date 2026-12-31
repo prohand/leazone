@@ -2,6 +2,7 @@ import * as React from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookmarkPlus, Download, History, MonitorSmartphone, MoreHorizontal, Power, SearchCode, Unplug } from "lucide-react"
+import { DeviceIcon } from "@/components/device-icon"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { leasesQuery, newDevicesQuery, qk, scopesQuery, type LeaseFilters } from "@/api/queries"
@@ -280,8 +281,9 @@ function Leases4Page() {
           return (
             <div className="max-w-44">
               {deviceName || hostname ? (
-                <span className="block truncate" title={deviceName ? [deviceName, hostname].filter(Boolean).join(" · ") : hostname}>
-                  {deviceName || hostname}
+                <span className="flex items-center gap-1.5" title={deviceName ? [deviceName, hostname].filter(Boolean).join(" · ") : hostname}>
+                  <DeviceIcon names={[deviceName, hostname]} />
+                  <span className="truncate">{deviceName || hostname}</span>
                 </span>
               ) : (
                 <span className="text-muted-foreground">—</span>

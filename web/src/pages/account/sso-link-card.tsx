@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link2, Loader2, Unlink } from "lucide-react"
+import { Link2, Loader2, LogIn, Unlink } from "lucide-react"
 import { useSearchParams } from "react-router"
 import { toast } from "sonner"
 import { api } from "@/api/client"
@@ -51,7 +51,7 @@ export function SsoLinkCard() {
   return (
     <Card data-testid="sso-link">
       <CardHeader>
-        <CardTitle className="flex flex-wrap items-center gap-2">
+        <CardTitle icon={LogIn} className="flex-wrap">
           {t("Connexion avec {name}", { name })}
           {linked ? (
             <Badge variant="outline" className="border-success/40 text-success">
