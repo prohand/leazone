@@ -273,8 +273,8 @@ function HealthLine({ d, stale }: { d?: Dashboard; stale: boolean }) {
   const sum = stale ? ({ tone: "off", title: t("Dernier état connu"), text: t("serveur injoignable") } as const) : healthSummary(items)
   const Icon = sum.tone === "ok" ? CircleCheck : TriangleAlert
   return (
-    <Card className="mb-6 gap-0 overflow-hidden py-0 lg:flex-row lg:items-stretch" data-testid="health" data-tone={sum.tone}>
-      <div className="flex shrink-0 items-center gap-3 px-5 py-4 lg:pr-8" role="status">
+    <Card className="mb-6 gap-0 overflow-hidden py-0 xl:flex-row xl:items-stretch" data-testid="health" data-tone={sum.tone}>
+      <div className="flex shrink-0 items-center gap-3 px-5 py-4 xl:pr-8" role="status">
         <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-full", healthClass[sum.tone])}>
           <Icon className="size-5" aria-hidden />
         </span>
@@ -283,7 +283,7 @@ function HealthLine({ d, stale }: { d?: Dashboard; stale: boolean }) {
           <div className="text-xs text-muted-foreground">{sum.text}</div>
         </div>
       </div>
-      <ul className="ruled-grid flex-1 grid-cols-2 rounded-none border-0 border-t lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none lg:border-t-0 lg:border-l">
+      <ul className="ruled-grid flex-1 grid-cols-2 rounded-none border-0 border-t lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none xl:border-t-0 xl:border-l">
         {items.map((i) => {
           const body = (
             <>
