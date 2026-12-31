@@ -1038,7 +1038,7 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 	if e.Hooks != nil && !nameWaits && (!wasBound || nameChanged || moved || keyChanged || l.DNSName == "") {
 		name := e.Hooks.Bound(ctx, s.Scope, *l)
 		if _, _, bound := e.boundNow(*l); !bound {
-			e.Hooks.Ended(ctx, s.Scope, *l) // ended meanwhile
+			e.endedMeanwhile(ctx, s.Scope, *l)
 		} else if name != l.DNSName {
 			e.mu.Lock()
 			if cur := e.leaseAt(s.ID, u); cur != nil && cur.sameClient(mac, cid) {

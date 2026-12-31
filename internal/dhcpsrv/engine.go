@@ -373,11 +373,23 @@ func (e *Engine) queueBound(l Lease) {
 		}
 		name := e.Hooks.Bound(ctx, sc, cur)
 		if _, _, bound = e.boundNow(cur); !bound {
-			e.Hooks.Ended(ctx, sc, cur) // ended meanwhile
+			e.endedMeanwhile(ctx, sc, cur)
 			return
 		}
 		e.setDNSName(ctx, cur, name)
 	})
+}
+
+// endedMeanwhile removes the DNS records just written for a lease that ended
+// while they were. The client may have moved to another address of the scope
+// then, and its records were replaced by these: they are written again.
+func (e *Engine) endedMeanwhile(ctx context.Context, sc *dhcpconf.Scope, l Lease) {
+	e.Hooks.Ended(ctx, sc, l)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, o := range e.otherLeases(&l) {
+		e.queueBound(*o)
+	}
 }
 
 // nameWaits reports whether the DNS name of the client stays with another
@@ -684,6 +696,7 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 				continue
 			}
 			e.hlc = max(e.hlc, r.HLC)
+			e.givenByPeer(&r)
 			u := dhcpconf.U32(r.IP)
 			cur := e.leaseAt(r.ScopeID, u)
 			if cur != nil && !wins(&r, cur, now) {

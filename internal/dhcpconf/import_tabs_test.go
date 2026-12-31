@@ -35,3 +35,17 @@ func TestImportTabsEmptyCell(t *testing.T) {
 		}
 	}
 }
+
+// Spaces before a quoted cell are not a part of it; those inside stay.
+func TestImportTabsSpaceBeforeQuote(t *testing.T) {
+	for cell, want := range map[string]string{
+		` "baie 2"`:                   "baie 2",
+		"\"a \"\"b\"\"\t \"\"c\"\"\"": "a \"b\"\t \"c\"",
+		"  baie 3":                    "baie 3",
+	} {
+		rows, err := parseCSV("mac\tip\thostname\tdescription\n02:00:00:00:00:01\t10.1.0.10\tpc\t" + cell + "\n")
+		if err != nil || len(rows) != 1 || rows[0].in.Description != want {
+			t.Errorf("%s: %+v %v", cell, rows, err)
+		}
+	}
+}

@@ -247,3 +247,50 @@ func TestNamesFreedWithoutRegistration(t *testing.T) {
 		}
 	}
 }
+
+// A foreign DHCP server (10.0.10.66) gives an address of the range to device 1.
+// Within 30 s the other node (b) finds that address in use. Node a (primary: the
+// only one that sends the alert) must still report the foreign server.
+func TestForeignServerNotHiddenByConflict(t *testing.T) {
+	for _, how := range []string{"nothing", "ping", "decline"} {
+		t.Run(how, func(t *testing.T) {
+			p := newPair(t, 0)
+			id := firstScope(p.b, "eth0.10")
+			scopes := scopesOf(p.b)
+			scopes[id].PingCheck = how == "ping"
+			setConfig(p.a, scopes)
+			setConfig(p.b, scopes)
+			// The address that b gives first to a new client.
+			of := p.send(p.b, discover(mac(9), waited))
+			ip := ipOf(of.Msg.YourIPAddr)
+			p.exchange()
+			p.now = p.now.Add(2 * time.Minute) // that offer is over
+			// Device 1 takes it from the foreign server.
+			for _, e := range []*Engine{p.a, p.b} {
+				if p.send(e, request(mac(1), ip, addr("10.0.10.66"), waited)) != nil {
+					t.Fatal("answered a request for another server")
+				}
+			}
+			p.now = p.now.Add(3 * time.Second)
+			switch how {
+			case "ping": // another device asks b, device 1 answers the ping
+				p.b.Pinger = fakePing{ip.String(): true}
+				p.send(p.b, discover(mac(9), waited))
+			case "decline": // another device is given it by b, and declines it
+				if !isAck(p.send(p.b, request(mac(9), ip, addr("10.0.10.3"), waited))) {
+					t.Fatal("no lease")
+				}
+				p.exchange()
+				p.send(p.b, decline(mac(9), ip, dhcpv4.WithOption(dhcpv4.OptServerIdentifier(net.IP(addr("10.0.10.3").AsSlice())))))
+			}
+			p.exchange()
+			if how != "nothing" {
+				p.same(ip, StateDeclined)
+			}
+			p.now = p.now.Add(time.Minute)
+			if l := p.a.OtherServers(true); len(l) != 1 {
+				t.Fatalf("the foreign DHCP server is not reported by a (b reports %d)", len(p.b.OtherServers(true)))
+			}
+		})
+	}
+}

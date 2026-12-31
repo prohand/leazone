@@ -107,8 +107,10 @@ func (m *Manager) loadSecondaries(ctx context.Context, keys []dnssrv.TSIGKey) er
 					if z.copy, err = dnssrv.NewZoneCopy(d.Name, rrs); err == nil {
 						z.info = info
 						// The primaries were changed, and none of them copied yet
-						// when this node stopped: same as below.
-						z.full = !slices.Contains(d.Primaries, info.Primary)
+						// when this node stopped: same as below. The date also
+						// covers another order or another key; with a clock that
+						// is late, it only means a copy too many.
+						z.full = !slices.Contains(d.Primaries, info.Primary) || d.UpdatedAt.After(info.CheckedAt)
 						z.copy.SetExpiry(z.expiry())
 					}
 				}

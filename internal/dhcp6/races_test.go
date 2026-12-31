@@ -92,6 +92,30 @@ func TestEndedWhileRegistering(t *testing.T) {
 	}
 }
 
+// The device moves to another address while its name is being registered: the
+// last DNS change is for the address in use.
+func TestMovedWhileRegistering(t *testing.T) {
+	v := newEnv(t, ScopeInput{})
+	h := &endingHooks{Hooks: v.e.Hooks}
+	v.e.Hooks = h
+	c := client(1)
+	c.name = "pc"
+	to := ""
+	h.during = func() {
+		in := ReservationInput{ScopeID: v.sc.ID, IP: "fd00:20::99", MAC: v.e.Leases()[0].ClaimedMAC()}
+		if _, err := v.conf.SaveReservation(ctx, "", in); err != nil {
+			t.Error(err)
+		}
+		v.reload()
+		to = v.request(c)
+	}
+	v.request(c)
+	v.e.WaitHooks(ctx)
+	if l := v.lease(to); to != "fd00:20::99" || l.State != StateBound || h.log[len(h.log)-1] != "Bound" {
+		t.Fatalf("lease %s, DNS calls %v", to, h.log)
+	}
+}
+
 type sweepHooks struct {
 	Hooks
 	during func(Lease)

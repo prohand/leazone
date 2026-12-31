@@ -754,7 +754,18 @@ func (e *Engine) callBound(ctx context.Context, sc *Scope, l Lease) {
 	}
 	name := e.Hooks.Bound(ctx, sc, l)
 	if _, bound := e.boundNow(l); !bound {
-		e.Hooks.Ended(ctx, sc, l) // ended meanwhile
+		e.Hooks.Ended(ctx, sc, l)
+		// The client may have moved to another address then, and its records
+		// were replaced by those just removed (see dhcpsrv).
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if s := e.scopes[l.ScopeID]; s != nil {
+			for _, o := range e.clientLeases(s, &l) {
+				if o.IP != l.IP && o.State == StateBound {
+					e.queueBound(*o)
+				}
+			}
+		}
 		return
 	}
 	e.mu.Lock()

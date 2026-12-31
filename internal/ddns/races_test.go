@@ -162,3 +162,60 @@ func TestRecordsFollowLastState(t *testing.T) {
 		})
 	}
 }
+
+// The device takes its other address (new reservation) while the name of the
+// first lease is being registered: at the end the record is the one of the
+// lease in use.
+func TestMovedWhileRegistering(t *testing.T) {
+	u, sc, _, db := setupDB(t)
+	ctx := context.Background()
+	e, err := dhcpsrv.NewEngine(ctx, db, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &around{Updater: u}
+	e.Hooks = a
+	name := "eth0"
+	c := *sc
+	c.Interface = &name
+	e.SetConfig([]*dhcpconf.Scope{&c}, nil)
+	e.SetInterfaces([]netif.Interface{{Index: 2, Name: name, Addresses: []netif.Address{{Prefix: netip.MustParsePrefix("10.0.10.2/24")}}}},
+		map[string]bool{name: true})
+	hw := net.HardwareAddr{2, 0, 0, 0, 0, 1}
+	get := func() {
+		host := dhcpv4.WithOption(dhcpv4.OptHostName("pc"))
+		d, _ := dhcpv4.NewDiscovery(hw, host)
+		r, _ := dhcpv4.NewRequestFromOffer(e.Handle(ctx, dhcpsrv.Packet{Msg: d, IfIndex: 2}).Msg, host)
+		if x := e.Handle(ctx, dhcpsrv.Packet{Msg: r, IfIndex: 2}); x == nil || x.Msg.MessageType() != dhcpv4.MessageTypeAck {
+			t.Error("no ACK")
+		}
+	}
+	a.bound = func() {
+		r, err := u.DHCP.CreateReservation(ctx, dhcpconf.ReservationInput{ScopeID: sc.ID, MAC: hw.String(), IP: "10.0.10.9"})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		e.SetConfig([]*dhcpconf.Scope{&c}, []*dhcpconf.Reservation{r})
+		get()
+	}
+	get()
+	e.WaitHooks(ctx)
+	rows, err := db.Query(`SELECT name, data FROM records WHERE source = 'dhcp' AND type = 'A'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var n, d string
+		_ = rows.Scan(&n, &d)
+		got = append(got, n+" "+d)
+	}
+	for _, l := range e.Leases() {
+		t.Logf("lease %s %s name %q", l.IP, l.State, l.DNSName)
+	}
+	if len(got) != 1 || got[0] != `pc {"ip":"10.0.10.9"}` {
+		t.Fatalf("A records %v, want pc 10.0.10.9", got)
+	}
+}

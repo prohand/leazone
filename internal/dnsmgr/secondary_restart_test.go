@@ -118,3 +118,32 @@ func TestPrimaryChangedThenRestart(t *testing.T) {
 		})
 	}
 }
+
+// As TestPrimaryChangedThenRestart, but the new primary is put first and the
+// old one is kept as the second.
+func TestPrimaryAddedFirstThenRestart(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		old, next, b := newFakePrimary(t, 7, "192.0.2.10"), newFakePrimary(t, 7, "192.0.2.20"), newServer(t)
+		z := b.follow(old.addr)
+		if restart {
+			b.stop()
+		}
+		if _, err := b.Store.UpdateSecondaryZone(context.Background(), z.ID, dnsconf.SecondaryInput{Primaries: []string{next.addr, old.addr}}); err != nil {
+			t.Fatal(err)
+		}
+		if restart {
+			b.start()
+		} else {
+			b.reload()
+		}
+		ok := false
+		for end := time.Now().Add(3 * time.Second); !ok && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			ok = b.SecondaryStatus(z.ID).Primary == next.addr
+		}
+		if !ok {
+			st := b.SecondaryStatus(z.ID)
+			t.Errorf("restart %v: still the content of the old primary: www = %v, state %s, next check in %v", restart,
+				b.ask("www.maison.lan.", dns.TypeA).Answer, st.State, time.Until(*st.NextCheckAt).Round(time.Minute))
+		}
+	}
+}

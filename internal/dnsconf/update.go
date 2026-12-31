@@ -80,13 +80,15 @@ func metaType(t uint16) bool {
 // The serial is bumped when something
 // changed. err is an internal failure (SERVFAIL).
 func (s *Store) ApplyUpdate(ctx context.Context, zoneID string, prereq, update []dns.RR, allowed UpdateAllowed) (*UpdateResult, error) {
-	z, err := s.Zone(ctx, zoneID)
-	if err != nil {
-		return nil, err
-	}
-	apex := dns.Fqdn(z.Name)
 	res := &UpdateResult{Rcode: dns.RcodeSuccess}
-	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		// Read here: a condition on the serial must hold until the change is
+		// written, clients use it as a lock.
+		z, err := scanZone(tx.QueryRowContext(ctx, `SELECT `+zoneCols+` FROM zones z WHERE z.id = ?`, zoneID))
+		if err != nil {
+			return err
+		}
+		apex := dns.Fqdn(z.Name)
 		set, err := loadUpRecs(ctx, tx, zoneID)
 		if err != nil {
 			return err
