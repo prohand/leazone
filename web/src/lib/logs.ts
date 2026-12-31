@@ -98,6 +98,17 @@ export function localToIso(v?: string | null): string | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString()
 }
 
+/** Start of the day of a date input ("2026-11-26"), in local time, or undefined: the field also accepts a year like 20261. */
+export function dayToIso(v: string, addDays = 0): string | undefined {
+  const d = new Date(`${v}T00:00:00`)
+  if (!v || Number.isNaN(d.getTime())) return undefined
+  d.setDate(d.getDate() + addDays)
+  return d.toISOString()
+}
+
+/** Last day a date input may offer: without it, browsers accept years of 6 digits. */
+export const LAST_DAY = "9999-12-31"
+
 /** ISO date -> value for a datetime-local input (local time). */
 export function isoToLocal(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0")

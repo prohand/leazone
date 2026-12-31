@@ -46,3 +46,10 @@ describe("redirecteur", () => {
     expect(toInput({ ...toForm(f), domain: "corp.lan" }, f).position).toBeUndefined()
   })
 })
+
+it("redirecteur conditionnel : « / » seulement dans une zone inverse", () => {
+  const errors = (domain: string) => validate(toForm({ id: "f", domain, protocol: "udp", address: "10.0.0.1", port: 53, enabled: true, position: 0 }))
+  expect(errors("0/26.2.0.192.in-addr.arpa")).toEqual({})
+  expect(errors("corp/a.local")).toHaveProperty("domain")
+  expect(errors("/26.2.0.192.in-addr.arpa")).toHaveProperty("domain")
+})

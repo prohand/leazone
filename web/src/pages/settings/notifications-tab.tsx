@@ -43,7 +43,7 @@ const TYPES: { type: NotifyChannelType; title: string; help: string; icon: React
 
 const typeInfo = (t: NotifyChannelType) => TYPES.find((x) => x.type === t) ?? TYPES[0]
 
-type ChannelForm = {
+export type ChannelForm = {
   key: string
   id: string // "" until saved
   type: NotifyChannelType
@@ -146,6 +146,19 @@ function channelInput(c: ChannelForm): NotifyChannelInput {
   }
 }
 
+const smtpPort = { starttls: 587, tls: 465, none: 25 }
+
+/** Another encryption: its usual port, unless the administrator typed one of their own. */
+export function withSecurity(c: Pick<ChannelForm, "port" | "security">, security: ChannelForm["security"]): Partial<ChannelForm> {
+  return { security, port: Number(c.port) === smtpPort[c.security] ? String(smtpPort[security]) : c.port }
+}
+
+/** The server keeps a secret for the same destination only (sameDestination in notify.go). */
+export function keepsSecret(c: ChannelForm, saved: ChannelForm | undefined): boolean {
+  const place = (x: ChannelForm) => JSON.stringify([x.type, x.url.trim(), x.header.trim(), x.host.trim(), x.security, x.username.trim(), Number(x.port) || (x.type === "email" ? smtpPort[x.security] : 0)])
+  return c.secretSet && !c.clearSecret && !!saved && place(c) === place(saved)
+}
+
 /** Error of the port field, for the channels that have one. */
 const portError = (c: ChannelForm) =>
   (c.type === "email" || c.type === "syslog") && parsePort(c.port) === null ? t("Nombre entre 1 et 65535, ou vide.") : undefined
@@ -235,6 +248,7 @@ function NotificationsForm({ view }: { view: NotifyView }) {
               <ChannelCard
                 key={c.key}
                 c={c}
+                saved={saved.channels.find((x) => !!x.id && x.id === c.id)}
                 status={(view.status ?? []).find((s) => s.id === c.id)}
                 index={i}
                 error={(f) => (f === "port" && showPorts && portError(c)) || itemFieldError(err, "channels", save.variables?.keys ?? [], c.key, f)}
@@ -374,6 +388,7 @@ function ChannelDeliveries({ s }: { s: NotifyChannelStatus }) {
 
 function ChannelCard({
   c,
+  saved,
   status,
   index,
   error,
@@ -384,6 +399,8 @@ function ChannelCard({
   onTest,
 }: {
   c: ChannelForm
+  /** The channel as saved (none: a new one). */
+  saved?: ChannelForm
   status?: NotifyChannelStatus
   index: number
   error: (field: string) => string | undefined
@@ -395,7 +412,8 @@ function ChannelCard({
 }) {
   const info = typeInfo(c.type)
   const id = (f: string) => `notify-${index}-${f}`
-  const secretKept = c.secretSet && !c.clearSecret
+  const secretKept = keepsSecret(c, saved)
+  const secretLost = c.secretSet && !c.clearSecret && !secretKept && !c.secret
   const testButton = (
     <Button type="button" variant="outline" size="sm" onClick={onTest} disabled={!!testDisabledReason || testing}>
       {testing ? <Loader2 className="animate-spin" /> : <Send />} {t("Tester")}
@@ -409,6 +427,7 @@ function ChannelCard({
       help={
         <>
           {help}
+          {secretLost && <span className="text-warning"> {t("Le serveur ou le compte a changé : à saisir à nouveau.")}</span>}
           {secretKept && optional && (
             <>
               {" "}
@@ -543,7 +562,7 @@ function ChannelCard({
             </Field>
             <div className="grid grid-cols-2 gap-4">
               <Field label={t("Chiffrement")} htmlFor={id("security")} error={error("security")}>
-                <Select value={c.security} onValueChange={(v) => onChange({ security: v as ChannelForm["security"] })}>
+                <Select value={c.security} onValueChange={(v) => onChange(withSecurity(c, v as ChannelForm["security"]))}>
                   <SelectTrigger id={id("security")} className="w-full">
                     <SelectValue />
                   </SelectTrigger>

@@ -19,6 +19,7 @@ import { useDebounced } from "@/hooks/use-debounced"
 import { useCurrentUser } from "@/hooks/use-session"
 import { formatDateTime } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
+import { dayToIso, LAST_DAY } from "@/lib/logs"
 import { can } from "@/lib/permissions"
 import { serverName, serverText } from "@/lib/server-text"
 
@@ -216,14 +217,11 @@ export function AuditTab() {
   const isAdmin = can(user?.role, "admin")
 
   // Whole days, local time.
-  const start = from ? new Date(`${from}T00:00:00`) : null
-  const end = to ? new Date(`${to}T00:00:00`) : null
-  end?.setDate(end.getDate() + 1)
   const filters = {
     result: result === "all" ? "" : result,
     node: node === "all" ? "" : node,
-    from: start?.toISOString() ?? "",
-    to: end?.toISOString() ?? "",
+    from: dayToIso(from) ?? "",
+    to: dayToIso(to, 1) ?? "",
   }
 
   const audit = useInfiniteQuery({
@@ -307,9 +305,9 @@ export function AuditTab() {
           )}
           <div className="col-span-2 grid grid-cols-[auto_1fr] items-center gap-2 text-sm text-muted-foreground sm:flex">
             <label htmlFor="audit-from">{t("Du")}</label>
-            <Input id="audit-from" type="date" className="sm:w-auto" max={to || undefined} value={from} onChange={(e) => setFrom(e.target.value)} />
+            <Input id="audit-from" type="date" className="sm:w-auto" max={to || LAST_DAY} value={from} onChange={(e) => setFrom(e.target.value)} />
             <label htmlFor="audit-to">{t("au")}</label>
-            <Input id="audit-to" type="date" className="sm:w-auto" min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />
+            <Input id="audit-to" type="date" className="sm:w-auto" min={from || undefined} max={LAST_DAY} value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
         </Filters>
       </div>

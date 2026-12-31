@@ -32,6 +32,7 @@ import { localDay } from "@/lib/csv"
 import { fieldError, formError } from "@/lib/errors"
 import { formatDate, formatRelative } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
+import { LAST_DAY } from "@/lib/logs"
 
 const scopeLabel = { read: t("Lecture"), write: t("Lecture et écriture") } as const
 
@@ -288,7 +289,7 @@ function CreateTokenDialog({
           </div>
           <div className="space-y-2">
             <Label htmlFor="token-expires">{t("Date d'expiration (facultatif)")}</Label>
-            <Input id="token-expires" type="date" min={tomorrow} value={expires} onChange={(e) => setExpires(e.target.value)} />
+            <Input id="token-expires" type="date" min={tomorrow} max={LAST_DAY} value={expires} onChange={(e) => setExpires(e.target.value)} />
             <p className="text-xs text-muted-foreground">{t("Laissez vide pour un jeton sans expiration.")}</p>
           </div>
           <div className="space-y-2">
