@@ -400,6 +400,10 @@ func (m *Manager) progress(step, info string, until time.Time) {
 	}
 }
 
+// errACMEInterrupted ends a request when Leazone stops: not a failure of the
+// request, so a renewal does not wait before the next try.
+var errACMEInterrupted = errors.New("demande interrompue par l'arrêt de Leazone : relancez-la (un renouvellement reprend seul)")
+
 // runACME does one request and stores its result.
 func (m *Manager) runACME(ctx context.Context) {
 	start := time.Now()
@@ -442,6 +446,9 @@ func (m *Manager) runACME(ctx context.Context) {
 		err = m.store(wctx, chain, keyPEM, SourceACME)
 	}
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			err = errACMEInterrupted
+		}
 		st.Step, st.LastError = step, err.Error()
 		m.log.Warn("Let's Encrypt certificate request failed", "step", step, "err", err)
 	} else {
@@ -472,7 +479,7 @@ func (m *Manager) account(c acmeConfig) (key *ecdsa.PrivateKey, created bool, er
 		key, err = x509.ParseECPrivateKey(b.Bytes)
 		return key, false, err
 	}
-	key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err = newKey()
 	return key, true, err
 }
 
@@ -501,6 +508,18 @@ func (m *Manager) obtain(ctx context.Context, c acmeConfig) (chain, keyPEM strin
 	if _, err := cl.Register(ctx, &acme.Account{}, acme.AcceptTOS); err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
 		return "", "", nil, false, fmt.Errorf("compte ACME : %w", err)
 	}
+	if account.Curve != elliptic.P384() {
+		// An account made up to 1.13.1 gets a new key. If the answer is lost, or
+		// the new key not stored, the next request has the old one and registers
+		// again: an account carries nothing else.
+		if to, err := newKey(); err != nil {
+			return "", "", nil, false, err
+		} else if err := cl.AccountKeyRollover(ctx, to); err != nil {
+			m.log.Warn("Let's Encrypt: account key not changed", "err", err)
+		} else {
+			account, created = to, true
+		}
+	}
 	m.progress(StepOrder, "", time.Time{})
 	order, err := cl.AuthorizeOrder(ctx, acme.DomainIDs(c.Names...))
 	if err != nil {
@@ -515,7 +534,7 @@ func (m *Manager) obtain(ctx context.Context, c acmeConfig) (chain, keyPEM strin
 		return "", "", account, created, fmt.Errorf("ACME : commande : %w", err)
 	}
 	m.progress(StepIssue, "", time.Time{})
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := newKey()
 	if err != nil {
 		return "", "", account, created, err
 	}
@@ -616,7 +635,7 @@ func (m *Manager) acmeRenewIfNeeded(ctx context.Context) {
 	}
 	var st ACMEStatus
 	_, _ = m.db.GetSetting(ctx, acmeStatusKey, &st)
-	if st.LastError != "" && st.LastAttempt != nil && time.Since(*st.LastAttempt) < min(acmeRetryAfter, info.acmeRenewBefore()/4) {
+	if st.LastError != "" && st.LastError != errACMEInterrupted.Error() && st.LastAttempt != nil && time.Since(*st.LastAttempt) < min(acmeRetryAfter, info.acmeRenewBefore()/4) {
 		return
 	}
 	m.log.Info("renewing the Let's Encrypt certificate", "notAfter", info.NotAfter.Format(time.DateOnly))

@@ -2063,6 +2063,7 @@ paths:
         - { name: state, in: query, schema: { type: string, enum: [offered, bound, released, expired, declined] } }
         - { name: q, in: query, schema: { type: string }, description: "Search IP, MAC, hostname, circuit-id" }
         - { name: all, in: query, schema: { type: boolean }, description: "Include released/expired" }
+        - { name: sort, in: query, schema: { type: string, enum: [recent] }, description: "recent: last given or renewed first. Absent: by scope, then address" }
         - { name: offset, in: query, schema: { type: integer, minimum: 0 }, description: "Lines to skip" }
         - { name: limit, in: query, schema: { type: integer, minimum: 0 }, description: "Lines at most; 0 or absent: all" }
       responses:
@@ -3008,7 +3009,7 @@ paths:
             schema:
               type: object
               properties:
-                algorithm: { type: integer, enum: [13, 15], default: 13, description: "13 = ECDSA P-256, 15 = Ed25519" }
+                algorithm: { $ref: "#/components/schemas/DnssecAlgorithm" }
                 nsecMode: { type: string, enum: [nsec, nsec3], default: nsec3 }
       responses:
         "200":
@@ -3054,6 +3055,40 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+  /dnssec/zones/{id}/algorithm:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: >
+        Change the algorithm of a signed zone without interruption (config.write). The zone is signed with both, then the new DS must
+        replace the old one at the registrar (ds-published). 409 while its DS is not confirmed or a key change is in progress.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [algorithm]
+              properties:
+                algorithm: { $ref: "#/components/schemas/DnssecAlgorithm" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnssecZone" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    delete:
+      summary: Cancel the change of algorithm (config.write). Only before the new DS is at the registrar; 409 once it is confirmed.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnssecZone" }
+        "409": { $ref: "#/components/responses/Problem" }
   /dnssec/zones/{id}/ds-published:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -3797,6 +3832,22 @@ components:
         notBefore: { type: string, format: date-time }
         notAfter: { type: string, format: date-time }
         fingerprintSha256: { type: string }
+        key: { type: string, description: "Type of its key, e.g. ECDSA P-384 or RSA 3072" }
+        connection:
+          type: object
+          description: "The connection of this request (GET only)"
+          required: [viaProxy, keyExchange]
+          properties:
+            viaProxy: { type: boolean, description: "Through a trusted reverse proxy: the connection of the browser ends there, keyExchange is null" }
+            keyExchange: { oneOf: [{ $ref: "#/components/schemas/KeyExchange" }, { type: "null" }] }
+
+    KeyExchange:
+      type: object
+      description: How a TLS connection agreed on its keys
+      required: [name, postQuantum]
+      properties:
+        name: { type: string, example: X25519MLKEM768, description: "Empty when there was none (old TLS 1.2 server)" }
+        postQuantum: { type: boolean, description: "What is recorded today stays unreadable for a future quantum computer" }
 
     AcmeProviderField:
       type: object
@@ -4393,6 +4444,9 @@ components:
                 lastLatencyMs: { type: number }
                 speedMs: { type: number, description: "Average of the measures in the mode fastest, 0 = not measured" }
                 lastCheckAt: { type: [string, "null"], format: date-time }
+                keyExchange:
+                  description: "Of the last connection (dot, doh); null for udp and tcp, or before the first one"
+                  oneOf: [{ $ref: "#/components/schemas/KeyExchange" }, { type: "null" }]
 
     ForwarderConfig:
       description: "A forwarder as configured, without its health"
@@ -4851,6 +4905,9 @@ components:
         version: { type: string, description: "Leazone version" }
         partnerDown: { type: boolean, description: "Primary serving all DHCP clients (partner confirmed down)" }
         error: { type: string }
+        keyExchange:
+          description: "Of the link with this node, the weaker of the two directions; null for the node itself or when the link is down"
+          oneOf: [{ $ref: "#/components/schemas/KeyExchange" }, { type: "null" }]
 
     ClusterView:
       type: object
@@ -4876,6 +4933,9 @@ components:
             primary: { type: string }
             protected: { type: [boolean, "null"], description: "The witness container serves only the nodes, not everyone who has its key. Null until it has answered this node (a secondary does not ask it anything)" }
             version: { type: string, description: "Version of the witness container, empty up to 1.8.0 or when unknown" }
+            keyExchange:
+              description: "Of the last connection of this node to the witness container; null before"
+              oneOf: [{ $ref: "#/components/schemas/KeyExchange" }, { type: "null" }]
         gaps:
           type: array
           items:
@@ -4916,6 +4976,7 @@ components:
             waiting: { type: string, description: "What holds the change back, empty when nothing does" }
             changedAt: { type: [string, "null"], format: date-time, description: "End of the last change" }
             witnessFileOld: { type: boolean, description: "The witness uses the new key, but the file it was installed with still has the old one (known by the primary only)" }
+            p384: { type: boolean, description: "The certificates made with this key use P-384. If not (Ed25519, key made up to 1.13.1), changing the key brings them" }
 
     Conflict:
       type: object
@@ -5080,11 +5141,16 @@ components:
         role: { type: string, enum: [ksk, zsk] }
         algorithm: { type: integer }
         keyTag: { type: integer }
-        state: { type: string, enum: [published, active, retired, ds-pending], description: "published = announced, not signing yet" }
+        state: { type: string, enum: [published, active, retired, ds-pending, signing], description: "published = announced, not signing yet. signing = signs, not announced (first and last steps of a change of algorithm)" }
         createdAt: { type: string, format: date-time }
         activeAt: { type: [string, "null"], format: date-time }
         retireAt: { type: [string, "null"], format: date-time }
         dnskey: { type: string, description: "DNSKEY record" }
+
+    DnssecAlgorithm:
+      type: integer
+      enum: [14, 13, 15]
+      description: "14 = ECDSA P-384 (used by default), 13 = ECDSA P-256, 15 = Ed25519. NIST deprecated the last two at the end of 2026"
 
     DnssecZone:
       type: object
@@ -5098,6 +5164,17 @@ components:
         ds: { type: array, items: { type: string }, description: "DS records to give to the registrar (SHA-256)" }
         dsPending: { type: boolean, description: "A KSK rollover waits for the new DS at the registrar" }
         nextZskRollover: { type: [string, "null"], format: date-time }
+        algorithmChange:
+          type: [object, "null"]
+          description: >
+            Change of algorithm in progress. signing: the new key signs too, not published yet. published: the new keys are published.
+            ds: waits for ds-published. cleanup: the old keys leave. algorithm is the old one until ds-published
+          required: [from, to, step, until]
+          properties:
+            from: { type: integer }
+            to: { type: integer }
+            step: { type: string, enum: [signing, published, ds, cleanup] }
+            until: { type: [string, "null"], format: date-time, description: "When the next step starts by itself (cleanup: about when it ends), null for ds" }
 
     Dashboard:
       type: object

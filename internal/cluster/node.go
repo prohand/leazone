@@ -23,6 +23,7 @@ import (
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpsrv"
+	"github.com/prohand/leazone/internal/keyex"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
@@ -140,6 +141,9 @@ type peer struct {
 	// unknownSince: first exchange of the current round that found leases
 	// of scopes unknown here (configuration behind).
 	unknownSince time.Time
+	// Key exchange of the last connection to this peer, and of the last one
+	// from it.
+	keyexOut, keyexIn *keyex.Info
 }
 
 type compatibility struct {
@@ -239,9 +243,11 @@ type witnessState struct {
 	refusal   string // it answers, but does not extend our lease (see witnessCall)
 	state     proto.WitnessState
 	protected *bool // proto.LeaseResponse.Protected; nil: no answer yet
+	keyex     *keyex.Info
 	// The keys of the witness, see proto.LeaseResponse.
 	key, nextKey string
 	keyFileOld   bool
+	p384         bool
 }
 
 // position is a place in the history of the configuration.
@@ -405,6 +411,11 @@ func (n *Node) Start(ctx context.Context) error {
 		return err
 	}
 	n.epoch = epoch
+	if v, err := n.d.DB.Meta(ctx, store.MetaResync); err != nil {
+		return err
+	} else if v != "" {
+		n.forceResync = true // older schema meanwhile: rows may be missing
+	}
 	if err := n.d.Repl.SetRecording(ctx, false, epoch); err != nil {
 		return err
 	}

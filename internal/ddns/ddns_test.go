@@ -128,6 +128,26 @@ func TestReservationNameNotSquatted(t *testing.T) {
 	}
 }
 
+// A reservation keeps its name for its device only where names are registered:
+// in a scope without them, nobody would ever have the name.
+func TestReservationNameFreeWithoutRegistration(t *testing.T) {
+	u, sc, _ := setup(t)
+	ctx := context.Background()
+	off := false
+	quiet, err := u.DHCP.CreateScope(ctx, dhcpconf.ScopeInput{Name: "s20", Network: "10.0.20.0/24",
+		RangeStart: "10.0.20.100", RangeEnd: "10.0.20.149", DDNSDomain: "lan", DDNSEnabled: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.DHCP.CreateReservation(ctx, dhcpconf.ReservationInput{ScopeID: quiet.ID, MAC: "02:00:00:00:00:10",
+		IP: "10.0.20.50", Hostname: "nas"}); err != nil {
+		t.Fatal(err)
+	}
+	if name := u.Bound(ctx, sc, lease("10.0.10.120", "02:00:00:00:00:66", "nas")); name != "nas.lan." {
+		t.Fatalf("name kept by a reservation that does not use it: %q", name)
+	}
+}
+
 // The scope of a network inside a wider reverse zone registers there.
 func TestReverseInWiderZone(t *testing.T) {
 	u, _, _ := setup(t)

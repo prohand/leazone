@@ -2,7 +2,8 @@
 // the primary; the encrypted private keys are replicated so both nodes sign
 // with the same keys), automatic ZSK rollover (pre-publication), manual KSK
 // rollover (double signature, ended when the user confirms the new DS is at
-// the registrar), DS records and export in BIND format.
+// the registrar), change of algorithm without interruption (algorithm.go), DS
+// records and export in BIND format.
 package dnssec
 
 import (
@@ -31,6 +32,11 @@ const (
 	StateActive    = "active"     // signing
 	StateRetired   = "retired"    // still published, no longer signing (ZSK) or still signing the key set (KSK)
 	StateDSPending = "ds-pending" // KSK waiting for its DS at the registrar (already signing the key set)
+	// StateSigning is a ZSK that signs but is not in the DNSKEY set: the first
+	// and the last step of a change of algorithm. Stored as an active key that has
+	// a date in retire_at (see keys): an older version, which does not know this
+	// state, publishes the key too, and the zone stays valid.
+	StateSigning = "signing"
 )
 
 // Timing of the key lifecycle.
@@ -58,6 +64,15 @@ type Key struct {
 	DNSKEY    *dns.DNSKEY   `json:"-"`
 	Signer    crypto.Signer `json:"-"`
 	private   string
+	until     time.Time // end of the step, for StateSigning
+}
+
+// Published reports whether the key is in the DNSKEY set.
+func (k *Key) Published() bool { return k.State != StateSigning }
+
+// SignsZone reports whether the key signs the records.
+func (k *Key) SignsZone() bool {
+	return k.Role == ZSK && (k.State == StateActive || k.State == StateSigning)
 }
 
 // ZoneInfo is the DNSSEC view of a zone.
@@ -71,6 +86,8 @@ type ZoneInfo struct {
 	DS              []string   `json:"ds"`
 	DSPending       bool       `json:"dsPending"`
 	NextZSKRollover *time.Time `json:"nextZskRollover"`
+	// Change is the change of algorithm in progress (nil: none).
+	Change *AlgorithmChange `json:"algorithmChange"`
 }
 
 // Store manages keys.
@@ -120,6 +137,12 @@ func (s *Store) keys(ctx context.Context, q execer, zoneID string, withPrivate b
 			return nil, err
 		}
 		k.CreatedAt, k.ActiveAt, k.RetireAt = time.UnixMilli(created).UTC(), tptr(active), tptr(retire)
+		if k.Role == ZSK && k.State == StateActive && k.RetireAt != nil {
+			k.State, k.until = StateSigning, *k.RetireAt
+			if k.ActiveAt == nil {
+				k.RetireAt = nil // it is coming, not going
+			}
+		}
 		rr, err := dns.NewRR(k.DNSKEYStr)
 		if err != nil {
 			return nil, fmt.Errorf("dnssec key %s: %w", k.ID, err)
@@ -261,7 +284,7 @@ func (s *Store) Zone(ctx context.Context, id string) (*ZoneInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	info.Keys = ks
+	info.Keys, info.Change = ks, changeOf(z, ks)
 	for _, k := range ks {
 		switch {
 		case k.Role == KSK && (k.State == StateActive || k.State == StateDSPending):
@@ -273,6 +296,7 @@ func (s *Store) Zone(ctx context.Context, id string) (*ZoneInfo, error) {
 			}
 		case k.Role == ZSK && k.State == StatePublished && k.ActiveAt != nil:
 			info.NextZSKRollover = k.ActiveAt
+		case info.Change != nil: // no automatic rollover until its end
 		case k.Role == ZSK && k.State == StateActive && k.ActiveAt != nil && info.NextZSKRollover == nil:
 			t := k.ActiveAt.Add(ZSKLifetime)
 			info.NextZSKRollover = &t
@@ -282,7 +306,12 @@ func (s *Store) Zone(ctx context.Context, id string) (*ZoneInfo, error) {
 }
 
 // generatePair makes the key pair of k; the tests replace it.
-var generatePair = func(k *dns.DNSKEY) (crypto.PrivateKey, error) { return k.Generate(256) }
+var generatePair = func(k *dns.DNSKEY) (crypto.PrivateKey, error) {
+	if k.Algorithm == dns.ECDSAP384SHA384 {
+		return k.Generate(384)
+	}
+	return k.Generate(256)
+}
 
 // Generate creates a key pair for a zone (not stored).
 func Generate(zone, role string, alg uint8) (*Key, error) {
@@ -308,11 +337,11 @@ func Generate(zone, role string, alg uint8) (*Key, error) {
 		Signer: signer, private: k.PrivateKeyString(priv), CreatedAt: time.Now().UTC()}, nil
 }
 
-// newKey generates a key for a zone and stores it.
-func (s *Store) newKey(ctx context.Context, q execer, z zoneRow, role, state string, activeAt time.Time) error {
+// newKey generates a key for a zone and stores it. It returns its ID.
+func (s *Store) newKey(ctx context.Context, q execer, z zoneRow, role, state string, activeAt time.Time) (id string, err error) {
 	k, err := Generate(z.name, role, z.alg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var act any
 	if !activeAt.IsZero() {
@@ -321,17 +350,17 @@ func (s *Store) newKey(ctx context.Context, q execer, z zoneRow, role, state str
 	_, err = q.ExecContext(ctx, `INSERT INTO dnssec_keys(id, zone_id, role, algorithm, key_tag, public, private_enc, state, created_at, active_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, k.ID, z.id, role, z.alg, k.KeyTag, k.DNSKEYStr,
 		s.box.Seal([]byte(k.private), aad(k.ID)), state, ms(s.Now()), act)
-	return err
+	return k.ID, err
 }
 
 // Enable signs a zone: one KSK (waiting for its DS) and one active ZSK.
 func (s *Store) Enable(ctx context.Context, zoneID string, alg uint8, mode string) (*ZoneInfo, error) {
 	errs := dnsconf.Validation{}
 	if alg == 0 {
-		alg = dns.ECDSAP256SHA256
+		alg = DefaultAlgorithm
 	}
-	if alg != dns.ECDSAP256SHA256 && alg != dns.ED25519 {
-		errs["algorithm"] = "13 (ECDSA P-256) ou 15 (Ed25519)"
+	if !validAlgorithm(alg) {
+		errs["algorithm"] = errAlgorithm
 	}
 	if mode == "" {
 		mode = "nsec3"
@@ -358,10 +387,11 @@ func (s *Store) Enable(ctx context.Context, zoneID string, alg uint8, mode strin
 			alg, mode, ms(s.Now()), zoneID); err != nil {
 			return err
 		}
-		if err := s.newKey(ctx, tx, z, KSK, StateDSPending, s.Now()); err != nil {
+		if _, err := s.newKey(ctx, tx, z, KSK, StateDSPending, s.Now()); err != nil {
 			return err
 		}
-		return s.newKey(ctx, tx, z, ZSK, StateActive, s.Now())
+		_, err = s.newKey(ctx, tx, z, ZSK, StateActive, s.Now())
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -411,6 +441,9 @@ func (s *Store) Rollover(ctx context.Context, zoneID, role string) (*ZoneInfo, e
 		if err != nil {
 			return err
 		}
+		if changeOf(z, ks) != nil {
+			return errChanging
+		}
 		for _, k := range ks {
 			if k.Role == role && (k.State == StatePublished || k.State == StateDSPending) {
 				if role == KSK {
@@ -420,9 +453,11 @@ func (s *Store) Rollover(ctx context.Context, zoneID, role string) (*ZoneInfo, e
 			}
 		}
 		if role == ZSK {
-			return s.newKey(ctx, tx, z, ZSK, StatePublished, s.Now().Add(PrePublish))
+			_, err = s.newKey(ctx, tx, z, ZSK, StatePublished, s.Now().Add(PrePublish))
+		} else {
+			_, err = s.newKey(ctx, tx, z, KSK, StateDSPending, s.Now())
 		}
-		return s.newKey(ctx, tx, z, KSK, StateDSPending, s.Now())
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -434,20 +469,24 @@ func (s *Store) Rollover(ctx context.Context, zoneID, role string) (*ZoneInfo, e
 // KSKs become active, the previous ones are retired.
 func (s *Store) DSPublished(ctx context.Context, zoneID string) (*ZoneInfo, error) {
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		_, ks, err := s.signedZone(ctx, tx, zoneID)
+		z, ks, err := s.signedZone(ctx, tx, zoneID)
 		if err != nil {
 			return err
 		}
 		pending := false
 		for _, k := range ks {
 			if k.Role == KSK && k.State == StateDSPending {
-				pending = true
+				pending, z.alg = true, k.Algorithm
 			}
 		}
 		if !pending {
 			return dnsconf.ErrConflict{Msg: "aucun DS en attente"}
 		}
 		now := s.Now()
+		// After a change of algorithm, the zone has the one of its new DS.
+		if _, err := tx.ExecContext(ctx, `UPDATE zones SET dnssec_algorithm = ? WHERE id = ? AND dnssec_algorithm <> ?`, z.alg, zoneID, z.alg); err != nil {
+			return err
+		}
 		for _, k := range ks {
 			if k.Role != KSK {
 				continue
@@ -475,14 +514,19 @@ func (s *Store) DSPublished(ctx context.Context, zoneID string) (*ZoneInfo, erro
 // the RRsets it signed for the longest TTL of the zone, but never past the
 // expiration of the signatures.
 func zskRetireDelay(ctx context.Context, q execer, zoneID string) (time.Duration, error) {
+	ttl, err := longestTTL(ctx, q, zoneID)
+	return max(RetireDelay, ttl+RetireMargin), err
+}
+
+// longestTTL is how long the caches may keep a signed record of the zone.
+func longestTTL(ctx context.Context, q execer, zoneID string) (time.Duration, error) {
 	var maxTTL sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT MAX(t) FROM (SELECT ttl AS t FROM zones WHERE id = ?
 		UNION ALL SELECT ttl FROM records WHERE zone_id = ? AND ttl IS NOT NULL)`, zoneID, zoneID).Scan(&maxTTL)
 	if err != nil {
 		return 0, err
 	}
-	ttl := min(time.Duration(maxTTL.Int64)*time.Second, SigValidity+24*time.Hour)
-	return max(RetireDelay, ttl+RetireMargin), nil
+	return min(time.Duration(maxTTL.Int64)*time.Second, SigValidity+24*time.Hour), nil
 }
 
 // Maintain moves keys along their lifecycle and starts automatic ZSK
@@ -503,6 +547,14 @@ func (s *Store) Maintain(ctx context.Context) (bool, error) {
 		for zoneID, zk := range byZone {
 			z, err := s.zone(ctx, tx, zoneID)
 			if err != nil || !z.enabled {
+				continue
+			}
+			if changeOf(z, zk) != nil {
+				done, err := s.maintainChange(ctx, tx, z, zk, now)
+				if err != nil {
+					return err
+				}
+				changed = changed || done
 				continue
 			}
 			var active, published *Key
@@ -537,7 +589,7 @@ func (s *Store) Maintain(ctx context.Context) (bool, error) {
 				continue
 			}
 			if published == nil && active != nil && active.ActiveAt != nil && !now.Before(active.ActiveAt.Add(ZSKLifetime)) {
-				if err := s.newKey(ctx, tx, z, ZSK, StatePublished, now.Add(PrePublish)); err != nil {
+				if _, err := s.newKey(ctx, tx, z, ZSK, StatePublished, now.Add(PrePublish)); err != nil {
 					return err
 				}
 				changed = true

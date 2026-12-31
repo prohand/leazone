@@ -1,3 +1,4 @@
+import { ArrowLeftRight, Crown, Hourglass, Link2, Radar, Server, Timer } from "lucide-react"
 import type { Stats, StatsHaNode } from "@/api/types"
 import { TimeChart, colorClass, type ChartColor } from "@/components/time-chart"
 import { Badge } from "@/components/ui/badge"
@@ -40,8 +41,9 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3 xl:grid-cols-5" data-testid="ha-kpis">
+      <div className="ruled-grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5" data-testid="ha-kpis">
         <Kpi
+          icon={ArrowLeftRight}
           title={t("Bascules")}
           value={fmtInt.format(fails.length)}
           hint={fails[0] ? t("dernière : {d}", { d: when(fails[0].at) }) : t("aucune sur la période")}
@@ -49,6 +51,7 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
+          icon={Link2}
           title={t("Pair joignable")}
           value={pct(self?.peerUpPct)}
           hint={t("vu depuis {n}", { n: self?.name || t("ce nœud") })}
@@ -56,6 +59,7 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
+          icon={Radar}
           title={t("Témoin joignable")}
           value={pct(witnessPct)}
           hint={t("mesuré par le nœud primaire")}
@@ -63,12 +67,14 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
+          icon={Timer}
           title={t("Baux actifs")}
           value={fmtInt.format(totalNow)}
           hint={nodes.map((n, k) => `${n.name} ${fmtInt.format(leasesNow[k])}`).join(" · ")}
           loading={loading}
         />
         <Kpi
+          icon={Crown}
           title={t("Primaire")}
           value={nodes.length ? [...nodes].sort((a, b) => (b.primaryPct ?? 0) - (a.primaryPct ?? 0))[0].name || "—" : "—"}
           hint={t("{list} du temps", { list: nodes.map((n) => `${n.name} ${pct(n.primaryPct)}`).join(" · ") })}
@@ -87,7 +93,7 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="min-w-0 gap-4" data-testid="ha-leases-chart">
           <CardHeader>
-            <CardTitle className="text-base">{t("Baux servis par chaque nœud")}</CardTitle>
+            <CardTitle icon={Timer} className="text-base">{t("Baux servis par chaque nœud")}</CardTitle>
             <CardDescription>
               {bucket >= 86400
                 ? t("Baux actifs donnés ou renouvelés en dernier par le nœud, en fin de journée. En partage 50/50, les courbes restent proches.")
@@ -102,7 +108,7 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
         </Card>
         <Card className="min-w-0 gap-4" data-testid="ha-primary-chart">
           <CardHeader>
-            <CardTitle className="text-base">{t("Temps passé primaire")}</CardTitle>
+            <CardTitle icon={Hourglass} className="text-base">{t("Temps passé primaire")}</CardTitle>
             <CardDescription>{bucket >= 86400 ? t("Part de chaque journée où le nœud était primaire.") : t("Part de chaque heure où le nœud était primaire.")}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -127,7 +133,7 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Card className="min-w-0 gap-3" data-testid="ha-nodes">
           <CardHeader>
-            <CardTitle className="text-base">{t("Nœuds sur la période")}</CardTitle>
+            <CardTitle icon={Server} className="text-base">{t("Nœuds sur la période")}</CardTitle>
             <CardDescription>{t("Relevés de chaque nœud, une fois par minute.")}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -170,7 +176,7 @@ export function HaStats({ s, loading }: { s?: Stats; loading: boolean }) {
         </Card>
         <Card className="min-w-0 gap-3" data-testid="ha-failovers">
           <CardHeader>
-            <CardTitle className="text-base">{t("Bascules")}</CardTitle>
+            <CardTitle icon={ArrowLeftRight} className="text-base">{t("Bascules")}</CardTitle>
             <CardDescription>{t("Changements de primaire sur la période, la plus récente en haut.")}</CardDescription>
           </CardHeader>
           <CardContent>

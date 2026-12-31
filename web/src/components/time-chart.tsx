@@ -69,6 +69,18 @@ function useWidth(ref: React.RefObject<HTMLDivElement | null>) {
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
 
+/** Colour of a series in the legend: two pieces when its line is dashed, as it shares its colour with another one. */
+function Swatch({ series: { color, dashed } }: { series: ChartSeries }) {
+  const { bg } = colorClass[color]
+  if (!dashed) return <span className={cn("size-2.5 rounded-[3px]", bg)} />
+  return (
+    <span className="inline-flex gap-0.5">
+      <span className={cn("h-2.5 w-1 rounded-[1px]", bg)} />
+      <span className={cn("h-2.5 w-1 rounded-[1px]", bg)} />
+    </span>
+  )
+}
+
 export function TimeChart({
   points,
   series,
@@ -206,7 +218,7 @@ export function TimeChart({
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-hidden>
         {series.map((s) => (
           <li key={s.key} className="inline-flex items-center gap-1.5">
-            <span className={cn("size-2.5 rounded-[3px]", colorClass[s.color].bg)} />
+            <Swatch series={s} />
             {s.label}
           </li>
         ))}

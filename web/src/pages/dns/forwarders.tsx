@@ -18,6 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { WriteGuard } from "@/components/read-only"
+import { KeyExchange } from "@/components/key-exchange"
 import { LoadError } from "@/components/form-field"
 import { useUndoToast } from "@/components/undo-toast"
 import { usePermissions } from "@/hooks/use-cluster"
@@ -118,6 +119,7 @@ function ForwarderRow({
                   <ShieldCheck className="size-3.5" /> {t("vérification TLS")}
                 </span>
               ))}
+            {tls && f.enabled !== false && f.health?.keyExchange && <KeyExchange value={f.health.keyExchange} className="text-xs" />}
           </div>
         </div>
       </div>

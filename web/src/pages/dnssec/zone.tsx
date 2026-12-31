@@ -4,8 +4,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
   ChevronDown,
+  Circle,
   CircleCheck,
   Download,
+  FileKey,
   Globe,
   KeyRound,
   Loader2,
@@ -13,7 +15,9 @@ import {
   PowerOff,
   RefreshCw,
   ShieldCheck,
+  ShieldOff,
   TriangleAlert,
+  Wrench,
 } from "lucide-react"
 import { toast } from "sonner"
 import { api, isApiError, ProblemType } from "@/api/client"
@@ -33,7 +37,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { usePermissions } from "@/hooks/use-cluster"
-import { algorithmLabel, keyStateClass, keyStateLabel, nsecLabel } from "@/lib/dnssec"
+import { algorithmLabel, dsAlgorithm, isOldAlgorithm, keyStateClass, keyStateLabel, nsecLabel } from "@/lib/dnssec"
 import { downloadText } from "@/lib/download"
 import { errorMessage, toastError } from "@/lib/errors"
 import { formatDate, formatDateTime, formatRelativeShort } from "@/lib/format"
@@ -41,7 +45,7 @@ import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { DsPendingBadge, SignedBadge } from "./badges"
 
-type Confirm = "zsk" | "ksk" | "disable" | null
+type Confirm = "zsk" | "ksk" | "disable" | "algorithm" | "algorithm-cancel" | null
 
 export default function DnssecZonePage() {
   const { id = "" } = useParams()
@@ -71,6 +75,20 @@ export default function DnssecZonePage() {
     onSuccess: (z) => {
       update(z)
       toast.success(t("Merci ! L'ancienne clé sera retirée."))
+    },
+  })
+  const algorithm = useMutation({
+    mutationFn: () => api.post("/dnssec/zones/{id}/algorithm", { params: { id }, body: { algorithm: 14 } }),
+    onSuccess: (z) => {
+      update(z)
+      toast.success(t("Changement d'algorithme lancé."))
+    },
+  })
+  const cancelAlgorithm = useMutation({
+    mutationFn: () => api.delete("/dnssec/zones/{id}/algorithm", { params: { id } }),
+    onSuccess: (z) => {
+      update(z)
+      toast.success(t("Changement d'algorithme annulé."))
     },
   })
   const disable = useMutation({
@@ -119,6 +137,7 @@ export default function DnssecZonePage() {
   const z = zone.data
   const keys = [...(z.keys ?? [])].sort((a, b) => (a.role === b.role ? (a.createdAt ?? "").localeCompare(b.createdAt ?? "") : a.role === "ksk" ? -1 : 1))
   const canConfig = perms.allowed("config.write")
+  const change = z.algorithmChange
 
   return (
     <>
@@ -163,7 +182,7 @@ export default function DnssecZonePage() {
       {!z.enabled ? (
         <Card className="max-w-2xl" data-testid="not-signed">
           <CardHeader>
-            <CardTitle>{t("Cette zone n'est pas signée")}</CardTitle>
+            <CardTitle icon={ShieldOff}>{t("Cette zone n'est pas signée")}</CardTitle>
             <CardDescription>
               {t("Leazone crée les clés, signe la zone et la re-signe à chaque changement. Les clés sont copiées (chiffrées) sur l'autre nœud. Vous donnerez ensuite un enregistrement DS à votre registrar.")}
             </CardDescription>
@@ -180,13 +199,35 @@ export default function DnssecZonePage() {
         </Card>
       ) : (
         <div className="space-y-6">
+          {change ? (
+            <AlgorithmChangeCard change={change} onCancel={canConfig ? () => setConfirm("algorithm-cancel") : undefined} />
+          ) : (
+            isOldAlgorithm(z.algorithm) && (
+              <Alert className="border-warning/50 bg-warning/5" data-testid="old-algorithm">
+                <TriangleAlert className="text-warning" />
+                <AlertTitle>{t("{alg} n'est plus conseillé", { alg: algorithmLabel(z.algorithm) })}</AlertTitle>
+                <AlertDescription className="space-y-3">
+                  <p>{t("Le NIST demande d'abandonner les courbes de moins de 384 bits avant la fin de 2027. Leazone peut passer cette zone à ECDSA P-384 sans coupure.")}</p>
+                  {canConfig && (
+                    <WriteGuard>
+                      <Button size="sm" onClick={() => setConfirm("algorithm")}>
+                        <ShieldCheck /> {t("Passer à P-384")}
+                      </Button>
+                    </WriteGuard>
+                  )}
+                </AlertDescription>
+              </Alert>
+            )
+          )}
           {z.dsPending && (
             <Alert className="border-warning/50 bg-warning/5" data-testid="ds-pending">
               <TriangleAlert className="text-warning" />
               <AlertTitle>{t("Nouveau DS à publier")}</AlertTitle>
               <AlertDescription className="space-y-3">
                 <p>
-                  {t("Une nouvelle KSK attend son DS. Donnez le DS ci-dessous à votre registrar, attendez qu'il soit en ligne, puis confirmez.")}
+                  {change
+                    ? t("Chez votre registrar, remplacez l'ancien DS par le nouveau (algorithme {n}). Attendez qu'il soit en ligne, puis confirmez.", { n: change.to })
+                    : t("Une nouvelle KSK attend son DS. Donnez le DS ci-dessous à votre registrar, attendez qu'il soit en ligne, puis confirmez.")}
                 </p>
                 {canConfig && (
                   <WriteGuard>
@@ -201,7 +242,7 @@ export default function DnssecZonePage() {
 
           <Card data-testid="ds-card">
             <CardHeader>
-              <CardTitle>{t("Enregistrement DS")}</CardTitle>
+              <CardTitle icon={FileKey}>{t("Enregistrement DS")}</CardTitle>
               <CardDescription>
                 {t("À donner à votre registrar (bureau d'enregistrement). Tant que le DS n'est pas publié, la zone reste valide mais non sécurisée.")}
               </CardDescription>
@@ -213,6 +254,11 @@ export default function DnssecZonePage() {
                 <ul className="space-y-2">
                   {(z.ds ?? []).map((ds) => (
                     <li key={ds} className="flex items-start gap-2 rounded-lg border bg-muted/30 p-2 pl-3">
+                      {change?.step === "ds" && (
+                        <Badge variant={dsAlgorithm(ds) === change.to ? "default" : "outline"} className="mt-1 shrink-0">
+                          {dsAlgorithm(ds) === change.to ? t("nouveau") : t("ancien")}
+                        </Badge>
+                      )}
                       <code className="min-w-0 flex-1 py-1.5 font-mono text-xs break-all">{ds}</code>
                       <CopyButton value={ds} iconOnly size="icon-sm" variant="ghost" label={t("Copier le DS")} />
                     </li>
@@ -224,7 +270,7 @@ export default function DnssecZonePage() {
 
           <Card className="gap-4">
             <CardHeader>
-              <CardTitle>{t("Clés")}</CardTitle>
+              <CardTitle icon={KeyRound}>{t("Clés")}</CardTitle>
               <CardDescription>
                 {t("La KSK signe les clés et correspond au DS. La ZSK signe les enregistrements et change toute seule régulièrement.")}
               </CardDescription>
@@ -236,15 +282,15 @@ export default function DnssecZonePage() {
 
           <Card className="gap-4">
             <CardHeader>
-              <CardTitle>{t("Actions")}</CardTitle>
+              <CardTitle icon={Wrench}>{t("Actions")}</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2">
               {canConfig && (
                 <WriteGuard className="flex-wrap gap-2">
-                  <Button variant="outline" onClick={() => setConfirm("zsk")}>
+                  <Button variant="outline" onClick={() => setConfirm("zsk")} disabled={!!change}>
                     <RefreshCw /> {t("Changer la ZSK")}
                   </Button>
-                  <Button variant="outline" onClick={() => setConfirm("ksk")} disabled={z.dsPending}>
+                  <Button variant="outline" onClick={() => setConfirm("ksk")} disabled={z.dsPending || !!change}>
                     <KeyRound /> {t("Changer la KSK")}
                   </Button>
                 </WriteGuard>
@@ -287,6 +333,23 @@ export default function DnssecZonePage() {
         onConfirm={() => rollover.mutateAsync("ksk")}
       />
       <ConfirmDialog
+        open={confirm === "algorithm"}
+        onOpenChange={(o) => !o && setConfirm(null)}
+        title={t("Passer {name} à ECDSA P-384 ?", { name: z.name ?? "" })}
+        description={t("La zone reste valide pendant tout le changement. Leazone signe d'abord avec les deux algorithmes, puis publie les nouvelles clés. Il vous demandera ensuite de remplacer le DS chez votre registrar : vérifiez qu'il accepte l'algorithme 14.")}
+        confirmLabel={t("Passer à P-384")}
+        onConfirm={() => algorithm.mutateAsync()}
+      />
+      <ConfirmDialog
+        open={confirm === "algorithm-cancel"}
+        onOpenChange={(o) => !o && setConfirm(null)}
+        title={t("Annuler le changement d'algorithme ?")}
+        description={t("Les nouvelles clés sont supprimées et la zone garde l'ancien algorithme. Si vous avez déjà donné le nouveau DS à votre registrar, n'annulez pas : la zone deviendrait injoignable pour les résolveurs qui valident.")}
+        confirmLabel={t("Annuler le changement")}
+        destructive
+        onConfirm={() => cancelAlgorithm.mutateAsync()}
+      />
+      <ConfirmDialog
         open={confirm === "disable"}
         onOpenChange={(o) => !o && setConfirm(null)}
         title={t("Arrêter la signature de {name} ?", { name: z.name ?? "" })}
@@ -296,6 +359,62 @@ export default function DnssecZonePage() {
         onConfirm={() => disable.mutateAsync()}
       />
     </>
+  )
+}
+
+type Change = NonNullable<DnssecZone["algorithmChange"]>
+
+const changeSteps: { step: Change["step"]; label: string }[] = [
+  { step: "signing", label: t("Signature avec les deux algorithmes") },
+  { step: "published", label: t("Publication des nouvelles clés") },
+  { step: "ds", label: t("Remplacement du DS chez votre registrar") },
+  { step: "cleanup", label: t("Retrait des anciennes clés") },
+]
+
+function AlgorithmChangeCard({ change, onCancel }: { change: Change; onCancel?: () => void }) {
+  const current = changeSteps.findIndex((s) => s.step === change.step)
+  return (
+    <Card data-testid="algorithm-change">
+      <CardHeader>
+        <CardTitle icon={RefreshCw}>{t("Passage de {from} à {to}", { from: algorithmLabel(change.from), to: algorithmLabel(change.to) })}</CardTitle>
+        <CardDescription>
+          {t("La zone reste valide à chaque étape. Les attentes laissent aux résolveurs le temps d'oublier l'état précédent.")}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <ol className="space-y-2 text-sm">
+          {changeSteps.map((s, i) => (
+            <li key={s.step} aria-current={i === current ? "step" : undefined} className={cn("flex items-start gap-2", i > current && "text-muted-foreground")}>
+              {i < current ? (
+                <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" aria-label={t("Fait")} />
+              ) : i > current ? (
+                <Circle className="mt-0.5 size-4 shrink-0" aria-hidden />
+              ) : change.step === "ds" ? (
+                <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-label={t("À faire")} />
+              ) : (
+                <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-brand" aria-label={t("En cours")} />
+              )}
+              <span className={cn("min-w-0", i === current && "font-medium")}>
+                {s.label}
+                {i === current && change.until && (
+                  <span className="font-normal text-muted-foreground" title={formatDateTime(change.until)}>
+                    {" "}
+                    ({t("fin {d}", { d: formatRelativeShort(change.until) })})
+                  </span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ol>
+        {onCancel && change.step !== "cleanup" && (
+          <WriteGuard>
+            <Button variant="outline" size="sm" onClick={onCancel}>
+              {t("Annuler le changement")}
+            </Button>
+          </WriteGuard>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -401,13 +520,13 @@ function SignDialog({
   onOpenChange: (o: boolean) => void
   onSigned: (z?: DnssecZone) => void
 }) {
-  const [algorithm, setAlgorithm] = React.useState<"13" | "15">("13")
+  const [algorithm, setAlgorithm] = React.useState<"14" | "13" | "15">("14")
   const [nsecMode, setNsecMode] = React.useState<"nsec3" | "nsec">("nsec3")
   const enable = useMutation({
     mutationFn: () =>
       api.post("/dnssec/zones/{id}/enable", {
         params: { id: zone.zoneId ?? "" },
-        body: { algorithm: algorithm === "15" ? 15 : 13, nsecMode },
+        body: { algorithm: Number(algorithm) as 14 | 13 | 15, nsecMode },
       }),
     onSuccess: (z) => {
       onSigned(z)
@@ -418,7 +537,7 @@ function SignDialog({
 
   React.useEffect(() => {
     if (open) {
-      setAlgorithm("13")
+      setAlgorithm("14")
       setNsecMode("nsec3")
       enable.reset()
     }
@@ -435,9 +554,10 @@ function SignDialog({
         <div className="space-y-5">
           <div className="space-y-3">
             <p className="text-sm font-medium">{t("Algorithme")}</p>
-            <RadioGroup value={algorithm} onValueChange={(v) => setAlgorithm(v as "13" | "15")}>
-              <Choice value="13" id="alg-13" label={t("ECDSA P-256 (recommandé)")} help={t("Compris par tous les résolveurs.")} />
-              <Choice value="15" id="alg-15" label="Ed25519" help={t("Plus récent et plus compact, mais pas encore compris partout.")} />
+            <RadioGroup value={algorithm} onValueChange={(v) => setAlgorithm(v as "14" | "13" | "15")}>
+              <Choice value="14" id="alg-14" label={t("ECDSA P-384 (recommandé)")} help={t("Le plus sûr des trois. Les réponses sont un peu plus grosses.")} />
+              <Choice value="13" id="alg-13" label="ECDSA P-256" help={t("Seulement si votre registrar refuse P-384 : à abandonner avant la fin de 2027.")} />
+              <Choice value="15" id="alg-15" label="Ed25519" help={t("Compact, mais à abandonner avant la fin de 2027, et pas compris partout.")} />
             </RadioGroup>
           </div>
           <div className="space-y-3">

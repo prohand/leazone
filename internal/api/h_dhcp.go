@@ -654,6 +654,10 @@ func (s *Server) listLeases(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, lr)
 	}
+	if q.Get("sort") == "recent" {
+		// With limit: the last addresses given or renewed, without reading them all.
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Starts.After(out[j].Starts) })
+	}
 	writePage(s, w, r, out, nil) // searched above
 }
 

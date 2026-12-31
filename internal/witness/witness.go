@@ -175,7 +175,7 @@ func leaseOf(ms int64) time.Duration {
 func (w *Witness) resp(granted bool, reason string) proto.LeaseResponse {
 	r := proto.LeaseResponse{Granted: granted, Epoch: w.st.Epoch, PrimaryID: w.st.PrimaryID, PrimaryName: w.st.PrimaryName,
 		Committed: w.st.Committed, CommittedEpoch: w.st.CommittedEpoch, Reason: reason,
-		Version: version.Version}
+		Version: version.Version, P384: true}
 	if k := w.keys.Load(); k != nil {
 		r.Protected, r.Key, r.NextKey, r.KeyFileOld = k.protected, k.id, k.nextID, k.id != w.fileID
 	}

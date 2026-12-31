@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { RefreshCw, TriangleAlert } from "lucide-react"
+import { LifeBuoy, RefreshCw, TriangleAlert } from "lucide-react"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -32,7 +32,7 @@ export function RecoveryTab() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("Codes de secours")}</CardTitle>
+        <CardTitle icon={LifeBuoy}>{t("Codes de secours")}</CardTitle>
         <CardDescription>
           {t("À utiliser si vous perdez votre passkey ou votre téléphone. Chaque code ne marche qu'une fois.")}
         </CardDescription>

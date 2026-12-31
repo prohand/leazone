@@ -6,28 +6,28 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --radius: 0.625rem;
-  --background: oklch(0.984 0.003 255);
-  --foreground: oklch(0.145 0 0);
+  --radius: 0.5rem;
+  --background: oklch(0.972 0.005 250);
+  --foreground: oklch(0.21 0.025 257);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.21 0.025 257);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
+  --popover-foreground: oklch(0.21 0.025 257);
   --primary: oklch(0.52 0.17 257);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.965 0.005 257);
-  --muted-foreground: oklch(0.52 0.018 257);
+  --muted: oklch(0.945 0.008 257);
+  --muted-foreground: oklch(0.49 0.022 257);
   --accent: oklch(0.965 0.01 257);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --success: oklch(0.52 0.13 155);
-  /* Also used as text colour: 5.3:1 on white, 4.6:1 on bg-warning/10 (WCAG AA). */
-  --warning: oklch(0.54 0.13 60);
+  /* These three are also text colours, on their own tint too: lib/theme-contrast.test.ts checks them. */
+  --destructive: oklch(0.53 0.21 27.325);
+  --success: oklch(0.48 0.12 155);
+  --warning: oklch(0.5 0.12 60);
   --brand: oklch(0.52 0.17 257);
-  --border: oklch(0.918 0.006 257);
-  --input: oklch(0.922 0 0);
+  --border: oklch(0.9 0.009 257);
+  --input: oklch(0.86 0.012 257);
   --ring: oklch(0.62 0.15 257);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
@@ -41,37 +41,38 @@
   --series-4: #8b5cf6;
   --series-5: #e11d48;
   --series-6: #64748b;
-  --sidebar: oklch(1 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
+  /* The menu is dark in both themes: it frames the page and stays the same landmark. */
+  --sidebar: oklch(0.265 0.045 257);
+  --sidebar-foreground: oklch(0.9 0.015 257);
   --sidebar-primary: oklch(0.205 0 0);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.955 0.022 257);
-  --sidebar-accent-foreground: oklch(0.45 0.16 257);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-accent: oklch(0.37 0.07 257);
+  --sidebar-accent-foreground: oklch(0.99 0 0);
+  --sidebar-border: oklch(1 0 0 / 12%);
+  --sidebar-ring: oklch(0.72 0.12 257);
 }
 
 .dark {
-  --background: oklch(0.165 0.012 260);
+  --background: oklch(0.155 0.028 262);
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0.014 260);
+  --card: oklch(0.198 0.036 260);
   --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.225 0.015 260);
+  --popover: oklch(0.22 0.038 260);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.7 0.14 255);
+  --primary: oklch(0.73 0.14 242);
   --primary-foreground: oklch(0.17 0.03 260);
-  --secondary: oklch(0.27 0.015 260);
+  --secondary: oklch(0.27 0.038 260);
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.27 0.015 260);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.28 0.02 260);
+  --muted: oklch(0.265 0.036 260);
+  --muted-foreground: oklch(0.73 0.028 255);
+  --accent: oklch(0.28 0.045 258);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
-  --success: oklch(0.72 0.14 155);
+  --success: oklch(0.78 0.16 158);
   --warning: oklch(0.8 0.14 75);
-  --brand: oklch(0.7 0.14 255);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
+  --brand: oklch(0.75 0.135 235);
+  --border: oklch(0.72 0.08 250 / 17%);
+  --input: oklch(0.72 0.08 250 / 24%);
   --ring: oklch(0.62 0.13 257);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
@@ -85,19 +86,19 @@
   --series-4: #9d7af7;
   --series-5: #f43f5e;
   --series-6: #94a3b8;
-  --sidebar: oklch(0.185 0.013 260);
-  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar: oklch(0.135 0.03 263);
+  --sidebar-foreground: oklch(0.9 0.01 257);
   --sidebar-primary: oklch(0.488 0.243 264.376);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.29 0.045 257);
-  --sidebar-accent-foreground: oklch(0.86 0.07 255);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-accent: oklch(0.4 0.1 254);
+  --sidebar-accent-foreground: oklch(0.97 0.02 255);
+  --sidebar-border: oklch(0.72 0.08 250 / 15%);
+  --sidebar-ring: oklch(0.72 0.12 257);
 }
 
 @theme inline {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-sans: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -156,7 +157,18 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
-    font-feature-settings: "cv11", "ss01";
+  }
+}
+
+/* The menu is dark in both themes: so is its scroll bar. */
+[data-sidebar="sidebar"] {
+  color-scheme: dark;
+}
+
+/* Buttons of a row or of a card stay quiet until the pointer or the focus is on them: the data comes first. */
+@layer base {
+  :is([data-slot="table-cell"], [data-slot="card-action"]) [data-slot="button"][data-variant="ghost"]:not(:hover, :focus-visible) {
+    color: var(--muted-foreground);
   }
 }
 
@@ -186,6 +198,22 @@ body[data-scroll-locked] {
 /* Scope map: excluded addresses (diagonal hatching). */
 @utility map-hatch {
   background-image: repeating-linear-gradient(135deg, color-mix(in oklch, var(--muted-foreground) 40%, transparent) 0 2px, transparent 2px 6px);
+}
+
+/*
+ * Figures side by side in one frame, split by thin lines. Each cell draws its right and bottom line: they stay
+ * right however the cells wrap, a last row that is not full included.
+ */
+@utility ruled-grid {
+  display: grid;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background-color: var(--card);
+  & > * {
+    box-shadow: 1px 0 0 var(--border), 0 1px 0 var(--border);
+  }
 }
 
 /* Compact tables (button next to the search box): less space around each row. */

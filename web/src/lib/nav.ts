@@ -16,6 +16,7 @@ import {
   ShieldBan,
   ShieldCheck,
   Timer,
+  UserRound,
   Users,
 } from "lucide-react"
 import type { Role } from "@/api/types"
@@ -99,4 +100,11 @@ export function findNavItem(path: string): NavItem | undefined {
       if (i.path !== "/" && path.startsWith(i.path + "/") && (!best || i.path.length > best.path.length)) best = i
     }
   return best
+}
+
+/** Icon of a page: the one of the menu, or of the pages reached from elsewhere. */
+export function pageIcon(path: string): LucideIcon | undefined {
+  if (path === "/account") return UserRound
+  if (path.startsWith("/clients/")) return MonitorSmartphone
+  return findNavItem(path)?.icon
 }

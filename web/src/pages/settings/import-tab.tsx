@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Download, Eye, Loader2, TriangleAlert } from "lucide-react"
+import { ClipboardList, Download, Eye, FileDown, Loader2, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
@@ -164,7 +164,7 @@ export function ImportTab() {
       <form onSubmit={preview} noValidate>
         <Card>
           <CardHeader>
-            <CardTitle>{t("Importer depuis Technitium DNS Server")}</CardTitle>
+            <CardTitle icon={FileDown}>{t("Importer depuis Technitium DNS Server")}</CardTitle>
             <CardDescription>
               {t("Leazone lit l'ancien serveur par son API HTTP et reprend ses zones, ses redirecteurs et ses étendues DHCP.")}
             </CardDescription>
@@ -305,7 +305,7 @@ function ReportCard({ report }: { report: ImportReport }) {
   return (
     <Card aria-live="polite">
       <CardHeader>
-        <CardTitle>{dry ? t("Aperçu de l'import") : t("Rapport d'import")}</CardTitle>
+        <CardTitle icon={ClipboardList}>{dry ? t("Aperçu de l'import") : t("Rapport d'import")}</CardTitle>
         <CardDescription>
           {report.source ? `Technitium ${report.source}. ` : ""}
           {dry ? t("Rien n'a encore été modifié.") : t("Import terminé.")}

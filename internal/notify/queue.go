@@ -200,6 +200,17 @@ func (s *Service) pump() {
 		if best == nil {
 			break
 		}
+		// Not before an earlier message of the same subject: "resolved" would
+		// arrive last while the problem is back.
+		for _, d := range s.queue {
+			if d == best {
+				break
+			}
+			if d.sameSubject(best) && !d.next.After(now) {
+				best = d
+				break
+			}
+		}
 		best.sending, busy[best.channel] = true, true
 		running++
 		s.wg.Add(1)

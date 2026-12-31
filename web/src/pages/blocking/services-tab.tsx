@@ -1,10 +1,11 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Clock, Info, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
+import { Clock, Globe, Info, Loader2, Pencil, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { blockServicesQuery, qk } from "@/api/queries"
 import type { BlockService, SafeSearch, ServiceRule, ServiceRuleInput, ServiceSet, ServiceTargetKind } from "@/api/types"
+import { ServiceLogo } from "@/components/site-logo"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { ReadOnlyNote, WriteGuard } from "@/components/read-only"
@@ -94,7 +95,7 @@ function ServicePicker({
                     title={s.note ? t(s.note) : undefined}
                     onClick={() => onToggle(s.id)}
                   >
-                    {serverName(s.name)}
+                    <ServiceLogo id={s.id} name={s.name} plain={on} /> {serverName(s.name)}
                   </Button>
                 )
               })}
@@ -211,7 +212,7 @@ export function ServicesTab() {
     <div className="space-y-6">
       <Card className="gap-4">
         <CardHeader>
-          <CardTitle>{t("Partout, à toute heure")}</CardTitle>
+          <CardTitle icon={Globe}>{t("Partout, à toute heure")}</CardTitle>
           <CardDescription>
             {t("Un clic bloque le service pour tous les appareils, un second clic le rouvre. Pour une partie du réseau ou certaines heures, ajoutez une règle plus bas.")}
           </CardDescription>

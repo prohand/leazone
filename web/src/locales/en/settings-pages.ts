@@ -97,7 +97,7 @@ export const settingsPages: Record<string, string> = {
   "Attente de la publication DNS": "Waiting for the DNS record to be published",
   "Vérification par Let's Encrypt": "Check by Let's Encrypt",
   "Signature du certificat": "Certificate signing",
-  "Selon le fournisseur (3 min, CSC : 20 min)": "Depends on the provider (3 min, CSC: 20 min)",
+  "Automatique : 3 min, ou 20 min avec CSC.": "Automatic: 3 min, or 20 min with CSC.",
   "Certificat reconnu par tous les navigateurs, obtenu avec le défi DNS : Leazone pose un enregistrement TXT chez votre fournisseur DNS. Le serveur n'a pas besoin d'être joignable depuis Internet. Renouvellement automatique 30 jours avant l'échéance.":
     "Certificate trusted by all browsers, obtained with the DNS challenge: Leazone adds a TXT record at your DNS provider. The server does not need to be reachable from the Internet. Renewed automatically 30 days before it expires.",
   "Certificat Let's Encrypt non obtenu": "Could not get the Let's Encrypt certificate",

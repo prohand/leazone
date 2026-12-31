@@ -114,9 +114,11 @@ export function UsageBar({
       aria-valuemax={100}
       aria-valuenow={Math.round(p)}
       aria-label={label ?? t("Remplissage")}
-      className={cn("h-2 w-full overflow-hidden rounded-full bg-muted", className)}
+      className={cn("relative h-2 w-full overflow-hidden rounded-full bg-muted", className)}
     >
       <div className={cn("h-full rounded-full transition-[width]", usageToneClass[tone].bg)} style={{ width: `${p}%` }} />
+      {/* Alert threshold: how far the scope still is from it. */}
+      {!!threshold && threshold < 100 && <div className="absolute inset-y-0 w-0.5 bg-foreground/50" style={{ left: `${threshold}%` }} aria-hidden />}
     </div>
   )
 }

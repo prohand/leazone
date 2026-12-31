@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2, Timer } from "lucide-react"
+import { Loader2, SlidersHorizontal, Timer } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { clusterSettingsQuery, qk } from "@/api/queries"
@@ -191,10 +191,10 @@ export function SettingsCard({ view, isAdmin }: { view: ClusterView; isAdmin: bo
     <form onSubmit={submit} noValidate>
       <Card className="gap-4" data-testid="cluster-settings">
         <CardHeader>
-          <CardTitle>{t("Réglages")}</CardTitle>
+          <CardTitle icon={SlidersHorizontal}>{t("Réglages")}</CardTitle>
           <CardDescription>{t("Détection des pannes, retour du primaire d'origine et partage du DHCP. Appliqués aux deux nœuds.")}</CardDescription>
         </CardHeader>
-        {isAdmin && <ReadOnlyNote className="px-6" />}
+        {isAdmin && <ReadOnlyNote className="px-5" />}
         <fieldset disabled={!isAdmin || !writable} className="min-w-0">
           {body}
         </fieldset>

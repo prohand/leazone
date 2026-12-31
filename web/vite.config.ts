@@ -67,6 +67,8 @@ export default defineConfig({
                 if (/node_modules[\\/](react|react-dom|scheduler|react-router|cookie|set-cookie-parser)[\\/]/.test(id)) return "react"
                 if (/node_modules[\\/]@tanstack[\\/](react-query|query-core)[\\/]/.test(id)) return "query"
                 if (/node_modules[\\/]@tanstack[\\/](react-table|table-core)[\\/]/.test(id)) return null
+                // Logos of sites: big, and loaded only by the pages that show domains.
+                if (/node_modules[\\/]simple-icons[\\/]/.test(id)) return null
                 return "ui"
               },
             },

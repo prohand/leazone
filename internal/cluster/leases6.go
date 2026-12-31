@@ -128,13 +128,11 @@ func (n *Node) shipLeases6(ctx context.Context) bool {
 	if len(peers) == 0 {
 		return false // kept: sent when the peer is back
 	}
-	list, _ := n.knownScopes6(n.d.DHCP6.TakeOutbox())
-	if len(list) == 0 {
-		return true // sent with a shipment already in progress
-	}
-	if left := ship(ctx, n, peers, "/cluster/v1/leases6", batches(latest(list, v6Key), toUpdate6), notKnown); len(left) > 0 {
-		n.d.DHCP6.Requeue(left)
-		return false
-	}
-	return true
+	return n.d.DHCP6.SendOutbox(func(out []dhcp6.Lease) []dhcp6.Lease {
+		list, _ := n.knownScopes6(out)
+		if len(list) == 0 {
+			return nil // sent with a shipment already in progress
+		}
+		return ship(ctx, n, peers, "/cluster/v1/leases6", batches(latest(list, v6Key), toUpdate6), notKnown)
+	})
 }

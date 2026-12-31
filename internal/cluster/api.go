@@ -11,6 +11,7 @@ import (
 
 	"github.com/prohand/leazone/internal/cluster/proto"
 	"github.com/prohand/leazone/internal/cluster/repl"
+	"github.com/prohand/leazone/internal/keyex"
 	"github.com/prohand/leazone/internal/store"
 )
 
@@ -172,6 +173,9 @@ type NodeView struct {
 	Version     string     `json:"version"`
 	PartnerDown bool       `json:"partnerDown"`
 	Error       string     `json:"error"`
+	// KeyExchange of the link with this node, null for the node itself or when
+	// the link is down.
+	KeyExchange *keyex.Info `json:"keyExchange"`
 }
 
 // Gap is a difference detected between nodes.
@@ -215,6 +219,8 @@ type WitnessView struct {
 	// has not answered this node (a secondary does not ask it anything).
 	Protected *bool  `json:"protected"`
 	Version   string `json:"version"`
+	// KeyExchange of the last connection to the witness container, null before.
+	KeyExchange *keyex.Info `json:"keyExchange"`
 }
 
 // VIPView describes the virtual IP.
@@ -223,6 +229,15 @@ type VIPView struct {
 	Interface string `json:"interface"`
 	HeldHere  bool   `json:"heldHere"`
 	Error     string `json:"error"`
+}
+
+// keyex is the key exchange of the link with a peer. Each node opens its own
+// connections to the other: the weaker of the two directions counts.
+func (p *peer) keyex() *keyex.Info {
+	if p.keyexOut == nil || p.keyexIn != nil && !p.keyexIn.PostQuantum {
+		return p.keyexIn
+	}
+	return p.keyexOut
 }
 
 func tp(t time.Time) *time.Time {
@@ -269,6 +284,8 @@ func (n *Node) Status(ctx context.Context) View {
 		}
 		if !nv.Online {
 			nv.Role = "offline"
+		} else {
+			nv.KeyExchange = p.keyex()
 		}
 		v.Nodes = append(v.Nodes, nv)
 		if !nv.Online {
@@ -277,7 +294,8 @@ func (n *Node) Status(ctx context.Context) View {
 		if p.compat.message != "" {
 			v.Gaps = append(v.Gaps, Gap{"version", p.compat.message})
 		}
-		if st.Seq == self.Seq && st.ConfigHash != "" && st.ConfigHash != self.ConfigHash {
+		// Two schemas give two hashes for the same content.
+		if p.compat.config && st.Seq == self.Seq && st.ConfigHash != "" && st.ConfigHash != self.ConfigHash {
 			v.Gaps = append(v.Gaps, Gap{"config", "même version de configuration mais contenu différent sur " + st.Name +
 				" : utilisez « Forcer la resynchro »"})
 		} else if st.Seq != self.Seq {
@@ -290,7 +308,7 @@ func (n *Node) Status(ctx context.Context) View {
 	sort.SliceStable(v.Nodes, func(i, j int) bool { return v.Nodes[i].Name < v.Nodes[j].Name })
 	v.Witness = WitnessView{Mode: n.witnessM, Address: n.d.Config.Witness, Reachable: n.witness.reachable,
 		LastOK: tp(n.witness.lastOK), Refused: n.witness.refusal != "", Error: n.witness.lastErr, Epoch: n.witness.state.Epoch, Primary: n.witness.state.PrimaryName,
-		Protected: n.witness.protected, Version: n.witness.state.Version}
+		Protected: n.witness.protected, Version: n.witness.state.Version, KeyExchange: n.witness.keyex}
 	if n.d.VIP != nil {
 		held, verr := n.d.VIP.Status()
 		v.VIP = &VIPView{Address: n.d.VIP.Prefix.String(), Interface: n.d.VIP.Interface, HeldHere: held, Error: verr}

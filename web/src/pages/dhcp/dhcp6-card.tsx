@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2 } from "lucide-react"
+import { Loader2, Network } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { dhcp6Query, interfacesQuery, qk } from "@/api/queries"
@@ -79,7 +79,7 @@ export function Dhcp6Card() {
     return (
       <Card className="mt-6" data-testid="dhcp6-card">
         <CardHeader>
-          <CardTitle>IPv6 (DHCPv6)</CardTitle>
+          <CardTitle icon={Network}>IPv6 (DHCPv6)</CardTitle>
         </CardHeader>
         <CardContent>
           <LoadError error={view.error} onRetry={() => void view.refetch()} retrying={view.isFetching} />
@@ -104,7 +104,7 @@ export function Dhcp6Card() {
   return (
     <Card className="mt-6" data-testid="dhcp6-card">
       <CardHeader>
-        <CardTitle>IPv6 (DHCPv6)</CardTitle>
+        <CardTitle icon={Network}>IPv6 (DHCPv6)</CardTitle>
         <CardDescription>
           {t(
             "Leazone donne aux appareils les serveurs DNS et le domaine de recherche en IPv6. Le routeur doit mettre le drapeau « O » (other config) dans ses annonces (RA). Sans étendue IPv6 ci-dessous, les appareils choisissent leur adresse eux-mêmes (SLAAC).",

@@ -571,29 +571,24 @@ func (s *Server) updateRecord(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	old, oldErr := s.dns.Store.Record(r.Context(), r.PathValue("id"), r.PathValue("rid"))
-	err := s.recordInputAllowed(r, in)
-	if err == nil && oldErr == nil {
-		err = recordAllowed(r, old.Name, old.Type)
+	if err := s.recordInputAllowed(r, in); err != nil {
+		s.fail(w, r, err)
+		return
 	}
+	old, rec, err := s.dns.Store.ChangeRecord(r.Context(), r.PathValue("id"), r.PathValue("rid"), in, func(old *dnsconf.Record) error {
+		return recordAllowed(r, old.Name, old.Type)
+	})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	rec, err := s.dns.Store.UpdateRecord(r.Context(), r.PathValue("id"), r.PathValue("rid"), in)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if old != nil && old.FQDN == rec.FQDN && old.Type == rec.Type && old.ViewID == rec.ViewID && sameJSON(old.TTL, rec.TTL) && sameJSON(old.Data, rec.Data) {
+	if old == nil {
 		writeJSON(w, http.StatusOK, rec) // nothing changed: nothing to load nor to note
 		return
 	}
 	s.reloadDNS(r)
 	details := s.recordDetails(r, rec)
-	if old != nil {
-		details["before"] = old.FQDN + " " + old.Type + " " + old.Value
-	}
+	details["before"] = old.FQDN + " " + old.Type + " " + old.Value
 	s.record(r, "dns.record.update", rec.FQDN, audit.Success, details)
 	writeJSON(w, http.StatusOK, rec)
 }

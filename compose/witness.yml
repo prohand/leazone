@@ -7,7 +7,7 @@
 # Get the key on the first node: page Cluster > Créer un cluster (or the
 # button "Code d'adhésion et clé du témoin"), then on this host:
 #
-#   (umask 077; mkdir -p compose/secrets; rm -f compose/secrets/witness_key; echo 'lzw1-...' > compose/secrets/witness_key)
+#   (umask 077; mkdir -p compose/secrets; rm -f compose/secrets/witness_key; echo 'lzw2-...' > compose/secrets/witness_key)
 #   chown 1000 compose/secrets/witness_key 2>/dev/null || sudo chown 1000 compose/secrets/witness_key
 #   docker compose -f compose/witness.yml up -d --force-recreate
 #

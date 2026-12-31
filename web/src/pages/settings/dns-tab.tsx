@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2 } from "lucide-react"
+import { Activity, Loader2, SlidersHorizontal } from "lucide-react"
 import { toast } from "sonner"
 import { api, isApiError } from "@/api/client"
 import { dnsSettingsQuery, dnsStatusQuery, qk } from "@/api/queries"
@@ -96,7 +96,7 @@ function DnsStatusCard() {
   return (
     <Card data-testid="dns-status">
       <CardHeader>
-        <CardTitle>{t("État du serveur DNS")}</CardTitle>
+        <CardTitle icon={Activity}>{t("État du serveur DNS")}</CardTitle>
         <CardDescription>
           {s?.port ? t("Port {n}. ", { n: s.port }) : ""}
           {t("Les adresses d'écoute viennent des interfaces où le DNS est activé.")}
@@ -230,7 +230,7 @@ function DnsSettingsForm() {
     <form onSubmit={submit} noValidate>
       <Card>
         <CardHeader>
-          <CardTitle>{t("Réglages DNS")}</CardTitle>
+          <CardTitle icon={SlidersHorizontal}>{t("Réglages DNS")}</CardTitle>
           <CardDescription>{t("Cache, accès à la résolution externe et adresses d'écoute.")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-8">

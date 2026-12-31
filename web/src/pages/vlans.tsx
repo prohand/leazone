@@ -121,7 +121,7 @@ export default function VlansPage() {
           {untagged.length > 0 && (
             <Card className="gap-4">
               <CardHeader>
-                <CardTitle className="text-base">{t("Sans VLAN")}</CardTitle>
+                <CardTitle icon={Layers} className="text-base">{t("Sans VLAN")}</CardTitle>
                 <CardDescription>{t("Étendues qui ne sont liées à aucun VLAN.")}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -173,7 +173,11 @@ function VlanCard({
     <Card className={cn("gap-4", alert && "border-destructive/50")} data-testid={`vlan-${v.vlanId}`}>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          {alert && <TriangleAlert className="size-4 text-destructive" aria-label={t("Alerte de remplissage")} />}
+          {alert ? (
+            <TriangleAlert className="size-4 text-destructive" aria-label={t("Alerte de remplissage")} />
+          ) : (
+            <Layers className="size-4 text-brand" aria-hidden />
+          )}
           {v.name ? (
             <span>{vlanLabel(v.vlanId, v.name)}</span>
           ) : (

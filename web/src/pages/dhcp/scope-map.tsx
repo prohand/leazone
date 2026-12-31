@@ -29,7 +29,7 @@ export const cellClass: Record<CellKind, string> = {
   excluded: "map-hatch border-border text-muted-foreground",
   outside: "bg-muted/60 border-transparent text-muted-foreground",
   gateway: "bg-foreground text-background border-foreground",
-  network: "bg-muted-foreground/30 border-transparent text-muted-foreground",
+  network: "bg-muted-foreground/30 border-transparent text-foreground",
 }
 
 export default function ScopeMapPage() {

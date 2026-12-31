@@ -1,5 +1,71 @@
 # Changements
 
+## 1.14.0
+
+Nouvelle interface, passage aux signatures P-384, corrections DNS, DHCP et cluster. La base ne change pas de version. **En HA,
+mettez à jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire tout de suite. Le NIST demande d'abandonner P-256 et Ed25519 avant la fin de 2027. Pour passer à P-384 ce
+  qui existe déjà :
+  - **Cluster** : une fois les deux nœuds **et** le témoin à jour, *Cluster > Changer la clé*, puis mettez la nouvelle clé dans le
+    fichier du témoin.
+  - **Zones signées (DNSSEC)** : vérifiez que votre registrar accepte l'algorithme 14, puis **Passer à P-384** sur la page de la
+    zone. Leazone vous dit quand remplacer le DS.
+  - **Certificat importé** : importez-en un avec une clé P-384 ou RSA 3072.
+- **Revenir à la 1.13.1 après avoir changé la clé du cluster** demande de ramener les deux nœuds en même temps et de redonner sa
+  clé au témoin. Voir « Changer la clé du cluster » dans le README.
+
+### Ce qui change pour vous
+
+- **Nouvelle interface**
+  - Police plus lisible : 0 et O, ou 1 et l, ne se confondent plus dans une adresse ou une clé.
+  - Menu sombre, thème sombre bleu nuit, icônes dans les titres et devant les appareils.
+  - Les filtres et la page Cluster tiennent sur un téléphone. Les textes trop pâles sont plus foncés.
+- **Tableau de bord** : plus serré, avec l'écart par rapport aux 24 h d'avant. Nouveaux blocs : derniers baux, dernières requêtes
+  bloquées et schéma des deux nœuds. Votre disposition est gardée.
+- **Logos des sites** devant les domaines et les services à bloquer. Ils sont dans Leazone : aucune requête ne part vers Internet.
+- **DNSSEC** : P-384 est le choix par défaut. Une zone déjà signée peut changer d'algorithme sans coupure.
+- **Chiffrement post-quantique** : l'interface montre s'il est utilisé pour votre connexion, le cluster et les redirecteurs chiffrés.
+- **API** : `GET /dhcp/leases?sort=recent` donne les derniers baux donnés ou renouvelés.
+
+### Sécurité
+
+- **Cluster** : l'échange de clés post-quantique est obligatoire entre les nœuds et avec le témoin.
+- **Certificats** : clé P-384 pour le certificat auto-signé et celui de Let's Encrypt, à leur prochain renouvellement. Le type de clé
+  est affiché dans *Paramètres > HTTPS*.
+- **DNS** : une réponse n'est plus gardée en cache après la fin de sa signature.
+
+### Corrections
+
+- **DNS**
+  - Mises à jour dynamiques : un enregistrement ajouté sur un nom aussi donné par le DHCP peut être retiré ou remplacé. Les
+    conditions sur le SOA et les NS sont comparées à ce que le serveur répond, au moment d'écrire.
+  - Zones secondaires : une annonce reçue pendant un contrôle en échec est suivie. Après un changement de serveur primaire, la
+    première copie est entière, même après un redémarrage.
+- **DHCP**
+  - L'autre nœud n'est plus signalé comme un serveur DHCP étranger après un refus d'adresse par un appareil.
+  - Corriger la réservation d'un appareil connecté lui donne aussitôt son nom. Les noms DNS suivent l'état final du bail.
+  - Le test par ping ne bloque plus un appareil réservé qui répond lui-même.
+  - Un bail libéré pendant que les nœuds sont coupés reste libéré.
+  - Une réservation dans une étendue qui n'enregistre pas les noms ne bloque plus son nom ailleurs.
+  - Import de réservations avec des tabulations : une case vide ne décale plus les colonnes.
+- **Cluster** : un nœud revenu à une ancienne version puis remis à jour reprend toute la configuration du primaire. Plus de faux
+  écart de configuration entre deux versions différentes.
+- **Changements faits en même temps** par plusieurs personnes : ils sont tous gardés, ou refusés avec un message clair.
+- **Sauvegarde hors du serveur** : un « Envoyer maintenant » en échec est réessayé. L'alerte se ferme quand les sauvegardes
+  automatiques sont coupées.
+- **Blocage** : une liste dont l'adresse a changé pendant qu'elle était coupée est téléchargée dès son activation.
+- **Alertes** : les messages d'un même problème arrivent dans l'ordre. Le nom de l'expéditeur d'un e-mail garde ses accents.
+- **Let's Encrypt** : un renouvellement coupé par un arrêt reprend au démarrage.
+- **Interface**
+  - Journal d'audit : une date incomplète n'affiche plus un écran d'erreur.
+  - Redirecteur : une partie de zone inverse (`0/26.2.0.192.in-addr.arpa`) est acceptée.
+  - Notifications : le formulaire dit quand un secret est à saisir à nouveau, et le port suit le chiffrement choisi.
+  - Modifier un nœud du cluster garde le préfixe de l'IP virtuelle.
+  - Étendue : « Autre numéro… » laissé vide est signalé, au lieu d'enlever le VLAN.
+
 ## 1.13.1
 
 Corrections de la 1.13.0. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du témoin.**

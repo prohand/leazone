@@ -47,7 +47,7 @@ export function TotpTab() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+        <CardTitle icon={Smartphone}>
           {t("Application TOTP")}
           {status.isSuccess &&
             (enabled ? (

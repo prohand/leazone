@@ -3,6 +3,7 @@ package dhcpsrv
 import (
 	"log/slog"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/prohand/leazone/internal/dhcpconf"
@@ -44,6 +45,9 @@ func (e *Engine) chose(p Packet, s *scopeRT, sid, want netip.Addr, mac, cid stri
 	if p.renewing || !want.IsValid() || want.IsUnspecified() || e.own[sid] || e.fixed[sid] || sid == ipOf(p.Msg.GatewayIPAddr) {
 		return
 	}
+	if x := e.leases[s.ID][dhcpconf.U32(want)]; x != nil && x.Owner != e.NodeID && e.explains(x, mac, cid) {
+		return // given by the other node, known already
+	}
 	l := e.chosen[s.ID]
 	for _, c := range l {
 		if c.MAC == mac && c.Server == sid {
@@ -57,6 +61,25 @@ func (e *Engine) chose(p Packet, s *scopeRT, sid, want netip.Addr, mac, cid stri
 		e.chosen = map[string][]chosen{}
 	}
 	e.chosen[s.ID] = append(l, chosen{OtherServer{ScopeID: s.ID, Server: sid, MAC: mac, Given: want, At: e.Now()}, cid})
+}
+
+// explains reports whether l is the lease of the client that sent a request:
+// its server is a node of this cluster (e.mu held).
+func (e *Engine) explains(l *Lease, mac, cid string) bool {
+	return l.State == StateBound && l.Active(e.Now()) && l.sameClient(mac, cid)
+}
+
+// givenByPeer forgets the requests that a lease of the other node explains, as
+// soon as it arrives: the client may decline the address before the end of the
+// wait, and a conflict does not tell whose lease it replaced. It must not count
+// as an explanation by itself, or anyone could hide another server with one
+// (e.mu held).
+func (e *Engine) givenByPeer(l *Lease) {
+	if len(e.chosen[l.ScopeID]) > 0 {
+		e.chosen[l.ScopeID] = slices.DeleteFunc(e.chosen[l.ScopeID], func(c chosen) bool {
+			return c.Given == l.IP && e.explains(l, c.MAC, c.cid)
+		})
+	}
 }
 
 // OtherServers returns the other DHCP server last seen on each network. synced

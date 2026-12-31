@@ -51,7 +51,7 @@ func TestDNSSECSignAndValidate(t *testing.T) {
 	for _, c := range []struct {
 		alg  uint8
 		mode string
-	}{{dns.ECDSAP256SHA256, "nsec3"}, {dns.ECDSAP256SHA256, "nsec"}, {dns.ED25519, "nsec3"}, {dns.ED25519, "nsec"}} {
+	}{{dns.ECDSAP384SHA384, "nsec3"}, {dns.ECDSAP384SHA384, "nsec"}, {dns.ECDSAP256SHA256, "nsec3"}, {dns.ECDSAP256SHA256, "nsec"}, {dns.ED25519, "nsec3"}, {dns.ED25519, "nsec"}} {
 		t.Run(fmt.Sprintf("alg%d-%s", c.alg, c.mode), func(t *testing.T) {
 			auth, val, _ := signedPair(t, c.alg, c.mode)
 
@@ -246,4 +246,57 @@ func countRR(rrs []dns.RR, t uint16) int {
 		}
 	}
 	return n
+}
+
+// While a zone changes its algorithm, it is signed with both, and valid from the
+// DS in place at each step.
+func TestSignatureWhileAlgorithmChanges(t *testing.T) {
+	key := func(role, state string, alg uint8) *dnssec.Key {
+		k, err := dnssec.Generate("maison.lan", role, alg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.State = state
+		return k
+	}
+	const p256, p384 = dns.ECDSAP256SHA256, dns.ECDSAP384SHA384
+	for _, c := range []struct {
+		step   string
+		ds     int // index in keys
+		dnskey int
+		keys   []*dnssec.Key
+	}{
+		{"signing", 0, 2, []*dnssec.Key{key(dnssec.KSK, dnssec.StateActive, p256), key(dnssec.ZSK, dnssec.StateActive, p256), key(dnssec.ZSK, dnssec.StateSigning, p384)}},
+		{"published", 0, 4, []*dnssec.Key{key(dnssec.KSK, dnssec.StateActive, p256), key(dnssec.ZSK, dnssec.StateActive, p256), key(dnssec.KSK, dnssec.StatePublished, p384), key(dnssec.ZSK, dnssec.StateActive, p384)}},
+		{"new DS", 2, 4, []*dnssec.Key{key(dnssec.KSK, dnssec.StateRetired, p256), key(dnssec.ZSK, dnssec.StateActive, p256), key(dnssec.KSK, dnssec.StateActive, p384), key(dnssec.ZSK, dnssec.StateActive, p384)}},
+		{"cleanup", 1, 2, []*dnssec.Key{key(dnssec.ZSK, dnssec.StateSigning, p256), key(dnssec.KSK, dnssec.StateActive, p384), key(dnssec.ZSK, dnssec.StateActive, p384)}},
+	} {
+		auth := New(quiet, 0)
+		auth.SetDNSSEC(DNSSECConfig{Keys: map[string][]*dnssec.Key{"z1": c.keys}, NSECMode: map[string]string{"z1": "nsec3"}})
+		z, r := testZones()
+		auth.Load(z, r, nil, dnsconf.DefaultSettings())
+		val := New(quiet, 0)
+		val.SetTrustAnchors([]*dns.DS{c.keys[c.ds].DNSKEY.ToDS(dns.SHA256)})
+		val.SetDNSSEC(DNSSECConfig{Validate: true})
+		val.Load(nil, nil, []*dnsconf.Forwarder{fwd("f1", "", "udp", "127.0.0.1", startUDPTCP(t, auth))}, dnsconf.DefaultSettings())
+
+		m := askDO(auth, "www.maison.lan", dns.TypeA)
+		algs := map[uint8]bool{}
+		for _, rr := range m.Answer {
+			if s, ok := rr.(*dns.RRSIG); ok {
+				algs[s.Algorithm] = true
+			}
+		}
+		if !algs[p256] || !algs[p384] {
+			t.Errorf("%s: signed with %v", c.step, algs)
+		}
+		if n := countRR(askDO(auth, "maison.lan", dns.TypeDNSKEY).Answer, dns.TypeDNSKEY); n != c.dnskey {
+			t.Errorf("%s: %d DNSKEY", c.step, n)
+		}
+		for name, rcode := range map[string]int{"www.maison.lan": dns.RcodeSuccess, "nope.maison.lan": dns.RcodeNameError} {
+			if m := askDO(val, name, dns.TypeA); m.Rcode != rcode || !m.AuthenticatedData {
+				t.Errorf("%s, %s: %v", c.step, name, m)
+			}
+		}
+	}
 }

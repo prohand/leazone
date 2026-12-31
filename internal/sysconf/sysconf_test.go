@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prohand/leazone/internal/cluster/pki"
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/netif"
 	"github.com/prohand/leazone/internal/secrets"
@@ -299,7 +300,17 @@ func TestSaveKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, err := decodeJoinCode(cred.JoinCode); err != nil || p.Key != key {
+	if p, err := decodeJoinCode(cred.JoinCode); err != nil || p.Key != key || p.V != 1 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	// Up to 1.13.1, a code of version 2 is refused: such a node would derive
+	// other certificates from a new key, and never reach the cluster.
+	key2 := pki.GenerateClusterKey()
+	c2, err := credentials(key2, &Cluster{Address: "10.0.0.1", Peer: "10.0.0.2", Port: 7443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := decodeJoinCode(c2.JoinCode); err != nil || p.Key != key2 || p.V != 2 {
 		t.Fatalf("%+v %v", p, err)
 	}
 	if err := m.SaveKeys(ctx, key, nil, at); err != nil {

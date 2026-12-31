@@ -289,6 +289,14 @@ export const leasesQuery = (f: LeaseFilters) =>
     refetchInterval: 5_000,
   })
 
+/** Leases last given or renewed (dashboard). Under the DHCP key: a change of lease refreshes it. */
+export const recentLeasesQuery = (limit: number) =>
+  queryOptions({
+    queryKey: [...qk.leasesAll, "recent", limit] as const,
+    queryFn: () => api.get("/dhcp/leases", { query: { sort: "recent", state: "bound", limit } }),
+    refetchInterval: 30_000,
+  })
+
 // ---- Phase 4: high availability ----
 
 /**
@@ -393,6 +401,14 @@ export const statsQuery = (period: StatsPeriod, node = "all") =>
   queryOptions({
     queryKey: qk.stats(period, node),
     queryFn: () => api.get("/stats", { query: { period, node, timeZone: timeZone(), utcOffset: -new Date().getTimezoneOffset() } }),
+    refetchInterval: 60_000,
+  })
+
+/** Last blocked queries of this node (dashboard). Once a minute: the log is read backwards until enough are found. */
+export const recentBlockedQuery = (limit: number) =>
+  queryOptions({
+    queryKey: ["logs", "dns", "blocked", limit] as const,
+    queryFn: () => api.get("/logs/dns", { query: { source: "blocked", limit } }),
     refetchInterval: 60_000,
   })
 

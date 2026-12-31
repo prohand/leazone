@@ -194,6 +194,31 @@ func TestDNSSECAPI(t *testing.T) {
 	}
 	c.expect("POST", "/api/v1/dnssec/zones/"+z.ID+"/ds-published", nil, 409, TConflict)
 
+	// Change of algorithm, refused while the ZSK changes.
+	alg := "/api/v1/dnssec/zones/" + z.ID + "/algorithm"
+	c.expect("POST", alg, map[string]int{"algorithm": 14}, 409, TConflict)
+	c.expect("POST", alg, map[string]int{"algorithm": 8}, 422, TValidation)
+	c.expect("DELETE", alg, nil, 409, TConflict)
+	if _, err := h.srv.db.Exec(`UPDATE dnssec_keys SET state = 'active' WHERE state = 'published'`); err != nil {
+		t.Fatal(err)
+	}
+	var ch struct {
+		Algorithm       int
+		Keys            []struct{ State string }
+		AlgorithmChange *struct {
+			From, To int
+			Step     string
+			Until    *time.Time
+		}
+	}
+	if s := c.do("POST", alg, map[string]int{"algorithm": 14}, &ch); s != 200 || ch.Algorithm != 15 || ch.AlgorithmChange == nil ||
+		ch.AlgorithmChange.To != 14 || ch.AlgorithmChange.Step != "signing" || ch.AlgorithmChange.Until == nil {
+		t.Fatalf("change of algorithm: %d %+v", s, ch)
+	}
+	if s := c.do("DELETE", alg, nil, &ch); s != 200 || ch.AlgorithmChange != nil || ch.Algorithm != 15 {
+		t.Fatalf("cancelled: %d %+v", s, ch)
+	}
+
 	// Export: admin with step-up.
 	req, _ := http.NewRequest("GET", "https://"+testHost+"/api/v1/dnssec/zones/"+z.ID+"/export", nil)
 	resp, err := c.hc.Do(req)

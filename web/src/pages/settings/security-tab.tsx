@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Loader2, TriangleAlert } from "lucide-react"
+import { Loader2, ShieldCheck, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
@@ -135,7 +135,7 @@ export function SecurityTab() {
     <form onSubmit={submit} noValidate>
       <Card>
         <CardHeader>
-          <CardTitle>{t("Sécurité")}</CardTitle>
+          <CardTitle icon={ShieldCheck}>{t("Sécurité")}</CardTitle>
           <CardDescription>{t("Double vérification, sessions et accès à l'interface.")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-8">

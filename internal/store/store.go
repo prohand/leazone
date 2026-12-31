@@ -202,6 +202,10 @@ func (db *DB) Migrate(ctx context.Context, backupDir string, log *slog.Logger) e
 	return nil
 }
 
+// MetaResync is set in meta by MigrateDown and removed by the next snapshot: a
+// node of a cluster then takes the whole configuration of its primary again.
+const MetaResync = "repl_resync"
+
 // MigrateDown reverts migrations until the schema is at version target.
 func (db *DB) MigrateDown(ctx context.Context, target int, backupDir string, log *slog.Logger) error {
 	migs, err := Migrations()
@@ -230,6 +234,13 @@ func (db *DB) MigrateDown(ctx context.Context, target int, backupDir string, log
 		// script may drop: remove them first. The binary that runs on the
 		// older schema recreates the ones it needs.
 		if err := db.apply(ctx, dropReplTriggers, m.Down, func(tx *sql.Tx) error {
+			// The script may have deleted configuration that the other node
+			// of a cluster still has, without a trace in the journal.
+			if v > 1 { // the first migration creates meta
+				if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, '1') ON CONFLICT(key) DO NOTHING`, MetaResync); err != nil {
+					return err
+				}
+			}
 			_, err := tx.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = ?`, v)
 			return err
 		}); err != nil {

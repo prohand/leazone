@@ -75,13 +75,13 @@ func (s *Store) UpdateVLAN(ctx context.Context, id string, vlanID int, name stri
 	if err != nil {
 		return nil, err
 	}
-	var old int
-	if err := s.db.QueryRowContext(ctx, `SELECT vlan_id FROM vlans WHERE id = ?`, id).Scan(&old); errors.Is(err, sql.ErrNoRows) {
-		return nil, store.ErrNotFound
-	} else if err != nil {
-		return nil, err
-	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		var old int
+		if err := tx.QueryRowContext(ctx, `SELECT vlan_id FROM vlans WHERE id = ?`, id).Scan(&old); errors.Is(err, sql.ErrNoRows) {
+			return store.ErrNotFound
+		} else if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE vlans SET vlan_id = ?, name = ?, updated_at = ? WHERE id = ?`,
 			vlanID, name, s.Now().UnixMilli(), id); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
@@ -100,18 +100,20 @@ func (s *Store) UpdateVLAN(ctx context.Context, id string, vlanID int, name stri
 
 // DeleteVLAN removes a label not used by any scope.
 func (s *Store) DeleteVLAN(ctx context.Context, id string) error {
-	var vid, n int
-	if err := s.db.QueryRowContext(ctx, `SELECT vlan_id FROM vlans WHERE id = ?`, id).Scan(&vid); errors.Is(err, sql.ErrNoRows) {
-		return store.ErrNotFound
-	} else if err != nil {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		var vid, n int
+		if err := tx.QueryRowContext(ctx, `SELECT vlan_id FROM vlans WHERE id = ?`, id).Scan(&vid); errors.Is(err, sql.ErrNoRows) {
+			return store.ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM dhcp_scopes WHERE vlan_id = ?`, vid).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrConflict{Msg: "des étendues utilisent ce VLAN"}
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM vlans WHERE id = ?`, id)
 		return err
-	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dhcp_scopes WHERE vlan_id = ?`, vid).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return ErrConflict{Msg: "des étendues utilisent ce VLAN"}
-	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM vlans WHERE id = ?`, id)
-	return err
+	})
 }

@@ -1,4 +1,5 @@
 import { Link } from "react-router"
+import { ChartColumn, CircleCheck, CircleX, EyeOff, Network, Tag, TriangleAlert } from "lucide-react"
 import type { Stats, StatsScope } from "@/api/types"
 import { UsageBar, usageTone, usageToneClass } from "@/components/dhcp"
 import { Sparkline, TimeChart, colorClass, type ChartColor } from "@/components/time-chart"
@@ -41,22 +42,25 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3 xl:grid-cols-6" data-testid="dhcp-kpis">
+      <div className="ruled-grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6" data-testid="dhcp-kpis">
         <Kpi
+          icon={Network}
           title={t("Adresses utilisées")}
           value={size ? share(used, size) : "—"}
           hint={size ? t("{a} sur {b} maintenant", { a: fmtInt.format(used), b: fmtInt.format(size) }) : t("aucune étendue")}
           loading={loading}
         />
         <Kpi
+          icon={CircleCheck}
           title={t("Attributions")}
           value={fmtInt.format(totals?.ack ?? 0)}
           hint={t("baux donnés ou renouvelés (ACK)")}
           delta={deltaPct(totals?.ack ?? 0, p?.ack)}
           loading={loading}
         />
-        <Kpi title={t("Offres")} value={fmtInt.format(totals?.offer ?? 0)} hint={t("réponses aux DISCOVER (OFFER)")} delta={deltaPct(totals?.offer ?? 0, p?.offer)} loading={loading} />
+        <Kpi icon={Tag} title={t("Offres")} value={fmtInt.format(totals?.offer ?? 0)} hint={t("réponses aux DISCOVER (OFFER)")} delta={deltaPct(totals?.offer ?? 0, p?.offer)} loading={loading} />
         <Kpi
+          icon={CircleX}
           title={t("Refus (NAK)")}
           value={fmtInt.format(totals?.nak ?? 0)}
           hint={requests ? t("{p} des demandes", { p: share(totals?.nak, requests) }) : t("adresse demandée refusée")}
@@ -65,6 +69,7 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
           loading={loading}
         />
         <Kpi
+          icon={TriangleAlert}
           title={t("Conflits (DECLINE)")}
           value={fmtInt.format(totals?.decline ?? 0)}
           hint={t("adresse déjà utilisée sur le réseau")}
@@ -72,12 +77,12 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
           delta={deltaPct(totals?.decline ?? 0, p?.decline, "down")}
           loading={loading}
         />
-        <Kpi title={t("Ignorées")} value={fmtInt.format(totals?.ignored ?? 0)} hint={t("pas d'étendue ou trop de demandes")} loading={loading} />
+        <Kpi icon={EyeOff} title={t("Ignorées")} value={fmtInt.format(totals?.ignored ?? 0)} hint={t("pas d'étendue ou trop de demandes")} loading={loading} />
       </div>
 
       <Card className="gap-4" data-testid="dhcp-events-chart">
         <CardHeader>
-          <CardTitle>{t("Événements DHCP")}</CardTitle>
+          <CardTitle icon={ChartColumn}>{t("Événements DHCP")}</CardTitle>
           <CardDescription>{bucket >= 86400 ? t("Par jour et par type.") : t("Par heure et par type.")}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -103,7 +108,7 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
 
       <Card className="gap-4" data-testid="dhcp-usage">
         <CardHeader>
-          <CardTitle>{t("Remplissage des étendues")}</CardTitle>
+          <CardTitle icon={Network}>{t("Remplissage des étendues")}</CardTitle>
           <CardDescription>
             {bucket >= 86400 ? t("Part des adresses utilisées, la plus haute de chaque jour") : t("Part des adresses utilisées, la plus haute de chaque heure")}
             {scopes.length > 5 ? t(" (les 5 étendues les plus pleines)") : ""}.

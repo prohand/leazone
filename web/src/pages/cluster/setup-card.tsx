@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { KeyRound, Loader2, LogOut, Network, Pencil, Power, TriangleAlert } from "lucide-react"
+import { CircleCheck, KeyRound, Loader2, LogOut, Network, Pencil, Power, SlidersHorizontal, TriangleAlert } from "lucide-react"
 import { api } from "@/api/client"
 import { clusterSetupQuery, qk } from "@/api/queries"
 import type { ClusterCredentials, ClusterSetup, ClusterSetupRequest } from "@/api/types"
@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { fieldError, toastError } from "@/lib/errors"
+import { netContains, parseNet4 } from "@/lib/dhcp"
 import { t } from "@/lib/i18n"
 import { hostPort } from "@/lib/net"
 import { witnessOf, witnessValue, type WitnessKind } from "@/lib/witness"
@@ -136,7 +137,7 @@ function PendingClusterCard() {
     <>
       <Card data-testid="cluster-pending">
         <CardHeader>
-          <CardTitle>{t("Cluster prêt, pas encore actif")}</CardTitle>
+          <CardTitle icon={CircleCheck}>{t("Cluster prêt, pas encore actif")}</CardTitle>
           <CardDescription>{t("Il démarre au prochain redémarrage de ce serveur.")}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -200,6 +201,14 @@ function PendingClusterCard() {
       {restarting && <RestartOverlay />}
     </>
   )
+}
+
+/** The virtual IP as typed: without its prefix when the server finds the same one by itself (the one of the network). */
+export function shownVip(vip: string | undefined, addresses: { prefix?: string }[] | undefined): string {
+  if (!vip) return ""
+  const [ip, bits] = vip.split("/")
+  const net = (addresses ?? []).map((a) => parseNet4(a.prefix ?? "")).find((n) => netContains(n, ip))
+  return net && String(net.prefix) === bits ? ip : vip
 }
 
 function ClusterForm({
@@ -435,7 +444,7 @@ export function ClusterSetupCard() {
         peer: s.peer,
         witnessKind: witnessOf(s.witness).kind,
         witnessIp: witnessOf(s.witness).ip,
-        vip: s.vip ? s.vip.split("/")[0] : "",
+        vip: shownVip(s.vip, info.data?.addresses),
         preferredRole: s.preferredRole,
       }
     : undefined
@@ -468,7 +477,7 @@ export function ClusterSetupCard() {
     <>
       <Card data-testid="cluster-setup">
         <CardHeader>
-          <CardTitle>{t("Réglages de ce nœud")}</CardTitle>
+          <CardTitle icon={SlidersHorizontal}>{t("Réglages de ce nœud")}</CardTitle>
           <CardDescription>
             {setup.mode === "env" ? (
               <>

@@ -1,4 +1,5 @@
 import { useSearchParams } from "react-router"
+import { Globe, Network, UserRoundCheck } from "lucide-react"
 import { PageHeader } from "@/components/page-header"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { t } from "@/lib/i18n"
@@ -19,9 +20,15 @@ export default function LogsPage() {
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
         <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
           <TabsList>
-            <TabsTrigger value="dns">{t("Requêtes DNS")}</TabsTrigger>
-            <TabsTrigger value="dhcp">DHCP</TabsTrigger>
-            <TabsTrigger value="audit">{t("Audit")}</TabsTrigger>
+            <TabsTrigger value="dns">
+              <Globe /> {t("Requêtes DNS")}
+            </TabsTrigger>
+            <TabsTrigger value="dhcp">
+              <Network /> DHCP
+            </TabsTrigger>
+            <TabsTrigger value="audit">
+              <UserRoundCheck /> {t("Audit")}
+            </TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="dns" className="mt-4">

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { Download, Info, TriangleAlert } from "lucide-react"
+import { Download, Globe, HeartPulse, Info, Network, TriangleAlert } from "lucide-react"
 import { useSearchParams } from "react-router"
 import { clusterQuery, statsQuery } from "@/api/queries"
 import type { Stats, StatsPeriod } from "@/api/types"
@@ -151,9 +151,17 @@ export default function StatsPage() {
       {(s || !q.isError) && (
         <Tabs value={tab} onValueChange={(v) => set("tab", v)}>
           <TabsList>
-            <TabsTrigger value="dns">DNS</TabsTrigger>
-            <TabsTrigger value="dhcp">DHCP</TabsTrigger>
-            {s?.cluster && <TabsTrigger value="ha">{t("Haute disponibilité")}</TabsTrigger>}
+            <TabsTrigger value="dns">
+              <Globe /> DNS
+            </TabsTrigger>
+            <TabsTrigger value="dhcp">
+              <Network /> DHCP
+            </TabsTrigger>
+            {s?.cluster && (
+              <TabsTrigger value="ha">
+                <HeartPulse /> {t("Haute disponibilité")}
+              </TabsTrigger>
+            )}
           </TabsList>
           <TabsContent value="dns" className="mt-4">
             <DnsStats s={s} loading={q.isPending} />

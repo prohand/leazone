@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prohand/leazone/internal/cluster/pki"
@@ -24,6 +25,7 @@ import (
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/connlimit"
 	"github.com/prohand/leazone/internal/dhcpsrv"
+	"github.com/prohand/leazone/internal/keyex"
 	"github.com/prohand/leazone/internal/secrets"
 )
 
@@ -78,6 +80,7 @@ func (n *Node) doWith(ctx context.Context, c *http.Client, limit int64, method, 
 		return nil, err
 	}
 	defer resp.Body.Close()
+	n.sawTLS(req.URL.Host, resp.TLS)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
@@ -92,6 +95,24 @@ func (n *Node) doWith(ctx context.Context, c *http.Client, limit int64, method, 
 		return resp.Header, json.Unmarshal(raw, out)
 	}
 	return resp.Header, nil
+}
+
+// sawTLS keeps how the connection to a peer or to the witness agreed on its
+// keys, for the Cluster page.
+func (n *Node) sawTLS(host string, cs *tls.ConnectionState) {
+	k := keyex.Of(cs)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.witnessM == "container" && strings.TrimPrefix(n.d.Config.Witness, "https://") == host {
+		n.witness.keyex = k
+		return
+	}
+	for _, p := range n.peers {
+		if strings.TrimPrefix(p.addr, "https://") == host {
+			p.keyexOut = k
+			return
+		}
+	}
 }
 
 // clip shortens a text of another host, kept in memory and shown.
@@ -154,6 +175,7 @@ func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseReques
 			Committed: resp.Committed, LeaseActive: true, Version: clip(resp.Version), Time: time.Now()}
 		n.witness.protected = &resp.Protected
 		n.witness.key, n.witness.nextKey, n.witness.keyFileOld = clip(resp.Key), clip(resp.NextKey), resp.KeyFileOld
+		n.witness.p384 = resp.P384
 	}
 	n.mu.Unlock()
 	return resp, err
@@ -262,7 +284,7 @@ func (n *Node) hHeartbeat(r *http.Request) (any, int) {
 		p = n.peerByID(st.NodeID)
 	}
 	if p != nil && !p.outdated(st) { // an old one does not tell that the peer is there
-		p.lastIn = time.Now()
+		p.lastIn, p.keyexIn = time.Now(), keyex.Of(r.TLS)
 		n.peerStatus(p, self, st)
 	}
 	n.mu.Unlock()
@@ -396,10 +418,10 @@ func (n *Node) follow(ctx context.Context) {
 		var target pullTarget
 		if n.role == proto.RoleSecondary {
 			if p := n.livePrimary(); p != nil && p.compat.ok {
-				target = pullTarget{addr: p.addr, compatMsg: p.compat.message}
+				target = pullTarget{addr: p.addr, compatMsg: p.compat.message, config: p.compat.config}
 			}
 		}
-		force := n.forceResync
+		force := n.forceResync && target.config // not from another version: it waits
 		n.mu.Unlock()
 		if target.addr == "" {
 			time.Sleep(n.interval())
@@ -417,6 +439,7 @@ func (n *Node) follow(ctx context.Context) {
 type pullTarget struct {
 	addr      string
 	compatMsg string
+	config    bool // same schema: the configuration may be copied
 }
 
 func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
@@ -741,15 +764,13 @@ func (n *Node) shipLeases(ctx context.Context) bool {
 	}
 	// Leases of a scope deleted here meanwhile are dropped: the peer would
 	// refuse them until it deletes the scope too.
-	list, _ := n.knownScopes(n.d.DHCP.TakeOutbox())
-	if len(list) == 0 {
-		return true // sent with a shipment already in progress
-	}
-	if left := ship(ctx, n, peers, "/cluster/v1/leases", batches(latest(list, v4Key), toUpdate), nil); len(left) > 0 {
-		n.d.DHCP.Requeue(left)
-		return false
-	}
-	return true
+	return n.d.DHCP.SendOutbox(func(out []dhcpsrv.Lease) []dhcpsrv.Lease {
+		list, _ := n.knownScopes(out)
+		if len(list) == 0 {
+			return nil // sent with a shipment already in progress
+		}
+		return ship(ctx, n, peers, "/cluster/v1/leases", batches(latest(list, v4Key), toUpdate), nil)
+	})
 }
 
 func (n *Node) shipState(ctx context.Context) {

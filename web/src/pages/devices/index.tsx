@@ -2,6 +2,7 @@ import * as React from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Download, EyeOff, MonitorSmartphone, MoreHorizontal, Pencil, SearchCode } from "lucide-react"
+import { DeviceIcon } from "@/components/device-icon"
 import { api } from "@/api/client"
 import { inventoryQuery, qk } from "@/api/queries"
 import type { InventoryDevice } from "@/api/types"
@@ -173,25 +174,28 @@ export default function DevicesPage() {
         cell: ({ row }) => {
           const d = row.original
           return (
-            <div className="min-w-0">
-              <Link to={clientPath({ mac: d.mac, ip: d.id })} className="block max-w-36 truncate font-medium hover:underline @lg:max-w-56" title={d.note || t("Fiche du client")}>
-                {title(d) || <span className="font-normal text-muted-foreground">{t("sans nom")}</span>}
-              </Link>
-              {d.name && d.hostname && d.name !== d.hostname && (
-                <span className="block max-w-36 truncate text-xs text-muted-foreground @lg:max-w-56" title={t("Nom d'hôte")}>
-                  {d.hostname}
-                </span>
-              )}
-              {/* Narrow screens: the IP and MAC columns are hidden, they go here. */}
-              <div className="@md:hidden">
-                <Addresses device={d} />
-              </div>
-              {d.mac && <span className="block font-mono text-xs text-muted-foreground @lg:hidden">{d.mac}</span>}
-              {d.tags.length > 0 && (
-                <div className="mt-1 flex flex-wrap gap-1">
-                  <TagList tags={d.tags} onPick={(x) => setParam("tag", x)} />
+            <div className="flex min-w-0 items-start gap-2">
+              <DeviceIcon names={[d.name, d.hostname]} className="mt-0.5" />
+              <div className="min-w-0">
+                <Link to={clientPath({ mac: d.mac, ip: d.id })} className="block max-w-36 truncate font-medium hover:underline @lg:max-w-56" title={d.note || t("Fiche du client")}>
+                  {title(d) || <span className="font-normal text-muted-foreground">{t("sans nom")}</span>}
+                </Link>
+                {d.name && d.hostname && d.name !== d.hostname && (
+                  <span className="block max-w-36 truncate text-xs text-muted-foreground @lg:max-w-56" title={t("Nom d'hôte")}>
+                    {d.hostname}
+                  </span>
+                )}
+                {/* Narrow screens: the IP and MAC columns are hidden, they go here. */}
+                <div className="@md:hidden">
+                  <Addresses device={d} />
                 </div>
-              )}
+                {d.mac && <span className="block font-mono text-xs text-muted-foreground @lg:hidden">{d.mac}</span>}
+                {d.tags.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    <TagList tags={d.tags} onPick={(x) => setParam("tag", x)} />
+                  </div>
+                )}
+              </div>
             </div>
           )
         },

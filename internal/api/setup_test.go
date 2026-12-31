@@ -93,7 +93,7 @@ func TestCreateAndJoinCluster(t *testing.T) {
 	var cred struct{ JoinCode, WitnessKey, Peer string }
 	if s := c.do("POST", "/api/v1/cluster/setup", map[string]string{"nodeName": "dns1", "address": "192.168.1.2", "peer": "192.168.1.3",
 		"witness": "192.168.1.4", "vip": "192.168.1.10"}, &cred); s != 200 || !strings.HasPrefix(cred.JoinCode, "lzj1-") ||
-		!strings.HasPrefix(cred.WitnessKey, "lzw1-") || cred.Peer != "192.168.1.3" {
+		!strings.HasPrefix(cred.WitnessKey, "lzw2-") || cred.Peer != "192.168.1.3" {
 		t.Fatalf("create cluster: %d %+v", s, cred)
 	}
 	// Not active before a restart (the witness starts first).

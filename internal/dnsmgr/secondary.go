@@ -106,6 +106,11 @@ func (m *Manager) loadSecondaries(ctx context.Context, keys []dnssrv.TSIGKey) er
 				if rrs, err = dnsxfr.Decode(data); err == nil {
 					if z.copy, err = dnssrv.NewZoneCopy(d.Name, rrs); err == nil {
 						z.info = info
+						// The primaries were changed, and none of them copied yet
+						// when this node stopped: same as below. The date also
+						// covers another order or another key; with a clock that
+						// is late, it only means a copy too many.
+						z.full = !slices.Contains(d.Primaries, info.Primary) || d.UpdatedAt.After(info.CheckedAt)
 						z.copy.SetExpiry(z.expiry())
 					}
 				}
@@ -237,6 +242,9 @@ func (m *Manager) check(ctx context.Context, z *secondary, job secondary) {
 		wait := min(minRefresh<<min(z.fails-1, 6), maxFirstRetry)
 		if z.copy != nil {
 			wait = clamp(z.copy.SOA().Retry, minRefresh, maxRefresh)
+		}
+		if z.again { // announced since: a primary that restarts fails first
+			wait = min(wait, notifyGap)
 		}
 		z.next = now.Add(wait)
 		if z.err != err.Error() {

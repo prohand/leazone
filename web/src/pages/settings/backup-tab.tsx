@@ -126,8 +126,8 @@ function DownloadCard() {
     <form onSubmit={submit} noValidate>
       <Card ref={cardRef} data-testid="backup-card">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Download className="size-5 text-muted-foreground" /> {t("Télécharger une sauvegarde")}
+          <CardTitle icon={Download}>
+            {t("Télécharger une sauvegarde")}
           </CardTitle>
           <CardDescription>
             {t("Toute la configuration dans un fichier, chiffré avec votre mot de passe : seuls la date, le nœud et la version y restent lisibles. Sans ce mot de passe, le fichier ne peut pas être restauré.")}
@@ -490,8 +490,8 @@ function RestoreCard() {
   return (
     <Card data-testid="restore-card">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <RotateCcw className="size-5 text-muted-foreground" /> {t("Restaurer")}
+        <CardTitle icon={RotateCcw}>
+          {t("Restaurer")}
         </CardTitle>
         <CardDescription>
           {t("Remplace toute la configuration par celle du fichier et ferme toutes les sessions. Sur l'installation d'où vient la sauvegarde, les accès retirés depuis ne reviennent pas ; passkeys, TOTP et réglages d'accès actuels sont gardés. Sur une autre, les jetons d'API de la sauvegarde sont révoqués, sauf si vous les gardez. Le fichier est d'abord vérifié, rien n'est changé avant votre confirmation.")}
@@ -534,8 +534,8 @@ function AutoBackupsCard() {
   return (
     <Card data-testid="auto-backups">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Archive className="size-5 text-muted-foreground" /> {t("Sauvegardes automatiques")}
+        <CardTitle icon={Archive}>
+          {t("Sauvegardes automatiques")}
         </CardTitle>
         <CardDescription>{t("Une sauvegarde par jour dans /data/backups sur ce nœud, les 7 dernières sont gardées.")}</CardDescription>
       </CardHeader>
@@ -688,8 +688,8 @@ function DataVolumeCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <HardDrive className="size-5 text-muted-foreground" /> {t("Copie complète du volume /data")}
+        <CardTitle icon={HardDrive}>
+          {t("Copie complète du volume /data")}
         </CardTitle>
         <CardDescription>
           {t("Pour tout garder (base, certificats, journaux), copiez aussi le volume Docker, de préférence serveur arrêté :")}

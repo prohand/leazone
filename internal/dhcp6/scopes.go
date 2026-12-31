@@ -286,6 +286,7 @@ func scanScope(row interface{ Scan(...any) error }) (*Scope, error) {
 // querier is the database or a transaction.
 type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // Scopes lists the scopes by name.
@@ -310,12 +311,18 @@ func listScopes(ctx context.Context, q querier) ([]*Scope, error) {
 
 // Scope returns one scope.
 func (c *ConfStore) Scope(ctx context.Context, id string) (*Scope, error) {
-	return scanScope(c.DB.QueryRowContext(ctx, `SELECT `+scopeCols+` FROM dhcp6_scopes WHERE id = ?`, id))
+	return oneScope(ctx, c.DB, id)
+}
+
+func oneScope(ctx context.Context, q querier, id string) (*Scope, error) {
+	return scanScope(q.QueryRowContext(ctx, `SELECT `+scopeCols+` FROM dhcp6_scopes WHERE id = ?`, id))
 }
 
 func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-// SaveScope creates (empty id) or replaces a scope.
+// SaveScope creates (empty id) or replaces a scope. The checks are made in the
+// transaction that writes: two requests sent together would both pass them
+// otherwise.
 func (c *ConfStore) SaveScope(ctx context.Context, id string, in ScopeInput) (*Scope, error) {
 	if id != "" {
 		if _, err := c.Scope(ctx, id); err != nil {
@@ -326,47 +333,49 @@ func (c *ConfStore) SaveScope(ctx context.Context, id string, in ScopeInput) (*S
 	if err != nil {
 		return nil, err
 	}
-	all, err := c.Scopes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, o := range all {
-		switch {
-		case o.ID == id:
-		case o.Name == sc.Name:
-			return nil, dhcpconf.ErrConflict{Msg: "une étendue IPv6 porte déjà ce nom"}
-		case o.Prefix().Overlaps(sc.Prefix()):
-			return nil, dhcpconf.ErrConflict{Msg: fmt.Sprintf("le réseau %s chevauche l'étendue « %s » (%s)", sc.Network, o.Name, o.Network)}
-		}
-	}
-	now := c.now()
-	if id == "" {
-		id = ids.New()
-		_, err = c.DB.ExecContext(ctx, `INSERT INTO dhcp6_scopes(`+scopeCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, sc.Name, sc.Enabled, sc.Network, sc.RangeStart, sc.RangeEnd, js(sc.Exclusions), sc.Preferred, sc.Valid,
-			js(sc.DNSServers), sc.Domain, sc.RapidCommit, sc.DDNSEnabled, sc.DDNSDomain, now, now)
-	} else {
-		res, err := c.Reservations(ctx, id)
+	saved := id
+	err = c.DB.Tx(ctx, func(tx *sql.Tx) error {
+		all, err := listScopes(ctx, tx)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for _, r := range res {
-			if a, _ := netip.ParseAddr(r.IP); !sc.Prefix().Contains(a) {
-				return nil, dhcpconf.ErrConflict{Msg: fmt.Sprintf("la réservation %s (%s) serait hors du nouveau réseau", r.IP, r.label())}
+		for _, o := range all {
+			switch {
+			case o.ID == id:
+			case o.Name == sc.Name:
+				return dhcpconf.ErrConflict{Msg: "une étendue IPv6 porte déjà ce nom"}
+			case o.Prefix().Overlaps(sc.Prefix()):
+				return dhcpconf.ErrConflict{Msg: fmt.Sprintf("le réseau %s chevauche l'étendue « %s » (%s)", sc.Network, o.Name, o.Network)}
 			}
 		}
-		_, err = c.DB.ExecContext(ctx, `UPDATE dhcp6_scopes SET name = ?, enabled = ?, network = ?, range_start = ?, range_end = ?,
-			exclusions = ?, preferred = ?, valid = ?, dns_servers = ?, domain = ?, rapid_commit = ?, ddns_enabled = ?, ddns_domain = ?,
-			updated_at = ? WHERE id = ?`, sc.Name, sc.Enabled, sc.Network, sc.RangeStart, sc.RangeEnd, js(sc.Exclusions), sc.Preferred,
-			sc.Valid, js(sc.DNSServers), sc.Domain, sc.RapidCommit, sc.DDNSEnabled, sc.DDNSDomain, now, id)
-		if err != nil {
-			return nil, err
+		now := c.now()
+		if saved == "" {
+			saved = ids.New()
+			_, err = tx.ExecContext(ctx, `INSERT INTO dhcp6_scopes(`+scopeCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				saved, sc.Name, sc.Enabled, sc.Network, sc.RangeStart, sc.RangeEnd, js(sc.Exclusions), sc.Preferred, sc.Valid,
+				js(sc.DNSServers), sc.Domain, sc.RapidCommit, sc.DDNSEnabled, sc.DDNSDomain, now, now)
+		} else {
+			res, err := listReservations(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			for _, r := range res {
+				if a, _ := netip.ParseAddr(r.IP); !sc.Prefix().Contains(a) {
+					return dhcpconf.ErrConflict{Msg: fmt.Sprintf("la réservation %s (%s) serait hors du nouveau réseau", r.IP, r.label())}
+				}
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE dhcp6_scopes SET name = ?, enabled = ?, network = ?, range_start = ?, range_end = ?,
+				exclusions = ?, preferred = ?, valid = ?, dns_servers = ?, domain = ?, rapid_commit = ?, ddns_enabled = ?, ddns_domain = ?,
+				updated_at = ? WHERE id = ?`, sc.Name, sc.Enabled, sc.Network, sc.RangeStart, sc.RangeEnd, js(sc.Exclusions), sc.Preferred,
+				sc.Valid, js(sc.DNSServers), sc.Domain, sc.RapidCommit, sc.DDNSEnabled, sc.DDNSDomain, now, id)
+			return err
 		}
-	}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return c.Scope(ctx, id)
+	return c.Scope(ctx, saved)
 }
 
 // DeleteScope removes a scope with its reservations and leases.
@@ -417,7 +426,7 @@ func (c *ConfStore) ReservationAt(ctx context.Context, scopeID, ip string) (*Res
 // ReservationsNamed lists the reservations with this host name in the scopes
 // that register names in domain.
 func (c *ConfStore) ReservationsNamed(ctx context.Context, domain, host string) ([]*Reservation, error) {
-	return queryReservations(ctx, c.DB, ` WHERE lower(r.hostname) = lower(?) AND lower(rtrim(s.ddns_domain, '.')) = lower(rtrim(?, '.'))`,
+	return queryReservations(ctx, c.DB, ` WHERE lower(r.hostname) = lower(?) AND s.ddns_enabled = 1 AND lower(rtrim(s.ddns_domain, '.')) = lower(rtrim(?, '.'))`,
 		host, domain)
 }
 
@@ -457,73 +466,77 @@ func (c *ConfStore) SaveReservation(ctx context.Context, id string, in Reservati
 			return nil, err
 		}
 	}
-	errs := dhcpconf.Validation{}
-	r := Reservation{ScopeID: in.ScopeID, Description: strings.TrimSpace(in.Description)}
-	sc, err := c.Scope(ctx, in.ScopeID)
-	if err != nil {
-		return nil, dhcpconf.Validation{"scopeId": "étendue inconnue"}
-	}
-	a, err := parseV6(in.IP)
-	switch {
-	case err != nil:
-		errs["ip"] = err.Error()
-	case !sc.Prefix().Contains(a) || a == sc.Prefix().Addr():
-		errs["ip"] = "l'adresse doit être dans le réseau " + sc.Network
-	default:
-		r.IP = a.String()
-	}
-	if r.MAC, err = dhcpconf.NormalizeMAC(in.MAC); err != nil {
-		errs["mac"] = err.Error()
-	}
-	var raw []byte
-	if r.DUID, raw, err = dhcpconf.NormalizeHex(in.DUID); err != nil || (len(raw) > 0 && len(raw) < 3) || len(raw) > maxDUID {
-		errs["duid"] = "DUID en hexadécimal (ex : 00:01:00:01:2a:…)"
-	}
-	if r.MAC == "" && r.DUID == "" && len(errs) == 0 {
-		errs["duid"] = "DUID ou adresse MAC obligatoire"
-	}
-	if h := strings.TrimSpace(in.Hostname); h != "" {
-		if r.Hostname = dhcpconf.Hostname(h); r.Hostname == "" {
-			errs["hostname"] = "nom d'hôte invalide"
+	saved := id
+	err := c.DB.Tx(ctx, func(tx *sql.Tx) error { // see SaveScope
+		errs := dhcpconf.Validation{}
+		r := Reservation{ScopeID: in.ScopeID, Description: strings.TrimSpace(in.Description)}
+		sc, err := oneScope(ctx, tx, in.ScopeID)
+		if err != nil {
+			return dhcpconf.Validation{"scopeId": "étendue inconnue"}
 		}
-	}
-	if len([]rune(r.Description)) > 500 {
-		errs["description"] = "500 caractères max"
-	}
-	if len(errs) > 0 {
-		return nil, errs
-	}
-	list, err := c.Reservations(ctx, in.ScopeID)
-	if err != nil {
-		return nil, err
-	}
-	for _, o := range list {
+		a, err := parseV6(in.IP)
 		switch {
-		case o.ID == id:
-		case o.IP == r.IP:
-			return nil, dhcpconf.ErrConflict{Msg: "l'adresse " + r.IP + " est déjà réservée pour " + o.label()}
-		case r.DUID != "" && o.DUID == r.DUID:
-			return nil, dhcpconf.ErrConflict{Msg: "ce DUID a déjà une réservation (" + o.IP + ")"}
-		case r.MAC != "" && o.MAC == r.MAC:
-			return nil, dhcpconf.ErrConflict{Msg: "cette adresse MAC a déjà une réservation (" + o.IP + ")"}
+		case err != nil:
+			errs["ip"] = err.Error()
+		case !sc.Prefix().Contains(a) || a == sc.Prefix().Addr():
+			errs["ip"] = "l'adresse doit être dans le réseau " + sc.Network
+		default:
+			r.IP = a.String()
 		}
-	}
-	now := c.now()
-	if id == "" {
-		if len(list) >= maxReservations {
-			return nil, dhcpconf.ErrConflict{Msg: fmt.Sprintf("%d réservations au plus par étendue", maxReservations)}
+		if r.MAC, err = dhcpconf.NormalizeMAC(in.MAC); err != nil {
+			errs["mac"] = err.Error()
 		}
-		id = ids.New()
-		_, err = c.DB.ExecContext(ctx, `INSERT INTO dhcp6_reservations(id, scope_id, ip, duid, mac, hostname, description, created_at,
-			updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, r.ScopeID, r.IP, r.DUID, r.MAC, r.Hostname, r.Description, now, now)
-	} else {
-		_, err = c.DB.ExecContext(ctx, `UPDATE dhcp6_reservations SET scope_id = ?, ip = ?, duid = ?, mac = ?, hostname = ?,
-			description = ?, updated_at = ? WHERE id = ?`, r.ScopeID, r.IP, r.DUID, r.MAC, r.Hostname, r.Description, now, id)
-	}
+		var raw []byte
+		if r.DUID, raw, err = dhcpconf.NormalizeHex(in.DUID); err != nil || (len(raw) > 0 && len(raw) < 3) || len(raw) > maxDUID {
+			errs["duid"] = "DUID en hexadécimal (ex : 00:01:00:01:2a:…)"
+		}
+		if r.MAC == "" && r.DUID == "" && len(errs) == 0 {
+			errs["duid"] = "DUID ou adresse MAC obligatoire"
+		}
+		if h := strings.TrimSpace(in.Hostname); h != "" {
+			if r.Hostname = dhcpconf.Hostname(h); r.Hostname == "" {
+				errs["hostname"] = "nom d'hôte invalide"
+			}
+		}
+		if len([]rune(r.Description)) > 500 {
+			errs["description"] = "500 caractères max"
+		}
+		if len(errs) > 0 {
+			return errs
+		}
+		list, err := listReservations(ctx, tx, in.ScopeID)
+		if err != nil {
+			return err
+		}
+		for _, o := range list {
+			switch {
+			case o.ID == id:
+			case o.IP == r.IP:
+				return dhcpconf.ErrConflict{Msg: "l'adresse " + r.IP + " est déjà réservée pour " + o.label()}
+			case r.DUID != "" && o.DUID == r.DUID:
+				return dhcpconf.ErrConflict{Msg: "ce DUID a déjà une réservation (" + o.IP + ")"}
+			case r.MAC != "" && o.MAC == r.MAC:
+				return dhcpconf.ErrConflict{Msg: "cette adresse MAC a déjà une réservation (" + o.IP + ")"}
+			}
+		}
+		now := c.now()
+		if saved == "" {
+			if len(list) >= maxReservations {
+				return dhcpconf.ErrConflict{Msg: fmt.Sprintf("%d réservations au plus par étendue", maxReservations)}
+			}
+			saved = ids.New()
+			_, err = tx.ExecContext(ctx, `INSERT INTO dhcp6_reservations(id, scope_id, ip, duid, mac, hostname, description, created_at,
+				updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, saved, r.ScopeID, r.IP, r.DUID, r.MAC, r.Hostname, r.Description, now, now)
+		} else {
+			_, err = tx.ExecContext(ctx, `UPDATE dhcp6_reservations SET scope_id = ?, ip = ?, duid = ?, mac = ?, hostname = ?,
+				description = ?, updated_at = ? WHERE id = ?`, r.ScopeID, r.IP, r.DUID, r.MAC, r.Hostname, r.Description, now, id)
+		}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return c.Reservation(ctx, id)
+	return c.Reservation(ctx, saved)
 }
 
 // DeleteReservation removes a reservation.

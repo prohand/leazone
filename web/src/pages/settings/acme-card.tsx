@@ -31,7 +31,7 @@ const STEPS: { code: NonNullable<AcmeStatus["step"]>; title: string }[] = [
 ]
 
 const WAITS = [
-  { value: 0, label: t("Selon le fournisseur (3 min, CSC : 20 min)") },
+  { value: 0, label: t("Automatique") },
   { value: 60, label: "1 min" },
   { value: 180, label: "3 min" },
   { value: 300, label: "5 min" },
@@ -78,8 +78,8 @@ export function AcmeCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ShieldCheck className="size-5" /> Let's Encrypt
+        <CardTitle icon={ShieldCheck}>
+          Let's Encrypt
         </CardTitle>
         <CardDescription>
           {t("Certificat reconnu par tous les navigateurs, obtenu avec le défi DNS : Leazone pose un enregistrement TXT chez votre fournisseur DNS. Le serveur n'a pas besoin d'être joignable depuis Internet. Renouvellement automatique 30 jours avant l'échéance.")}
@@ -334,7 +334,8 @@ function AcmeForm({ view }: { view: AcmeView }) {
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                {t("Leazone vérifie lui-même que l'enregistrement est publié (port 53 sortant) : c'est un maximum.")}
+                {t("Leazone vérifie lui-même que l'enregistrement est publié (port 53 sortant) : c'est un maximum.")}{" "}
+                {t("Automatique : 3 min, ou 20 min avec CSC.")}
               </p>
             </div>
           </div>

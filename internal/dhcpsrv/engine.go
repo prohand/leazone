@@ -67,6 +67,14 @@ func (s *scopeRT) reservedName(ip uint32) string {
 	return ""
 }
 
+// nameFor returns the name that a reservation gives to the holder of a lease.
+func (s *scopeRT) nameFor(l *Lease) string {
+	if r := s.reserved[dhcpconf.U32(l.IP)]; r != nil && reservationMatches(r, l.MAC, l.ClientID) {
+		return r.Hostname
+	}
+	return ""
+}
+
 // Engine holds the configuration snapshot and the leases.
 type Engine struct {
 	log    *slog.Logger
@@ -102,11 +110,12 @@ type Engine struct {
 	logs    *LogLimit
 	ignored sync.Map // MAC -> last "ignored" event time (rate limit)
 
-	outbox map[outKey]Lease // last change of each address
-	hooks  HookQueue        // DNS registrations nobody waits for
-	checks checks           // addresses said to be free, checked before they are
-	moves  checks           // addresses left by a device, checked before its name follows it
-	olds   checks           // older leases of a client that takes another address of its network
+	outbox  map[outKey]Lease // last change of each address
+	sending map[outKey]Lease // taken from outbox, maybe not received yet (see SendOutbox)
+	hooks   HookQueue        // DNS registrations nobody waits for
+	checks  checks           // addresses said to be free, checked before they are
+	moves   checks           // addresses left by a device, checked before its name follows it
+	olds    checks           // older leases of a client that takes another address of its network
 
 	mu      sync.Mutex
 	hlc     int64 // highest lease clock seen (local or from the peer)
@@ -233,7 +242,7 @@ func (e *Engine) SetConfig(scopes []*dhcpconf.Scope, res []*dhcpconf.Reservation
 		for ip, l := range e.leases[id] {
 			switch {
 			case l.State != StateBound:
-			case dns || old.reservedName(ip) != s.reservedName(ip):
+			case dns || old.reservedName(ip) != s.reservedName(ip) || old.nameFor(l) != s.nameFor(l):
 				changed = append(changed, l)
 			case l.DNSName == "" && freed[l.Hostname]:
 				refused = append(refused, l)
@@ -257,14 +266,16 @@ func freedNames(old, new map[string]*scopeRT) map[string]bool {
 	freed := map[string]bool{}
 	for _, s := range old {
 		for _, r := range s.reserved {
-			if r.Hostname != "" {
+			if r.Hostname != "" && s.DDNSEnabled {
 				freed[r.Hostname] = true
 			}
 		}
 	}
 	for _, s := range new {
 		for _, r := range s.reserved {
-			delete(freed, r.Hostname)
+			if s.DDNSEnabled { // else it does not keep the name for its device
+				delete(freed, r.Hostname)
+			}
 		}
 	}
 	return freed
@@ -362,11 +373,23 @@ func (e *Engine) queueBound(l Lease) {
 		}
 		name := e.Hooks.Bound(ctx, sc, cur)
 		if _, _, bound = e.boundNow(cur); !bound {
-			e.Hooks.Ended(ctx, sc, cur) // ended meanwhile
+			e.endedMeanwhile(ctx, sc, cur)
 			return
 		}
 		e.setDNSName(ctx, cur, name)
 	})
+}
+
+// endedMeanwhile removes the DNS records just written for a lease that ended
+// while they were. The client may have moved to another address of the scope
+// then, and its records were replaced by these: they are written again.
+func (e *Engine) endedMeanwhile(ctx context.Context, sc *dhcpconf.Scope, l Lease) {
+	e.Hooks.Ended(ctx, sc, l)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, o := range e.otherLeases(&l) {
+		e.queueBound(*o)
+	}
 }
 
 // nameWaits reports whether the DNS name of the client stays with another
@@ -539,10 +562,31 @@ func (e *Engine) store(_ context.Context, l *Lease) {
 // database (or ctx ends). Call it without e.mu.
 func (e *Engine) persisted(ctx context.Context) { e.w.Wait(ctx) }
 
+// SendOutbox gives the changes not yet sent to send, which returns those that
+// did not arrive: they stay for the next time. It reports whether all did.
+// Meanwhile the other node may not know them (see peerMayRenew). One call at a
+// time.
+func (e *Engine) SendOutbox(send func([]Lease) (left []Lease)) bool {
+	e.mu.Lock()
+	e.sending = e.outbox // TakeOutbox makes a new one
+	list := e.takeOutbox()
+	e.mu.Unlock()
+	left := send(list)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.requeue(left)
+	e.sending = nil
+	return len(left) == 0
+}
+
 // TakeOutbox returns and clears the lease changes not yet sent to the peer.
 func (e *Engine) TakeOutbox() []Lease {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.takeOutbox()
+}
+
+func (e *Engine) takeOutbox() []Lease {
 	if len(e.outbox) == 0 {
 		return nil
 	}
@@ -558,6 +602,10 @@ func (e *Engine) TakeOutbox() []Lease {
 func (e *Engine) Requeue(list []Lease) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.requeue(list)
+}
+
+func (e *Engine) requeue(list []Lease) {
 	for _, l := range list {
 		k := outKey{l.ScopeID, l.IP}
 		if cur, ok := e.outbox[k]; !ok || cur.HLC < l.HLC {
@@ -607,8 +655,10 @@ func staysOver(a, b *Lease, now time.Time) bool {
 	case StateReleased:
 		// A node before 1.9.5 releases its offer when the client takes the
 		// other one, even for the same address. The release of a lease has the
-		// beginning of that lease, which this node knows.
-		return b.Owner != a.Owner && b.Starts.UnixMilli() != a.Starts.UnixMilli() && b.Ends.Sub(b.Starts) <= offerHold
+		// beginning of that lease, which this node knows, or began later: a
+		// renewal that this node did not learn.
+		return b.Owner != a.Owner && b.Starts.UnixMilli() != a.Starts.UnixMilli() && b.Ends.Sub(b.Starts) <= offerHold &&
+			b.Starts.Before(a.Starts.Add(SameAnswer))
 	case StateBound, StateExpired:
 		// The node that could not confirm the lease kept its old end (see
 		// shorten). One that began later is a renewal: it may be shorter.
@@ -646,6 +696,7 @@ func (e *Engine) MergeRemote(ctx context.Context, list []Lease) {
 				continue
 			}
 			e.hlc = max(e.hlc, r.HLC)
+			e.givenByPeer(&r)
 			u := dhcpconf.U32(r.IP)
 			cur := e.leaseAt(r.ScopeID, u)
 			if cur != nil && !wins(&r, cur, now) {
@@ -759,8 +810,8 @@ func (e *Engine) peerMayRenew(l *Lease, now time.Time) bool {
 	if e.Sync == nil || !now.Before(l.until) {
 		return false
 	}
-	o, waiting := e.outbox[outKey{l.ScopeID, l.IP}]
-	return waiting && o.HLC == l.HLC && !OwnsAll(e.Owns)
+	k := outKey{l.ScopeID, l.IP}
+	return (e.outbox[k].HLC == l.HLC || e.sending[k].HLC == l.HLC) && !OwnsAll(e.Owns)
 }
 
 // allocatable reports whether the configuration lets the client have ip:
@@ -1038,6 +1089,9 @@ func (e *Engine) Sweep(ctx context.Context) {
 	})
 	if e.Hooks != nil {
 		for _, d := range done {
+			if _, _, bound := e.boundNow(d.l); bound {
+				continue // its device came back meanwhile: the records are its own
+			}
 			e.Hooks.Ended(ctx, d.sc, d.l)
 		}
 	}

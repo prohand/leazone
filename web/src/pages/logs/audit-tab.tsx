@@ -19,6 +19,7 @@ import { useDebounced } from "@/hooks/use-debounced"
 import { useCurrentUser } from "@/hooks/use-session"
 import { formatDateTime } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
+import { dayToIso, LAST_DAY } from "@/lib/logs"
 import { can } from "@/lib/permissions"
 import { serverName, serverText } from "@/lib/server-text"
 
@@ -127,6 +128,8 @@ export const actionLabel: Record<string, string> = {
   "dnssec.enable": "DNSSEC activé",
   "dnssec.disable": "DNSSEC désactivé",
   "dnssec.rollover": "Clés DNSSEC renouvelées",
+  "dnssec.algorithm": "Changement d'algorithme DNSSEC lancé",
+  "dnssec.algorithm-cancelled": "Changement d'algorithme DNSSEC annulé",
   "dnssec.export": "Clés DNSSEC exportées",
   "dnssec.ds-published": "DS déclaré publié",
   "dhcp.scope.create": "Étendue créée",
@@ -216,14 +219,11 @@ export function AuditTab() {
   const isAdmin = can(user?.role, "admin")
 
   // Whole days, local time.
-  const start = from ? new Date(`${from}T00:00:00`) : null
-  const end = to ? new Date(`${to}T00:00:00`) : null
-  end?.setDate(end.getDate() + 1)
   const filters = {
     result: result === "all" ? "" : result,
     node: node === "all" ? "" : node,
-    from: start?.toISOString() ?? "",
-    to: end?.toISOString() ?? "",
+    from: dayToIso(from) ?? "",
+    to: dayToIso(to, 1) ?? "",
   }
 
   const audit = useInfiniteQuery({
@@ -256,7 +256,7 @@ export function AuditTab() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1 sm:max-w-xs">
+        <div className="relative min-w-32 flex-1 sm:max-w-xs sm:min-w-56">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={q}
@@ -307,9 +307,9 @@ export function AuditTab() {
           )}
           <div className="col-span-2 grid grid-cols-[auto_1fr] items-center gap-2 text-sm text-muted-foreground sm:flex">
             <label htmlFor="audit-from">{t("Du")}</label>
-            <Input id="audit-from" type="date" className="sm:w-auto" max={to || undefined} value={from} onChange={(e) => setFrom(e.target.value)} />
+            <Input id="audit-from" type="date" className="sm:w-auto" max={to || LAST_DAY} value={from} onChange={(e) => setFrom(e.target.value)} />
             <label htmlFor="audit-to">{t("au")}</label>
-            <Input id="audit-to" type="date" className="sm:w-auto" min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />
+            <Input id="audit-to" type="date" className="sm:w-auto" min={from || undefined} max={LAST_DAY} value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
         </Filters>
       </div>

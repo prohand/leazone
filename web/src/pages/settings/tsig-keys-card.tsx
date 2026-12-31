@@ -61,7 +61,7 @@ export function TsigKeysCard() {
     <Card data-testid="tsig-card">
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1.5">
-          <CardTitle>{t("Clés TSIG")}</CardTitle>
+          <CardTitle icon={KeyRound}>{t("Clés TSIG")}</CardTitle>
           <CardDescription>
             {t(
               "Pour modifier des enregistrements depuis un autre outil (cert-manager, external-dns, acme.sh, nsupdate) par mise à jour DNS dynamique. Une mise à jour sans clé valide est toujours refusée. Seuls les enregistrements ajoutés à la main peuvent changer, jamais ceux du DHCP.",

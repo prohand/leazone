@@ -60,7 +60,7 @@ export function PasskeysTab() {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>{t("Ajouter une passkey")}</CardTitle>
+          <CardTitle icon={Fingerprint}>{t("Ajouter une passkey")}</CardTitle>
           <CardDescription>
             {t("Une passkey remplace le mot de passe : empreinte, visage, code de l'appareil ou clé de sécurité.")}
           </CardDescription>
@@ -72,7 +72,7 @@ export function PasskeysTab() {
 
       <Card>
         <CardHeader>
-          <CardTitle>{t("Mes passkeys")}</CardTitle>
+          <CardTitle icon={KeyRound}>{t("Mes passkeys")}</CardTitle>
         </CardHeader>
         <CardContent>
           {list.isPending ? (

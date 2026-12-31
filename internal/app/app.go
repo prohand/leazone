@@ -771,6 +771,7 @@ func (n *Node) autoBackups(ctx context.Context) {
 	for {
 		if pw := n.sys.BackupPassword(ctx); pw == "" {
 			// Off (Paramètres > Sauvegarde): checked again every hour.
+			n.notify.BackupOff()
 		} else if path, err := n.backup.Auto(ctx, n.cfg.DataDir, pw); err != nil {
 			n.log.Warn("automatic backup failed", "err", err)
 			if ctx.Err() == nil { // not the shutdown

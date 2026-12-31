@@ -1,6 +1,8 @@
 import type * as React from "react"
 import { Link } from "react-router"
+import { type LucideIcon } from "lucide-react"
 import type { TopCount } from "@/api/types"
+
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { fmtInt } from "@/lib/logs"
@@ -79,8 +81,10 @@ export function Kpi({
   tone,
   loading,
   delta,
+  icon: Icon,
 }: {
   title: string
+  icon?: LucideIcon
   value: string
   hint?: React.ReactNode
   tone?: "warning" | "alert"
@@ -88,22 +92,23 @@ export function Kpi({
   delta?: Delta | null
 }) {
   return (
-    <Card className="gap-1 py-4" data-testid={`stat-${title}`}>
-      <CardContent className="px-4">
-        <p className="text-sm text-muted-foreground">{title}</p>
-        {loading ? (
-          <Skeleton className="my-1 h-8 w-20" />
-        ) : (
-          <p className="mt-1 flex flex-wrap items-baseline gap-x-2">
-            <span className={cn("text-2xl font-semibold tracking-tight tabular-nums", tone === "warning" && "text-warning", tone === "alert" && "text-destructive")}>
-              {value}
-            </span>
-            {delta && <DeltaBadge d={delta} />}
-          </p>
-        )}
-        <p className="mt-0.5 min-h-4 text-xs text-muted-foreground">{loading ? "" : hint}</p>
-      </CardContent>
-    </Card>
+    <div className="min-w-0 p-4 sm:px-5" data-testid={`stat-${title}`}>
+      <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+        {Icon && <Icon className="size-4 shrink-0 text-brand" aria-hidden />}
+        {title}
+      </p>
+      {loading ? (
+        <Skeleton className="my-1 h-8 w-20" />
+      ) : (
+        <p className="mt-1 flex flex-wrap items-baseline gap-x-2">
+          <span className={cn("text-2xl font-bold tracking-tight tabular-nums", tone === "warning" && "text-warning", tone === "alert" && "text-destructive")}>
+            {value}
+          </span>
+          {delta && <DeltaBadge d={delta} />}
+        </p>
+      )}
+      <p className="mt-0.5 min-h-4 text-xs text-muted-foreground">{loading ? "" : hint}</p>
+    </div>
   )
 }
 
@@ -118,7 +123,12 @@ export function TopList({
   barClass = "bg-series-1",
   empty = t("Rien sur cette période."),
   testId,
+  icon,
+  iconOf,
 }: {
+  /** Icon before the name (logo of the site, kind of device). */
+  iconOf?: (t: TopCount) => React.ReactNode
+  icon?: LucideIcon
   title: string
   description?: string
   items?: TopCount[]
@@ -135,7 +145,9 @@ export function TopList({
   return (
     <Card className="min-w-0 gap-3" data-testid={testId}>
       <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
+        <CardTitle icon={icon} className="text-base">
+          {title}
+        </CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
       <CardContent>
@@ -154,6 +166,7 @@ export function TopList({
                     <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-baseline gap-2">
+                        {iconOf?.(t)}
                         <span className={cn("truncate font-mono text-xs", s && "max-w-[70%] shrink-0")} title={t.name}>
                           {t.name}
                         </span>

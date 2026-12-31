@@ -233,7 +233,7 @@ function gatewayInRange(f: Form): boolean {
 }
 
 /** Client-side mirror of dhcpconf.validate (scopes.go): same rules, so the server rarely answers 422. */
-function validate(f: Form): Record<string, string> {
+export function validate(f: Form, otherVlan = false): Record<string, string> {
   const e: Record<string, string> = {}
   const parsed = parseNet4(f.network)
   const prefixOk = !!parsed && parsed.prefix >= SCOPE_MIN_PREFIX && parsed.prefix <= SCOPE_MAX_PREFIX
@@ -242,7 +242,8 @@ function validate(f: Form): Record<string, string> {
   const name = f.name.trim()
   if (!name) e.name = t("Obligatoire.")
   else if (name.length > 64) e.name = t("64 caractères au plus.")
-  if (f.vlanId.trim()) {
+  // "Another number" left empty: it would be saved without any VLAN.
+  if (f.vlanId.trim() || otherVlan) {
     const v = Number(f.vlanId)
     if (!/^\d+$/.test(f.vlanId.trim()) || v < 1 || v > 4094) e.vlanId = t("Numéro entre 1 et 4094.")
   }
@@ -512,7 +513,7 @@ export function ScopeDialog({
     e.preventDefault()
     const f = clean(form)
     setForm(f)
-    const errors = validate(f)
+    const errors = validate(f, vlanChoice === "other")
     setLocal(errors)
     save.reset()
     if (Object.keys(errors).length > 0) {

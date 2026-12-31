@@ -56,6 +56,23 @@ type Info struct {
 	NotBefore   time.Time `json:"notBefore"`
 	NotAfter    time.Time `json:"notAfter"`
 	Fingerprint string    `json:"fingerprintSha256"`
+	Key         string    `json:"key"` // type of its key, e.g. "ECDSA P-384"
+}
+
+// newKey makes the key of a certificate or of an ACME account. NIST deprecated
+// the curves under 384 bits at the end of 2026; every client knows this one.
+func newKey() (*ecdsa.PrivateKey, error) { return ecdsa.GenerateKey(elliptic.P384(), rand.Reader) }
+
+func keyType(pub crypto.PublicKey) string {
+	switch k := pub.(type) {
+	case *rsa.PublicKey:
+		return fmt.Sprintf("RSA %d", k.N.BitLen())
+	case *ecdsa.PublicKey:
+		return "ECDSA " + k.Curve.Params().Name
+	case ed25519.PublicKey:
+		return "Ed25519"
+	}
+	return ""
 }
 
 // Manager serves and replaces the certificate at runtime.
@@ -215,7 +232,7 @@ func (m *Manager) renewTick(ctx context.Context, beginWrite func() (func(), erro
 }
 
 func (m *Manager) generateSelfSigned(ctx context.Context, names []string) error {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := newKey()
 	if err != nil {
 		return err
 	}
@@ -376,7 +393,8 @@ func (m *Manager) activate(certPEM, keyPEM, source string, allowExpired bool) er
 	pair.Leaf = leaf
 	sum := sha256.Sum256(leaf.Raw)
 	info := Info{Source: source, Subject: leaf.Subject.String(), DNSNames: append([]string{}, leaf.DNSNames...),
-		NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, Fingerprint: colonHex(sum[:])}
+		NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, Fingerprint: colonHex(sum[:]),
+		Key: keyType(leaf.PublicKey)}
 	for _, ip := range leaf.IPAddresses {
 		info.DNSNames = append(info.DNSNames, ip.String())
 	}

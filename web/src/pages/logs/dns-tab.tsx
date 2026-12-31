@@ -5,6 +5,7 @@ import { Ban, CircleCheck, Filter, MonitorSmartphone, MoreHorizontal, Radio, Tex
 import { api, type ApiResponse } from "@/api/client"
 import { logSettingsQuery, qk } from "@/api/queries"
 import type { DnsLogEntry } from "@/api/types"
+import { SiteLogo } from "@/components/site-logo"
 import { Filters } from "@/components/filters"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { TableError } from "@/components/data-table"
@@ -105,7 +106,7 @@ export function DnsTab() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("Nom (ex. : google)")} label={t("Filtrer par nom")} className="min-w-0 flex-1 sm:w-56 sm:flex-none" mono />
+        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("Nom (ex. : google)")} label={t("Filtrer par nom")} className="min-w-32 flex-1 sm:w-56 sm:flex-none" mono />
         <Filters active={[filters.client, filters.type, filters.rcode, filters.source, filters.cname, period !== "1h"].filter(Boolean).length}>
           <UrlTextFilter
             name="client"
@@ -287,6 +288,7 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
         )}
       </TableCell>
       <TableCell label={t("Nom")} className="max-w-72 truncate font-mono text-xs" title={e.name}>
+        <SiteLogo domain={e.name} className="mr-2 inline-flex align-middle max-sm:mr-0" />
         {e.name}
       </TableCell>
       <TableCell label={t("Type")} className="text-xs">{e.type}</TableCell>

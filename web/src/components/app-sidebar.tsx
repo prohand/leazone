@@ -58,7 +58,7 @@ export function AppSidebar() {
                 <div className="flex aspect-square size-8 items-center justify-center">
                   <LogoMark className="size-7" />
                 </div>
-                <span className="text-base font-semibold tracking-tight">Leazone</span>
+                <span className="text-lg font-bold tracking-tight">Leazone</span>
               </NavLink>
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -99,7 +99,7 @@ function UpdateNotice({ onNavigate }: { onNavigate: () => void }) {
   return (
     <SidebarMenu>
       <SidebarMenuItem>
-        <SidebarMenuButton asChild tooltip={label} className="text-brand hover:text-brand" data-testid="update-notice">
+        <SidebarMenuButton asChild tooltip={label} className="font-medium text-sidebar-accent-foreground" data-testid="update-notice">
           <NavLink to="/settings?tab=general" onClick={onNavigate}>
             <ArrowUpCircle />
             <span>{label}</span>
@@ -123,12 +123,12 @@ function AccountMenu({ username, role, onNavigate }: { username: string; role?: 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background text-xs font-medium">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-accent text-xs font-semibold text-sidebar-accent-foreground">
                 {initials}
               </div>
               <div className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{username}</span>
-                <span className="truncate text-xs text-muted-foreground">{role ? roleLabel[role] : ""}</span>
+                <span className="truncate text-xs text-sidebar-foreground/70">{role ? roleLabel[role] : ""}</span>
               </div>
               <ChevronsUpDown className="ml-auto size-4" />
             </SidebarMenuButton>

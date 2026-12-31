@@ -110,6 +110,31 @@ func unquoteCSV(s string) string {
 	return string(out[n:])
 }
 
+// trimBeforeQuotes removes the spaces before a quoted cell of a file separated
+// by tabs: the reader accepts a quote only at the start of a cell.
+func trimBeforeQuotes(text string) string {
+	var b strings.Builder
+	quoted, start := false, true
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if start && !quoted && c == ' ' {
+			if rest := strings.TrimLeft(text[i:], " "); strings.HasPrefix(rest, `"`) {
+				i = len(text) - len(rest)
+				c = '"'
+			}
+		}
+		if c == '"' && quoted && strings.HasPrefix(text[i+1:], `"`) {
+			b.WriteByte(c) // a quote written twice: inside the cell
+			i++
+		} else if c == '"' && (quoted || start) {
+			quoted = !quoted
+		}
+		start = !quoted && (c == '\t' || c == '\n')
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
 // parseCSV reads a reservation file: a header line, then one reservation
 // per line. The separator (";", "," or tab) is taken from the header.
 func parseCSV(text string) ([]csvRow, error) {
@@ -121,8 +146,12 @@ func parseCSV(text string) ([]csvRow, error) {
 			sep = c
 		}
 	}
+	// Trimming would also eat a tab that separates an empty cell: the next cells would move into its column.
+	if sep == '\t' {
+		text = trimBeforeQuotes(text)
+	}
 	r := csv.NewReader(strings.NewReader(text))
-	r.Comma, r.FieldsPerRecord, r.TrimLeadingSpace = sep, -1, true
+	r.Comma, r.FieldsPerRecord, r.TrimLeadingSpace = sep, -1, sep != '\t'
 	head, err := r.Read()
 	if errors.Is(err, io.EOF) {
 		return nil, errors.New("fichier vide")
@@ -259,8 +288,14 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 		}
 	}
 	findScope := func(name, network string) *Scope {
+		// The exact name first: another scope may have the same one in capitals.
 		for _, sc := range scopes {
-			if name != "" && (sc.ID == name || strings.EqualFold(sc.Name, name)) {
+			if name != "" && (sc.ID == name || sc.Name == name) {
+				return sc
+			}
+		}
+		for _, sc := range scopes {
+			if name != "" && strings.EqualFold(sc.Name, name) {
 				return sc
 			}
 		}

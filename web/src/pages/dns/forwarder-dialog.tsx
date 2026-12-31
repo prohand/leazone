@@ -103,7 +103,10 @@ export function toInput(f: Form, base?: Forwarder): ForwarderInput {
 export function validate(f: Form): Record<string, string> {
   const e: Record<string, string> = {}
   const address = f.address.trim()
-  if (f.domain.trim() && !/^[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?(\.[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?)*\.?$/.test(f.domain.trim()))
+  const domain = f.domain.trim()
+  // As the server: "/" only in reverse zones (part of a /24, RFC 2317).
+  const plain = /\.(in-addr|ip6)\.arpa\.?$/i.test(domain) ? domain.replace(/([a-z0-9_])\/(?=[a-z0-9_])/gi, "$1-") : domain
+  if (domain && !/^[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?(\.[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?)*\.?$/.test(plain))
     e.domain = t("Nom de domaine non valide (ex. : corp.local).")
   if (f.protocol === "doh") {
     const url = f.dohUrl.trim()

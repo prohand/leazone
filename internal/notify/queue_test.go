@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -264,5 +265,52 @@ func TestDiskAlert(t *testing.T) {
 	s.Wait()
 	if got := events(h); !same(got, []string{"system.disk:data", "system.disk:data:resolved"}) {
 		t.Fatalf("events: %v", got)
+	}
+}
+
+// While a slow channel sends a message, a problem ends then comes back: its
+// messages arrive in the order of the facts, the last one tells the truth.
+func TestSameProblemInOrder(t *testing.T) {
+	ctx := context.Background()
+	s, _, _, _ := monitored(t)
+	var mu sync.Mutex
+	var got []string
+	first, release := make(chan struct{}, 10), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b webhookBody
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		got = append(got, fmt.Sprint(b.Key, " ", b.Resolved))
+		mu.Unlock()
+		first <- struct{}{}
+		<-release
+	}))
+	defer srv.Close()
+	if _, err := s.Save(ctx, Input{Channels: []ChannelInput{webhookInput(srv.URL, "", "")}}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	c, err := s.load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.dispatch(c, Message{Event: EvDisk, Key: "other", Severity: SevWarning})
+	s.mu.Unlock()
+	<-first
+	s.mu.Lock()
+	for _, resolved := range []bool{false, true, false} {
+		m := Message{Event: EvPeer, Key: "p", Severity: SevCritical, Resolved: resolved}
+		if resolved {
+			m.Severity = SevResolved
+		}
+		s.dispatch(c, m)
+	}
+	s.mu.Unlock()
+	close(release)
+	s.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"other false", "p false", "p true", "p false"}; !slices.Equal(got, want) {
+		t.Fatalf("sent %v, want %v", got, want)
 	}
 }
