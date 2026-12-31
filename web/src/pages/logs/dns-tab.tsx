@@ -5,6 +5,7 @@ import { Ban, CircleCheck, Filter, MonitorSmartphone, MoreHorizontal, Radio, Tex
 import { api, type ApiResponse } from "@/api/client"
 import { logSettingsQuery, qk } from "@/api/queries"
 import type { DnsLogEntry } from "@/api/types"
+import { SiteLogo } from "@/components/site-logo"
 import { Filters } from "@/components/filters"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { TableError } from "@/components/data-table"
@@ -287,6 +288,7 @@ function DnsRow({ e, onFilter }: { e: DnsLogEntry; onFilter: (p: Record<string, 
         )}
       </TableCell>
       <TableCell label={t("Nom")} className="max-w-72 truncate font-mono text-xs" title={e.name}>
+        <SiteLogo domain={e.name} className="mr-2 inline-flex align-middle max-sm:mr-0" />
         {e.name}
       </TableCell>
       <TableCell label={t("Type")} className="text-xs">{e.type}</TableCell>

@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { api } from "@/api/client"
 import { blockServicesQuery, qk } from "@/api/queries"
 import type { BlockService, SafeSearch, ServiceRule, ServiceRuleInput, ServiceSet, ServiceTargetKind } from "@/api/types"
+import { ServiceLogo } from "@/components/site-logo"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Field, FormError, LoadError } from "@/components/form-field"
 import { ReadOnlyNote, WriteGuard } from "@/components/read-only"
@@ -94,7 +95,7 @@ function ServicePicker({
                     title={s.note ? t(s.note) : undefined}
                     onClick={() => onToggle(s.id)}
                   >
-                    {serverName(s.name)}
+                    <ServiceLogo id={s.id} name={s.name} plain={on} /> {serverName(s.name)}
                   </Button>
                 )
               })}

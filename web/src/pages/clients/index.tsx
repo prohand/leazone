@@ -21,6 +21,7 @@ import { toast } from "sonner"
 import { api, ApiError } from "@/api/client"
 import { inventoryDeviceQuery, leases6Query, leasesQuery, logSettingsQuery, qk, reservationsQuery } from "@/api/queries"
 import type { DhcpLogEntry, DnsLogEntry, Lease } from "@/api/types"
+import { SiteLogo } from "@/components/site-logo"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { CopyButton } from "@/components/copy-button"
 import { LeaseStateBadge } from "@/components/dhcp"
@@ -450,7 +451,8 @@ function BarList({ items, loading, empty, tone }: { items: [string, number][]; l
             className={cn("absolute inset-y-0 left-0 rounded-md", tone === "warning" ? "bg-warning/15" : "bg-brand/10")}
             style={{ width: `${(c / max) * 100}%` }}
           />
-          <span className="relative truncate font-mono text-xs" title={n}>
+          <SiteLogo domain={n} className="relative" />
+          <span className="relative flex-1 truncate font-mono text-xs" title={n}>
             {n}
           </span>
           <span className="relative tabular-nums text-muted-foreground">{fmtInt.format(c)}</span>

@@ -17,6 +17,7 @@ import {
 } from "lucide-react"
 import { blockingStatusQuery, blockRulesQuery } from "@/api/queries"
 import type { BlockingStatus } from "@/api/types"
+import { SiteLogo } from "@/components/site-logo"
 import { LoadError } from "@/components/form-field"
 import { WriteGuard } from "@/components/read-only"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -190,6 +191,7 @@ export function TopBlockedCard() {
                   return (
                     <TableRow key={x.domain}>
                       <TableCell className="max-w-[11rem] truncate font-mono text-xs sm:max-w-[16rem]" title={x.domain}>
+                        <SiteLogo domain={x.domain} className="mr-2 inline-flex align-middle" />
                         {x.domain}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{fmtInt.format(x.count ?? 0)}</TableCell>

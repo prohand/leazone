@@ -803,6 +803,9 @@ Les chiffres sur 24 h survivent à un redémarrage.
 - *Personnaliser* : cacher ou déplacer chaque bloc (gardé dans le navigateur).
 - L'icône d'un appareil (téléphone, TV, imprimante…) est **devinée d'après son nom** : c'est une aide visuelle, pas une
   information vérifiée.
+- Les logos des sites sont **dans Leazone** ([Simple Icons](https://simpleicons.org), CC0) : rien n'est demandé à Internet.
+  Un site sans logo a sa première lettre (Microsoft et Amazon, par exemple, ne sont pas dans ce jeu). Un logo dit
+  seulement que le nom est dans le domaine de la marque. Les marques restent la propriété de leurs titulaires.
 
 La ligne du haut dit si tout fonctionne : DNS, redirecteurs, DHCP, cluster et certificat, avec un lien vers la page à ouvrir.
 

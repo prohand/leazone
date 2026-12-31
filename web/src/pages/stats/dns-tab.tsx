@@ -19,6 +19,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { countLabel } from "@/lib/dhcp"
 import { fmtInt, formatRate } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import { DeviceIcon } from "@/components/device-icon"
+import { SiteLogo } from "@/components/site-logo"
 import { ForwarderHealth } from "@/components/forwarder-health"
 import { Kpi, ShareBars, TopList, deltaPct, deltaPts, fmtCompact, ms, ratio, share, when } from "./common"
 import { t } from "@/lib/i18n"
@@ -220,6 +222,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           testId="stats-top-domains"
           icon={Globe}
           title={t("Top domaines")}
+          iconOf={(x) => <SiteLogo domain={x.name} className="self-center" />}
           items={d?.topDomains}
           total={q}
           linkOf={(t) => `/logs?tab=dns&period=${logsPeriod}&q=${encodeURIComponent(t.name ?? "")}`}
@@ -232,6 +235,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
           items={d?.topClients}
           total={q}
           barClass="bg-series-4"
+          iconOf={(t) => <DeviceIcon names={[s?.clientNames?.[t.name ?? ""]]} className="size-3.5 self-center" />}
           sub={(t) => s?.clientNames?.[t.name ?? ""]}
           linkOf={(t) => `/logs?tab=dns&period=${logsPeriod}&client=${encodeURIComponent(t.name ?? "")}`}
         />
@@ -240,6 +244,7 @@ export function DnsStats({ s, loading }: { s?: Stats; loading: boolean }) {
             testId="stats-top-blocked"
             icon={ShieldBan}
             title={t("Top bloqués")}
+            iconOf={(x) => <SiteLogo domain={x.name} className="self-center" />}
             items={d?.topBlocked}
             total={d?.blocked ?? 0}
             barClass="bg-series-2"

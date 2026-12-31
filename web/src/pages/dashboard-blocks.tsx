@@ -3,7 +3,6 @@ import { Link } from "react-router"
 import { useQuery } from "@tanstack/react-query"
 import {
   ArrowRight,
-  Ban,
   CirclePause,
   Forward,
   Gauge,
@@ -27,6 +26,7 @@ import {
 } from "lucide-react"
 import { recentBlockedQuery, recentLeasesQuery, statsQuery } from "@/api/queries"
 import type { ClusterRole, Dashboard, DashboardBlocking, DashboardForwarder, DashboardHa, DashboardScope, TopCount } from "@/api/types"
+import { SiteLogo } from "@/components/site-logo"
 import { ClusterRoleBadge } from "@/components/cluster"
 import { DeviceIcon } from "@/components/device-icon"
 import { LeaseStateBadge, UsageBar, usageToneClass } from "@/components/dhcp"
@@ -190,6 +190,7 @@ export function Tops({ d, blocking }: { d?: Dashboard; blocking: boolean }) {
         icon={Globe}
         title={t("Top domaines (24 h)")}
         items={d?.dns?.topDomains}
+        iconOf={(x) => <SiteLogo domain={x.name} className="self-center" />}
         mono
         linkOf={(t) => `/logs?tab=dns&period=24h&q=${encodeURIComponent(t.name ?? "")}`}
         linkLabel={(x) => t("Voir les requêtes pour {n}", { n: x.name ?? "" })}
@@ -213,6 +214,7 @@ export function Tops({ d, blocking }: { d?: Dashboard; blocking: boolean }) {
           icon={ShieldBan}
           title={t("Top bloqués (24 h)")}
           items={d?.dns?.topBlocked}
+          iconOf={(x) => <SiteLogo domain={x.name} className="self-center" />}
           mono
           barClass="bg-series-2"
           linkOf={(t) => `/logs?tab=dns&period=24h&source=blocked&q=${encodeURIComponent(t.name ?? "")}`}
@@ -241,7 +243,7 @@ function TopCard({
   title: string
   icon: LucideIcon
   items?: TopCount[]
-  /** Icon before the name (kind of device). */
+  /** Icon before the name (kind of device, logo of the site). */
   iconOf?: (t: TopCount) => React.ReactNode
   /** Text after the name (e.g. the DHCP host name of a client). */
   sub?: (t: TopCount) => string | undefined
@@ -616,7 +618,7 @@ export function BlockingCard({ b }: { b: DashboardBlocking }) {
               {list.map((e) => (
                 <li key={e.id}>
                   <Link to={`/logs?tab=dns&period=24h&source=blocked&q=${encodeURIComponent(e.name ?? "")}`} className={cn("flex items-center gap-2.5 rounded-md px-2 py-1.5 text-xs", rowLink)}>
-                    <Ban className="size-3.5 shrink-0 text-series-2" aria-hidden />
+                    <SiteLogo domain={e.name} />
                     <span className="shrink-0 text-muted-foreground tabular-nums">{e.time ? hhmm.format(new Date(e.time)) : ""}</span>
                     <span className="min-w-0 flex-1 truncate font-mono" title={e.name}>
                       {e.name}

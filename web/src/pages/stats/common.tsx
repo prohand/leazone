@@ -2,6 +2,7 @@ import type * as React from "react"
 import { Link } from "react-router"
 import { type LucideIcon } from "lucide-react"
 import type { TopCount } from "@/api/types"
+
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { fmtInt } from "@/lib/logs"
@@ -123,7 +124,10 @@ export function TopList({
   empty = t("Rien sur cette période."),
   testId,
   icon,
+  iconOf,
 }: {
+  /** Icon before the name (logo of the site, kind of device). */
+  iconOf?: (t: TopCount) => React.ReactNode
   icon?: LucideIcon
   title: string
   description?: string
@@ -162,6 +166,7 @@ export function TopList({
                     <span className="w-4 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-baseline gap-2">
+                        {iconOf?.(t)}
                         <span className={cn("truncate font-mono text-xs", s && "max-w-[70%] shrink-0")} title={t.name}>
                           {t.name}
                         </span>
