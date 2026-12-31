@@ -835,6 +835,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap *proto.Snapshot, extra .
 			`DELETE FROM dhcp6_leases WHERE scope_id NOT IN (SELECT id FROM dhcp6_scopes)`,
 			`DELETE FROM dhcp6_reservations WHERE scope_id NOT IN (SELECT id FROM dhcp6_scopes)`,
 			`DELETE FROM changelog`,
+			`DELETE FROM meta WHERE key = '` + store.MetaResync + `'`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err

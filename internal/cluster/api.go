@@ -277,7 +277,8 @@ func (n *Node) Status(ctx context.Context) View {
 		if p.compat.message != "" {
 			v.Gaps = append(v.Gaps, Gap{"version", p.compat.message})
 		}
-		if st.Seq == self.Seq && st.ConfigHash != "" && st.ConfigHash != self.ConfigHash {
+		// Two schemas give two hashes for the same content.
+		if p.compat.config && st.Seq == self.Seq && st.ConfigHash != "" && st.ConfigHash != self.ConfigHash {
 			v.Gaps = append(v.Gaps, Gap{"config", "même version de configuration mais contenu différent sur " + st.Name +
 				" : utilisez « Forcer la resynchro »"})
 		} else if st.Seq != self.Seq {

@@ -405,6 +405,11 @@ func (n *Node) Start(ctx context.Context) error {
 		return err
 	}
 	n.epoch = epoch
+	if v, err := n.d.DB.Meta(ctx, store.MetaResync); err != nil {
+		return err
+	} else if v != "" {
+		n.forceResync = true // older schema meanwhile: rows may be missing
+	}
 	if err := n.d.Repl.SetRecording(ctx, false, epoch); err != nil {
 		return err
 	}

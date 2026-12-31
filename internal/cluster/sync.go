@@ -396,10 +396,10 @@ func (n *Node) follow(ctx context.Context) {
 		var target pullTarget
 		if n.role == proto.RoleSecondary {
 			if p := n.livePrimary(); p != nil && p.compat.ok {
-				target = pullTarget{addr: p.addr, compatMsg: p.compat.message}
+				target = pullTarget{addr: p.addr, compatMsg: p.compat.message, config: p.compat.config}
 			}
 		}
-		force := n.forceResync
+		force := n.forceResync && target.config // not from another version: it waits
 		n.mu.Unlock()
 		if target.addr == "" {
 			time.Sleep(n.interval())
@@ -417,6 +417,7 @@ func (n *Node) follow(ctx context.Context) {
 type pullTarget struct {
 	addr      string
 	compatMsg string
+	config    bool // same schema: the configuration may be copied
 }
 
 func (n *Node) pull(ctx context.Context, p pullTarget, force bool) error {
@@ -741,15 +742,13 @@ func (n *Node) shipLeases(ctx context.Context) bool {
 	}
 	// Leases of a scope deleted here meanwhile are dropped: the peer would
 	// refuse them until it deletes the scope too.
-	list, _ := n.knownScopes(n.d.DHCP.TakeOutbox())
-	if len(list) == 0 {
-		return true // sent with a shipment already in progress
-	}
-	if left := ship(ctx, n, peers, "/cluster/v1/leases", batches(latest(list, v4Key), toUpdate), nil); len(left) > 0 {
-		n.d.DHCP.Requeue(left)
-		return false
-	}
-	return true
+	return n.d.DHCP.SendOutbox(func(out []dhcpsrv.Lease) []dhcpsrv.Lease {
+		list, _ := n.knownScopes(out)
+		if len(list) == 0 {
+			return nil // sent with a shipment already in progress
+		}
+		return ship(ctx, n, peers, "/cluster/v1/leases", batches(latest(list, v4Key), toUpdate), nil)
+	})
 }
 
 func (n *Node) shipState(ctx context.Context) {

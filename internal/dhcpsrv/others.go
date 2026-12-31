@@ -82,6 +82,12 @@ func (e *Engine) OtherServers(synced bool) []OtherServer {
 			if x := e.leases[id][dhcpconf.U32(c.Given)]; x != nil && x.sameClient(c.MAC, c.cid) && !x.Ends.Before(c.At) {
 				continue // given by the other node
 			}
+			// Given by it too, then found in use by the client: the conflict that
+			// replaces the lease does not tell whose it was.
+			if x := e.leases[id][dhcpconf.U32(c.Given)]; x != nil && x.State == StateDeclined && x.Owner != e.NodeID &&
+				x.Starts.After(c.At.Add(-SameAnswer)) {
+				continue
+			}
 			if old, known := e.others[id]; !known || old.Server != c.Server {
 				e.logs.Log(slog.LevelWarn, "another DHCP server answers on this network", "scope", e.scopes[id].Name, "server", c.Server, "mac", c.MAC, "ip", c.Given)
 			}

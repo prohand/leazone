@@ -122,7 +122,8 @@ func parseCSV(text string) ([]csvRow, error) {
 		}
 	}
 	r := csv.NewReader(strings.NewReader(text))
-	r.Comma, r.FieldsPerRecord, r.TrimLeadingSpace = sep, -1, true
+	// Trimming would also eat a tab that separates an empty cell: the next cells would move into its column.
+	r.Comma, r.FieldsPerRecord, r.TrimLeadingSpace = sep, -1, sep != '\t'
 	head, err := r.Read()
 	if errors.Is(err, io.EOF) {
 		return nil, errors.New("fichier vide")

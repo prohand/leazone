@@ -710,6 +710,17 @@ func (e *Engine) leaseFields(p Packet, l, cur *Lease) {
 	}
 }
 
+// usedBy reports whether l is the lease that the client uses now, maybe with
+// another client identifier (network boot, then the system): the reservation
+// tells that it is the same device.
+func (s *scopeRT) usedBy(l *Lease, mac, cid string, now time.Time) bool {
+	if l == nil || l.State != StateBound || !l.Active(now) {
+		return false
+	}
+	r := s.reservationFor(mac, cid)
+	return l.sameClient(mac, cid) || r != nil && r.IP == l.IP.String() && reservationMatches(r, l.MAC, l.ClientID)
+}
+
 func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.Addr, mac, cid string) (_ *Reply, ignored string) {
 	requested := ipOf(p.Msg.RequestedIPAddress())
 	skip := map[uint32]bool{}
@@ -732,7 +743,7 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 		}
 		u := dhcpconf.U32(ip)
 		cur := e.leaseAt(s.ID, u)
-		known := cur != nil && cur.sameClient(mac, cid) && cur.State == StateBound && cur.Active(now)
+		known := s.usedBy(cur, mac, cid, now)
 		needPing := s.PingCheck && e.Pinger != nil && !known
 		if needPing {
 			if e.pending[s.ID] == nil {
@@ -746,6 +757,15 @@ func (e *Engine) discover(ctx context.Context, p Packet, s *scopeRT, src netip.A
 			inUse := e.Pinger.InUse(ctx, ip)
 			e.mu.Lock()
 			delete(e.pending[s.ID], u)
+			if x := e.leaseAt(s.ID, u); inUse && x != nil && x.State == StateBound && x.Active(e.Now()) {
+				// Given by the other node during the ping: its device answers.
+				if !s.usedBy(x, mac, cid, e.Now()) {
+					e.mu.Unlock()
+					skip[u] = true
+					continue
+				}
+				inUse = false
+			}
 			if inUse {
 				e.logSome(slog.LevelWarn, "DHCP: address answers to ping, marked as in conflict", "ip", ip, "scope", s.Name)
 				prev := e.leaseAt(s.ID, u)
@@ -1016,7 +1036,10 @@ func (e *Engine) request(ctx context.Context, p Packet, s *scopeRT, src netip.Ad
 		e.endReplaced(ctx, s, o)
 	}
 	if e.Hooks != nil && !nameWaits && (!wasBound || nameChanged || moved || keyChanged || l.DNSName == "") {
-		if name := e.Hooks.Bound(ctx, s.Scope, *l); name != l.DNSName {
+		name := e.Hooks.Bound(ctx, s.Scope, *l)
+		if _, _, bound := e.boundNow(*l); !bound {
+			e.Hooks.Ended(ctx, s.Scope, *l) // ended meanwhile
+		} else if name != l.DNSName {
 			e.mu.Lock()
 			if cur := e.leaseAt(s.ID, u); cur != nil && cur.sameClient(mac, cid) {
 				c := *cur
