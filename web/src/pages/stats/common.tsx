@@ -88,22 +88,20 @@ export function Kpi({
   delta?: Delta | null
 }) {
   return (
-    <Card className="gap-1 py-4" data-testid={`stat-${title}`}>
-      <CardContent className="px-4">
-        <p className="text-sm text-muted-foreground">{title}</p>
-        {loading ? (
-          <Skeleton className="my-1 h-8 w-20" />
-        ) : (
-          <p className="mt-1 flex flex-wrap items-baseline gap-x-2">
-            <span className={cn("text-2xl font-semibold tracking-tight tabular-nums", tone === "warning" && "text-warning", tone === "alert" && "text-destructive")}>
-              {value}
-            </span>
-            {delta && <DeltaBadge d={delta} />}
-          </p>
-        )}
-        <p className="mt-0.5 min-h-4 text-xs text-muted-foreground">{loading ? "" : hint}</p>
-      </CardContent>
-    </Card>
+    <div className="min-w-0 p-4 sm:px-5" data-testid={`stat-${title}`}>
+      <p className="text-sm text-muted-foreground">{title}</p>
+      {loading ? (
+        <Skeleton className="my-1 h-8 w-20" />
+      ) : (
+        <p className="mt-1 flex flex-wrap items-baseline gap-x-2">
+          <span className={cn("text-2xl font-bold tracking-tight tabular-nums", tone === "warning" && "text-warning", tone === "alert" && "text-destructive")}>
+            {value}
+          </span>
+          {delta && <DeltaBadge d={delta} />}
+        </p>
+      )}
+      <p className="mt-0.5 min-h-4 text-xs text-muted-foreground">{loading ? "" : hint}</p>
+    </div>
   )
 }
 

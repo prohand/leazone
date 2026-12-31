@@ -29,8 +29,8 @@ export function blockingState(s?: BlockingStatus): { label: string; tone: "ok" |
 
 function Stat({ label, value, className }: { label: string; value: string; className?: string }) {
   return (
-    <div className="rounded-lg border p-3">
-      <div className={cn("text-xl font-semibold tabular-nums", className)}>{value}</div>
+    <div className="p-3">
+      <div className={cn("text-xl font-bold tabular-nums", className)}>{value}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
     </div>
   )
@@ -119,7 +119,7 @@ export function StatusCard() {
             </WriteGuard>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
+        <div className="ruled-grid grid-cols-2 rounded-lg sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
           <Stat label={t("Requêtes vérifiées")} value={s ? fmtInt.format(s.queries ?? 0) : "—"} />
           <Stat label={t("Requêtes bloquées")} value={s ? fmtInt.format(s.blocked ?? 0) : "—"} />
           <Stat label={t("Part bloquée")} value={blockedPercent(s)} className={(s?.blocked ?? 0) > 0 ? "text-destructive" : undefined} />

@@ -194,7 +194,7 @@ export function SettingsCard({ view, isAdmin }: { view: ClusterView; isAdmin: bo
           <CardTitle>{t("Réglages")}</CardTitle>
           <CardDescription>{t("Détection des pannes, retour du primaire d'origine et partage du DHCP. Appliqués aux deux nœuds.")}</CardDescription>
         </CardHeader>
-        {isAdmin && <ReadOnlyNote className="px-6" />}
+        {isAdmin && <ReadOnlyNote className="px-5" />}
         <fieldset disabled={!isAdmin || !writable} className="min-w-0">
           {body}
         </fieldset>

@@ -6,16 +6,10 @@ import {
   Circle,
   CircleCheck,
   CirclePause,
-  DatabaseZap,
-  Gauge,
   HeartPulse,
-  Hourglass,
   ShieldBan,
-  Timer,
   TriangleAlert,
-  Activity,
   X,
-  type LucideIcon,
 } from "lucide-react"
 import { meQuery } from "@/api/queries"
 import type { Dashboard, DashboardBlocking, DashboardForwarder, DashboardHa, DashboardScope, DnsListener, TopCount } from "@/api/types"
@@ -25,7 +19,6 @@ import { ForwarderHealth } from "@/components/forwarder-health"
 import { PageHeader } from "@/components/page-header"
 import { QueryChart } from "@/components/query-chart"
 import { StatusDot, type DotTone } from "@/components/status-dot"
-import { Sparkline, type ChartColor } from "@/components/time-chart"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -55,45 +48,36 @@ export default function DashboardPage() {
   const blocking = d?.blocking ?? null
   // Polling failed while the stream is down: the figures shown are those of the last answer.
   const stale = dash.isError && !dash.live && !!d
-  // Last hour, one value per minute.
-  const series = d?.dns?.series
   const side = !!d?.ha || !!blocking
   const [layout, setLayout] = useDashboardLayout()
 
   const blocks: Record<BlockId, React.ReactNode> = {
     kpis: (
       <>
-        <div className={cn("grid grid-cols-2 gap-3 sm:gap-4", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
-          <Kpi title={t("Requêtes/s")} icon={Gauge} value={d ? formatRate(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} trend={series?.map((p) => p.queries ?? 0)} />
+        <div className={cn("ruled-grid grid-cols-2", blocking ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5")} data-testid="kpis">
+          <Kpi title={t("Requêtes/s")} value={d ? formatRate(d.dns?.qps ?? 0) : undefined} hint={t("sur la dernière minute")} />
           <Kpi
             title={t("Requêtes 24 h")}
-            icon={Activity}
             value={d ? fmtInt.format(d.dns?.queries24h ?? 0) : undefined}
             hint={queriesHint(d)}
             tone={(d?.dns?.failed24h ?? 0) > 0 ? "warning" : undefined}
           />
           <Kpi
             title={t("Taux de cache")}
-            icon={DatabaseZap}
             value={d ? formatPct(d.dns?.cacheHitRate) : undefined}
             hint={t("sur une heure")}
-            color={3}
-            trend={series?.map((p) => (p.queries ? (100 * (p.cached ?? 0)) / p.queries : null))}
           />
           <Kpi
             title={t("Latence")}
-            icon={Hourglass}
-            color={4}
             value={d ? latency(d.dns?.latencyP50Ms) : undefined}
             hint={d?.dns?.latencyP95Ms ? t("médiane 24 h · 95 % sous {v}", { v: latency(d.dns.latencyP95Ms) }) : t("médiane sur 24 h")}
             to="/stats"
           />
           {blocking && (
-            <Kpi title={t("Bloquées 24 h")} icon={ShieldBan} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint={t("publicités et traqueurs")} to="/blocking" color={2} trend={series?.map((p) => p.blocked ?? 0)} />
+            <Kpi title={t("Bloquées 24 h")} value={fmtInt.format(d?.dns?.blocked24h ?? 0)} hint={t("publicités et traqueurs")} to="/blocking" />
           )}
           <Kpi
             title={t("Baux actifs")}
-            icon={Timer}
             value={d ? fmtInt.format(d.dhcp?.activeLeases ?? 0) : undefined}
             hint={d ? scopesHint(d) : ""}
             to="/dhcp/leases"
@@ -289,8 +273,8 @@ function HealthLine({ d, stale }: { d?: Dashboard; stale: boolean }) {
   const sum = stale ? ({ tone: "off", title: t("Dernier état connu"), text: t("serveur injoignable") } as const) : healthSummary(items)
   const Icon = sum.tone === "ok" ? CircleCheck : TriangleAlert
   return (
-    <Card className="mb-6 gap-3 p-4 lg:flex-row lg:items-center" data-testid="health" data-tone={sum.tone}>
-      <div className="flex shrink-0 items-center gap-3 lg:pr-2" role="status">
+    <Card className="mb-6 gap-0 overflow-hidden py-0 lg:flex-row lg:items-stretch" data-testid="health" data-tone={sum.tone}>
+      <div className="flex shrink-0 items-center gap-3 px-5 py-4 lg:pr-8" role="status">
         <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-full", healthClass[sum.tone])}>
           <Icon className="size-5" aria-hidden />
         </span>
@@ -299,26 +283,27 @@ function HealthLine({ d, stale }: { d?: Dashboard; stale: boolean }) {
           <div className="text-xs text-muted-foreground">{sum.text}</div>
         </div>
       </div>
-      <ul className="grid flex-1 grid-cols-2 gap-2 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
+      <ul className="ruled-grid flex-1 grid-cols-2 rounded-none border-0 border-t lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none lg:border-t-0 lg:border-l">
         {items.map((i) => {
           const body = (
             <>
               <StatusDot tone={stale ? "off" : i.tone} />
               <span className="min-w-0">
                 <span className="block truncate font-medium">{i.label}</span>
-                <span className="block truncate text-xs text-muted-foreground" title={i.value}>
+                <span className="block text-xs text-pretty text-muted-foreground">
                   {i.value}
                 </span>
               </span>
             </>
           )
-          const box = "flex h-full min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-sm"
+          // Only a point that needs a look has a colour of its own.
+          const box = cn("flex h-full min-w-0 items-center gap-2.5 px-4 py-3 text-sm", !stale && i.tone === "error" && "bg-destructive/10", !stale && i.tone === "warning" && "bg-warning/10")
           return (
             <li key={i.id} className="min-w-0" data-testid={`health-${i.id}`} data-tone={i.tone}>
               {i.adminOnly && !can(user?.role, "admin") ? (
                 <div className={box}>{body}</div>
               ) : (
-                <Link to={i.to} className={cn(box, "transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none")}>
+                <Link to={i.to} className={cn(box, "transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset")}>
                   {body}
                 </Link>
               )}
@@ -330,63 +315,30 @@ function HealthLine({ d, stale }: { d?: Dashboard; stale: boolean }) {
   )
 }
 
-/** Literal class names (Tailwind only generates what it sees). */
-const kpiTint = {
-  1: "bg-series-1/10 text-series-1",
-  2: "bg-series-2/10 text-series-2",
-  3: "bg-series-3/10 text-series-3",
-  4: "bg-series-4/10 text-series-4",
-} satisfies Partial<Record<ChartColor, string>>
-
-function Kpi({
-  title,
-  icon: Icon,
-  value,
-  hint,
-  to,
-  tone,
-  color = 1,
-  trend,
-}: {
-  title: string
-  icon: LucideIcon
-  value?: string
-  hint: string
-  to?: string
-  tone?: "warning"
-  color?: keyof typeof kpiTint
-  /** Small curve under the figure (null: no value). */
-  trend?: (number | null)[]
-}) {
-  const card = (
-    <Card className={cn("h-full gap-2 py-4 sm:py-5", to && "transition-colors hover:bg-muted/40")}>
-      <CardHeader className="flex flex-row items-center justify-between gap-1.5 px-4">
-        <CardDescription className="truncate text-[13px] font-medium" title={title}>
-          {title}
-        </CardDescription>
-        <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-md", kpiTint[color])}>
-          <Icon className="size-3.5" aria-hidden />
-        </span>
-      </CardHeader>
-      <CardContent className="px-4">
-        {value === undefined ? (
-          <Skeleton className="h-9 w-20" />
-        ) : (
-          <div className="text-2xl font-semibold tracking-tight sm:text-3xl" data-testid={`kpi-${title}`}>
-            {value}
-          </div>
-        )}
-        <p className={cn("mt-1 text-xs", tone === "warning" ? "text-warning" : "text-muted-foreground")}>{hint || " "}</p>
-        {trend && trend.filter((v) => v !== null).length > 1 && <Sparkline values={trend} color={color} className="mt-3" />}
-      </CardContent>
-    </Card>
+/** One figure of the strip at the top of the dashboard. */
+function Kpi({ title, value, hint, to, tone }: { title: string; value?: string; hint: string; to?: string; tone?: "warning" }) {
+  const body = (
+    <>
+      <div className="truncate text-sm text-muted-foreground" title={title}>
+        {title}
+      </div>
+      {value === undefined ? (
+        <Skeleton className="mt-1.5 h-8 w-20" />
+      ) : (
+        <div className="mt-1 text-[1.75rem] leading-9 font-bold tracking-tight tabular-nums" data-testid={`kpi-${title}`}>
+          {value}
+        </div>
+      )}
+      <p className={cn("mt-1 text-xs text-pretty", tone === "warning" ? "text-warning" : "text-muted-foreground")}>{hint || " "}</p>
+    </>
   )
+  const cell = "min-w-0 px-4 py-4 sm:px-5"
   return to ? (
-    <Link to={to} className="rounded-xl focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
-      {card}
+    <Link to={to} className={cn(cell, "transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset")}>
+      {body}
     </Link>
   ) : (
-    card
+    <div className={cell}>{body}</div>
   )
 }
 
@@ -454,7 +406,7 @@ function TopCard({
                       <span className={cn("block h-1 rounded-full", barClass)} style={{ width: `${((x.count ?? 0) / max) * 100}%` }} />
                     </span>
                   </span>
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmtInt.format(x.count ?? 0)}</span>
+                  <span className="w-14 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmtInt.format(x.count ?? 0)}</span>
                 </Link>
               </li>
             ))}
@@ -472,7 +424,7 @@ function ScopesCard({ scopes, loading }: { scopes?: DashboardScope[]; loading: b
       <CardHeader className="flex flex-row items-start justify-between gap-2">
         <div className="space-y-1.5">
           <CardTitle>{t("Étendues DHCP")}</CardTitle>
-          <CardDescription>{t("Remplissage : orange 20 points avant le seuil d'alerte de l'étendue, rouge une fois atteint (80 % par défaut).")}</CardDescription>
+          <CardDescription>{t("Orange 20 points avant le seuil d'alerte (le repère sur la barre), rouge une fois atteint.")}</CardDescription>
         </div>
         <Link to="/dhcp/scopes" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           {t("Étendues")} <ArrowRight className="size-4" />

@@ -250,7 +250,7 @@ export const common: Record<string, string> = {
   "refusé": "declined",
   "Relais": "Relay",
   "remote-id : {v}": "remote-id: {v}",
-  "Remplissage : orange 20 points avant le seuil d'alerte de l'étendue, rouge une fois atteint (80 % par défaut).": "Usage: orange 20 points before the scope's alert threshold, red once reached (80% by default).",
+  "Orange 20 points avant le seuil d'alerte (le repère sur la barre), rouge une fois atteint.": "Orange from 20 points before the alert threshold (the mark on the bar), red once reached.",
   "Remplissage de {n}": "Usage of {n}",
   "Requêtes": "Queries",
   "Requêtes 24 h": "Queries 24 h",

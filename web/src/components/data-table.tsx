@@ -363,7 +363,7 @@ export function DataTable<T extends object>({
           )}
         </div>
       )}
-      <div className="rounded-lg border" data-density={density}>
+      <div className="overflow-hidden rounded-lg border bg-card *:data-[slot=table-container]:rounded-none" data-density={density}>
         <Table stacked={stacked}>
           <TableHeader>
             {table.getHeaderGroups().map((hg) => (

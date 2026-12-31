@@ -5,7 +5,7 @@ import { Link } from "react-router"
 import { systemInfoQuery } from "@/api/queries"
 import { Button } from "@/components/ui/button"
 import { useDismissed } from "@/hooks/use-dismissed"
-import { Logo } from "./logo"
+import { Logo, LogoMark } from "./logo"
 import { ThemeToggle } from "./theme-toggle"
 import { t } from "@/lib/i18n"
 import { LanguageToggle } from "./language-toggle"
@@ -54,19 +54,28 @@ export function SelfSignedButton() {
 export function AuthShell({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
   const { data } = useQuery(systemInfoQuery)
   return (
-    <div className="flex min-h-svh flex-col bg-muted/30">
+    <div className="flex min-h-svh flex-col">
       <SelfSignedBanner />
-      <div className="flex justify-end gap-1 p-3">
-        <LanguageToggle />
-        <ThemeToggle />
+      <div className="flex flex-1">
+        {/* Same colour as the menu of the application, with the mark drawn large and cropped. */}
+        <div className="relative hidden w-2/5 max-w-xl shrink-0 overflow-hidden border-r border-sidebar-border bg-sidebar p-10 text-sidebar-accent-foreground lg:block">
+          <Logo className="text-2xl [&_svg]:size-9" />
+          <LogoMark className="absolute -right-24 -bottom-24 size-[34rem] text-sidebar-accent" />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex justify-end gap-1 p-3">
+            <LanguageToggle />
+            <ThemeToggle />
+          </div>
+          <main className="flex flex-1 flex-col items-center px-4 pt-4 pb-12 sm:pt-12 lg:justify-center lg:pt-4">
+            <Logo className="mb-8 text-xl lg:hidden [&_svg]:size-8" />
+            <div className={wide ? "w-full max-w-2xl" : "w-full max-w-sm"}>{children}</div>
+          </main>
+          <footer className="pb-6 text-center text-xs text-muted-foreground">
+            {data?.product || "Leazone"} {data?.version && `v${data.version}`}
+          </footer>
+        </div>
       </div>
-      <main className="flex flex-1 flex-col items-center px-4 pt-4 pb-12 sm:pt-12">
-        <Logo className="mb-8 text-xl [&_svg]:size-8" />
-        <div className={wide ? "w-full max-w-2xl" : "w-full max-w-sm"}>{children}</div>
-      </main>
-      <footer className="pb-6 text-center text-xs text-muted-foreground">
-        {data?.product || "Leazone"} {data?.version && `· v${data.version}`}
-      </footer>
     </div>
   )
 }

@@ -2,10 +2,10 @@ import * as React from "react"
 import { Outlet, useLocation } from "react-router"
 import { Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { findNavItem } from "@/lib/nav"
 import { useTitleOverride } from "@/lib/page-title"
+import { cn } from "@/lib/utils"
 import { AppSidebar } from "./app-sidebar"
 import { SelfSignedBanner, SelfSignedButton } from "./auth-shell"
 import { CommandPaletteProvider, useCommandPalette } from "./command-palette"
@@ -27,14 +27,37 @@ function usePageTitle(): string | undefined {
   return findNavItem(pathname)?.title
 }
 
+const TOPBAR_HEIGHT = 56
+
+/** True once the title of the page has scrolled under the top bar: the bar then shows it instead. */
+function useTitleHidden(): boolean {
+  const { pathname } = useLocation()
+  const [hidden, setHidden] = React.useState(false)
+  React.useEffect(() => {
+    const update = () => {
+      const h1 = document.querySelector("main h1")
+      setHidden(!!h1 && h1.getBoundingClientRect().bottom < TOPBAR_HEIGHT)
+    }
+    update()
+    window.addEventListener("scroll", update, { passive: true })
+    return () => window.removeEventListener("scroll", update)
+  }, [pathname])
+  return hidden
+}
+
 function TopBar() {
   const { setOpen } = useCommandPalette()
   const title = usePageTitle()
+  const showTitle = useTitleHidden()
   return (
     <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <SidebarTrigger className="-ml-1" />
-      <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
-      <span className="truncate text-sm font-medium">{title}</span>
+      <span
+        className={cn("truncate text-sm font-semibold transition-opacity motion-reduce:transition-none", !showTitle && "opacity-0")}
+        aria-hidden
+      >
+        {title}
+      </span>
       <div className="ml-auto flex items-center gap-1">
         <Button
           variant="outline"

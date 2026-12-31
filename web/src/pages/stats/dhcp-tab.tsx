@@ -41,7 +41,7 @@ export function DhcpStats({ s, loading }: { s?: Stats; loading: boolean }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3 xl:grid-cols-6" data-testid="dhcp-kpis">
+      <div className="ruled-grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6" data-testid="dhcp-kpis">
         <Kpi
           title={t("Adresses utilisées")}
           value={size ? share(used, size) : "—"}
