@@ -320,7 +320,7 @@ func (s *Store) Records(ctx context.Context, zoneID string) ([]*Record, error) {
 }
 
 func (s *Store) queryRecords(ctx context.Context, z *Zone, where string, args ...any) ([]*Record, error) {
-	out, err := s.scanRecords(ctx, where, args...)
+	out, err := scanRecords(ctx, s.db, where, args...)
 	for _, r := range out {
 		s.fill(r, z.Name, z.TTL)
 	}
@@ -328,8 +328,8 @@ func (s *Store) queryRecords(ctx context.Context, z *Zone, where string, args ..
 }
 
 // scanRecords reads records without FQDN and Value (see fill).
-func (s *Store) scanRecords(ctx context.Context, where string, args ...any) ([]*Record, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, zone_id, name, type, ttl, data, source, view_id, created_at, updated_at FROM records `+where, args...)
+func scanRecords(ctx context.Context, q querier, where string, args ...any) ([]*Record, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, zone_id, name, type, ttl, data, source, view_id, created_at, updated_at FROM records `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -466,11 +466,12 @@ func (s *Store) createRecord(ctx context.Context, zoneID string, in RecordInput,
 		if err := checkConsistency(ctx, tx, z.ID, name, typ, data, view, ""); err != nil {
 			return err
 		}
-		raw, _ := json.Marshal(data)
-		if id, err = s.insertRecord(ctx, tx, z, name, typ, in.TTL, string(raw), source, view); err != nil {
+		if err := s.touchZone(ctx, tx, zoneID); err != nil {
 			return err
 		}
-		return s.touchZone(ctx, tx, zoneID)
+		raw, _ := json.Marshal(data)
+		id, err = s.insertRecord(ctx, tx, z, name, typ, in.TTL, string(raw), source, view)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -525,28 +526,51 @@ var ErrReadOnly = errors.New("enregistrement géré par le DHCP : modifiez le ba
 
 // UpdateRecord replaces a manual record.
 func (s *Store) UpdateRecord(ctx context.Context, zoneID, id string, in RecordInput) (*Record, error) {
-	old, err := s.Record(ctx, zoneID, id)
+	_, rec, err := s.ChangeRecord(ctx, zoneID, id, in, func(*Record) error { return nil })
+	return rec, err
+}
+
+// ChangeRecord is UpdateRecord. It also returns the record as it was just
+// before the change, even if others change it at the same time, and asks
+// allowed about it. before is nil when nothing changed: the zone stays as is.
+func (s *Store) ChangeRecord(ctx context.Context, zoneID, id string, in RecordInput, allowed func(old *Record) error) (before, after *Record, err error) {
+	z, err := s.Zone(ctx, zoneID)
 	if err != nil {
-		return nil, err
-	}
-	if old.Source != "manual" {
-		return nil, ErrReadOnly
-	}
-	z, _ := s.Zone(ctx, zoneID)
-	if old.Type == "TXT" && strings.EqualFold(strings.TrimSpace(in.Type), "TXT") {
-		in.Data = changeTXT(old.Data, in.Data)
-	}
-	name, data, errs := normalize(in, z.Name)
-	if len(errs) > 0 {
-		return nil, errs
-	}
-	typ := strings.ToUpper(strings.TrimSpace(in.Type))
-	raw, _ := json.Marshal(data)
-	view := old.ViewID
-	if in.ViewID != nil {
-		view = *in.ViewID
+		return nil, nil, err
 	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		list, err := scanRecords(ctx, tx, `WHERE zone_id = ? AND id = ?`, zoneID, id)
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			return store.ErrNotFound
+		}
+		old := list[0]
+		s.fill(old, z.Name, z.TTL)
+		if err := allowed(old); err != nil {
+			return err
+		}
+		if old.Source != "manual" {
+			return ErrReadOnly
+		}
+		if old.Type == "TXT" && strings.EqualFold(strings.TrimSpace(in.Type), "TXT") {
+			in.Data = changeTXT(old.Data, in.Data)
+		}
+		name, data, errs := normalize(in, z.Name)
+		if len(errs) > 0 {
+			return errs
+		}
+		typ := strings.ToUpper(strings.TrimSpace(in.Type))
+		raw, _ := json.Marshal(data)
+		view := old.ViewID
+		if in.ViewID != nil {
+			view = *in.ViewID
+		}
+		was, _ := json.Marshal(old.Data)
+		if name == old.Name && typ == old.Type && view == old.ViewID && ttlArg(in.TTL) == ttlArg(old.TTL) && string(raw) == string(was) {
+			return nil
+		}
 		if err := checkRecordView(ctx, tx, view, typ); err != nil {
 			return err
 		}
@@ -562,12 +586,14 @@ func (s *Store) UpdateRecord(ctx context.Context, zoneID, id string, in RecordIn
 			name, typ, ttlArg(in.TTL), string(raw), view, s.Now().UnixMilli(), id); err != nil {
 			return err
 		}
+		before = old
 		return s.touchZone(ctx, tx, zoneID)
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return s.Record(ctx, zoneID, id)
+	after, err = s.Record(ctx, zoneID, id)
+	return before, after, err
 }
 
 // DeleteRecord removes a manual record.
@@ -1178,7 +1204,7 @@ func DefaultNS(z *Zone) *dns.NS {
 // it is for the DNS engine, which reads them all at each reload. The DHCP
 // records replaced by manual ones are left out.
 func (s *Store) AllRecords(ctx context.Context) (map[string][]*Record, error) {
-	recs, err := s.scanRecords(ctx, "")
+	recs, err := scanRecords(ctx, s.db, "")
 	if err != nil {
 		return nil, err
 	}

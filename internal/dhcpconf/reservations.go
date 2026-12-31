@@ -87,12 +87,14 @@ func reservationIPError(sc *Scope, a netip.Addr) string {
 	return ""
 }
 
-func (s *Store) validateReservation(ctx context.Context, in ReservationInput, exceptID string) (Reservation, error) {
-	sc, err := s.Scope(ctx, in.ScopeID)
+// validateReservation checks in against the database, in the transaction that
+// saves it (see checkOverlap).
+func validateReservation(ctx context.Context, tx *sql.Tx, in ReservationInput, exceptID string) (Reservation, error) {
+	sc, err := oneScope(ctx, tx, in.ScopeID)
 	if err != nil {
 		return Reservation{}, Validation{"scopeId": "étendue inconnue"}
 	}
-	list, err := s.Reservations(ctx, in.ScopeID)
+	list, err := listReservations(ctx, tx, in.ScopeID)
 	if err != nil {
 		return Reservation{}, err
 	}
@@ -191,17 +193,21 @@ const insertRes = `INSERT INTO dhcp_reservations(id, scope_id, mac, client_id, i
 
 // CreateReservation validates and inserts a reservation.
 func (s *Store) CreateReservation(ctx context.Context, in ReservationInput) (*Reservation, error) {
-	r, err := s.validateReservation(ctx, in, "")
+	id := ids.New()
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		r, err := validateReservation(ctx, tx, in, "")
+		if err != nil {
+			return err
+		}
+		now := s.Now().UnixMilli()
+		_, err = tx.ExecContext(ctx, insertRes, id, r.ScopeID, r.MAC, r.ClientID, r.IP, r.Hostname, r.Description,
+			r.NextServer, r.BootFile, js(r.Options), now, now)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	r.ID = ids.New()
-	now := s.Now().UnixMilli()
-	if _, err := s.db.ExecContext(ctx, insertRes, r.ID, r.ScopeID, r.MAC, r.ClientID, r.IP, r.Hostname, r.Description,
-		r.NextServer, r.BootFile, js(r.Options), now, now); err != nil {
-		return nil, err
-	}
-	return s.Reservation(ctx, r.ID)
+	return s.Reservation(ctx, id)
 }
 
 // UpdateReservation replaces a reservation.
@@ -209,13 +215,17 @@ func (s *Store) UpdateReservation(ctx context.Context, id string, in Reservation
 	if _, err := s.Reservation(ctx, id); err != nil {
 		return nil, err
 	}
-	r, err := s.validateReservation(ctx, in, id)
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		r, err := validateReservation(ctx, tx, in, id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE dhcp_reservations SET scope_id = ?, mac = ?, client_id = ?, ip = ?, hostname = ?,
+			description = ?, next_server = ?, boot_file = ?, options = ?, updated_at = ? WHERE id = ?`, r.ScopeID, r.MAC, r.ClientID,
+			r.IP, r.Hostname, r.Description, r.NextServer, r.BootFile, js(r.Options), s.Now().UnixMilli(), id)
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE dhcp_reservations SET scope_id = ?, mac = ?, client_id = ?, ip = ?, hostname = ?,
-		description = ?, next_server = ?, boot_file = ?, options = ?, updated_at = ? WHERE id = ?`, r.ScopeID, r.MAC, r.ClientID,
-		r.IP, r.Hostname, r.Description, r.NextServer, r.BootFile, js(r.Options), s.Now().UnixMilli(), id); err != nil {
 		return nil, err
 	}
 	return s.Reservation(ctx, id)

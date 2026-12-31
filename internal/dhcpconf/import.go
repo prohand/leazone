@@ -288,8 +288,14 @@ func (s *Store) ImportReservations(ctx context.Context, text, defaultScope strin
 		}
 	}
 	findScope := func(name, network string) *Scope {
+		// The exact name first: another scope may have the same one in capitals.
 		for _, sc := range scopes {
-			if name != "" && (sc.ID == name || strings.EqualFold(sc.Name, name)) {
+			if name != "" && (sc.ID == name || sc.Name == name) {
+				return sc
+			}
+		}
+		for _, sc := range scopes {
+			if name != "" && strings.EqualFold(sc.Name, name) {
 				return sc
 			}
 		}

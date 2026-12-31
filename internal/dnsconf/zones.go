@@ -230,9 +230,19 @@ func (s *Store) CreateZone(ctx context.Context, in ZoneInput) (*Zone, error) {
 
 // UpdateZone changes the default TTL and/or SOA, and bumps the serial.
 func (s *Store) UpdateZone(ctx context.Context, id string, ttl *uint32, soa *SOA) (*Zone, error) {
-	z, err := s.Zone(ctx, id)
+	// Read and written together: another change of the zone must not be undone,
+	// nor its serial go back.
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error { return s.updateZone(ctx, tx, id, ttl, soa) })
 	if err != nil {
 		return nil, err
+	}
+	return s.Zone(ctx, id)
+}
+
+func (s *Store) updateZone(ctx context.Context, tx *sql.Tx, id string, ttl *uint32, soa *SOA) error {
+	z, err := scanZone(tx.QueryRowContext(ctx, `SELECT `+zoneCols+` FROM zones z WHERE z.id = ?`, id))
+	if err != nil {
+		return err
 	}
 	errs := Validation{}
 	if ttl != nil {
@@ -246,15 +256,12 @@ func (s *Store) UpdateZone(ctx context.Context, id string, ttl *uint32, soa *SOA
 		s.checkSOA(&z.SOA, z.Name, errs)
 	}
 	if len(errs) > 0 {
-		return nil, errs
+		return errs
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE zones SET ttl = ?, soa_primary_ns = ?, soa_admin_email = ?, soa_refresh = ?, soa_retry = ?,
+	_, err = tx.ExecContext(ctx, `UPDATE zones SET ttl = ?, soa_primary_ns = ?, soa_admin_email = ?, soa_refresh = ?, soa_retry = ?,
 		soa_expire = ?, soa_minimum = ?, serial = ?, updated_at = ? WHERE id = ?`, z.TTL, z.SOA.PrimaryNS, z.SOA.AdminEmail,
 		z.SOA.Refresh, z.SOA.Retry, z.SOA.Expire, z.SOA.Minimum, s.nextSerial(z.Serial), s.Now().UnixMilli(), id)
-	if err != nil {
-		return nil, err
-	}
-	return s.Zone(ctx, id)
+	return err
 }
 
 // DeleteZone removes a zone and its records.
@@ -271,9 +278,13 @@ func (s *Store) DeleteZone(ctx context.Context, id string) error {
 
 func (s *Store) touchZone(ctx context.Context, tx *sql.Tx, zoneID string) error {
 	var serial uint32
-	if err := tx.QueryRowContext(ctx, `SELECT serial FROM zones WHERE id = ?`, zoneID).Scan(&serial); err != nil {
+	err := tx.QueryRowContext(ctx, `SELECT serial FROM zones WHERE id = ?`, zoneID).Scan(&serial)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound // deleted meanwhile
+	}
+	if err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE zones SET serial = ?, updated_at = ? WHERE id = ?`, s.nextSerial(serial), s.Now().UnixMilli(), zoneID)
+	_, err = tx.ExecContext(ctx, `UPDATE zones SET serial = ?, updated_at = ? WHERE id = ?`, s.nextSerial(serial), s.Now().UnixMilli(), zoneID)
 	return err
 }

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/prohand/leazone/internal/store"
 )
 
 // What an undo (package history) needs to put DNS rows back in its own
@@ -17,7 +19,7 @@ func (s *Store) NextSerial(old uint32) uint32 { return s.nextSerial(old) }
 // TouchZone moves the serial of a zone forward (nothing when it does not exist).
 func (s *Store) TouchZone(ctx context.Context, tx *sql.Tx, zoneID string) error {
 	err := s.touchZone(ctx, tx, zoneID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	return err

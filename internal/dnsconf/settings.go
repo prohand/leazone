@@ -2,6 +2,8 @@ package dnsconf
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -239,25 +241,28 @@ func (s *Store) InterfaceSettings(ctx context.Context) (map[string]InterfaceSett
 // A row with everything disabled is removed.
 func (s *Store) SetInterface(ctx context.Context, name string, dnsOn, dhcpOn *bool) (InterfaceSetting, error) {
 	cur := InterfaceSetting{Name: name}
-	all, err := s.InterfaceSettings(ctx)
-	if err != nil {
-		return cur, err
-	}
-	if v, ok := all[name]; ok {
-		cur = v
-	}
-	if dnsOn != nil {
-		cur.DNSEnabled = *dnsOn
-	}
-	if dhcpOn != nil {
-		cur.DHCPEnabled = *dhcpOn
-	}
-	if !cur.DNSEnabled && !cur.DHCPEnabled {
-		_, err = s.db.ExecContext(ctx, `DELETE FROM interface_settings WHERE if_name = ?`, name)
-		return cur, err
-	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO interface_settings(if_name, dns_enabled, dhcp_enabled, updated_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT(if_name) DO UPDATE SET dns_enabled = excluded.dns_enabled, dhcp_enabled = excluded.dhcp_enabled,
-		updated_at = excluded.updated_at`, name, b2i(cur.DNSEnabled), b2i(cur.DHCPEnabled), s.Now().UnixMilli())
+	// The page sends one request per switch: together, none may undo the other.
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		var d, h int
+		err := tx.QueryRowContext(ctx, `SELECT dns_enabled, dhcp_enabled FROM interface_settings WHERE if_name = ?`, name).Scan(&d, &h)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		cur.DNSEnabled, cur.DHCPEnabled = d != 0, h != 0
+		if dnsOn != nil {
+			cur.DNSEnabled = *dnsOn
+		}
+		if dhcpOn != nil {
+			cur.DHCPEnabled = *dhcpOn
+		}
+		if !cur.DNSEnabled && !cur.DHCPEnabled {
+			_, err = tx.ExecContext(ctx, `DELETE FROM interface_settings WHERE if_name = ?`, name)
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO interface_settings(if_name, dns_enabled, dhcp_enabled, updated_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT(if_name) DO UPDATE SET dns_enabled = excluded.dns_enabled, dhcp_enabled = excluded.dhcp_enabled,
+			updated_at = excluded.updated_at`, name, b2i(cur.DNSEnabled), b2i(cur.DHCPEnabled), s.Now().UnixMilli())
+		return err
+	})
 	return cur, err
 }

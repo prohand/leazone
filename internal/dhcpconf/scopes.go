@@ -140,7 +140,7 @@ func (s *Store) ValidateScope(ctx context.Context, in ScopeInput) error {
 	if err != nil {
 		return err
 	}
-	return s.checkOverlap(ctx, sc, "")
+	return checkOverlap(ctx, s.db, sc, "")
 }
 
 // validate normalizes an input into a scope (without id/timestamps).
@@ -337,6 +337,7 @@ func (s *Store) Scopes(ctx context.Context) ([]*Scope, error) { return listScope
 // querier is the database or a transaction.
 type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 func listScopes(ctx context.Context, q querier) ([]*Scope, error) {
@@ -357,15 +358,19 @@ func listScopes(ctx context.Context, q querier) ([]*Scope, error) {
 }
 
 // Scope returns one scope.
-func (s *Store) Scope(ctx context.Context, id string) (*Scope, error) {
-	return scanScope(s.db.QueryRowContext(ctx, `SELECT `+scopeCols+scopeFrom+` WHERE s.id = ?`, id))
+func (s *Store) Scope(ctx context.Context, id string) (*Scope, error) { return oneScope(ctx, s.db, id) }
+
+func oneScope(ctx context.Context, q querier, id string) (*Scope, error) {
+	return scanScope(q.QueryRowContext(ctx, `SELECT `+scopeCols+scopeFrom+` WHERE s.id = ?`, id))
 }
 
 func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-// checkOverlap refuses two scopes with overlapping networks (isolation).
-func (s *Store) checkOverlap(ctx context.Context, sc Scope, exceptID string) error {
-	all, err := s.Scopes(ctx)
+// checkOverlap refuses two scopes with overlapping networks (isolation). Like
+// every check of this package, it is made in the transaction that writes: two
+// requests sent together would both pass it otherwise.
+func checkOverlap(ctx context.Context, q querier, sc Scope, exceptID string) error {
+	all, err := listScopes(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -411,12 +416,12 @@ func (s *Store) CreateScope(ctx context.Context, in ScopeInput) (*Scope, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkOverlap(ctx, sc, ""); err != nil {
-		return nil, err
-	}
 	sc.ID = ids.New()
 	now := s.Now().UnixMilli()
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if err := checkOverlap(ctx, tx, sc, ""); err != nil {
+			return err
+		}
 		if err := s.ensureVLAN(ctx, tx, sc.VLANID, sc.Name); err != nil {
 			return err
 		}
@@ -447,28 +452,28 @@ func (s *Store) UpdateScope(ctx context.Context, id string, in ScopeInput) (*Sco
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkOverlap(ctx, sc, id); err != nil {
-		return nil, err
-	}
-	res, err := s.Reservations(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range res {
-		a, _ := netip.ParseAddr(r.IP)
-		switch {
-		case !sc.Prefix().Contains(a):
-			return nil, ErrConflict{Msg: fmt.Sprintf("la réservation %s (%s) serait hors du nouveau réseau", r.IP, r.label())}
-		case reservationIPError(&sc, a) != "":
-			return nil, ErrConflict{Msg: fmt.Sprintf("la réservation %s (%s) ne serait plus valide : %s", r.IP, r.label(),
-				reservationIPError(&sc, a))}
-		}
-	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if err := checkOverlap(ctx, tx, sc, id); err != nil {
+			return err
+		}
+		res, err := listReservations(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		for _, r := range res {
+			a, _ := netip.ParseAddr(r.IP)
+			switch {
+			case !sc.Prefix().Contains(a):
+				return ErrConflict{Msg: fmt.Sprintf("la réservation %s (%s) serait hors du nouveau réseau", r.IP, r.label())}
+			case reservationIPError(&sc, a) != "":
+				return ErrConflict{Msg: fmt.Sprintf("la réservation %s (%s) ne serait plus valide : %s", r.IP, r.label(),
+					reservationIPError(&sc, a))}
+			}
+		}
 		if err := s.ensureVLAN(ctx, tx, sc.VLANID, sc.Name); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE dhcp_scopes SET name = ?, vlan_id = ?, enabled = ?, network = ?, range_start = ?,
+		_, err = tx.ExecContext(ctx, `UPDATE dhcp_scopes SET name = ?, vlan_id = ?, enabled = ?, network = ?, range_start = ?,
 			range_end = ?, exclusions = ?, lease_time = ?, gateway = ?, dns_servers = ?, domain = ?, ntp_servers = ?, options = ?,
 			if_name = ?, relay = ?, relay_agents = ?, ddns_enabled = ?, ddns_domain = ?, ping_check = ?, alert_threshold = ?,
 			next_server = ?, boot_file = ?, classes = ?, known_clients_only = ?, updated_at = ? WHERE id = ?`,
