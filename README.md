@@ -1295,6 +1295,20 @@ jusqu'à ce que les 3 hôtes soient à jour.
   Les listes d'enregistrements, de baux et de réservations acceptent `q` (recherche), `limit` et `offset`, et donnent `total`.
   En DHCPv6, seule la liste des baux accepte `q`, sans `limit`, `offset` ni `total`.
 
+### Chiffrement post-quantique
+
+Une copie du trafic faite aujourd'hui pourrait être déchiffrée plus tard par un ordinateur quantique. Leazone protège
+l'**échange de clés** avec une méthode hybride (`X25519MLKEM768`), sans réglage :
+- **interface web, DoT et DoH** : dès que le navigateur ou l'appareil la connaît (TLS 1.3 seulement) ;
+- **lien entre les nœuds et avec le témoin** : toujours ;
+- **redirecteurs DoT et DoH, sauvegarde SFTP** : si le serveur d'en face la connaît.
+
+Si l'autre côté ne la connaît pas, la connexion se fait quand même, en « classique ». L'interface montre lequel est utilisé :
+*Paramètres > HTTPS* (votre connexion), *Cluster* (autre nœud et témoin) et *Redirecteurs*. Derrière un reverse proxy, c'est
+le proxy qui doit la proposer.
+
+Limite : les **signatures** (certificats, DNSSEC, passkeys) sont encore classiques. Une copie du trafic ne suffit pas pour les attaquer.
+
 ### Connexion unique (SSO, OpenID Connect)
 
 *Paramètres > Connexion unique (SSO)* ajoute un bouton « Se connecter avec … » à la page de connexion. Il faut d'abord

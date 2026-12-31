@@ -23,6 +23,7 @@ import (
 	"github.com/prohand/leazone/internal/config"
 	"github.com/prohand/leazone/internal/dhcp6"
 	"github.com/prohand/leazone/internal/dhcpsrv"
+	"github.com/prohand/leazone/internal/keyex"
 	"github.com/prohand/leazone/internal/secrets"
 	"github.com/prohand/leazone/internal/stats"
 	"github.com/prohand/leazone/internal/store"
@@ -140,6 +141,9 @@ type peer struct {
 	// unknownSince: first exchange of the current round that found leases
 	// of scopes unknown here (configuration behind).
 	unknownSince time.Time
+	// Key exchange of the last connection to this peer, and of the last one
+	// from it.
+	keyexOut, keyexIn *keyex.Info
 }
 
 type compatibility struct {
@@ -239,6 +243,7 @@ type witnessState struct {
 	refusal   string // it answers, but does not extend our lease (see witnessCall)
 	state     proto.WitnessState
 	protected *bool // proto.LeaseResponse.Protected; nil: no answer yet
+	keyex     *keyex.Info
 	// The keys of the witness, see proto.LeaseResponse.
 	key, nextKey string
 	keyFileOld   bool

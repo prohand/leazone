@@ -19,6 +19,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
+import { KeyExchange } from "@/components/key-exchange"
 import { clusterQuery, qk } from "@/api/queries"
 import type { ClusterGap, ClusterNode, ClusterTerm, ClusterView, ClusterWitness } from "@/api/types"
 import { ClusterRoleBadge } from "@/components/cluster"
@@ -366,6 +367,11 @@ function NodeCard({ node: n, selfSeq }: { node: ClusterNode; selfSeq?: number })
             <StatusDot tone={n.online ? "ok" : "off"} label={n.online ? t("en ligne") : t("hors ligne")} className="justify-end" />
           </Row>
           {!n.self && <Row label={t("Latence")}>{n.online && n.latencyMs !== undefined ? formatLatency(n.latencyMs) : "—"}</Row>}
+          {!n.self && n.keyExchange && (
+            <Row label={t("Chiffrement du lien")}>
+              <KeyExchange value={n.keyExchange} />
+            </Row>
+          )}
           {!n.self && <Row label={t("Dernier contact")}>{formatAgo(n.lastSeen)}</Row>}
           <Row label={t("Dernière synchro")}>{formatAgo(n.lastSync)}</Row>
           <Row label={t("Mandat")}>{n.epoch ?? 0}</Row>
@@ -424,6 +430,11 @@ function WitnessCard({ witness: w, role }: { witness?: ClusterWitness; role: Clu
               />
             </Row>
             <Row label={w?.refused ? t("Dernière réponse valable") : t("Dernière réponse")}>{formatAgo(w?.lastOk)}</Row>
+            {mode === "container" && w?.keyExchange && state !== "down" && (
+              <Row label={t("Chiffrement du lien")}>
+                <KeyExchange value={w.keyExchange} />
+              </Row>
+            )}
             {mode === "container" && (w?.epoch ?? 0) > 0 && (
               <Row label={t("Connaît")}>
                 {t("mandat {n}", { n: w?.epoch ?? "" })}

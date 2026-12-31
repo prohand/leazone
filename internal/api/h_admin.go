@@ -12,6 +12,7 @@ import (
 	"github.com/prohand/leazone/internal/audit"
 	"github.com/prohand/leazone/internal/auth"
 	"github.com/prohand/leazone/internal/ids"
+	"github.com/prohand/leazone/internal/keyex"
 	"github.com/prohand/leazone/internal/notify"
 	"github.com/prohand/leazone/internal/tlsmgr"
 )
@@ -276,7 +277,21 @@ func (s *Server) passkeyOnlyLockOut(r *http.Request, in auth.SecuritySettings) (
 }
 
 func (s *Server) getTLS(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.tls.Info())
+	// The connection of the browser: behind a trusted proxy, the one that
+	// counts ends at the proxy and nothing is known of it here.
+	conn := tlsConnection{ViaProxy: client(r).ViaProxy}
+	if !conn.ViaProxy {
+		conn.KeyExchange = keyex.Of(r.TLS)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		tlsmgr.Info
+		Connection tlsConnection `json:"connection"`
+	}{s.tls.Info(), conn})
+}
+
+type tlsConnection struct {
+	ViaProxy    bool        `json:"viaProxy"`
+	KeyExchange *keyex.Info `json:"keyExchange"`
 }
 
 func (s *Server) importTLS(w http.ResponseWriter, r *http.Request) {

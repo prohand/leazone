@@ -24,6 +24,7 @@ type sshServer struct {
 	key   atomic.Pointer[ssh.Signer]
 	user  ssh.PublicKey // accepted besides the password
 	tries atomic.Int32  // authentications asked
+	kex   atomic.Value  // key exchange of the last connection
 }
 
 func newSigner(t *testing.T) (ssh.Signer, string) {
@@ -84,10 +85,11 @@ func (s *sshServer) serve(c net.Conn) {
 		},
 	}
 	conf.AddHostKey(*s.key.Load())
-	_, chans, reqs, err := ssh.NewServerConn(c, conf)
+	sc, chans, reqs, err := ssh.NewServerConn(c, conf)
 	if err != nil {
 		return
 	}
+	s.kex.Store(sc.Conn.(ssh.AlgorithmsConnMetadata).Algorithms().KeyExchange)
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
 		ch, in, err := nc.Accept()
@@ -183,6 +185,10 @@ func TestSFTPFiles(t *testing.T) {
 	}
 	if b, err := c.get(t.Context(), "leazone-a.yaml"); err != nil || string(b) != "two" {
 		t.Errorf("read: %q %v", b, err)
+	}
+	// Post-quantum with a server that knows it: a list in our configuration could drop it.
+	if k := srv.kex.Load(); k != ssh.KeyExchangeMLKEM768X25519 {
+		t.Errorf("key exchange: %v", k)
 	}
 	if fi, err := os.Stat(filepath.Join(dir, "leazone-a.yaml")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode: %v %v", fi, err)

@@ -435,4 +435,14 @@ export const common: Record<string, string> = {
   "Filtres": "Filters",
   "filtre actif": "active filter",
   "filtres actifs": "active filters",
+  "post-quantique": "post-quantum",
+  "classique": "classic",
+  "Échange de clés {name} : une copie de ce trafic restera illisible, même pour un futur ordinateur quantique.":
+    "Key exchange {name}: a copy of this traffic will stay unreadable, even for a future quantum computer.",
+  "Échange de clés {name} : une copie de ce trafic pourrait être déchiffrée plus tard. L'autre côté ne connaît pas l'échange post-quantique : mettez-le à jour.":
+    "Key exchange {name}: a copy of this traffic could be decrypted later. The other side does not know the post-quantum exchange: update it.",
+  "Chiffrement du lien": "Link encryption",
+  "Votre connexion": "Your connection",
+  "Elle s'arrête au reverse proxy : c'est à lui de proposer l'échange post-quantique.":
+    "It ends at the reverse proxy, which has to offer the post-quantum exchange.",
 }

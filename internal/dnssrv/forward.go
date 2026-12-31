@@ -24,6 +24,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/prohand/leazone/internal/dnsconf"
+	"github.com/prohand/leazone/internal/keyex"
 )
 
 const (
@@ -61,6 +62,7 @@ type link struct {
 	lastCheck   time.Time
 	speed       time.Duration // average of measure (0 = not known)
 	lastMeasure time.Time
+	keyex       *keyex.Info // of the last TLS connection (nil = not known)
 
 	letters letterCase
 }
@@ -73,6 +75,8 @@ type Health struct {
 	LastLatencyMs float64    `json:"lastLatencyMs"`
 	SpeedMs       float64    `json:"speedMs"` // what the forwarders are sorted by in mode "fastest" (0 = not known)
 	LastCheckAt   *time.Time `json:"lastCheckAt"`
+	// KeyExchange of the last connection; null for udp and tcp, or before the first one.
+	KeyExchange *keyex.Info `json:"keyExchange"`
 }
 
 func newUpstream(f dnsconf.Forwarder, roots *x509.CertPool) *upstream {
@@ -139,6 +143,14 @@ func (u *upstream) label() string {
 		return dnsconf.PublicDoHURL(u.cfg.DoHURL)
 	}
 	return strings.ToUpper(u.cfg.Protocol) + " " + net.JoinHostPort(u.cfg.Address, strconv.Itoa(u.cfg.Port))
+}
+
+// sawTLS keeps how the connection agreed on its keys, for the interface.
+func (u *link) sawTLS(cs *tls.ConnectionState) {
+	k := keyex.Of(cs)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.keyex = k
 }
 
 func (u *link) available(now time.Time) bool {
@@ -229,7 +241,7 @@ func (u *upstream) health() Health {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	h := Health{ID: u.cfg.ID, Healthy: u.failures == 0, LastError: u.lastErr,
-		LastLatencyMs: float64(u.lastLatency.Microseconds()) / 1000, SpeedMs: float64(u.speed.Microseconds()) / 1000}
+		LastLatencyMs: float64(u.lastLatency.Microseconds()) / 1000, SpeedMs: float64(u.speed.Microseconds()) / 1000, KeyExchange: u.keyex}
 	if !u.lastCheck.IsZero() {
 		t := u.lastCheck
 		h.LastCheckAt = &t
@@ -339,6 +351,10 @@ func (u *upstream) exchangeDoT(ctx context.Context, q *dns.Msg, addr string) (*d
 			if err != nil {
 				return nil, err
 			}
+			if tc, ok := c.(*tls.Conn); ok {
+				cs := tc.ConnectionState()
+				u.sawTLS(&cs)
+			}
 			conn = &dns.Conn{Conn: c}
 		}
 		deadline, _ := ctx.Deadline()
@@ -385,6 +401,7 @@ func (u *upstream) exchangeDoH(ctx context.Context, q *dns.Msg) (*dns.Msg, error
 		return nil, err
 	}
 	defer resp.Body.Close()
+	u.sawTLS(resp.TLS)
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("le serveur DoH a répondu HTTP %d", resp.StatusCode)
 	}

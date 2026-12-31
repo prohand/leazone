@@ -7,6 +7,7 @@ import { qk } from "@/api/queries"
 import type { TlsInfo } from "@/api/types"
 import { CopyButton } from "@/components/copy-button"
 import { AcmeCard } from "./acme-card"
+import { KeyExchange } from "@/components/key-exchange"
 import { BlockSpinner } from "@/components/spinner"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -110,6 +111,20 @@ function TlsDetails({ info }: { info: TlsInfo }) {
           <code className="font-mono text-xs break-all">{info.fingerprintSha256 || "—"}</code>
           {info.fingerprintSha256 && <CopyButton value={info.fingerprintSha256} iconOnly size="icon-sm" variant="ghost" />}
         </dd>
+        {info.connection && (
+          <>
+            <dt className="text-muted-foreground">{t("Votre connexion")}</dt>
+            <dd>
+              {info.connection.keyExchange ? (
+                <KeyExchange value={info.connection.keyExchange} />
+              ) : info.connection.viaProxy ? (
+                <span className="text-muted-foreground">{t("Elle s'arrête au reverse proxy : c'est à lui de proposer l'échange post-quantique.")}</span>
+              ) : (
+                "—"
+              )}
+            </dd>
+          </>
+        )}
       </dl>
     </div>
   )
@@ -174,7 +189,8 @@ function ImportCard() {
   const upload = useMutation({
     mutationFn: () => api.post("/settings/tls", { body: { certPem: cert.trim() + "\n", keyPem: key.trim() + "\n" } }),
     onSuccess: (info) => {
-      qc.setQueryData(qk.tls, info)
+      // The answer has no `connection`: this one has not changed.
+      qc.setQueryData<TlsInfo>(qk.tls, (old) => ({ connection: old?.connection, ...info }))
       void qc.invalidateQueries({ queryKey: qk.systemInfo })
       setCert("")
       setKey("")

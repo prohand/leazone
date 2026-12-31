@@ -9007,6 +9007,22 @@ export interface components {
             /** Format: date-time */
             notAfter?: string;
             fingerprintSha256?: string;
+            /** @description The connection of this request (GET only) */
+            connection?: {
+                /** @description Through a trusted reverse proxy: the connection of the browser ends there, keyExchange is null */
+                viaProxy: boolean;
+                keyExchange: components["schemas"]["KeyExchange"] | null;
+            };
+        };
+        /** @description How a TLS connection agreed on its keys */
+        KeyExchange: {
+            /**
+             * @description Empty when there was none (old TLS 1.2 server)
+             * @example X25519MLKEM768
+             */
+            name: string;
+            /** @description What is recorded today stays unreadable for a future quantum computer */
+            postQuantum: boolean;
         };
         AcmeProviderField: {
             name?: string;
@@ -9727,6 +9743,8 @@ export interface components {
                 speedMs?: number;
                 /** Format: date-time */
                 lastCheckAt?: string | null;
+                /** @description Of the last connection (dot, doh); null for udp and tcp, or before the first one */
+                keyExchange?: components["schemas"]["KeyExchange"] | null;
             };
         };
         /** @description A forwarder as configured, without its health */
@@ -10225,6 +10243,8 @@ export interface components {
             /** @description Primary serving all DHCP clients (partner confirmed down) */
             partnerDown?: boolean;
             error?: string;
+            /** @description Of the link with this node, the weaker of the two directions; null for the node itself or when the link is down */
+            keyExchange?: components["schemas"]["KeyExchange"] | null;
         };
         ClusterView: {
             enabled?: boolean;
@@ -10251,6 +10271,8 @@ export interface components {
                 protected?: boolean | null;
                 /** @description Version of the witness container, empty up to 1.8.0 or when unknown */
                 version?: string;
+                /** @description Of the last connection of this node to the witness container; null before */
+                keyExchange?: components["schemas"]["KeyExchange"] | null;
             };
             gaps?: {
                 /** @enum {string} */

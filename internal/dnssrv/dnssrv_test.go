@@ -337,6 +337,13 @@ func TestDoTAndDoH(t *testing.T) {
 		t.Fatalf("DoH: %v", m)
 	}
 
+	// Both agree on post-quantum keys, and the interface knows it.
+	for _, id := range []string{"dot", "doh"} {
+		if k := health(e, id).KeyExchange; k == nil || !k.PostQuantum || k.Name != "X25519MLKEM768" {
+			t.Fatalf("%s: key exchange %+v", id, k)
+		}
+	}
+
 	// Certificate checks: wrong name is refused, unless verification is off.
 	bad := *dotF
 	bad.TLSServerName = "wrong.name"

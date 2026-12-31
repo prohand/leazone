@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prohand/leazone/internal/cluster/pki"
@@ -24,6 +25,7 @@ import (
 	"github.com/prohand/leazone/internal/cluster/repl"
 	"github.com/prohand/leazone/internal/connlimit"
 	"github.com/prohand/leazone/internal/dhcpsrv"
+	"github.com/prohand/leazone/internal/keyex"
 	"github.com/prohand/leazone/internal/secrets"
 )
 
@@ -78,6 +80,7 @@ func (n *Node) doWith(ctx context.Context, c *http.Client, limit int64, method, 
 		return nil, err
 	}
 	defer resp.Body.Close()
+	n.sawTLS(req.URL.Host, resp.TLS)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, err
@@ -92,6 +95,24 @@ func (n *Node) doWith(ctx context.Context, c *http.Client, limit int64, method, 
 		return resp.Header, json.Unmarshal(raw, out)
 	}
 	return resp.Header, nil
+}
+
+// sawTLS keeps how the connection to a peer or to the witness agreed on its
+// keys, for the Cluster page.
+func (n *Node) sawTLS(host string, cs *tls.ConnectionState) {
+	k := keyex.Of(cs)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.witnessM == "container" && strings.TrimPrefix(n.d.Config.Witness, "https://") == host {
+		n.witness.keyex = k
+		return
+	}
+	for _, p := range n.peers {
+		if strings.TrimPrefix(p.addr, "https://") == host {
+			p.keyexOut = k
+			return
+		}
+	}
 }
 
 // clip shortens a text of another host, kept in memory and shown.
@@ -262,7 +283,7 @@ func (n *Node) hHeartbeat(r *http.Request) (any, int) {
 		p = n.peerByID(st.NodeID)
 	}
 	if p != nil && !p.outdated(st) { // an old one does not tell that the peer is there
-		p.lastIn = time.Now()
+		p.lastIn, p.keyexIn = time.Now(), keyex.Of(r.TLS)
 		n.peerStatus(p, self, st)
 	}
 	n.mu.Unlock()
