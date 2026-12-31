@@ -74,6 +74,11 @@ export const clusterPages: Record<string, string> = {
     "The witness received the new key and uses it. But its file still has the old one: if its data is erased, it will stop working. On its machine, run again the commands shown by \"Join code and witness key\".",
   "À faire sur le nœud primaire.": "To do on the primary node.",
   "Changer la clé": "Change the key",
+  "Cette clé utilise encore des signatures à 256 bits (Ed25519).": "This key still uses 256-bit signatures (Ed25519).",
+  "Changez-la pour passer à P-384 : les deux nœuds et le témoin doivent d'abord être à jour.":
+    "Change it to move to P-384: both nodes and the witness must be updated first.",
+  "Créez une nouvelle clé avec « leazone cluster gen-key » pour passer à P-384, voir le README.":
+    "Make a new key with \"leazone cluster gen-key\" to move to P-384, see the README.",
   "Continuer sans…": "Go on without…",
   "Annuler le changement": "Cancel the change",
   "Continuer sans un des membres ?": "Go on without one of the members?",

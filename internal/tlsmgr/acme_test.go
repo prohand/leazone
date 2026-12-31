@@ -138,6 +138,8 @@ type fakeACME struct {
 
 	mu        sync.Mutex
 	accounts  int
+	rollovers int
+	noChange  bool // refuses a new account key
 	names     []string
 	valid     map[int]bool
 	finalized bool
@@ -185,7 +187,8 @@ func (f *fakeACME) order() map[string]any {
 func (f *fakeACME) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Replay-Nonce", fmt.Sprintf("n%d", time.Now().UnixNano()))
 	if r.URL.Path == "/dir" {
-		_ = json.NewEncoder(w).Encode(map[string]string{"newNonce": f.url("/nonce"), "newAccount": f.url("/acct"), "newOrder": f.url("/order")})
+		_ = json.NewEncoder(w).Encode(map[string]string{"newNonce": f.url("/nonce"), "newAccount": f.url("/acct"), "newOrder": f.url("/order"),
+			"keyChange": f.url("/key-change")})
 		return
 	}
 	if r.URL.Path == "/nonce" {
@@ -209,6 +212,13 @@ func (f *fakeACME) serve(w http.ResponseWriter, r *http.Request) {
 		f.accounts++
 		w.Header().Set("Location", f.url("/acct/1"))
 		reply(http.StatusCreated, map[string]any{"status": "valid"})
+	case p == "/key-change":
+		if f.noChange {
+			reply(http.StatusForbidden, map[string]any{"type": "urn:ietf:params:acme:error:unauthorized"})
+			return
+		}
+		f.rollovers++
+		reply(http.StatusOK, map[string]any{"status": "valid"})
 	case p == "/order":
 		var in struct {
 			Identifiers []struct{ Value string } `json:"identifiers"`
@@ -352,7 +362,13 @@ func TestACMEIssueAndRenew(t *testing.T) {
 			t.Errorf("record %s left: %v", sub, rr)
 		}
 	}
+	if info.Key != "ECDSA P-384" {
+		t.Errorf("certificate key: %s", info.Key)
+	}
 	c, _ := m.loadACME(ctx)
+	if a, _, err := m.account(c); err != nil || a.Curve != elliptic.P384() || ca.rollovers != 0 {
+		t.Errorf("new account: %v, %d key changes", err, ca.rollovers)
+	}
 	if c.AccountEnc == "" || ca.accounts != 1 {
 		t.Fatalf("account not stored (%d registrations)", ca.accounts)
 	}

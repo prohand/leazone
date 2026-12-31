@@ -23,7 +23,8 @@ func TestClusterKeyCommands(t *testing.T) {
 		t.Fatalf("gen-key: %d %s", code, errOut.String())
 	}
 	key := strings.TrimSpace(out.String())
-	if b, err := base64.StdEncoding.DecodeString(key); err != nil || len(b) != 32 || pki.WeakKey(key) {
+	b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(key, "lzk2-"))
+	if err != nil || len(b) != 32 || pki.WeakKey(key) || !pki.IsP384(key) {
 		t.Fatalf("generated key %q", key)
 	}
 	dir := t.TempDir()

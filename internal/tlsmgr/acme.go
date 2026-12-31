@@ -479,7 +479,7 @@ func (m *Manager) account(c acmeConfig) (key *ecdsa.PrivateKey, created bool, er
 		key, err = x509.ParseECPrivateKey(b.Bytes)
 		return key, false, err
 	}
-	key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err = newKey()
 	return key, true, err
 }
 
@@ -508,6 +508,18 @@ func (m *Manager) obtain(ctx context.Context, c acmeConfig) (chain, keyPEM strin
 	if _, err := cl.Register(ctx, &acme.Account{}, acme.AcceptTOS); err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
 		return "", "", nil, false, fmt.Errorf("compte ACME : %w", err)
 	}
+	if account.Curve != elliptic.P384() {
+		// An account made up to 1.13.1 gets a new key. If the answer is lost, or
+		// the new key not stored, the next request has the old one and registers
+		// again: an account carries nothing else.
+		if to, err := newKey(); err != nil {
+			return "", "", nil, false, err
+		} else if err := cl.AccountKeyRollover(ctx, to); err != nil {
+			m.log.Warn("Let's Encrypt: account key not changed", "err", err)
+		} else {
+			account, created = to, true
+		}
+	}
 	m.progress(StepOrder, "", time.Time{})
 	order, err := cl.AuthorizeOrder(ctx, acme.DomainIDs(c.Names...))
 	if err != nil {
@@ -522,7 +534,7 @@ func (m *Manager) obtain(ctx context.Context, c acmeConfig) (chain, keyPEM strin
 		return "", "", account, created, fmt.Errorf("ACME : commande : %w", err)
 	}
 	m.progress(StepIssue, "", time.Time{})
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := newKey()
 	if err != nil {
 		return "", "", account, created, err
 	}

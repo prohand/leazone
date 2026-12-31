@@ -247,6 +247,7 @@ type witnessState struct {
 	// The keys of the witness, see proto.LeaseResponse.
 	key, nextKey string
 	keyFileOld   bool
+	p384         bool
 }
 
 // position is a place in the history of the configuration.

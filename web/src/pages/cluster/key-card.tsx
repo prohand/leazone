@@ -67,8 +67,16 @@ export function ClusterKeyCard({ view }: { view: ClusterView }) {
             : t("Elle prouve aux nœuds et au témoin qu'ils font partie du même cluster. Changez-la si quelqu'un a pu la voir, ou si une des machines est perdue ou volée.")}
         </CardDescription>
       </CardHeader>
+      {key.fixed && key.p384 === false && (
+        <CardContent>
+          <OldKey>{t("Créez une nouvelle clé avec « leazone cluster gen-key » pour passer à P-384, voir le README.")}</OldKey>
+        </CardContent>
+      )}
       {!key.fixed && (
         <CardContent className="space-y-4">
+          {!running && key.p384 === false && (
+            <OldKey>{t("Changez-la pour passer à P-384 : les deux nœuds et le témoin doivent d'abord être à jour.")}</OldKey>
+          )}
           {running ? (
             <div className="space-y-2 rounded-md border px-3 py-2 text-sm" role="status" data-testid="key-running">
               <p className="flex items-center gap-2 font-medium">
@@ -166,6 +174,15 @@ export function ClusterKeyCard({ view }: { view: ClusterView }) {
         onConfirm={() => abort.mutateAsync()}
       />
     </Card>
+  )
+}
+
+function OldKey({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="space-y-1 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning" data-testid="key-old">
+      <p className="font-medium">{t("Cette clé utilise encore des signatures à 256 bits (Ed25519).")}</p>
+      <p>{children}</p>
+    </div>
   )
 }
 

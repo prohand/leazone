@@ -184,13 +184,15 @@ func (z *zoneData) sign(keys []*dnssec.Key, nsec3 bool, now time.Time, cache *si
 		if k.Signer == nil {
 			continue
 		}
-		dk := dns.Copy(k.DNSKEY).(*dns.DNSKEY)
-		dk.Hdr.Name, dk.Hdr.Ttl = z.name, dnssec.DNSKEYTTL
-		z.add(dk)
+		if k.Published() {
+			dk := dns.Copy(k.DNSKEY).(*dns.DNSKEY)
+			dk.Hdr.Name, dk.Hdr.Ttl = z.name, dnssec.DNSKEYTTL
+			z.add(dk)
+		}
 		switch {
 		case k.Role == dnssec.KSK:
 			ksks = append(ksks, k) // every KSK signs the key set (double signature)
-		case k.State == dnssec.StateActive:
+		case k.SignsZone():
 			zsks = append(zsks, k)
 		}
 	}

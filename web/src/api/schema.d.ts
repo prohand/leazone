@@ -7586,12 +7586,7 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        /**
-                         * @description 13 = ECDSA P-256, 15 = Ed25519
-                         * @default 13
-                         * @enum {integer}
-                         */
-                        algorithm?: 13 | 15;
+                        algorithm?: components["schemas"]["DnssecAlgorithm"];
                         /**
                          * @default nsec3
                          * @enum {string}
@@ -7707,6 +7702,78 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dnssec/zones/{id}/algorithm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change the algorithm of a signed zone without interruption (config.write). The zone is signed with both, then the new DS must replace the old one at the registrar (ds-published). 409 while its DS is not confirmed or a key change is in progress. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        algorithm: components["schemas"]["DnssecAlgorithm"];
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnssecZone"];
+                    };
+                };
+                400: components["responses"]["Problem"];
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        /** Cancel the change of algorithm (config.write). Only before the new DS is at the registrar; 409 once it is confirmed. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DnssecZone"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -9007,6 +9074,8 @@ export interface components {
             /** Format: date-time */
             notAfter?: string;
             fingerprintSha256?: string;
+            /** @description Type of its key, e.g. ECDSA P-384 or RSA 3072 */
+            key?: string;
             /** @description The connection of this request (GET only) */
             connection?: {
                 /** @description Through a trusted reverse proxy: the connection of the browser ends there, keyExchange is null */
@@ -10320,6 +10389,8 @@ export interface components {
                 changedAt?: string | null;
                 /** @description The witness uses the new key, but the file it was installed with still has the old one (known by the primary only) */
                 witnessFileOld?: boolean;
+                /** @description The certificates made with this key use P-384. If not (Ed25519, key made up to 1.13.1), changing the key brings them */
+                p384?: boolean;
             };
         };
         Conflict: {
@@ -10483,10 +10554,10 @@ export interface components {
             algorithm?: number;
             keyTag?: number;
             /**
-             * @description published = announced, not signing yet
+             * @description published = announced, not signing yet. signing = signs, not announced (first and last steps of a change of algorithm)
              * @enum {string}
              */
-            state?: "published" | "active" | "retired" | "ds-pending";
+            state?: "published" | "active" | "retired" | "ds-pending" | "signing";
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
@@ -10496,6 +10567,11 @@ export interface components {
             /** @description DNSKEY record */
             dnskey?: string;
         };
+        /**
+         * @description 14 = ECDSA P-384 (used by default), 13 = ECDSA P-256, 15 = Ed25519. NIST deprecated the last two at the end of 2026
+         * @enum {integer}
+         */
+        DnssecAlgorithm: 14 | 13 | 15;
         DnssecZone: {
             zoneId?: string;
             name?: string;
@@ -10510,6 +10586,18 @@ export interface components {
             dsPending?: boolean;
             /** Format: date-time */
             nextZskRollover?: string | null;
+            /** @description Change of algorithm in progress. signing: the new key signs too, not published yet. published: the new keys are published. ds: waits for ds-published. cleanup: the old keys leave. algorithm is the old one until ds-published */
+            algorithmChange?: {
+                from: number;
+                to: number;
+                /** @enum {string} */
+                step: "signing" | "published" | "ds" | "cleanup";
+                /**
+                 * Format: date-time
+                 * @description When the next step starts by itself (cleanup: about when it ends), null for ds
+                 */
+                until: string | null;
+            } | null;
         };
         Dashboard: {
             /** Format: date-time */

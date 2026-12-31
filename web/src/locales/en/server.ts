@@ -577,6 +577,7 @@ export const server: Record<string, string> = {
 
   // cluster: links between the nodes and with the witness
   "échange complet : la même page est revenue": "full exchange: the same page came back",
+  "clé de cluster incomplète ou modifiée : copiez-la en entier": "incomplete or modified cluster key: copy all of it",
   "la clé de cluster doit faire au moins {0} caractères (générez-la avec : leazone cluster gen-key)":
     "the cluster key must have at least {0} characters (generate it with: leazone cluster gen-key)",
   "ce n'est pas une clé témoin (obtenez-la sur un nœud avec : leazone cluster witness-key)":
@@ -1112,7 +1113,14 @@ export const server: Record<string, string> = {
   "les NS de la zone ne se changent que dans Leazone": "the NS records of the zone can only be changed in Leazone",
 
   // DNSSEC
-  "13 (ECDSA P-256) ou 15 (Ed25519)": "13 (ECDSA P-256) or 15 (Ed25519)",
+  "14 (ECDSA P-384), 13 (ECDSA P-256) ou 15 (Ed25519)": "14 (ECDSA P-384), 13 (ECDSA P-256) or 15 (Ed25519)",
+  "un changement d'algorithme est en cours pour cette zone": "a change of algorithm is in progress for this zone",
+  "la zone utilise déjà cet algorithme": "the zone already uses this algorithm",
+  "le DS de cette zone n'est pas confirmé. S'il est en ligne, confirmez-le d'abord. Si la zone n'a pas de DS (zone locale), arrêtez la signature puis signez-la avec le nouvel algorithme":
+    "the DS of this zone is not confirmed. If it is online, confirm it first. If the zone has no DS (local zone), stop signing, then sign it with the new algorithm",
+  "un changement de ZSK est déjà en cours : réessayez dans quelques heures": "a ZSK change is already in progress: try again in a few hours",
+  "aucun changement d'algorithme en cours": "no change of algorithm in progress",
+  "le nouveau DS est déjà confirmé : le changement ne peut plus être annulé": "the new DS is already confirmed: the change can no longer be cancelled",
   "nsec ou nsec3": "nsec or nsec3",
   "zsk ou ksk": "zsk or ksk",
   "la zone est déjà signée": "the zone is already signed",

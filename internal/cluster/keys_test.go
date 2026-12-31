@@ -340,6 +340,86 @@ func TestKeyChangeInterrupted(t *testing.T) {
 	}
 }
 
+// A cluster made with an older version moves to P-384 with the first change of
+// its key, then the next changes go on as before.
+func TestKeyChangeBringsP384(t *testing.T) {
+	ctx := context.Background()
+	l := newKeyLab(t)
+	status := func(id string) KeyView {
+		n := l.nodes[id]
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return n.keyView()
+	}
+	if status("a").P384 || status("b").P384 {
+		t.Fatal("the key of the test is an old one")
+	}
+	seen := map[string]bool{}
+	for i := range 2 {
+		if err := l.nodes["a"].ChangeKey(ctx, false, false); err != nil {
+			t.Fatal(err)
+		}
+		l.run()
+		for id, n := range l.nodes {
+			s := n.keys.Load().active
+			for name, c := range map[string]tls.Certificate{"nodes": s.cert, "witness": s.wcert} {
+				if a := c.Leaf.SignatureAlgorithm; a != x509.ECDSAWithSHA384 {
+					t.Errorf("change %d, %s, %s: %s", i, id, name, a)
+				}
+			}
+			if !status(id).P384 {
+				t.Errorf("change %d: %s says it still has an old key", i, id)
+			}
+			// What the old authorities sign opens nothing.
+			old, _ := newSide("a", testKey)
+			if n.keys.Load().trust.Accepts(&http.Request{TLS: &tls.ConnectionState{PeerCertificates: []*x509.Certificate{old.cert.Leaf}}}, pki.AnyNode) {
+				t.Errorf("change %d: %s accepts a certificate of the old key", i, id)
+			}
+		}
+		seen[l.nodes["a"].keys.Load().active.id] = true
+		l.beat()
+	}
+	if len(seen) != 2 {
+		t.Fatalf("%d keys", len(seen))
+	}
+}
+
+// A member that does not know the P-384 authorities would be cut off by the new
+// key: it is not given to it, whenever it is put back to its older version.
+func TestKeyChangeWaitsForOlderMembers(t *testing.T) {
+	ctx := context.Background()
+	l := newKeyLab(t)
+	a, b := l.nodes["a"], l.nodes["b"]
+	older := func(node, wit bool) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.peers[labAddr["b"]].status.Key.P384 = !node
+		a.witness.p384 = !wit
+	}
+	for _, x := range []struct {
+		node, wit bool
+		want      error
+	}{{true, false, errPeerOld}, {false, true, errWitnessOld}} {
+		l.beat()
+		older(x.node, x.wit)
+		if err := a.ChangeKey(ctx, false, false); err == nil || err.Error() != x.want.Error() {
+			t.Errorf("%+v: %v", x, err)
+		}
+	}
+	l.beat()
+	if err := a.ChangeKey(ctx, false, false); err != nil {
+		t.Fatal(err)
+	}
+	older(true, false)
+	if err := a.keyRound(ctx); !errors.Is(err, errPeerOld) {
+		t.Errorf("put back to an older version during the change: %v", err)
+	}
+	if b.keys.Load().change != nil {
+		t.Fatal("the older node got the key")
+	}
+	l.run()
+}
+
 func TestKeyChangeCancelled(t *testing.T) {
 	ctx := context.Background()
 	l := newKeyLab(t)
@@ -576,17 +656,34 @@ func (s *side) witnessTransport() http.RoundTripper {
 	return &http.Transport{TLSClientConfig: s.wca.ClientConfig(s.cert, pki.OnlyWitness)}
 }
 
+// Only a node that no longer answers can be left out, and never with the
+// witness. Without the loops of the nodes: on a busy machine, a node of a
+// running cluster may seem lost for a moment, and is then rightly left out.
+func TestKeyChangeWithoutPeerRefused(t *testing.T) {
+	ctx := context.Background()
+	l := newKeyLab(t)
+	a := l.nodes["a"]
+	if err := a.ChangeKey(ctx, true, false); err == nil {
+		t.Error("a node that answers was left out")
+	}
+	l.down["b"] = true
+	l.beat()
+	if err := a.ChangeKey(ctx, true, true); err == nil {
+		t.Error("alone, without the witness")
+	}
+	if a.keys.Load().change != nil {
+		t.Fatal("a refused change started")
+	}
+	if err := a.ChangeKey(ctx, true, false); err != nil {
+		t.Errorf("a node that is lost: %v", err)
+	}
+}
+
 // A node that is lost is left out: it never gets the new key, and what it has
 // opens nothing.
 func TestKeyChangeWithoutPeer(t *testing.T) {
 	c, n1, n2, _, _ := newKeyCluster(t)
 	ctx := context.Background()
-	if err := n1.node.ChangeKey(ctx, true, false); err == nil {
-		t.Fatal("a node that answers was left out")
-	}
-	if err := n1.node.ChangeKey(ctx, true, true); err == nil {
-		t.Fatal("alone, without the witness")
-	}
 	c.stop(n2)
 	for end := time.Now().Add(5 * time.Second); n1.node.ChangeKey(ctx, true, false) != nil; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {

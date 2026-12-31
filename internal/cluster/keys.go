@@ -30,6 +30,10 @@ import (
 // back. If the role moves, the new primary leads the rest: it knows the new key
 // or, if it was not told, nobody shows it yet, and it has the other node forget
 // it. Going back is only possible before the switch.
+//
+// It is also how a cluster leaves the Ed25519 authorities of the keys made up to
+// 1.13.1 for P-384 ones (pki.IsP384): every new key has them. A member that does
+// not know them must be updated first.
 
 // keyTimeout bounds a step on another member. A node derives the new key first,
 // about a second on a small host.
@@ -162,7 +166,7 @@ func (n *Node) currentKey(h http.Handler) http.Handler {
 
 func (n *Node) keyStatus() *proto.KeyStatus {
 	k := n.keys.Load()
-	st := &proto.KeyStatus{Active: k.active.id, Phase: k.phase(), Fixed: n.d.SaveKeys == nil}
+	st := &proto.KeyStatus{Active: k.active.id, Phase: k.phase(), Fixed: n.d.SaveKeys == nil, P384: true}
 	if k.other != nil {
 		st.Other = k.other.id
 	}
@@ -195,6 +199,8 @@ var (
 	errKeyFixed = errors.New("la clé de cluster de ce nœud est réglée par l'environnement (LEAZONE_CLUSTER_KEY_FILE) : " +
 		"elle se change à la main (voir le README, « Changer la clé du cluster »)")
 	errKeyNoChange = errors.New("aucun changement de clé en cours")
+	errPeerOld     = errors.New("l'autre nœud doit d'abord être mis à jour")
+	errWitnessOld  = errors.New("le témoin doit d'abord être mis à jour")
 )
 
 // step applies one step to the keys of this node. Asked again, it does nothing.
@@ -335,8 +341,8 @@ func (n *Node) keyMembers(withoutPeer, withoutWitness bool) error {
 		case withoutPeer:
 		case !alive || !p.compat.config:
 			return KeyChangeError{"l'autre nœud ne répond pas, ou n'est pas dans la même version"}
-		case p.status.Key == nil:
-			return KeyChangeError{"l'autre nœud doit d'abord être mis à jour"}
+		case p.status.Key == nil || !p.status.Key.P384:
+			return KeyChangeError{errPeerOld.Error()}
 		case p.status.Key.Fixed:
 			return KeyChangeError{"la clé de l'autre nœud est réglée par son environnement (LEAZONE_CLUSTER_KEY_FILE) : " +
 				"elle se change à la main (voir le README, « Changer la clé du cluster »)"}
@@ -349,8 +355,8 @@ func (n *Node) keyMembers(withoutPeer, withoutWitness bool) error {
 	switch {
 	case !w.reachable || w.protected == nil:
 		return KeyChangeError{"le témoin ne répond pas"}
-	case w.key == "":
-		return KeyChangeError{"le témoin doit d'abord être mis à jour"}
+	case w.key == "" || !w.p384:
+		return KeyChangeError{errWitnessOld.Error()}
 	case !*w.protected:
 		return KeyChangeError{"la clé de ce témoin a l'ancien format : refaites d'abord les commandes du témoin (README, « Clé du témoin »)"}
 	}
@@ -526,7 +532,13 @@ func (n *Node) askPeers(ctx context.Context, k *keyring, op string, to *side) er
 	}
 	n.mu.Lock()
 	var addrs []string
-	for a := range n.peers {
+	for a, p := range n.peers {
+		// Put back to an older version since the change was asked: it would
+		// accept the key, then derive other authorities from it.
+		if op == proto.KeyOpPrepare && pki.IsP384(to.key) && p.alive(n.deadAfter()) && (p.status.Key == nil || !p.status.Key.P384) {
+			n.mu.Unlock()
+			return errPeerOld
+		}
 		addrs = append(addrs, a)
 	}
 	n.mu.Unlock()
@@ -596,13 +608,16 @@ type KeyView struct {
 	ChangedAt *time.Time `json:"changedAt"`
 	// WitnessFileOld: the file of the witness still has a replaced key.
 	WitnessFileOld bool `json:"witnessFileOld"`
+	// P384: the certificates made with the key in use are P-384. If not, a
+	// change of the key brings the cluster to them.
+	P384 bool `json:"p384"`
 }
 
 // keyView is called with n.mu held.
 func (n *Node) keyView() KeyView {
 	k := n.keys.Load()
 	v := KeyView{Fixed: n.d.SaveKeys == nil, Phase: k.phase(), Waiting: n.keyWait, ChangedAt: tp(k.changedAt),
-		WitnessFileOld: n.witnessM == "container" && n.witness.keyFileOld}
+		WitnessFileOld: n.witnessM == "container" && n.witness.keyFileOld, P384: pki.IsP384(k.active.key)}
 	if c := k.change; c != nil {
 		v.StartedAt, v.WithoutPeer, v.WithoutWitness = tp(c.StartedAt), c.WithoutPeer, c.WithoutWitness
 	}

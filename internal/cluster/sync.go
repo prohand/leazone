@@ -175,6 +175,7 @@ func (n *Node) witnessCall(ctx context.Context, op string, req proto.LeaseReques
 			Committed: resp.Committed, LeaseActive: true, Version: clip(resp.Version), Time: time.Now()}
 		n.witness.protected = &resp.Protected
 		n.witness.key, n.witness.nextKey, n.witness.keyFileOld = clip(resp.Key), clip(resp.NextKey), resp.KeyFileOld
+		n.witness.p384 = resp.P384
 	}
 	n.mu.Unlock()
 	return resp, err

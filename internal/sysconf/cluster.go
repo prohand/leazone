@@ -428,7 +428,11 @@ func (m *Manager) CreateCluster(ctx context.Context, in ClusterRequest) (Credent
 // credentials builds the join code and the witness key of a cluster.
 func credentials(key string, c *Cluster) (Credentials, error) {
 	port := strconv.Itoa(c.Port)
-	p := joinPayload{V: 1, Key: key, Primary: "https://" + net.JoinHostPort(c.Address, port),
+	v := 1
+	if pki.IsP384(key) {
+		v = 2 // refused by a version that would derive other certificates from this key
+	}
+	p := joinPayload{V: v, Key: key, Primary: "https://" + net.JoinHostPort(c.Address, port),
 		Joiner: "https://" + net.JoinHostPort(c.Peer, port), Witness: c.Witness, VIP: c.VIP}
 	b, err := json.Marshal(p)
 	if err != nil {
@@ -486,7 +490,7 @@ func decodeJoinCode(code string) (joinPayload, error) {
 		return p, errOf("joinCode", "code d'adhésion invalide : il commence par "+joinPrefix)
 	}
 	b, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil || json.Unmarshal(b, &p) != nil || p.V != 1 || len(p.Key) < pki.MinKeyLength {
+	if err != nil || json.Unmarshal(b, &p) != nil || p.V != 1 && p.V != 2 || len(p.Key) < pki.MinKeyLength {
 		return p, errOf("joinCode", "code d'adhésion invalide ou incomplet : copiez-le en entier")
 	}
 	return p, nil

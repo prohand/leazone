@@ -53,6 +53,8 @@ func (s *Server) registerModuleRoutes() {
 	s.handle("POST /dnssec/zones/{id}/enable", need(cfg), s.enableDNSSEC)
 	s.handle("POST /dnssec/zones/{id}/disable", needStepUp(cfg), s.disableDNSSEC)
 	s.handle("POST /dnssec/zones/{id}/rollover", need(cfg), s.rolloverDNSSEC)
+	s.handle("POST /dnssec/zones/{id}/algorithm", need(cfg), s.changeDNSSECAlgorithm)
+	s.handle("DELETE /dnssec/zones/{id}/algorithm", need(cfg), s.cancelDNSSECAlgorithm)
 	s.handle("POST /dnssec/zones/{id}/ds-published", need(cfg), s.dsPublished)
 	s.handle("GET /dnssec/zones/{id}/export", needStepUp(auth.PermAdmin), s.exportDNSSEC)
 }
@@ -520,6 +522,23 @@ func (s *Server) rolloverDNSSEC(w http.ResponseWriter, r *http.Request) {
 	}
 	z, err := s.dns.DNSSEC.Rollover(r.Context(), r.PathValue("id"), in.Type)
 	s.dnssecDone(w, r, z, err, "dnssec.rollover", map[string]any{"type": in.Type})
+}
+
+func (s *Server) changeDNSSECAlgorithm(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Algorithm uint8 `json:"algorithm"`
+	}
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	z, err := s.dns.DNSSEC.ChangeAlgorithm(r.Context(), r.PathValue("id"), in.Algorithm)
+	s.dnssecDone(w, r, z, err, "dnssec.algorithm", map[string]any{"algorithm": dns.AlgorithmToString[in.Algorithm]})
+}
+
+func (s *Server) cancelDNSSECAlgorithm(w http.ResponseWriter, r *http.Request) {
+	z, err := s.dns.DNSSEC.CancelAlgorithm(r.Context(), r.PathValue("id"))
+	s.dnssecDone(w, r, z, err, "dnssec.algorithm-cancelled", nil)
 }
 
 func (s *Server) dsPublished(w http.ResponseWriter, r *http.Request) {

@@ -128,6 +128,8 @@ export const actionLabel: Record<string, string> = {
   "dnssec.enable": "DNSSEC activé",
   "dnssec.disable": "DNSSEC désactivé",
   "dnssec.rollover": "Clés DNSSEC renouvelées",
+  "dnssec.algorithm": "Changement d'algorithme DNSSEC lancé",
+  "dnssec.algorithm-cancelled": "Changement d'algorithme DNSSEC annulé",
   "dnssec.export": "Clés DNSSEC exportées",
   "dnssec.ds-published": "DS déclaré publié",
   "dhcp.scope.create": "Étendue créée",

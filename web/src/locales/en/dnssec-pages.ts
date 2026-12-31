@@ -8,6 +8,7 @@ export const dnssecPages: Record<string, string> = {
   "publiée": "published",
   "active": "active",
   "retirée": "retired",
+  "signe, non publiée": "signs, not published",
   "algorithme {n}": "algorithm {n}",
 
   // list
@@ -66,6 +67,34 @@ export const dnssecPages: Record<string, string> = {
   "Retirez d'abord le DS chez le registrar, sinon la zone devient injoignable pour les résolveurs qui valident.":
     "First remove the DS at the registrar, otherwise the zone becomes unreachable for resolvers that validate.",
 
+  // change of algorithm
+  "{alg} n'est plus conseillé": "{alg} is no longer recommended",
+  "Le NIST demande d'abandonner les courbes de moins de 384 bits avant la fin de 2027. Leazone peut passer cette zone à ECDSA P-384 sans coupure.":
+    "NIST asks to drop the curves under 384 bits before the end of 2027. Leazone can move this zone to ECDSA P-384 without interruption.",
+  "Passer à P-384": "Move to P-384",
+  "Passer {name} à ECDSA P-384 ?": "Move {name} to ECDSA P-384?",
+  "La zone reste valide pendant tout le changement. Leazone signe d'abord avec les deux algorithmes, puis publie les nouvelles clés. Il vous demandera ensuite de remplacer le DS chez votre registrar : vérifiez qu'il accepte l'algorithme 14.":
+    "The zone stays valid during the whole change. Leazone first signs with both algorithms, then publishes the new keys. It will then ask you to replace the DS at your registrar: check that it accepts algorithm 14.",
+  "Changement d'algorithme lancé.": "Change of algorithm started.",
+  "Changement d'algorithme annulé.": "Change of algorithm cancelled.",
+  "Annuler le changement d'algorithme ?": "Cancel the change of algorithm?",
+  "Les nouvelles clés sont supprimées et la zone garde l'ancien algorithme. Si vous avez déjà donné le nouveau DS à votre registrar, n'annulez pas : la zone deviendrait injoignable pour les résolveurs qui valident.":
+    "The new keys are deleted and the zone keeps the old algorithm. If you already gave the new DS to your registrar, do not cancel: the zone would become unreachable for resolvers that validate.",
+  "Chez votre registrar, remplacez l'ancien DS par le nouveau (algorithme {n}). Attendez qu'il soit en ligne, puis confirmez.":
+    "At your registrar, replace the old DS with the new one (algorithm {n}). Wait until it is online, then confirm.",
+  "ancien": "old",
+  "Passage de {from} à {to}": "Moving from {from} to {to}",
+  "La zone reste valide à chaque étape. Les attentes laissent aux résolveurs le temps d'oublier l'état précédent.":
+    "The zone stays valid at each step. The waits give the resolvers time to forget the previous state.",
+  "Signature avec les deux algorithmes": "Signing with both algorithms",
+  "Publication des nouvelles clés": "Publication of the new keys",
+  "Remplacement du DS chez votre registrar": "Replacement of the DS at your registrar",
+  "Retrait des anciennes clés": "Removal of the old keys",
+  "fin {d}": "ends {d}",
+  "Fait": "Done",
+  "À faire": "To do",
+  "En cours": "In progress",
+
   // keys
   "Aucune clé.": "No key.",
   "Créée": "Created",
@@ -77,9 +106,10 @@ export const dnssecPages: Record<string, string> = {
   "Zone signée. Donnez maintenant le DS à votre registrar.": "Zone signed. Now give the DS to your registrar.",
   "Signer {name}": "Sign {name}",
   "Les valeurs recommandées conviennent dans presque tous les cas.": "The recommended values suit almost every case.",
-  "ECDSA P-256 (recommandé)": "ECDSA P-256 (recommended)",
-  "Compris par tous les résolveurs.": "Understood by all resolvers.",
-  "Plus récent et plus compact, mais pas encore compris partout.": "Newer and more compact, but not yet understood everywhere.",
+  "ECDSA P-384 (recommandé)": "ECDSA P-384 (recommended)",
+  "Le plus sûr des trois. Les réponses sont un peu plus grosses.": "The safest of the three. The answers are a little larger.",
+  "Seulement si votre registrar refuse P-384 : à abandonner avant la fin de 2027.": "Only if your registrar refuses P-384: to be dropped before the end of 2027.",
+  "Compact, mais à abandonner avant la fin de 2027, et pas compris partout.": "Compact, but to be dropped before the end of 2027, and not understood everywhere.",
   "Preuve d'absence d'un nom": "Proof that a name does not exist",
   "NSEC3 (recommandé)": "NSEC3 (recommended)",
   "Cache la liste des noms de la zone.": "Hides the list of names in the zone.",

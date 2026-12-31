@@ -186,6 +186,8 @@ export const logsPages: Record<string, string> = {
   "Clés DNSSEC renouvelées": "DNSSEC keys renewed",
   "Clés DNSSEC exportées": "DNSSEC keys exported",
   "DS déclaré publié": "DS declared published",
+  "Changement d'algorithme DNSSEC lancé": "DNSSEC change of algorithm started",
+  "Changement d'algorithme DNSSEC annulé": "DNSSEC change of algorithm cancelled",
   "Bail libéré": "Lease released",
   "Appareil réveillé (Wake-on-LAN)": "Device woken up (Wake-on-LAN)",
   "Blocage mis en pause": "Blocking paused",

@@ -747,8 +747,8 @@ sont redirigés, pas Gmail ni Google Drive.
 
 ### DNSSEC : signer vos zones
 
-1. *DNSSEC* > choisir la zone > **Signer la zone** : ECDSA P-256 (recommandé) ou Ed25519, NSEC3 (recommandé,
-   cache la liste des noms) ou NSEC.
+1. *DNSSEC* > choisir la zone > **Signer la zone** : ECDSA P-384 (recommandé), ECDSA P-256 ou Ed25519, puis NSEC3
+   (recommandé, cache la liste des noms) ou NSEC.
 2. Copiez l'enregistrement **DS** affiché et donnez-le à votre registrar (bureau d'enregistrement).
 3. Une fois le DS publié, cliquez **J'ai publié le DS**.
 
@@ -767,10 +767,25 @@ Vérifier depuis un poste (BIND 9.18+), avec le DS de la zone :
 
 ```bash
 cat > anchors.conf <<'END'
-trust-anchors { maison.lan. static-ds 12345 13 2 "ABCDEF..."; };
+trust-anchors { maison.lan. static-ds 12345 14 2 "ABCDEF..."; };
 END
 delv @192.168.1.2 -a anchors.conf +root=maison.lan nas.maison.lan A   # « ; fully validated »
 ```
+
+**Passer une zone déjà signée à P-384** : ouvrez la zone dans *DNSSEC*, puis **Passer à P-384**. La zone reste valide à chaque étape.
+
+| Étape | Ce qui se passe | Durée |
+|---|---|---|
+| 1 | La zone est signée avec les deux algorithmes | Le plus long TTL de la zone + 2 h |
+| 2 | Les nouvelles clés sont publiées | 2 h |
+| 3 | **À vous** : chez le registrar, remplacez l'ancien DS par le nouveau, puis cliquez **J'ai publié le DS** | Sans limite |
+| 4 | Les anciennes clés, puis leurs signatures, sont retirées | 2 jours et 2 h |
+
+- Vérifiez d'abord que votre registrar accepte l'**algorithme 14**. Sinon, *Annuler le changement* est possible jusqu'à l'étape 3.
+  N'annulez pas si le nouveau DS est déjà chez le registrar : la zone ne serait plus joignable.
+- Zone locale, sans DS : arrêtez la signature, puis signez la zone à nouveau avec P-384.
+- Pendant le changement, les réponses contiennent deux signatures, et la ZSK ne change pas toute seule.
+- Après un retour à la version 1.13.1 ou avant, une zone en P-384 reste signée, mais sa ZSK ne change plus.
 
 ### DNSSEC : valider les réponses des redirecteurs
 
@@ -1058,7 +1073,7 @@ créée par Leazone et ne quitte jamais les nœuds en clair.
    Rien ne change encore.
 3. **Le témoin** (hôte 3), dans un clone du dépôt :
    ```bash
-   (umask 077; mkdir -p compose/secrets; rm -f compose/secrets/witness_key; echo 'lzw1-…' > compose/secrets/witness_key)
+   (umask 077; mkdir -p compose/secrets; rm -f compose/secrets/witness_key; echo 'lzw2-…' > compose/secrets/witness_key)
    chown 1000 compose/secrets/witness_key 2>/dev/null || sudo chown 1000 compose/secrets/witness_key
    ```
    ```bash
@@ -1124,7 +1139,7 @@ primaire (la version de configuration la plus haute sur la page Cluster).
 
 ### Clé du témoin
 
-Le témoin ne reçoit **pas** la clé de cluster mais une clé dérivée à sens unique (`lzw1-…`, affichée par la page
+Le témoin ne reçoit **pas** la clé de cluster mais une clé dérivée à sens unique (`lzw2-…`, ou `lzw1-…` avant le passage à P-384, affichée par la page
 Cluster, ou `docker exec leazone /leazone cluster witness-key` sur un nœud lancé ; fichier `compose/secrets/witness_key`). Avec elle, il peut accorder le rôle de primaire, mais ni se faire passer pour un nœud,
 ni lire la configuration ou les secrets répliqués. Chaque nœud ne parle qu'en son nom : son identité est celle de
 son certificat.
@@ -1187,8 +1202,12 @@ d'adhésion la contient : ne le partagez pas.
   sûr, arrêtez l'autre nœud, faites le changement *sans l'autre nœud*, puis réinstallez-le avec le nouveau code d'adhésion.
 - Seule la clé du cluster change. Si une machine a été volée, changez aussi les mots de passe, les jetons d'API, les clés TSIG et les
   autres secrets enregistrés dans Leazone.
+- Une clé créée en version 1.13.1 ou avant fait des certificats Ed25519. La changer passe le cluster à P-384 : la nouvelle clé
+  commence par `lzk2-` et celle du témoin par `lzw2-`. Une version plus ancienne ne les comprend pas : un témoin ancien refuse la sienne, un
+  nœud ancien refuse le code d'adhésion. **Avant de revenir à une version 1.13.1 ou plus ancienne**, il faut donc ramener les
+  deux nœuds en même temps, et donner au témoin la clé affichée par un nœud dans cette version.
 - Un nœud remis depuis une ancienne copie de son disque a l'ancienne clé : réinstallez-le avec le code d'adhésion.
-- Clé réglée par `LEAZONE_CLUSTER_KEY_FILE` : l'interface ne peut pas la changer. Mettez la même nouvelle clé dans le fichier des
+- Clé réglée par `LEAZONE_CLUSTER_KEY_FILE` : l'interface ne peut pas la changer. Créez-la avec `leazone cluster gen-key`. Mettez la même nouvelle clé dans le fichier des
   deux nœuds et redémarrez-les ensemble, puis donnez sa clé au témoin (étape 3, avec `leazone cluster witness-key` sur un nœud).
   D'ici là, la configuration est en lecture seule et l'IP virtuelle peut être absente.
 
@@ -1300,14 +1319,29 @@ jusqu'à ce que les 3 hôtes soient à jour.
 Une copie du trafic faite aujourd'hui pourrait être déchiffrée plus tard par un ordinateur quantique. Leazone protège
 l'**échange de clés** avec une méthode hybride (`X25519MLKEM768`), sans réglage :
 - **interface web, DoT et DoH** : dès que le navigateur ou l'appareil la connaît (TLS 1.3 seulement) ;
-- **lien entre les nœuds et avec le témoin** : toujours ;
+- **lien entre les nœuds et avec le témoin** : toujours, une connexion « classique » est refusée ;
 - **redirecteurs DoT et DoH, sauvegarde SFTP** : si le serveur d'en face la connaît.
 
-Si l'autre côté ne la connaît pas, la connexion se fait quand même, en « classique ». L'interface montre lequel est utilisé :
+Ailleurs, si l'autre côté ne la connaît pas, la connexion se fait quand même, en « classique ». L'interface montre lequel est utilisé :
 *Paramètres > HTTPS* (votre connexion), *Cluster* (autre nœud et témoin) et *Redirecteurs*. Derrière un reverse proxy, c'est
 le proxy qui doit la proposer.
 
 Limite : les **signatures** (certificats, DNSSEC, passkeys) sont encore classiques. Une copie du trafic ne suffit pas pour les attaquer.
+
+### Passer à P-384
+
+Le NIST a déprécié fin 2026 les signatures sur des courbes de moins de 384 bits (P-256, Ed25519) et les interdit après fin 2027.
+Leazone utilise **P-384** pour tout ce qu'il crée. Ce qui existait avant la mise à jour se change ainsi :
+
+| Quoi | Où le voir | À faire |
+|---|---|---|
+| Clé du cluster (nœuds et témoin) | *Cluster > Clé du cluster* | Mettez à jour les deux nœuds et le témoin, puis **Changer la clé** (« Changer la clé du cluster ») |
+| Zone signée (DNSSEC) | *DNSSEC* > la zone | **Passer à P-384** (« DNSSEC : signer vos zones ») |
+| Certificat Let's Encrypt | *Paramètres > HTTPS*, « Type de clé » | Rien : fait au prochain renouvellement, ou tout de suite avec une nouvelle demande |
+| Certificat auto-signé | *Paramètres > HTTPS*, « Type de clé » | Rien : fait au prochain renouvellement |
+| Certificat importé | *Paramètres > HTTPS*, « Type de clé » | Importez-en un avec une clé P-384, ou RSA 3072 |
+
+Leazone ne choisit pas la courbe d'une passkey (c'est l'appareil), d'un fournisseur SSO, ni d'un serveur SFTP.
 
 ### Connexion unique (SSO, OpenID Connect)
 

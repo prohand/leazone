@@ -59,6 +59,9 @@ type KeyStatus struct {
 	Phase  string `json:"phase,omitempty"` // "", KeyPrepared or KeySwitched
 	// Fixed: the key is given by the environment, the node cannot change it.
 	Fixed bool `json:"fixed,omitempty"`
+	// P384: the node can take a key whose authorities are P-384 (pki.IsP384).
+	// An older one would derive others from it and be cut off.
+	P384 bool `json:"p384,omitempty"`
 }
 
 // Steps of a change of the cluster key, asked by the primary to the other node
@@ -147,6 +150,8 @@ type LeaseResponse struct {
 	NextKey string `json:"nextKey,omitempty"`
 	// KeyFileOld: the file of the witness still has a key that was replaced.
 	KeyFileOld bool `json:"keyFileOld,omitempty"`
+	// P384: as in KeyStatus.
+	P384 bool `json:"p384,omitempty"`
 }
 
 // WitnessState is the public state of the witness.

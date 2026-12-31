@@ -90,6 +90,12 @@ function TlsDetails({ info }: { info: TlsInfo }) {
               ))
             : "—"}
         </dd>
+        {info.key && (
+          <>
+            <dt className="text-muted-foreground">{t("Type de clé")}</dt>
+            <dd>{info.key}</dd>
+          </>
+        )}
         <dt className="text-muted-foreground">{t("Valide du")}</dt>
         <dd>{formatDateTime(info.notBefore)}</dd>
         <dt className="text-muted-foreground">{t("Expire le")}</dt>
