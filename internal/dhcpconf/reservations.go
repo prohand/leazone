@@ -276,7 +276,7 @@ func (s *Store) ReservationAt(ctx context.Context, scopeID, ip string) (*Reserva
 // ReservationsNamed lists the reservations with this host name in the scopes
 // that register names in domain.
 func (s *Store) ReservationsNamed(ctx context.Context, domain, host string) ([]*Reservation, error) {
-	return queryReservations(ctx, s.db, ` WHERE lower(r.hostname) = lower(?) AND lower(rtrim(s.ddns_domain, '.')) = lower(rtrim(?, '.'))`,
+	return queryReservations(ctx, s.db, ` WHERE lower(r.hostname) = lower(?) AND s.ddns_enabled = 1 AND lower(rtrim(s.ddns_domain, '.')) = lower(rtrim(?, '.'))`,
 		host, domain)
 }
 

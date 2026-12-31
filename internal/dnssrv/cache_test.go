@@ -3,6 +3,7 @@ package dnssrv
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 
@@ -112,5 +113,40 @@ func BenchmarkCacheFlushManyZones(b *testing.B) {
 	}
 	for b.Loop() {
 		c.flushAll(names)
+	}
+}
+
+// An answer is not kept after the end of its signatures, whatever its TTL and
+// the shortest TTL set by the administrator.
+func TestCacheEndsWithSignature(t *testing.T) {
+	now := time.Now()
+	c := newCache()
+	c.now = func() time.Time { return now }
+	c.configure(100, 3600, 86400, 3600, 0, false)
+	sig := func(left time.Duration) dns.RR {
+		return &dns.RRSIG{Hdr: dns.RR_Header{Name: "www.example.org.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 7200},
+			TypeCovered: dns.TypeA, Expiration: uint32(now.Add(left).Unix())}
+	}
+	for _, x := range []struct {
+		left time.Duration
+		want bool // still there after 10 minutes
+	}{{5 * time.Minute, false}, {24 * time.Hour, true}, {-time.Hour, true}} {
+		start := now
+		m := new(dns.Msg).SetQuestion("www.example.org.", dns.TypeA)
+		q := m.Question[0]
+		m.Response, m.Answer = true, []dns.RR{mustRR(t, "www.example.org. 7200 IN A 192.0.2.1"), sig(x.left)}
+		c.setIf(c.generation(), q, true, false, &heldMsg{m: m})
+		got, _, _ := c.get(q, true, false)
+		if got == nil {
+			t.Fatalf("signature for %v: not kept at all", x.left)
+		}
+		if ttl := got.Answer[0].Header().Ttl; !x.want && ttl > 301 {
+			t.Errorf("signature for %v: TTL %d given to the client", x.left, ttl)
+		}
+		now = now.Add(10 * time.Minute)
+		if got, _, _ := c.get(q, true, false); (got != nil) != x.want {
+			t.Errorf("signature for %v: kept 10 minutes %v, want %v", x.left, got != nil, x.want)
+		}
+		now = start
 	}
 }

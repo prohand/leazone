@@ -234,3 +234,16 @@ func TestBoundAgainDuringSweep(t *testing.T) {
 		t.Fatalf("lease of device %d is %s, DNS calls %v", back, l.State, h.log)
 	}
 }
+
+// The names registered no more in a scope are free again for the clients of
+// the others, although its reservations are still there.
+func TestNamesFreedWithoutRegistration(t *testing.T) {
+	set := func(on bool) map[string]*scopeRT {
+		return map[string]*scopeRT{"s": {Scope: &dhcpconf.Scope{DDNSEnabled: on}, reserved: map[uint32]*dhcpconf.Reservation{1: {Hostname: "nas"}}}}
+	}
+	for _, c := range []struct{ old, new, want bool }{{true, false, true}, {true, true, false}, {false, true, false}, {false, false, false}} {
+		if got := freedNames(set(c.old), set(c.new))["nas"]; got != c.want {
+			t.Errorf("registration %v then %v: freed %v, want %v", c.old, c.new, got, c.want)
+		}
+	}
+}

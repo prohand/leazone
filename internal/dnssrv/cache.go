@@ -238,7 +238,25 @@ func (c *cache) lifeOf(qtype uint16, h *heldMsg) (uint32, bool) {
 	if h.next != "" {
 		qtype = dns.TypeCNAME
 	}
-	return c.ttlOf(qtype, h.m)
+	ttl, ok := c.ttlOf(qtype, h.m)
+	return min(ttl, signedFor(h.m, c.now())), ok
+}
+
+// signedFor returns the seconds until the first signature of m ends: kept
+// longer, the answer would fail the validation, here or at the client (RFC
+// 4035 §5.3.3). Those already over do not count: the validation judges them.
+func signedFor(m *dns.Msg, now time.Time) uint32 {
+	left := ^uint32(0)
+	for _, sec := range [][]dns.RR{m.Answer, m.Ns} {
+		for _, rr := range sec {
+			if s, ok := rr.(*dns.RRSIG); ok {
+				if d := int32(s.Expiration - uint32(now.Unix())); d > 0 { // serial arithmetic
+					left = min(left, uint32(d))
+				}
+			}
+		}
+	}
+	return left
 }
 
 // first is the copy of h given to the queries that waited for it, with the

@@ -369,14 +369,16 @@ func freedNames(old, new map[string]*scopeRT) map[string]bool {
 	freed := map[string]bool{}
 	for _, s := range old {
 		for _, r := range s.reserved {
-			if r.Hostname != "" {
+			if r.Hostname != "" && s.DDNSEnabled {
 				freed[r.Hostname] = true
 			}
 		}
 	}
 	for _, s := range new {
 		for _, r := range s.reserved {
-			delete(freed, r.Hostname)
+			if s.DDNSEnabled { // else it does not keep the name for its device
+				delete(freed, r.Hostname)
+			}
 		}
 	}
 	return freed
