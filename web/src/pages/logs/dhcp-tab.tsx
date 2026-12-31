@@ -60,7 +60,7 @@ export function DhcpTab() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("MAC, IP ou nom")} label={t("Filtrer par MAC, IP ou nom")} className="min-w-0 flex-1 sm:w-60 sm:flex-none" />
+        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("MAC, IP ou nom")} label={t("Filtrer par MAC, IP ou nom")} className="min-w-32 flex-1 sm:w-60 sm:flex-none" />
         <Filters active={[filters.event, filters.scope, period !== "1h"].filter(Boolean).length}>
           <UrlSelect
             name="event"

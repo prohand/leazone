@@ -36,7 +36,7 @@ export function ReadOnlyBanner() {
       data-testid="read-only-banner"
       className={cn(
         "flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-2 text-center text-sm font-medium text-white",
-        calm ? "bg-blue-600 dark:bg-blue-700" : "bg-orange-600 dark:bg-orange-700",
+        calm ? "bg-blue-600 dark:bg-blue-700" : "bg-orange-700",
       )}
     >
       <span className="inline-flex items-center gap-2">

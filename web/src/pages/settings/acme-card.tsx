@@ -31,7 +31,7 @@ const STEPS: { code: NonNullable<AcmeStatus["step"]>; title: string }[] = [
 ]
 
 const WAITS = [
-  { value: 0, label: t("Selon le fournisseur (3 min, CSC : 20 min)") },
+  { value: 0, label: t("Automatique") },
   { value: 60, label: "1 min" },
   { value: 180, label: "3 min" },
   { value: 300, label: "5 min" },
@@ -334,7 +334,8 @@ function AcmeForm({ view }: { view: AcmeView }) {
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                {t("Leazone vérifie lui-même que l'enregistrement est publié (port 53 sortant) : c'est un maximum.")}
+                {t("Leazone vérifie lui-même que l'enregistrement est publié (port 53 sortant) : c'est un maximum.")}{" "}
+                {t("Automatique : 3 min, ou 20 min avec CSC.")}
               </p>
             </div>
           </div>

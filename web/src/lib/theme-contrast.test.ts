@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
+import { cellClass } from "@/pages/dhcp/scope-map"
 
 /* Text colours of the theme stay readable (WCAG AA, 4.5:1) on the backgrounds they are used on. */
 
@@ -56,6 +57,12 @@ describe.each([":root", ".dark"])("couleurs de texte lisibles (%s)", (theme) => 
 
   it("texte gris, sur une carte, sur la page et sur un fond gris", () => {
     for (const base of ["card", "background", "muted"]) expect(contrast(get("muted-foreground"), get(base))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it("carte d'une étendue : adresses réseau et diffusion", () => {
+    expect(cellClass.network).toContain("bg-muted-foreground/30")
+    const text = cellClass.network.includes("text-foreground") ? "foreground" : "muted-foreground"
+    expect(contrast(get(text), over(get("muted-foreground"), 0.3, get("card")))).toBeGreaterThanOrEqual(4.5)
   })
 
   it("menu", () => {

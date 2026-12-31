@@ -521,7 +521,7 @@ function HaCard({ ha }: { ha: DashboardHa }) {
                   n.leases ? (
                     <div
                       key={n.name ?? i}
-                      className={cn("flex min-w-0 items-center justify-center truncate px-1", i % 2 === 0 ? "bg-series-1" : "bg-series-4")}
+                      className={cn("flex min-w-0 items-center justify-center truncate px-1", i % 2 === 0 ? "bg-blue-700" : "bg-violet-700")}
                       style={{ width: `${((n.leases ?? 0) / total) * 100}%` }}
                       title={`${n.name} : ${n.leases}`}
                     >
@@ -530,7 +530,7 @@ function HaCard({ ha }: { ha: DashboardHa }) {
                   ) : null,
                 )}
                 {unknown > 0 && (
-                  <div className="flex items-center justify-center bg-muted-foreground/40 px-1" style={{ width: `${(unknown / total) * 100}%` }} title={t("Baux donnés par une version précédente")}>
+                  <div className="flex items-center justify-center bg-muted-foreground/40 px-1 text-foreground" style={{ width: `${(unknown / total) * 100}%` }} title={t("Baux donnés par une version précédente")}>
                     ?
                   </div>
                 )}

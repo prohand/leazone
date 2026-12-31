@@ -303,8 +303,9 @@ export function DataTable<T extends object>({
 
   return (
     <div className="space-y-3">
-      <div className={cn("flex gap-2 sm:flex-row sm:items-center", filters ? "flex-wrap items-center sm:flex-nowrap" : "flex-col")}>
-        <div className={cn("relative sm:max-w-xs sm:flex-1", filters && "min-w-0 flex-1")}>
+      {/* The search box keeps a usable width: when the filters do not fit next to it, they go below. */}
+      <div className={cn("flex gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between", filters ? "flex-wrap items-center" : "flex-col")}>
+        <div className={cn("relative sm:max-w-xs sm:min-w-56 sm:flex-1", filters && "min-w-0 flex-1")}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={globalFilter}
@@ -317,7 +318,7 @@ export function DataTable<T extends object>({
             data-table-search=""
           />
         </div>
-        <div className={cn("flex flex-wrap items-center gap-2 sm:ml-auto", filters && "max-sm:contents")}>
+        <div className={cn("flex flex-wrap items-center gap-2", filters && "max-sm:contents")}>
           {filters && <Filters active={activeFilters}>{filters}</Filters>}
           {toolbar}
           <Button

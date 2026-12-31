@@ -105,7 +105,7 @@ export function DnsTab() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("Nom (ex. : google)")} label={t("Filtrer par nom")} className="min-w-0 flex-1 sm:w-56 sm:flex-none" mono />
+        <UrlTextFilter name="q" params={params} setParam={setParam} placeholder={t("Nom (ex. : google)")} label={t("Filtrer par nom")} className="min-w-32 flex-1 sm:w-56 sm:flex-none" mono />
         <Filters active={[filters.client, filters.type, filters.rcode, filters.source, filters.cname, period !== "1h"].filter(Boolean).length}>
           <UrlTextFilter
             name="client"

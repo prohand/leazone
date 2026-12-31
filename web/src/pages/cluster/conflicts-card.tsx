@@ -88,7 +88,7 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
   const pendingItems = items.filter((c) => c.status === "pending").length
   return (
     <Card className="gap-3 border-warning/50" data-testid="conflicts-card">
-      <CardHeader className="flex flex-row items-start justify-between gap-3">
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
         <div className="space-y-1.5">
           <CardTitle className="flex items-center gap-2">
             <TriangleAlert className="size-4 text-warning" />
@@ -103,7 +103,7 @@ export function ConflictsCard({ pending, isAdmin, onClose }: { pending: number; 
             {t("Modifications faites sur ce nœud pendant qu'il était primaire mais jamais transmises avant la bascule. Elles ne sont pas appliquées automatiquement.")}
           </CardDescription>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1 sm:shrink-0 sm:flex-nowrap">
           {isAdmin && pendingItems > 0 && (
             <>
               <Button size="sm" variant="outline" onClick={() => setConfirm({ kind: "reapply-all" })}>
