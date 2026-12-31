@@ -205,6 +205,12 @@ func (s *Server) putSecurity(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	// A copy: Validate also cleans up, and drops the networks it refuses.
+	check := in
+	if errs := check.Validate(); len(errs) > 0 {
+		s.fail(w, r, auth.ErrValidation(errs))
+		return
+	}
 	// Do not let an admin lock themselves out with the allow-list.
 	if nets := in.AllowedNetworks(); len(in.UIAllowedNetworks) > 0 && !inPrefixes(client(r).IP, nets) {
 		s.fail(w, r, auth.ErrValidation{"uiAllowedNetworks": "votre adresse actuelle (" + client(r).IP.String() + ") ne serait plus autorisée"})

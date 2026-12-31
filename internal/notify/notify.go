@@ -546,7 +546,7 @@ func validateChannel(in ChannelFields) (ChannelFields, map[string]string) {
 		} else {
 			f.From = a.Address
 			if a.Name != "" {
-				f.From = a.String()
+				f.From = readableAddress(a)
 			}
 		}
 		f.To = []string{}
@@ -626,6 +626,16 @@ func validHost(h string) bool {
 		return true
 	}
 	return hostRe.MatchString(h) && !strings.Contains(h, "..")
+}
+
+// readableAddress writes a named address as it is typed, accents included: it
+// is shown again in the settings, and only encoded when a message is sent.
+func readableAddress(a *mail.Address) string {
+	s := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(a.Name) + `" <` + a.Address + ">"
+	if b, err := mail.ParseAddress(s); err != nil || *b != *a {
+		return a.String() // a name that only the encoded form can hold
+	}
+	return s
 }
 
 // parseAddress reads "a@b.fr" or "Name <a@b.fr>" (one line, one address).

@@ -85,6 +85,9 @@ func (m *Manager) lastSource(id string) string {
 	return string(b)
 }
 
+// errLeftOut is shown on a list that does not fit in maxTotal.
+const errLeftOut = "liste non appliquée : trop de domaines avec les autres listes (12 millions au total)"
+
 // Reload pushes the configuration to the engine. Lists never downloaded on
 // this node are fetched in the background.
 func (m *Manager) Reload(ctx context.Context) error {
@@ -142,11 +145,16 @@ func (m *Manager) Reload(ctx context.Context) error {
 				missing = true
 				continue
 			}
+			// The file is of another address, changed while the list was off.
+			missing = missing || l.FetchedAt == nil
 			if total += len(p.deny) + len(p.allow); total > maxTotal {
 				total -= len(p.deny) + len(p.allow)
 				m.log.Warn("block list left out: too many domains in all", "list", l.Name)
-				_ = m.Store.SetListState(ctx, l.ID, nil, l.Entries, "liste non appliquée : trop de domaines avec les autres listes (12 millions au total)")
+				_ = m.Store.SetListState(ctx, l.ID, nil, l.Entries, errLeftOut)
 				continue
+			}
+			if l.Error == errLeftOut { // there is room for it again
+				_ = m.Store.SetListState(ctx, l.ID, nil, l.Entries, "")
 			}
 			c.Lists = append(c.Lists, NamedList{Name: l.Name, hashed: p})
 		}

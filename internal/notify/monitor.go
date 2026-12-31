@@ -488,6 +488,14 @@ func (s *Service) BackupResult(ctx context.Context, err error) {
 		Text: fmt.Sprintf("Le nœud %s a de nouveau écrit sa sauvegarde automatique.", s.Node)})
 }
 
+// BackupOff forgets a failed automatic backup once they are turned off:
+// nothing would ever end its alert.
+func (s *Service) BackupOff() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.states, stateKey(EvBackup, "auto"))
+}
+
 // BackupSent reports the result of a copy of the backup to a destination.
 func (s *Service) BackupSent(ctx context.Context, id, name string, err error) {
 	if err != nil {

@@ -111,3 +111,44 @@ func TestRealDNSCheck(t *testing.T) {
 	authPort = closedPort
 	check(0, 2, true)
 }
+
+// Leazone stops during a renewal: the next start does not wait hours to try
+// again, as it does after a real failure.
+func TestACMEInterruptedRenewalResumes(t *testing.T) {
+	ctx := context.Background()
+	m := newTestManager(t)
+	api := &fakeDeSEC{records: map[string][]string{}}
+	apiSrv := httptest.NewServer(api.handler(t))
+	defer apiSrv.Close()
+	ca := newFakeACME(t, api.has)
+	m.acmeHTTP = ca.srv.Client()
+	m.acmeBases = map[string]string{"desec": apiSrv.URL}
+	m.acmeFixedWait = time.Millisecond
+	if _, err := m.SaveACME(ctx, ACMEInput{Provider: "desec", Zone: "example.org", Directory: ca.url("/dir"),
+		Names: []string{"dhcp.example.org"}, Credentials: map[string]string{"token": "secret-token"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.StartACME(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m.WaitACME()
+	first := m.Info().Fingerprint
+	m.mu.Lock()
+	m.info.NotBefore, m.info.NotAfter = time.Now().Add(-80*24*time.Hour), time.Now().Add(10*24*time.Hour)
+	m.mu.Unlock()
+
+	stopping, stop := context.WithCancel(ctx)
+	stop()
+	m.runCtx = stopping
+	m.acmeRenewIfNeeded(ctx)
+	m.WaitACME()
+	if st := m.ACMEStatus(ctx); st.LastError != errACMEInterrupted.Error() {
+		t.Errorf("status: %+v", st)
+	}
+	m.runCtx = ctx // started again
+	m.acmeRenewIfNeeded(ctx)
+	m.WaitACME()
+	if st := m.ACMEStatus(ctx); st.LastError != "" || m.Info().Fingerprint == first {
+		t.Fatalf("not renewed after the restart: %+v", st)
+	}
+}

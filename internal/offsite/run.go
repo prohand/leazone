@@ -153,7 +153,8 @@ func (s *Service) Tick(ctx context.Context) {
 		s.Log.Warn("backup destinations", "err", err)
 		return
 	}
-	if !s.Sends() || s.Password(ctx) == "" {
+	pw := s.Password(ctx) // read once: a new copy is never made without it
+	if !s.Sends() || pw == "" {
 		// The other node sends, or the daily backups are off.
 		for _, d := range items {
 			s.stopAlert(d.ID)
@@ -184,7 +185,14 @@ func (s *Service) Tick(ctx context.Context) {
 		n++
 		go func() {
 			defer func() { done <- struct{}{} }()
+			name := name
 			data, err := os.ReadFile(file)
+			if s.covered(ctx, d, name) {
+				// "Envoyer maintenant" failed after the copy of the day: the
+				// daily file may be older than the copy already there.
+				name = s.copyName(s.now().UTC().Format("20060102"))
+				data, err = s.Create(ctx, pw)
+			}
 			if err != nil {
 				s.Log.Warn("backup destinations", "err", err)
 			} else if s.lock(d.ID) {
@@ -214,13 +222,8 @@ func (s *Service) due(ctx context.Context, d stored, name string) bool {
 	if st.Place != d.place() {
 		return true
 	}
-	// A copy sent while the clock was in the future does not stop the next ones.
-	if m := copyRe.FindStringSubmatch(st.Name); m != nil && m[3] >= name[len(name)-len("YYYYMMDD.yaml"):len(name)-len(".yaml")] &&
-		!backup.Future("leazone-"+m[3]+".yaml", s.now()) {
-		return false
-	}
 	if st.Fails == 0 {
-		return true
+		return !s.covers(st, name)
 	}
 	wait := lastRetry
 	if st.Fails < 5 {
@@ -228,6 +231,22 @@ func (s *Service) due(ctx context.Context, d stored, name string) bool {
 	}
 	since := s.now().Sub(st.TriedAt)
 	return since >= wait || since < 0 // the clock went back
+}
+
+// covers reports whether the last copy sent is of the day of name, or later.
+// One sent while the clock was in the future does not count: it would stop
+// the next ones.
+func (s *Service) covers(st State, name string) bool {
+	m := copyRe.FindStringSubmatch(st.Name)
+	return m != nil && m[3] >= name[len(name)-len("YYYYMMDD.yaml"):len(name)-len(".yaml")] &&
+		!backup.Future("leazone-"+m[3]+".yaml", s.now())
+}
+
+func (s *Service) covered(ctx context.Context, d stored, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.states(ctx)[d.ID]
+	return st.Place == d.place() && s.covers(st, name)
 }
 
 // newest returns the last daily backup of this node and its day. One of a
