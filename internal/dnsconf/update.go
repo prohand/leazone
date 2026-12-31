@@ -273,10 +273,22 @@ func readRR(rr dns.RR, z *Zone) (RecordInput, RecordData, string, bool) {
 	return in, data, string(b), true
 }
 
-// live returns the records of a name and type ("" = every type).
+// live returns the records of a name and type ("" = every type), without those
+// of the DHCP that a manual one replaces: the zone does not have them (see
+// hideDHCP). Also for the rest of the message once the manual one is deleted:
+// the sender could not know them.
 func live(set *upSet, name, typ string) []*upRec {
+	manual := map[string]bool{}
+	for _, r := range set.byName[name] {
+		if r.source == "manual" {
+			manual[r.typ] = true
+		}
+	}
 	var out []*upRec
 	for _, r := range set.byName[name] {
+		if r.source != "manual" && (manual[r.typ] || manual["CNAME"] || r.typ == "AAAA" && manual["A"]) {
+			continue
+		}
 		if !r.deleted && (typ == "" || r.typ == typ) {
 			out = append(out, r)
 		}
@@ -303,18 +315,19 @@ func checkPrereq(prereq []dns.RR, recs *upSet, apex string, z *Zone) error {
 		}
 		// Never empty, unlike TypeToString: "" would mean every type (live).
 		typ := dns.Type(h.Rrtype).String()
-		// The SOA of the apex is not a row of the records table.
-		soa := rel == "@" && (h.Rrtype == dns.TypeSOA || h.Rrtype == dns.TypeANY)
+		// The apex always has a SOA and NS (see DefaultNS), maybe not in the
+		// records table.
+		always := rel == "@" && (h.Rrtype == dns.TypeSOA || h.Rrtype == dns.TypeNS || h.Rrtype == dns.TypeANY)
 		switch h.Class {
 		case dns.ClassANY:
 			if h.Rdlength != 0 {
 				return refusal{dns.RcodeFormatError, "prérequis ANY avec des données"}
 			}
 			if h.Rrtype == dns.TypeANY {
-				if !soa && len(live(recs, rel, "")) == 0 {
+				if !always && len(live(recs, rel, "")) == 0 {
 					return refusal{dns.RcodeNameError, "le nom " + h.Name + " n'existe pas"}
 				}
-			} else if !soa && len(live(recs, rel, typ)) == 0 {
+			} else if !always && len(live(recs, rel, typ)) == 0 {
 				return refusal{dns.RcodeNXRrset, "aucun enregistrement " + typ + " pour " + h.Name}
 			}
 		case dns.ClassNONE:
@@ -322,15 +335,21 @@ func checkPrereq(prereq []dns.RR, recs *upSet, apex string, z *Zone) error {
 				return refusal{dns.RcodeFormatError, "prérequis NONE avec des données"}
 			}
 			if h.Rrtype == dns.TypeANY {
-				if soa || len(live(recs, rel, "")) > 0 {
+				if always || len(live(recs, rel, "")) > 0 {
 					return refusal{dns.RcodeYXDomain, "le nom " + h.Name + " existe"}
 				}
-			} else if soa || len(live(recs, rel, typ)) > 0 {
+			} else if always || len(live(recs, rel, typ)) > 0 {
 				return refusal{dns.RcodeYXRrset, "des enregistrements " + typ + " existent pour " + h.Name}
 			}
 		case dns.ClassINET:
 			if metaType(h.Rrtype) {
 				return refusal{dns.RcodeFormatError, "type " + typ + " interdit dans un prérequis"}
+			}
+			if rel == "@" && h.Rrtype == dns.TypeSOA {
+				if !dns.IsDuplicate(rr, SOARecord(z)) {
+					return refusal{dns.RcodeNXRrset, "le SOA de " + z.Name + " est différent"}
+				}
+				continue
 			}
 			k := rrset{rel, typ}
 			if _, seen := want[k]; !seen {
@@ -350,6 +369,11 @@ func checkPrereq(prereq []dns.RR, recs *upSet, apex string, z *Zone) error {
 		var have []string
 		for _, r := range live(recs, k.name, k.typ) {
 			have = append(have, r.key)
+		}
+		if k.name == "@" && k.typ == "NS" && len(have) == 0 {
+			if _, _, key, ok := readRR(DefaultNS(z), z); ok {
+				have = append(have, key)
+			}
 		}
 		w := slices.Clone(want[k])
 		slices.Sort(w)
