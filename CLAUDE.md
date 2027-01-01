@@ -34,6 +34,8 @@ go test -race -count=1 -timeout 25m ./...        # long : internal/api et intern
   vulnérabilités), image amd64 + arm64, puis tests Docker (`test/integration`).
 - Seule la CI fait ces tests : scénarios Docker (cluster, VLAN), DHCP sur un vrai lien (root, espaces de noms réseau),
   résolution depuis les vrais serveurs racine (`LEAZONE_LIVE_DNS=1`, non bloquant).
+- `TestUpgrade` (`test/integration/upgrade_test.go`) met à jour un cluster en 1.13.1, nœud par nœud, puis change sa clé. Garder ce
+  point de départ (dernière version en Ed25519) et le numéro 1.14 de l'image testée : plus d'une version mineure d'écart est refusé.
 - Un nouveau push annule la CI en cours sur la même branche.
 - **Publier** : *Actions > Release > Run workflow* sur `main`, avec la version sans `v`. Le workflow crée le tag lui-même.
   Pousser un tag ne publie rien. Ne publier que si le propriétaire le demande.

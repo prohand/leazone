@@ -219,19 +219,26 @@ var leaseRe = regexp.MustCompile(`lease of (\d+\.\d+\.\d+\.\d+) obtained`)
 // dhcpClient runs busybox udhcpc on the link network and returns the IP.
 func (e *haEnv) dhcpClient(i int) string {
 	e.t.Helper()
+	return udhcpc(e.t, netLink, i)
+}
+
+// udhcpc asks for a lease on a Docker network, as the client number i (its
+// MAC address), and returns the IP.
+func udhcpc(t *testing.T, network string, i int) string {
+	t.Helper()
 	mac := fmt.Sprintf("02:42:00:00:aa:%02x", i)
 	var out []byte
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
-		out, err = exec.Command("docker", "run", "--rm", "--network", netLink, "--mac-address", mac, busybox(),
+		out, err = exec.Command("docker", "run", "--rm", "--network", network, "--mac-address", mac, busybox(),
 			"udhcpc", "-i", "eth0", "-f", "-q", "-n", "-t", "6", "-T", "2", "-s", "/bin/true").CombinedOutput()
 		if m := leaseRe.FindStringSubmatch(string(out)); m != nil {
 			return m[1]
 		}
-		e.t.Logf("client %d attempt %d: %v\n%s", i, attempt+1, err, out)
+		t.Logf("client %d attempt %d: %v\n%s", i, attempt+1, err, out)
 		time.Sleep(time.Second)
 	}
-	e.t.Fatalf("client %d: no lease", i)
+	t.Fatalf("client %d: no lease", i)
 	return ""
 }
 
