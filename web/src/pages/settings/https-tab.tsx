@@ -1,6 +1,6 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BadgeCheck, FileKey, FileUp, Loader2, ShieldAlert, Upload } from "lucide-react"
+import { BadgeCheck, FileKey, FileUp, Loader2, ShieldAlert, TriangleAlert, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { api } from "@/api/client"
 import { qk } from "@/api/queries"
@@ -9,7 +9,7 @@ import { CopyButton } from "@/components/copy-button"
 import { AcmeCard } from "./acme-card"
 import { KeyExchange } from "@/components/key-exchange"
 import { BlockSpinner } from "@/components/spinner"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { LoadError } from "@/components/form-field"
 import { useUnsavedChanges } from "@/components/unsaved-changes"
+import { isOldCertKey } from "@/lib/cert-key"
 import { fieldError } from "@/lib/errors"
 import { formatDateTime } from "@/lib/format"
 import { t, tr } from "@/lib/i18n"
@@ -27,6 +28,14 @@ const sourceLabel: Record<NonNullable<TlsInfo["source"]>, string> = {
   import: t("Importé depuis l'interface"),
   file: t("Fichier (/data/tls)"),
   acme: t("Let's Encrypt (renouvelé automatiquement)"),
+}
+
+/** What to do about a key too short, by origin of the certificate. */
+const oldKeyAdvice: Record<NonNullable<TlsInfo["source"]>, string> = {
+  selfsigned: t("Leazone passera à P-384 tout seul au prochain renouvellement."),
+  import: t("Importez un certificat avec une clé P-384 ou RSA 3072."),
+  file: t("Remplacez les fichiers de /data/tls par un certificat avec une clé P-384 ou RSA 3072."),
+  acme: t("Leazone passera à P-384 tout seul au prochain renouvellement, ou tout de suite avec une nouvelle demande."),
 }
 
 function daysLeft(notAfter?: string) {
@@ -68,6 +77,18 @@ function TlsDetails({ info }: { info: TlsInfo }) {
           <ShieldAlert />
           <AlertDescription>
             {t("Certificat auto-signé : à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.")}
+          </AlertDescription>
+        </Alert>
+      )}
+      {isOldCertKey(info.key) && (
+        <Alert className="border-warning/50 bg-warning/5" data-testid="old-cert-key">
+          <TriangleAlert className="text-warning" />
+          <AlertTitle>{t("{alg} n'est plus conseillé", { alg: info.key })}</AlertTitle>
+          <AlertDescription>
+            <p>
+              {t("Le NIST demande d'abandonner les courbes de moins de 384 bits avant la fin de 2027.")}{" "}
+              {info.source && oldKeyAdvice[info.source]}
+            </p>
           </AlertDescription>
         </Alert>
       )}

@@ -2,8 +2,12 @@ package offsite
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/pem"
 	"errors"
 	"maps"
@@ -22,9 +26,10 @@ import (
 type sshServer struct {
 	addr  *net.TCPAddr
 	key   atomic.Pointer[ssh.Signer]
-	user  ssh.PublicKey // accepted besides the password
-	tries atomic.Int32  // authentications asked
-	kex   atomic.Value  // key exchange of the last connection
+	more  atomic.Pointer[[]ssh.Signer] // other host keys
+	user  ssh.PublicKey                // accepted besides the password
+	tries atomic.Int32                 // authentications asked
+	kex   atomic.Value                 // key exchange of the last connection
 }
 
 func newSigner(t *testing.T) (ssh.Signer, string) {
@@ -85,6 +90,11 @@ func (s *sshServer) serve(c net.Conn) {
 		},
 	}
 	conf.AddHostKey(*s.key.Load())
+	if more := s.more.Load(); more != nil {
+		for _, k := range *more {
+			conf.AddHostKey(k)
+		}
+	}
 	sc, chans, reqs, err := ssh.NewServerConn(c, conf)
 	if err != nil {
 		return
@@ -160,6 +170,59 @@ func TestSFTPHostKey(t *testing.T) {
 	in.HostKey = r.HostKey
 	if _, err := s.Save(t.Context(), v.ID, in); fieldOf(err, "secret") == "" {
 		t.Errorf("saved password kept for another key: %v", err)
+	}
+}
+
+// A server with several keys: a new one is not confirmed with P-256 when it has
+// better, and a key already confirmed stays the one asked for.
+func TestSFTPHostKeyChoice(t *testing.T) {
+	signer := func(k crypto.Signer, err error) ssh.Signer {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := ssh.NewSignerFromSigner(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	p256 := signer(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+	p384 := signer(ecdsa.GenerateKey(elliptic.P384(), rand.Reader))
+	rsa2048 := signer(rsa.GenerateKey(rand.Reader, 2048))
+	rsa1024 := signer(rsa.GenerateKey(rand.Reader, 1024)) //nolint:gosec // the short key to avoid
+	ed, _ := newSigner(t)
+
+	s, _ := newTest(t)
+	srv := newSSHServer(t)
+	srv.key.Store(&ed)
+	for _, c := range []struct {
+		name      string
+		more      []ssh.Signer
+		confirmed ssh.Signer
+		want      ssh.Signer
+	}{
+		{"P-384 first", []ssh.Signer{p256, rsa2048, p384}, nil, p384},
+		{"then RSA", []ssh.Signer{p256, rsa2048}, nil, rsa2048},
+		{"not a short RSA", []ssh.Signer{p256, rsa1024}, nil, p256},
+		{"only Ed25519", nil, nil, ed},
+		{"confirmed key kept", []ssh.Signer{p256, p384}, p256, p256},
+		{"confirmed key gone", []ssh.Signer{p384}, p256, p384},
+	} {
+		srv.more.Store(&c.more)
+		f := srv.fields(t.TempDir())
+		if c.confirmed != nil {
+			f.HostKey = marshalHostKey(c.confirmed.PublicKey())
+		}
+		if got, err := s.scanKey(t.Context(), f); err != nil || got != marshalHostKey(c.want.PublicKey()) {
+			t.Errorf("%s: %q %v", c.name, got, err)
+		}
+	}
+	// Alone, a short key is still shown: the administrator decides.
+	srv.key.Store(&rsa1024)
+	srv.more.Store(nil)
+	if got, err := s.scanKey(t.Context(), srv.fields(t.TempDir())); err != nil || got != marshalHostKey(rsa1024.PublicKey()) {
+		t.Errorf("only a short RSA: %q %v", got, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -13,7 +14,8 @@ import (
 	"github.com/fxamacker/cbor/v2"
 )
 
-// softAuthenticator is a minimal software FIDO2 authenticator (ES256, "none"
+// softAuthenticator is a minimal software FIDO2 authenticator (ES256, and ES384
+// with p384; it takes the first one the server lists, as devices do; "none"
 // attestation, user verification always performed) used to test the real
 // WebAuthn code paths end to end.
 type softAuthenticator struct {
@@ -21,6 +23,7 @@ type softAuthenticator struct {
 	origin string
 	rpID   string
 	creds  map[string]*softCred // by base64url credential id
+	p384   bool
 }
 
 type softCred struct {
@@ -59,21 +62,39 @@ func (a *softAuthenticator) create(options json.RawMessage) json.RawMessage {
 			User      struct {
 				ID string `json:"id"`
 			} `json:"user"`
+			Params []struct {
+				Alg int `json:"alg"`
+			} `json:"pubKeyCredParams"`
 		} `json:"publicKey"`
 	}
 	if err := json.Unmarshal(options, &o); err != nil {
 		a.t.Fatal(err)
 	}
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	alg, crv, curve := 0, 0, elliptic.Curve(nil)
+	for _, p := range o.PublicKey.Params {
+		if p.Alg == -7 {
+			alg, crv, curve = -7, 1, elliptic.P256()
+		} else if p.Alg == -35 && a.p384 {
+			alg, crv, curve = -35, 2, elliptic.P384()
+		}
+		if alg != 0 {
+			break
+		}
+	}
+	if alg == 0 {
+		a.t.Fatal("soft authenticator: no known algorithm")
+	}
+	key, _ := ecdsa.GenerateKey(curve, rand.Reader)
 	id := make([]byte, 32)
 	_, _ = rand.Read(id)
 	uh, _ := b64.DecodeString(o.PublicKey.User.ID)
 	cred := &softCred{id: id, key: key, userHandle: uh}
 	a.creds[b64.EncodeToString(id)] = cred
 
-	x := key.PublicKey.X.FillBytes(make([]byte, 32))
-	y := key.PublicKey.Y.FillBytes(make([]byte, 32))
-	cose, _ := cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: x, -3: y})
+	size := curve.Params().BitSize / 8
+	x := key.PublicKey.X.FillBytes(make([]byte, size))
+	y := key.PublicKey.Y.FillBytes(make([]byte, size))
+	cose, _ := cbor.Marshal(map[int]any{1: 2, 3: alg, -1: crv, -2: x, -3: y})
 	attested := make([]byte, 16) // AAGUID zero
 	var l [2]byte
 	binary.BigEndian.PutUint16(l[:], uint16(len(id)))
@@ -127,8 +148,14 @@ func (a *softAuthenticator) get(options json.RawMessage) json.RawMessage {
 	cd := a.clientData("webauthn.get", o.PublicKey.Challenge)
 	ad := a.authData(0x01|0x04, cred.count, nil)
 	h := sha256.Sum256(cd)
-	digest := sha256.Sum256(append(append([]byte{}, ad...), h[:]...))
-	sig, err := ecdsa.SignASN1(rand.Reader, cred.key, digest[:])
+	signed := append(append([]byte{}, ad...), h[:]...)
+	d256 := sha256.Sum256(signed)
+	digest := d256[:]
+	if cred.key.Curve == elliptic.P384() {
+		d384 := sha512.Sum384(signed)
+		digest = d384[:]
+	}
+	sig, err := ecdsa.SignASN1(rand.Reader, cred.key, digest)
 	if err != nil {
 		a.t.Fatal(err)
 	}
