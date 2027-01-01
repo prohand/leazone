@@ -38,6 +38,10 @@ import (
 
 const testImage = "leazone:integration"
 
+// testVersion is the version of the tested image, also set in ci.yml. TestUpgrade
+// needs one minor version more than the image it starts from (upgradeFrom).
+const testVersion = "1.14.0-test"
+
 func repoRoot() string {
 	_, f, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(f), "..", "..")
@@ -58,7 +62,7 @@ func image(t *testing.T) string {
 	if img := os.Getenv("LEAZONE_TEST_IMAGE"); img != "" {
 		return img
 	}
-	args := []string{"build", "--network", "host", "-q", "-t", testImage, "--build-arg", "VERSION=0.2.0-test"}
+	args := []string{"build", "--network", "host", "-q", "-t", testImage, "--build-arg", "VERSION=" + testVersion}
 	for _, k := range []string{"GO_IMAGE", "NODE_IMAGE"} {
 		if v := os.Getenv(k); v != "" {
 			args = append(args, "--build-arg", k+"="+v)

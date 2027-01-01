@@ -77,7 +77,7 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ${{ env.LEAZONE_TEST_IMAGE }}
-          build-args: VERSION=0.1.0-test
+          build-args: VERSION=1.14.0-test # testVersion in test/integration
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,scope=amd64,mode=max
       # cache: false: the Go cache is saved by the "go" job of checks.yml only.
@@ -100,7 +100,7 @@ jobs:
         run: go test -count=1 -v -run '^TestLiveResolution$' ./internal/dnssrv
       - name: Independent DNSSEC validator image (BIND delv)
         run: docker build -t lz-delv -f test/integration/delv.Dockerfile test/integration
-      - name: Docker scenarios (DNS, DHCP multi-VLAN, HA, modules, logs, backup)
+      - name: Docker scenarios (DNS, DHCP multi-VLAN, HA, update from 1.13.1, modules, logs, backup)
         env:
           # Pinned by digest (multi-arch index).
           BUSYBOX_IMAGE: busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
