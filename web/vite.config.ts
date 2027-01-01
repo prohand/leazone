@@ -42,7 +42,7 @@ export default defineConfig({
   base: "/",
   plugins: [react(), tailwindcss(), noRuntimeStyleTags()],
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
+    alias: { "@": path.resolve(import.meta.dirname, "./src") },
   },
   server: {
     proxy: {
