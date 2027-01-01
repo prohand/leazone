@@ -36,7 +36,7 @@ updates:
       npm-minor:
         update-types: [minor, patch]
     ignore:
-      # Node 22 runs the build (Dockerfile, CI): its types stay on 22.
+      # Node 26 runs the build (Dockerfile, CI): its types stay on 26.
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
       # openapi-typescript (API types) requires TypeScript 5: lift this

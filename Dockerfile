@@ -7,9 +7,9 @@
 # (the last stage runs the target binary once, so cross builds need QEMU/binfmt).
 
 # Base images pinned by digest (multi-arch index). To update, take the new digest
-# from "docker buildx imagetools inspect node:22-alpine" (same for golang).
+# from "docker buildx imagetools inspect node:26-alpine" (same for golang).
 # Override with --build-arg (registry mirror, for example).
-ARG NODE_IMAGE=node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+ARG NODE_IMAGE=node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 ARG GO_IMAGE=golang:1.26-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
 
 # ---- 1. Web UI -------------------------------------------------------------
