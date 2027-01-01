@@ -1,5 +1,25 @@
 # Changements
 
+## 1.14.1
+
+Mise à jour des bibliothèques de la 1.14.0. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du
+témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire.
+- Si vous venez d'une version 1.13.1 ou plus ancienne, suivez aussi « À faire après la mise à jour » de la 1.14.0.
+
+### Ce qui change pour vous
+
+- L'icône « Utilisateurs » a un nouveau dessin.
+- **Construire l'image vous-même** : l'interface est construite avec Node 26. Avec votre propre `NODE_IMAGE`, passez aussi à cette
+  version.
+
+### Sécurité
+
+- **DNS** : la bibliothèque DNS est à jour. Elle ajoute une limite à la lecture des messages.
+
 ## 1.14.0
 
 Nouvelle interface, passage aux signatures P-384, corrections DNS, DHCP et cluster. La base ne change pas de version. **En HA,
