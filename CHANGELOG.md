@@ -1,5 +1,30 @@
 # Changements
 
+## 1.14.2
+
+Suite du passage à P-384 : passkeys, sauvegarde SFTP et alerte sur le certificat. La base ne change pas de version. **En HA, mettez à
+jour les deux nœuds, puis l'image du témoin.**
+
+### À faire après la mise à jour
+
+- Rien d'obligatoire tout de suite. À faire avant la fin de 2027, si vous êtes concerné :
+  - **Certificat importé ou déposé dans `/data/tls`** : si *Paramètres > HTTPS* affiche une alerte, remplacez-le par un certificat avec
+    une clé P-384 ou RSA 3072.
+  - **Sauvegarde SFTP** : une clé de serveur déjà confirmée est gardée. Pour en changer, retirez les clés P-256 et Ed25519 du serveur
+    SFTP s'il en a une autre, puis **Tester** et confirmez la nouvelle empreinte.
+  - **Passkeys** : celles qui existent gardent leur clé. Recréez-les si votre appareil connaît P-384.
+- Si vous venez d'une version 1.13.1 ou plus ancienne, suivez aussi « À faire après la mise à jour » de la 1.14.0.
+
+### Ce qui change pour vous
+
+- **Paramètres > HTTPS** : une alerte dit quoi faire si la clé du certificat est en P-256 ou Ed25519.
+- **README** : dates du NIST pour P-384 et RSA, et ce que Leazone ne décide pas seul.
+
+### Sécurité
+
+- **Passkeys** : P-384 est demandé en premier. P-256 reste accepté, car beaucoup d'appareils ne connaissent que lui.
+- **Sauvegarde SFTP** : au premier test, Leazone prend la meilleure clé du serveur (P-384, puis RSA).
+
 ## 1.14.1
 
 Mise à jour des bibliothèques de la 1.14.0. La base ne change pas de version. **En HA, mettez à jour les deux nœuds, puis l'image du

@@ -73,6 +73,14 @@ export const settingsPages: Record<string, string> = {
   "Certificat présenté par Leazone sur le port HTTPS.": "Certificate shown by Leazone on the HTTPS port.",
   "Certificat auto-signé : à remplacer avant la mise en production. Les passkeys ne fonctionneront pas.":
     "Self-signed certificate: replace it before going to production. Passkeys will not work.",
+  "Le NIST demande d'abandonner les courbes de moins de 384 bits avant la fin de 2027.":
+    "NIST asks to drop the curves under 384 bits before the end of 2027.",
+  "Leazone passera à P-384 tout seul au prochain renouvellement.": "Leazone will move to P-384 by itself at the next renewal.",
+  "Leazone passera à P-384 tout seul au prochain renouvellement, ou tout de suite avec une nouvelle demande.":
+    "Leazone will move to P-384 by itself at the next renewal, or right away with a new request.",
+  "Importez un certificat avec une clé P-384 ou RSA 3072.": "Import a certificate with a P-384 or RSA 3072 key.",
+  "Remplacez les fichiers de /data/tls par un certificat avec une clé P-384 ou RSA 3072.":
+    "Replace the files of /data/tls with a certificate that has a P-384 or RSA 3072 key.",
   "Source": "Source",
   "Sujet": "Subject",
   "Noms": "Names",

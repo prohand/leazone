@@ -2,12 +2,14 @@ package offsite
 
 import (
 	"context"
+	"crypto/rsa"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -75,6 +77,46 @@ func connect(ctx context.Context, f Fields, auth []ssh.AuthMethod, algos []strin
 
 var errScanned = errors.New("host key read")
 
+// strongHostKeys are the kinds of key asked for first on a server never seen: a
+// server often has several, and the library prefers P-256, which NIST
+// deprecated with Ed25519 at the end of 2026. ML-DSA needs Go 1.27.
+var strongHostKeys = []string{ssh.KeyAlgoMLDSA65, ssh.KeyAlgoMLDSA87, ssh.KeyAlgoMLDSA44, ssh.KeyAlgoMLDSA44Ed25519,
+	ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}
+
+// minRSA: a shorter RSA key is a worse choice than any other key.
+const minRSA = 2048
+
+// hostKeyAlgorithms lists what the library knows, the strong ones first. The
+// others stay: a server may have nothing else.
+func hostKeyAlgorithms() []string {
+	known := ssh.SupportedAlgorithms().HostKeys
+	var out []string
+	for _, a := range strongHostKeys {
+		if slices.Contains(known, a) {
+			out = append(out, a)
+		}
+	}
+	for _, a := range known {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func shortRSA(line string) bool {
+	k, err := parseHostKey(line)
+	if err != nil {
+		return false
+	}
+	c, ok := k.(ssh.CryptoPublicKey)
+	if !ok {
+		return false
+	}
+	r, ok := c.CryptoPublicKey().(*rsa.PublicKey)
+	return ok && r.N.BitLen() < minRSA
+}
+
 // scanKey returns the key of the server without authenticating. When a key
 // is already confirmed, the same kind of key is asked for.
 func (s *Service) scanKey(ctx context.Context, f Fields) (string, error) {
@@ -100,7 +142,15 @@ func (s *Service) scanKey(ctx context.Context, f Fields) (string, error) {
 			}
 		}
 	}
-	return try(nil)
+	algos := hostKeyAlgorithms()
+	got, err := try(algos)
+	if err == nil && shortRSA(got) {
+		rest := slices.DeleteFunc(algos, func(a string) bool { return a == ssh.KeyAlgoRSASHA512 || a == ssh.KeyAlgoRSASHA256 })
+		if other, err := try(rest); err == nil {
+			return other, nil
+		}
+	}
+	return got, err
 }
 
 // algorithms lists the signatures of a kind of key.

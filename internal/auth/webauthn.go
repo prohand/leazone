@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/prohand/leazone/internal/ids"
@@ -146,6 +147,27 @@ func (s *Service) waUser(ctx context.Context, u *User) (*waUser, error) {
 	return w, nil
 }
 
+// passkeyParams lists the signatures a new passkey may use, by preference: the
+// device takes the first one it knows. P-384 and P-521 come before P-256, which
+// NIST deprecated at the end of 2026. The others stay, as many devices only
+// know P-256.
+func passkeyParams() []protocol.CredentialParameter {
+	strong := func(p protocol.CredentialParameter) bool {
+		return p.Algorithm == webauthncose.AlgES384 || p.Algorithm == webauthncose.AlgES512
+	}
+	all := webauthn.CredentialParametersDefault()
+	slices.SortStableFunc(all, func(a, b protocol.CredentialParameter) int {
+		switch {
+		case strong(a) == strong(b):
+			return 0
+		case strong(a):
+			return -1
+		}
+		return 1
+	})
+	return all
+}
+
 // BeginPasskeyRegistration returns creation options for a new passkey.
 func (s *Service) BeginPasskeyRegistration(ctx context.Context, rp RP, u *User) (string, any, error) {
 	wa, err := s.webAuthn(rp)
@@ -161,7 +183,8 @@ func (s *Service) BeginPasskeyRegistration(ctx context.Context, rp RP, u *User) 
 		excl = append(excl, c.Descriptor())
 	}
 	opts, sd, err := wa.BeginRegistration(w, webauthn.WithExclusions(excl),
-		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired))
+		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
+		webauthn.WithCredentialParameters(passkeyParams()))
 	if err != nil {
 		return "", nil, err
 	}

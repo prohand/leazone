@@ -1331,7 +1331,11 @@ Limite : les **signatures** (certificats, DNSSEC, passkeys) sont encore classiqu
 ### Passer à P-384
 
 Le NIST a déprécié fin 2026 les signatures sur des courbes de moins de 384 bits (P-256, Ed25519) et les interdit après fin 2027.
-Leazone utilise **P-384** pour tout ce qu'il crée. Ce qui existait avant la mise à jour se change ainsi :
+Leazone utilise **P-384** pour tout ce qu'il crée. P-384 et RSA (2048 bits ou plus) sont acceptés jusqu'à fin 2028, puis dépréciés, et
+interdits après fin 2032 : P-384 est une étape avant les signatures post-quantiques
+([calendrier du NIST](https://csrc.nist.gov/projects/crypto-transitions/timelines)).
+
+Ce qui existait avant la mise à jour se change ainsi :
 
 | Quoi | Où le voir | À faire |
 |---|---|---|
@@ -1340,8 +1344,16 @@ Leazone utilise **P-384** pour tout ce qu'il crée. Ce qui existait avant la mis
 | Certificat Let's Encrypt | *Paramètres > HTTPS*, « Type de clé » | Rien : fait au prochain renouvellement, ou tout de suite avec une nouvelle demande |
 | Certificat auto-signé | *Paramètres > HTTPS*, « Type de clé » | Rien : fait au prochain renouvellement |
 | Certificat importé | *Paramètres > HTTPS*, « Type de clé » | Importez-en un avec une clé P-384, ou RSA 3072 |
+| Clé du serveur SFTP | Votre serveur SFTP | Retirez ses clés P-256 et Ed25519 s'il en a une autre, puis **Tester** et confirmez la nouvelle empreinte |
+| Votre clé privée SFTP | *Paramètres > Sauvegarde > Copies hors du serveur* | Créez une clé P-384 ou RSA 3072, puis remplacez l'ancienne |
 
-Leazone ne choisit pas la courbe d'une passkey (c'est l'appareil), d'un fournisseur SSO, ni d'un serveur SFTP.
+*Paramètres > HTTPS* vous prévient si la clé du certificat est en P-256 ou Ed25519.
+
+Ce que Leazone ne décide pas seul :
+- **Passkey** : Leazone demande P-384 en premier, mais l'appareil choisit. Beaucoup ne connaissent que P-256, qui reste accepté.
+- **Serveur SFTP** : au premier test, Leazone prend la meilleure clé du serveur (P-384, puis RSA). Une clé déjà confirmée est gardée.
+- **Fournisseur SSO** : la clé de signature se choisit chez lui.
+- **Zones DNSSEC des autres** : les signatures P-256 et Ed25519 sont toujours vérifiées, sinon ces zones perdraient leur protection.
 
 ### Connexion unique (SSO, OpenID Connect)
 

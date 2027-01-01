@@ -417,6 +417,33 @@ func TestLoginLockout(t *testing.T) {
 	}
 }
 
+// A device that knows P-384 makes its passkey with it, and can log in.
+func TestPasskeyPrefersP384(t *testing.T) {
+	h := newHarness(t, nil)
+	sa := newSoftAuthenticator(t, "https://"+testHost, testHost)
+	sa.p384 = true
+	c := h.client()
+	c.login("admin", adminPass)
+	addPasskey(t, c, sa)
+	for _, k := range sa.creds {
+		if n := k.key.Curve.Params().Name; n != "P-384" {
+			t.Errorf("passkey made with %s", n)
+		}
+	}
+	var begin struct {
+		CeremonyID string          `json:"ceremonyId"`
+		Options    json.RawMessage `json:"options"`
+	}
+	c2 := h.client()
+	if s := c2.do("POST", "/api/v1/auth/passkey/begin", nil, &begin); s != 200 {
+		t.Fatalf("login begin: %d", s)
+	}
+	var st stateResp
+	if s := c2.do("POST", "/api/v1/auth/passkey/finish", map[string]any{"ceremonyId": begin.CeremonyID, "credential": sa.get(begin.Options)}, &st); s != 200 || st.State != "authenticated" {
+		t.Fatalf("login: %d %+v", s, st)
+	}
+}
+
 func TestPasskeys(t *testing.T) {
 	h := newHarness(t, nil)
 	sa := newSoftAuthenticator(t, "https://"+testHost, testHost)
